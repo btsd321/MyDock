@@ -16,6 +16,8 @@ add_library(my_dock_launcher STATIC
     LaunchPadItemsStore.hpp
     LaunchPadModel.cpp
     LaunchPadModel.hpp
+    LaunchPadSlide.cpp
+    LaunchPadSlide.hpp
     PinyinTable.cpp
     PinyinTable.hpp
     PinyinTableData.inc
