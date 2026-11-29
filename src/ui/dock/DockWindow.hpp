@@ -618,6 +618,14 @@ private:
      * @note 让位平移、插入位与命中都以静止矩形为准，绘制则读变换后的矩形。
      */
     bool isDragGeometry() const;
+
+    /**
+     * @brief 是否禁止悬停放大。
+     * @return 禁止返回 true。
+     * @note 判据比 `isDragGeometry()` 更宽：拖拽 / 外部拖入之外，让位偏移还在收回
+     *       （`m_resumeMagnifyAfterDrop`）与显示 / 隐藏位移动画期间同样禁止——前者会让
+     *       dropShift 与放大位移叠加，后者的逐帧 `setGeometry` 会与位置动画抢 `pos`。
+     */
     bool magnifyBlocked() const;
 
     /**
@@ -634,21 +642,6 @@ private:
      * @note 拖拽仍在进行、或有外部拖入、或位置动画还在跑时不做事：这些状态要求强度保持 0。
      */
     void resumeMagnify();
-
-    /**
-     * @brief 条目在当前帧的视觉矩形（含本帧窗口位移、放大缩放与平移）。
-     * @param index 条目下标；越界或尚未算出本帧布局时退回静止矩形。
-     * @note 悬停高亮、运行点、tooltip 与预览锚点都必须用它：静止矩形在放大后中心就变了。
-     */
-    QRect frameItemRect(qsizetype index) const;
-
-    /**
-     * @brief 命中测试：拖拽期间走静止布局，其余走变换后的矩形。
-     * @param localPosition 窗口局部坐标。
-     * @return 条目下标；未命中返回 -1。
-     * @note 两条路径必须分开：外部拖入的插入位与内部排序的落点都以静止矩形为基准。
-     */
-    qsizetype hitIndexAt(const QPoint& localPosition) const;
 
     /**
      * @brief 把主轴长度向上量化到背景位图缓存的步长。

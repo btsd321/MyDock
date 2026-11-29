@@ -6,7 +6,7 @@
  * `DockWindow` 的成员函数按职责拆成多个编译单元（单文件 600 行上限，见 docs/cpp-typle.md）：
  * - `DockWindow.cpp`：生命周期、几何、鼠标与隐藏动画（窗口本体）；
  * - 本文件：悬停放大的逐帧几何 —— 组装 `dock::MagnifyInput`、跑 `computeMagnifyLayout`、
- *   按两端增长改窗口几何、给绘制 / 命中提供变换后的条目矩形；
+ *   按两端增长改窗口几何；条目矩形与命中映射见 `dock/MagnifyFrame.hpp`；
  * - `DockWindowPaint.cpp`：`applySkin()`、`paintEvent()`、`drawItem()` 与 `warmIconCache()`；
  * - `DockWindowDrop.cpp` / `DockWindowMenu.cpp` / `DockWindowSystem.cpp` / `DockWindowHost.cpp`。
  *
@@ -296,7 +296,7 @@ bool DockWindow::magnifyBlocked() const
 {
     // m_resumeMagnifyAfterDrop：外部拖入刚结束、让位偏移还在收回途中也算「禁止放大」，
     // 否则这期间一次鼠标移动就会把强度拉起来，与还没归零的 dropShift 叠成双倍位移
-    return m_dragging || m_drop.externalDragActive() || m_resumeMagnifyAfterDrop ||
+    return isDragGeometry() || m_resumeMagnifyAfterDrop ||
            m_slide.state() == QAbstractAnimation::Running;
 }
 
