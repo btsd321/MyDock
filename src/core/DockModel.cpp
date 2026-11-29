@@ -39,7 +39,8 @@ namespace
 /// 配置格式版本，字段结构或默认值变化时递增。
 // v2：默认停靠边由「右侧」改为「底部」，并移除 v1 的两个默认条目（见 load()）
 // v3：悬停放大默认值由 25% 改为 60%，把「旧默认值 25」一次性迁移到 60（见 load()）
-constexpr qint32 kConfigVersion = 3;
+// v4：「列表菜单」（Folder + 空 target）的文件夹图标换成专属 list-menu 图标（见 load()）
+constexpr qint32 kConfigVersion = 4;
 /// 配置文件的第一个版本号；缺 version 字段的文件按它处理（见 load()）。
 constexpr qint32 kFirstConfigVersion = 1;
 /// 配置文件名。
@@ -495,6 +496,22 @@ bool DockModel::load(QString* error)
     }
 
     QList<DockItem> loaded = parseItems(root.value(keyItems()).toArray());
+    // v4：「列表菜单」（Folder 且没有 target）早期借用了文件夹图标，和真正的文件夹快捷方式
+    // 长得一样。升级到 v4 时换成专属图标：只认「空 target + 恰好是文件夹图标」这一组合，
+    // 用户给真实文件夹自定义过图标（路径不同）时不动。按版本一次性迁移——v4 之后用户
+    // 主动把列表菜单的图标改回文件夹样式是他的选择，不该每次加载都被改回去。
+    if (configVersion < 4)
+    {
+        for (DockItem& item : loaded)
+        {
+            if (item.itemClass == ItemClass::Folder && item.target.isEmpty() &&
+                item.iconPath == QStringLiteral(":/icons/app/folder.png"))
+            {
+                item.iconPath = QStringLiteral(":/icons/app/list-menu.png");
+                m_migratedConfig = true;
+            }
+        }
+    }
     // v1 的默认条目里带「计算器 / 截图工具」：已收进应用中心，升级时从 dock 上移除，
     // 避免同一入口同时出现在 dock 与应用中心
     if (configVersion < 2)
