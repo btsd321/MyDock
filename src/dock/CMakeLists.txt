@@ -8,6 +8,10 @@ add_library(my_dock_docklayer STATIC
     AutoHide.hpp
     DockLayout.cpp
     DockLayout.hpp
+    MagnifyCursor.cpp
+    MagnifyCursor.hpp
+    MagnifyFrame.cpp
+    MagnifyFrame.hpp
     MagnifyLayout.cpp
     MagnifyLayout.hpp
     Spring.cpp

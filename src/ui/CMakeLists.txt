@@ -15,6 +15,10 @@ add_library(my_dock_ui STATIC
     dock/DockAppearanceSync.cpp
     dock/DockAppearanceSync.hpp
     dock/DockFramePacer.cpp
+    dock/DockDropAnimation.cpp
+    dock/DockDropController.cpp
+    dock/DockDropController.hpp
+    dock/DockDropAnimation.hpp
     dock/DockFramePacer.hpp
     dock/DockItemActions.cpp
     dock/DockItemActions.hpp

@@ -29,6 +29,7 @@
 
 #include "core/ItemClassTraits.hpp"
 #include "core/PathText.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
@@ -374,7 +375,8 @@ void DockWindow::launchItem(const core::DockItem& item, qsizetype index)
 void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
 {
     // 锚点取**变换后**的矩形：悬停放大时图标中心与尺寸都变了，菜单要挂在用户点的那一格上
-    const QRect iconRect = frameItemRect(index);
+    const QRect iconRect =
+        dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
     const QRect screenAnchor(mapToGlobal(iconRect.topLeft()), iconRect.size());
     // children 为空时退回直接打开 target（旧配置 / 子项全部无效），不创建菜单
     if (item.children.isEmpty())

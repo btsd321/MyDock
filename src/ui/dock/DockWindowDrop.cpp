@@ -11,14 +11,14 @@
  * - `pathsDropped`：松手。**落点以最后一次拖动帧为准**，不再用松手坐标重算（见下面的警告）。
  *
  * 让位动效（参考 Cairo-Dock 的插入指示器）：
- * - 插入模式先给 dock 条多留一格（`m_dropExtraSlots = 1`，只在模式切换时重算一次几何），
+ * - 插入模式先给 dock 条多留一格（控制器持有这个计数，只在模式切换时重算一次几何），
  *   占位块就画在这一格里（绘制见 `DropIndicatorPainter`）；插入点之后的条目沿主轴让开一格；
- * - 逐条目的偏移由 `m_dropOffsets` 持有，`advanceDropAnimation()` 按绘制帧率的定时器把它们
- *   指数收敛到目标值（时间常数 45ms ≈ 135ms 到位）；
+ * - 逐条目的偏移由 `DockDropAnimation` 持有，它的定时器按绘制帧率步进、把偏移指数收敛到
+ *   目标值（时间常数 45ms ≈ 135ms 到位）；窗口的 `advanceDropAnimation()` 只管收敛后的收尾；
  * - 命中 Folder 图标时不展开空槽，落点只记录在容器角标上（表示会作为子项加入）。
  *
- * @warning 松手落点**必须**用最后一次 `dragMoved` 记下的 `m_dropInsertIndex` /
- *          `m_dropFolderIndex`，不要在 `pathsDropped` 里按松手坐标重算。原因：
+ * @warning 松手落点**必须**用最后一次 `dragMoved` 记下的 `m_drop.insertIndex()` /
+ *          `m_drop.folderIndex()`，不要在 `pathsDropped` 里按松手坐标重算。原因：
  *          `UrlDropHandler` 会先发 `dragActiveChanged(false)` 再发 `pathsDropped`，那一刻
  *          已经收回了为插入位多留的一格，dock 条会按新宽度重新居中（屏幕放不下时还会被
  *          `DockLayout::centeredBarRect` 夹取），窗口主轴位置与拖动期间可能不同。此时重算
@@ -40,7 +40,6 @@
 #include <QStringList>
 #include <QToolTip>
 #include <QUuid>
-#include <QtMath>
 #include <algorithm>
 #include <utility>
 
@@ -101,12 +100,12 @@ QList<core::DroppedPath> describeDroppedPaths(const QStringList& paths, QSet<QSt
 
 void DockWindow::onExternalDragActiveChanged(bool active)
 {
-    if (m_externalDragActive == active)
+    if (m_drop.externalDragActive() == active)
     {
         return;
     }
-    m_externalDragActive = active;
-    m_visibility.setExternalDragActive(active);
+    // 进入拖拽时把落点与指示器清干净；离开时保留落点供随后的 drop 落库
+    m_drop.setExternalDragActive(active, active);
 
     if (active)
     {
@@ -121,19 +120,11 @@ void DockWindow::onExternalDragActiveChanged(bool active)
         m_magnify.snapTo(m_magnify.cursor(), 0.0);
         m_magnify.setAmount(0.0);
         updateMagnifyFrame();
-        m_dropIndicatorActive = false;
-        m_dropInsertMode = false;
-        m_dropInsertIndex = -1;
-        m_dropFolderIndex = -1;
-        m_dropLaunchpadIndex = -1;
+
         // 起步时目标偏移全为 0（第一条 dragMoved 进来才决定往哪让）。
         // 偏移值**不清零**：上一次拖拽可能还在收回途中，从这里接着动画才不会跳一下
-        if (m_dropOffsets.size() != itemCount())
-        {
-            m_dropOffsets.resize(itemCount());
-        }
-        m_dropOffsetTargets.fill(0.0, itemCount());
-        m_dropAnimTimer.start();
+        m_drop.animation().beginShift(itemCount(), true);
+        m_drop.animation().start();
         update();
         qCDebug(lcDock) << "external drag entered";
         return;
@@ -142,14 +133,14 @@ void DockWindow::onExternalDragActiveChanged(bool active)
     // 离开或松手：只收指示器与让位目标，**保留最后落点**——紧接着的 pathsDropped 要用它落库。
     // 落点不能按松手坐标重算：此刻几何已回到「没多留一格」的状态，与用户看到的占位块不是
     // 同一基准（屏幕放不下时条还会被夹取），边界附近会差一格
-    m_dropIndicatorActive = false;
-    refreshDropOffsetTargets();
+    m_drop.clearIndicator();
+    m_drop.refreshTargets();
     // 放大恢复**推迟**到让位偏移收敛、额外槽收回之后（见 advanceDropAnimation()）：
     // 此刻同一图标还会同时叠着 dropShift 与放大 offset，窗口长度也会再跳一次
     m_resumeMagnifyAfterDrop = true;
     // 额外槽**不在这里**收回：偏移还在退回途中，立刻改窗口宽度会把尾部图标裁掉。
-    // 等 advanceDropAnimation() 收敛（偏移全 0、占位块淡出）后再 releaseDropSlot()
-    m_dropAnimTimer.start();
+    // 等 advanceDropAnimation() 收敛（偏移全 0、占位块淡出）后再 m_drop.releaseExtraSlot()
+    m_drop.animation().start();
     update();
     // 光标此时可能正移向文件夹子菜单：菜单开着就不排隐藏（与 leaveEvent 的判定一致）。
     // 用真实光标位置而不是 underMouse()：系统拖放期间它不可靠（Drop 后仍可能为 false）
@@ -162,7 +153,7 @@ void DockWindow::onExternalDragActiveChanged(bool active)
 
 void DockWindow::onExternalDragMoved(const QPoint& globalPosition)
 {
-    if (!m_externalDragActive)
+    if (!m_drop.externalDragActive())
     {
         return;
     }
@@ -175,15 +166,15 @@ void DockWindow::onExternalDragMoved(const QPoint& globalPosition)
     const qsizetype insertIndex = m_layout.insertionIndexAt(local, itemCount());
     if (launchpadIndex >= 0)
     {
-        setDropTarget(-1, -1, launchpadIndex);
+        m_drop.setTarget(-1, -1, launchpadIndex);
         return;
     }
     if (folderIndex >= 0)
     {
-        setDropTarget(folderIndex, -1);
+        m_drop.setTarget(folderIndex, -1);
         return;
     }
-    setDropTarget(-1, insertIndex);
+    m_drop.setTarget(-1, insertIndex);
 }
 
 void DockWindow::onPathsDropped(const QStringList& paths, const QPoint& globalPosition)
@@ -192,15 +183,15 @@ void DockWindow::onPathsDropped(const QStringList& paths, const QPoint& globalPo
     // 已经把额外槽收回、条重新居中（屏幕放不下时还会被夹取），此时按松手坐标重算会落在
     // 另一套几何上，边界附近差一格（详见文件头 @warning）
     const bool hasDragTarget =
-        m_dropInsertMode || m_dropFolderIndex >= 0 || m_dropLaunchpadIndex >= 0;
+        m_drop.insertMode() || m_drop.folderIndex() >= 0 || m_drop.launchpadIndex() >= 0;
     qsizetype folderIndex = -1;
     qsizetype launchpadIndex = -1;
     qsizetype insertIndex = 0;
     if (hasDragTarget)
     {
-        folderIndex = m_dropFolderIndex;
-        launchpadIndex = m_dropLaunchpadIndex;
-        insertIndex = m_dropInsertIndex;
+        folderIndex = m_drop.folderIndex();
+        launchpadIndex = m_drop.launchpadIndex();
+        insertIndex = m_drop.insertIndex();
     }
     else
     {
@@ -211,7 +202,10 @@ void DockWindow::onPathsDropped(const QStringList& paths, const QPoint& globalPo
         insertIndex = m_layout.insertionIndexAt(local, itemCount());
     }
 
-    resetDropState();
+    m_drop.reset();
+    // reset() 会停掉让位定时器，收敛流程不会再跑：这里必须自己清掉「待恢复放大」标记，
+    // 否则 magnifyBlocked() 一直为真，松手之后悬停放大再也不出现
+    m_resumeMagnifyAfterDrop = false;
 
     // 三种落点：加入启动台（dock 图标不动）、作为 Folder 子项、在 dock 里插入新图标
     bool dockItemsChanged = false;
@@ -381,13 +375,6 @@ qsizetype DockWindow::indexOfClassAt(const QPoint& localPosition, core::ItemClas
     return m_model.items().at(index).itemClass == itemClass ? index : -1;
 }
 
-qsizetype DockWindow::dropBadgeIndex() const
-{
-    // Folder 与启动台共用「高亮环 + ＋」的容器落点提示。两者互斥（onExternalDragMoved
-    // 先判启动台、命中就不再判 Folder），因此取有效的那个即可
-    return m_dropFolderIndex >= 0 ? m_dropFolderIndex : m_dropLaunchpadIndex;
-}
-
 qreal DockWindow::dropSlotStride() const
 {
     // 「图标 + 间距」就是让位要腾出的那一段；版面还没应用过时退回布局边长与默认间距
@@ -400,174 +387,38 @@ qreal DockWindow::dropSlotStride() const
     return static_cast<qreal>(m_layoutMetrics.iconSize + m_layoutMetrics.spacing);
 }
 
-void DockWindow::setDropTarget(qsizetype folderIndex, qsizetype insertIndex,
-                               qsizetype launchpadIndex)
-{
-    // 三个下标互斥：只有「容器落点」（Folder / 启动台）为负时才是插入模式
-    const bool insertMode = folderIndex < 0 && launchpadIndex < 0;
-    const qsizetype nextInsert = insertMode ? qBound<qsizetype>(0, insertIndex, itemCount()) : -1;
-    // -1 是「不是这个容器」的哨兵，**不能**交给 qBound：qBound(0, -1, count-1) 会把它
-    // 夹成 0，等于把 index 0 误标成目标。之前 Folder 落点会因此同时带上 launchpad=0，
-    // 而 onPathsDropped 先判 launchpad，于是拖到列表菜单的条目被加进了启动台；
-    // 反过来拖到启动台时 folder 变成 0，角标画到了左边第一个图标上。
-    const auto clampContainerTarget = [this](qsizetype value) -> qsizetype
-    {
-        if (value < 0 || itemCount() <= 0)
-        {
-            return -1;
-        }
-        return std::min(value, itemCount() - 1);
-    };
-    const qsizetype nextFolder = insertMode ? -1 : clampContainerTarget(folderIndex);
-    const qsizetype nextLaunchpad = insertMode ? -1 : clampContainerTarget(launchpadIndex);
-    if (m_dropIndicatorActive && m_dropInsertMode == insertMode &&
-        m_dropInsertIndex == nextInsert && m_dropFolderIndex == nextFolder &&
-        m_dropLaunchpadIndex == nextLaunchpad)
-    {
-        // 同一个落点每帧都会进来：没有变化就不重算偏移、也不重启动画
-        return;
-    }
-    m_dropInsertMode = insertMode;
-    m_dropInsertIndex = nextInsert;
-    m_dropFolderIndex = nextFolder;
-    m_dropLaunchpadIndex = nextLaunchpad;
-    // 指示器（占位块 / 容器角标）与让位动画只看这个标志：收起指示器时保留落点，
-    // 松手落库仍用最后拖动帧的 m_dropInsertIndex / m_dropFolderIndex / m_dropLaunchpadIndex
-    m_dropIndicatorActive = true;
-    if (insertMode)
-    {
-        // 额外槽只在「本次拖拽第一次需要插入位」时展开；之后在 Folder 与插入位之间
-        // 来回扫动只更新偏移，窗口几何不变（否则每扫过一次 Folder 都会重算几何 + 预热）
-        reserveDropSlot();
-    }
-    refreshDropOffsetTargets();
-    m_dropAnimTimer.start();
-    update();
-}
-
-void DockWindow::reserveDropSlot()
-{
-    if (m_dropExtraSlots > 0)
-    {
-        return;
-    }
-    m_dropExtraSlots = 1;
-    updateScreenGeometry();
-}
-
-void DockWindow::releaseDropSlot()
-{
-    if (m_dropExtraSlots == 0)
-    {
-        return;
-    }
-    m_dropExtraSlots = 0;
-    updateScreenGeometry();
-}
-
-void DockWindow::refreshDropOffsetTargets()
-{
-    const qsizetype count = itemCount();
-    m_dropOffsetTargets.resize(count);
-    if (m_dropOffsets.size() != count)
-    {
-        m_dropOffsets.resize(count);
-    }
-    const qreal stride = dropSlotStride();
-    for (qsizetype i = 0; i < count; ++i)
-    {
-        // 插入点及其之后的条目让开一格；Folder 落点、指示器收起后与插入点之前都保持原位
-        const bool shift = m_dropIndicatorActive && m_dropInsertMode && m_dropInsertIndex >= 0 &&
-                           i >= m_dropInsertIndex;
-        m_dropOffsetTargets[i] = shift ? stride : 0.0;
-    }
-}
-
 void DockWindow::advanceDropAnimation()
 {
-    // 与帧率无关的指数衰减：按定时器的真实步进收敛（时间常数 45ms，约 135ms 到位）。
-    // 这里读 interval() 而不是 1000/fps 的标称值：33/16/11/8ms 才是实际节拍，
-    // 用标称值会让 60/120 档的动画比墙钟走得更快
-    const qreal frameMs = static_cast<qreal>(m_dropAnimTimer.interval());
-    const qreal alpha = 1.0 - qExp(-frameMs / kDropAnimTauMs);
-    const qreal openTarget = (m_dropIndicatorActive && m_dropInsertMode) ? 1.0 : 0.0;
-    m_dropOpen += (openTarget - m_dropOpen) * alpha;
-    if (qAbs(openTarget - m_dropOpen) <= kDropOpenEpsilon)
-    {
-        m_dropOpen = openTarget;
-    }
-    bool moving = qAbs(openTarget - m_dropOpen) > kDropOpenEpsilon;
-
-    const qsizetype count = itemCount();
-    if (m_dropOffsets.size() != count)
-    {
-        m_dropOffsets.resize(count);
-    }
-    for (qsizetype i = 0; i < count; ++i)
-    {
-        const qreal target = (i < m_dropOffsetTargets.size()) ? m_dropOffsetTargets.at(i) : 0.0;
-        qreal& offset = m_dropOffsets[i];
-        offset += (target - offset) * alpha;
-        if (qAbs(target - offset) <= kDropOffsetEpsilon)
-        {
-            offset = target;
-        }
-        else
-        {
-            moving = true;
-        }
-    }
+    // 收敛由 DockDropAnimation 负责；这里只做「收敛之后」的收尾
+    const bool moving = m_drop.animation().advance(itemCount());
     update();
-    if (!moving)
+    if (moving)
     {
-        // 收敛就停表：拖拽期间状态不变时也不必每个节拍都重绘一次，
-        // 下一次落点变化（setDropTarget）或进出拖拽会重新启动
-        m_dropAnimTimer.stop();
-        // 指示器已关且偏移全部归零，此刻收回为插入位多留的那一格最安全：
-        // 画面里没有任何超出窗口的绘制（提前收会把退回途中的尾部图标裁掉）
-        if (!m_dropIndicatorActive)
-        {
-            releaseDropSlot();
-        }
-        // 让位偏移与额外槽都收干净了，才把放大交还给悬停状态：
-        // 提前恢复会让同一图标同时叠着 dropShift 与放大 offset，窗口长度再跳一次
-        if (m_resumeMagnifyAfterDrop)
-        {
-            m_resumeMagnifyAfterDrop = false;
-            resumeMagnify();
-        }
+        return;
     }
-}
-
-void DockWindow::resetDropState()
-{
-    m_externalDragActive = false;
-    m_visibility.setExternalDragActive(false);
-    m_dropIndicatorActive = false;
-    m_dropInsertMode = false;
-    m_dropInsertIndex = -1;
-    m_dropFolderIndex = -1;
-    m_dropLaunchpadIndex = -1;
-    m_dropOpen = 0.0;
-    m_dropOffsets.clear();
-    m_dropOffsetTargets.clear();
-    // 额外槽在这里只复位数值：几何由调用方按最终条目数统一重算，避免连算两次
-    m_dropExtraSlots = 0;
-    m_dropAnimTimer.stop();
-    // 落库路径由 onPathsDropped() 在几何重建后自己恢复放大，这里只清待恢复标记
-    m_resumeMagnifyAfterDrop = false;
+    // 收敛就停表：拖拽期间状态不变时也不必每个节拍都重绘一次，
+    // 下一次落点变化（DockDropController::setTarget）或进出拖拽会重新启动
+    m_drop.animation().stop();
+    // 指示器已关且偏移全部归零，此刻收回为插入位多留的那一格最安全：
+    // 画面里没有任何超出窗口的绘制（提前收会把退回途中的尾部图标裁掉）
+    if (!m_drop.indicatorActive())
+    {
+        m_drop.releaseExtraSlot();
+    }
+    // 让位偏移与额外槽都收干净了，才把放大交还给悬停状态：
+    // 提前恢复会让同一图标同时叠着 dropShift 与放大 offset，窗口长度再跳一次
+    if (m_resumeMagnifyAfterDrop)
+    {
+        m_resumeMagnifyAfterDrop = false;
+        resumeMagnify();
+    }
 }
 
 void DockWindow::beginDragShift()
 {
-    // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下
-    const qsizetype count = itemCount();
-    m_dropOffsetTargets.fill(0.0, count);
-    if (m_dropOffsets.size() != count)
-    {
-        m_dropOffsets.fill(0.0, count);
-    }
-    m_dropAnimTimer.start();
+    // 内部换位从静止版面起算：偏移与目标都清零，不带上一轮的反位移
+    m_drop.animation().beginShift(itemCount(), false);
+    m_drop.animation().start();
 }
 
 void DockWindow::refreshDragOffsetTargets()
@@ -577,12 +428,9 @@ void DockWindow::refreshDragOffsetTargets()
     {
         return;
     }
-    m_dropOffsetTargets = m_layout.dragReorderMainOffsets(count, m_pressIndex, m_dragTarget);
-    if (m_dropOffsets.size() != count)
-    {
-        m_dropOffsets.fill(0.0, count);
-    }
-    m_dropAnimTimer.start();
+    m_drop.animation().setTargets(
+        m_layout.dragReorderMainOffsets(count, m_pressIndex, m_dragTarget));
+    m_drop.animation().start();
     update();
 }
 
@@ -600,9 +448,9 @@ void DockWindow::commitDragReorder(qsizetype from, qsizetype to)
     {
         const QRect rect = m_layout.iconRect(index, count);
         qreal main = horizontal ? rect.x() : rect.y();
-        if (index < m_dropOffsets.size())
+        if (index < m_drop.animation().offsets().size())
         {
-            main += m_dropOffsets.at(index);
+            main += m_drop.animation().offsets().at(index);
         }
         if (index == from)
         {
@@ -619,8 +467,8 @@ void DockWindow::commitDragReorder(qsizetype from, qsizetype to)
     }
 
     // FLIP：把重排后的版面按「新下标」写回反位移，下一帧从原位置继续，收敛到 0
-    m_dropOffsets.fill(0.0, count);
-    m_dropOffsetTargets.fill(0.0, count);
+    m_drop.animation().offsets().fill(0.0, count);
+    m_drop.animation().targets().fill(0.0, count);
     for (qsizetype index = 0; index < count; ++index)
     {
         const qsizetype target = dock::dragMovedIndex(index, from, to);
@@ -630,19 +478,17 @@ void DockWindow::commitDragReorder(qsizetype from, qsizetype to)
         }
         const QRect rect = m_layout.iconRect(target, count);
         const qreal now = horizontal ? rect.x() : rect.y();
-        m_dropOffsets[target] = drawn.at(index) - now;
+        m_drop.animation().offsets()[target] = drawn.at(index) - now;
     }
     m_dragCommitting = false;
     m_resumeMagnifyAfterDrop = true;
-    m_dropAnimTimer.start();
+    m_drop.animation().start();
     update();
 }
 
 void DockWindow::cancelDragShift()
 {
-    m_dropOffsets.fill(0.0, itemCount());
-    m_dropOffsetTargets.fill(0.0, itemCount());
-    m_dropAnimTimer.stop();
+    m_drop.animation().clear();
     update();
 }
 }  // namespace my_dock::ui

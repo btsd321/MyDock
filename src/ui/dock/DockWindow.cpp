@@ -57,6 +57,8 @@
 #include "core/ItemClassTraits.hpp"
 #include "core/RunningMatch.hpp"
 #include "dock/AutoHide.hpp"
+#include "dock/MagnifyCursor.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -80,6 +82,28 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 {
     initWindowFlags();
 
+    // 拖放控制器：布局几何、重绘与自动隐藏状态机都通过回调交给窗口，控制器本身不依赖窗口
+    m_drop.configure({[this]()
+                      {
+                          return itemCount();
+                      },
+                      [this]()
+                      {
+                          return dropSlotStride();
+                      },
+                      [this]()
+                      {
+                          update();
+                      },
+                      [this]()
+                      {
+                          updateScreenGeometry();
+                      },
+                      [this](bool active)
+                      {
+                          m_visibility.setExternalDragActive(active);
+                      }});
+
     // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率；
     // 节拍变化时要同时下发给让位动画、悬停放大与启动台，否则它们还按旧节拍推进。
     // 必须装在 applySkin() 之前：它内部的几何重算会走 updateMagnifyFrame() → 请求重绘
@@ -90,7 +114,7 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
         },
         [this](qint32 fps, qint32 intervalMs)
         {
-            m_dropAnimTimer.setInterval(intervalMs);
+            m_drop.animation().timer().setInterval(intervalMs);
             // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时仍按 5ms 重画
             m_magnify.setFrameIntervalMs(intervalMs);
             // 启动台窗口可能还没建：控制器先存下，建窗时补下发
@@ -194,7 +218,8 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 
     // 让位动画的步进跟随「绘制帧率」设置（30/60/90/120），只在有拖入状态或动画没收敛时运行
     applyFrameRate(m_model.settings().renderFps);
-    connect(&m_dropAnimTimer, &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
+    m_drop.animation().timer().setSingleShot(false);
+    connect(&m_drop.animation().timer(), &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
 
     // 悬停放大的弹簧动画：光标位置与放大强度任一未收敛时，动画器每 5ms 发一次 updated()，
     // 这里重算本帧布局与窗口几何；静止时它自己停表，不占 CPU
@@ -392,7 +417,7 @@ void DockWindow::updateScreenGeometry()
     const qint32 thickness = m_layout.contentHeight();
     // 外部拖入期间多留一个槽给插入位：dock 条必须先长出这一格，占位块与让开的邻居
     // 才有地方放，否则最后一个图标会被窗口边缘裁掉
-    const qint32 preferredLength = m_layout.contentWidth(count + m_dropExtraSlots);
+    const qint32 preferredLength = m_layout.contentWidth(count + m_drop.extraSlots());
 
     // 屏幕来源：优先「dock 所属屏幕」这个记忆值。
     // 不能直接用 windowHandle()->screen()——自动隐藏时窗口被移到屏幕外（可能落在相邻屏），
@@ -414,7 +439,7 @@ void DockWindow::updateScreenGeometry()
     }
     if (screen == nullptr)
     {
-        const QSize fallback = m_layout.contentSize(count + m_dropExtraSlots);
+        const QSize fallback = m_layout.contentSize(count + m_drop.extraSlots());
         m_visibleRect = QRect(QPoint(0, 0), fallback);
         m_screenArea = m_visibleRect;
         m_revealArea = m_visibleRect;
@@ -452,7 +477,7 @@ void DockWindow::updateScreenGeometry()
     }
     m_visibleRect = dock::DockLayout::centeredBarRect(m_screenArea, preferredLength, thickness,
                                                       kScreenMargin, edge);
-    if (m_dropExtraSlots > 0)
+    if (m_drop.extraSlots() > 0)
     {
         // 外部拖入期间按主轴**起点**对齐到「没长格子」的位置：居中会让整条向两侧各挪
         // 半格，光标下的图标在拖入开始时跳一下，插入下标也会与看到的让位错半格
@@ -507,7 +532,9 @@ void DockWindow::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton)
     {
         // 命中用**变换后**的矩形：放大后视觉中心与尺寸都变了，静止矩形会把点击判给邻居
-        const qsizetype index = hitIndexAt(event->position().toPoint());
+        const qsizetype index =
+            dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+                             event->position().toPoint(), itemCount(), isDragGeometry());
         // 分隔符也允许按住拖动：它同样参与排序，不能成为拖不动的死块
         if (index >= 0 && index < itemCount())
         {
@@ -533,7 +560,8 @@ void DockWindow::mouseMoveEvent(QMouseEvent* event)
     // leading，并与绘制 / 命中的坐标系不一致（见 magnifyCursorValue）
     m_lastPointerGlobal = mapToGlobal(localPosition);
     m_magnifyPointerValid = true;
-    updateHover(hitIndexAt(localPosition));
+    updateHover(dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, localPosition,
+                                 itemCount(), isDragGeometry()));
     if (!magnifyBlocked())
     {
         // 逐帧跟随光标：弹簧平滑后的位置喂给放大内核，相邻图标的倍率因此连续变化。
@@ -597,7 +625,9 @@ void DockWindow::mouseReleaseEvent(QMouseEvent* event)
     endPress();
 
     const qsizetype count = itemCount();
-    const qsizetype index = hitIndexAt(event->position().toPoint());
+    const qsizetype index =
+        dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, event->position().toPoint(),
+                         itemCount(), isDragGeometry());
     if (index >= 0 && index < count)
     {
         const core::DockItem& item = m_model.items().at(index);
@@ -857,7 +887,8 @@ void DockWindow::updateHover(qsizetype index)
             // 停靠边一并传下去：预览条要放到 dock 外侧，否则会挡住相邻图标 / 跑出屏幕
             // 锚点取**变换后**的图标矩形：预览条要跟着放大后的图标走，否则悬停放大时
             // 预览条会明显偏到邻居那一侧
-            const QRect anchorRect = m_layout.previewAnchorRect(frameItemRect(index));
+            const QRect anchorRect = m_layout.previewAnchorRect(dock::frameItemRect(
+                m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount()));
             const QRect anchor(mapToGlobal(anchorRect.topLeft()), anchorRect.size());
             m_thumbnail.show(handles, anchor, dockEdge());
             if (m_thumbnail.isVisible())
@@ -979,7 +1010,7 @@ void DockWindow::pollPreviewHover()
 void DockWindow::showHoverTip()
 {
     const qsizetype count = itemCount();
-    if (m_hoverIndex < 0 || m_hoverIndex >= count || m_dragging || m_externalDragActive ||
+    if (m_hoverIndex < 0 || m_hoverIndex >= count || m_dragging || m_drop.externalDragActive() ||
         m_visibility.isContextMenuOpen() || m_model.settings().hideItemNames)
     {
         return;
@@ -987,7 +1018,8 @@ void DockWindow::showHoverTip()
 
     // 锚点取**变换后**的矩形：放大后图标中心外移，用静止矩形会让提示框挂在邻居头上。
     // 交叉轴仍按整条厚度计算（预览 / 提示都摆在条外，不能压住放大后的图标顶部）
-    const QRect iconRect = frameItemRect(m_hoverIndex);
+    const QRect iconRect = dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift,
+                                               m_hoverIndex, itemCount());
     const QString& name = m_model.items().at(m_hoverIndex).name;
     // 右边停靠时按文字宽度估算提示框大小，由 DockLayout 把锚点整体左移：
     // 提示框只能从锚点向右下展开，贴着屏幕右边缘会被夹回并盖住图标与光标
@@ -1013,7 +1045,8 @@ void DockWindow::enterEvent(QEnterEvent* event)
         m_lastPointerGlobal = mapToGlobal(local);
         m_magnifyPointerValid = true;
         m_cursorMain = m_layout.mainAxis(local);
-        const qreal cursor = magnifyCursorValue();
+        const qreal cursor =
+            dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
         if (cursor >= 0.0)
         {
             m_magnify.snapTo(cursor, m_magnify.amount());
@@ -1344,7 +1377,7 @@ qint32 DockWindow::effectiveRenderFpsForTesting() const
 
 qint32 DockWindow::dropAnimIntervalForTesting() const
 {
-    return m_dropAnimTimer.interval();
+    return m_drop.animation().timer().interval();
 }
 
 void DockWindow::notePaintCostForTesting(qint32 costMs)
@@ -1375,37 +1408,39 @@ QRect DockWindow::iconRectForTesting(qsizetype index) const
 
 bool DockWindow::externalDragActiveForTesting() const
 {
-    return m_externalDragActive;
+    return m_drop.externalDragActive();
 }
 
 qsizetype DockWindow::externalDropInsertIndexForTesting() const
 {
-    return m_dropInsertMode ? m_dropInsertIndex : -1;
+    return m_drop.insertMode() ? m_drop.insertIndex() : -1;
 }
 
 qsizetype DockWindow::externalDropFolderIndexForTesting() const
 {
-    return m_dropFolderIndex;
+    return m_drop.folderIndex();
 }
 
 qsizetype DockWindow::externalDropLaunchPadIndexForTesting() const
 {
-    return m_dropLaunchpadIndex;
+    return m_drop.launchpadIndex();
 }
 
 bool DockWindow::externalDropIndicatorActiveForTesting() const
 {
-    return m_dropIndicatorActive;
+    return m_drop.indicatorActive();
 }
 
 qreal DockWindow::externalDropOpenForTesting() const
 {
-    return m_dropOpen;
+    return m_drop.animation().open();
 }
 
 qreal DockWindow::externalDropOffsetForTesting(qsizetype index) const
 {
-    return (index >= 0 && index < m_dropOffsets.size()) ? m_dropOffsets.at(index) : 0.0;
+    return (index >= 0 && index < m_drop.animation().offsets().size())
+               ? m_drop.animation().offsets().at(index)
+               : 0.0;
 }
 
 qreal DockWindow::dropSlotStrideForTesting() const

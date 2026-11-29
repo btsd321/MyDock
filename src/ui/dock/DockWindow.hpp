@@ -84,6 +84,7 @@
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dock/DockAction.hpp"
 #include "ui/dock/DockAppearanceSync.hpp"
+#include "ui/dock/DockDropController.hpp"
 #include "ui/dock/DockFramePacer.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
@@ -495,8 +496,8 @@ private:
      * @param index 条目下标。
      * @note 放大倍率与位移来自本帧的 `m_frameLayout`（updateMagnifyFrame() 算好）；
      *       绘制里只做一次 magnifiedItemRect 变换，不重算布局。
-     * @note 外部拖入时按 `m_dropOffsets` 沿主轴平移，实现「让位」动画；偏移是预先算好的
-     *       成员状态，绘制里不做布局重算。
+     * @note 外部拖入时按 `m_drop.animation().offsets()` 沿主轴平移，实现「让位」动画；
+     *       偏移是预先算好的状态，绘制里不做布局重算。
      */
     void drawItem(QPainter& painter, qsizetype index);
 
@@ -612,30 +613,18 @@ private:
     void updateMagnifyCursor();
 
     /**
-     * @brief 光标在条内坐标系里的位置（首条目的主轴起点为 0，单位为逻辑像素）。
-     * @return 主轴位置，已夹到 `[0, magnifyCursorSpan()]`；没有条目、没有指针或几何未就绪时返回
-     * -1。
-     * @note 用**指针屏幕坐标 − 静止矩形起点**换算：窗口悬停变长后局部坐标会整体漂移
-     *       `m_frameLeadingShift`，用局部坐标反推会让峰值偏一个 leading，并与绘制 / 命中
-     *       （都按变换后的矩形算）对不上，出现「高亮 / 点击的图标」不是放大峰的情况。
-     * @note `m_visibleRect` 是静止矩形，天然不受窗口增长影响，这条路径没有反馈。
+     * @brief 当前是否按静止几何命中（拖拽期间放大强度为 0）。
+     * @return 内部拖拽或外部拖入期间返回 true。
+     * @note 让位平移、插入位与命中都以静止矩形为准，绘制则读变换后的矩形。
      */
-    qreal magnifyCursorValue() const;
+    bool isDragGeometry() const;
 
     /**
-     * @brief 条内坐标系的主轴总长度（首条目起点到末条目终点）。
-     * @return 逻辑像素；没有条目时返回 0。
-     * @note 作为光标弹簧的夹取上界：光标扫出条外时放大峰停在最近的一端，不会突然消失。
-     */
-    qreal magnifyCursorSpan() const;
-
-    /**
-     * @brief 当前是否禁止放大（内部拖动 / 外部拖入 / 让位收回中 / 位置动画期间）。
+     * @brief 是否禁止悬停放大。
      * @return 禁止返回 true。
-     * @note 这些状态下让位偏移、插入位与窗口位置动画都要求静止几何：拖动时放大位移会与
-     *       让位叠加，滑入 / 滑出时逐帧 `setGeometry` 会与位置动画抢 `pos`。
-     * @note 外部拖入或内部换位提交后，直到让位偏移收敛（`m_resumeMagnifyAfterDrop`）
-     *       同样禁止：否则这期间一次鼠标移动就会把强度拉起来，与没归零的 dropShift 叠加。
+     * @note 判据比 `isDragGeometry()` 更宽：拖拽 / 外部拖入之外，让位偏移还在收回
+     *       （`m_resumeMagnifyAfterDrop`）与显示 / 隐藏位移动画期间同样禁止——前者会让
+     *       dropShift 与放大位移叠加，后者的逐帧 `setGeometry` 会与位置动画抢 `pos`。
      */
     bool magnifyBlocked() const;
 
@@ -653,21 +642,6 @@ private:
      * @note 拖拽仍在进行、或有外部拖入、或位置动画还在跑时不做事：这些状态要求强度保持 0。
      */
     void resumeMagnify();
-
-    /**
-     * @brief 条目在当前帧的视觉矩形（含本帧窗口位移、放大缩放与平移）。
-     * @param index 条目下标；越界或尚未算出本帧布局时退回静止矩形。
-     * @note 悬停高亮、运行点、tooltip 与预览锚点都必须用它：静止矩形在放大后中心就变了。
-     */
-    QRect frameItemRect(qsizetype index) const;
-
-    /**
-     * @brief 命中测试：拖拽期间走静止布局，其余走变换后的矩形。
-     * @param localPosition 窗口局部坐标。
-     * @return 条目下标；未命中返回 -1。
-     * @note 两条路径必须分开：外部拖入的插入位与内部排序的落点都以静止矩形为基准。
-     */
-    qsizetype hitIndexAt(const QPoint& localPosition) const;
 
     /**
      * @brief 把主轴长度向上量化到背景位图缓存的步长。
@@ -909,8 +883,8 @@ private:
      * @brief 外部路径被释放：按落点加入启动台、追加 Folder 子项或插入新条目，然后落盘。
      * @param paths 去重后的本地路径。
      * @param globalPosition 松手时的光标屏幕坐标（只在从未收到 DragMove 时用于兜底算落点）。
-     * @note 落点取最后一次拖动帧的 `m_dropInsertIndex` / `m_dropFolderIndex` /
-     *       `m_dropLaunchpadIndex`：用户看到的就是那个占位块或角标。此时
+     * @note 落点取最后一次拖动帧记录的容器 / 插入位下标（`m_drop`）：用户看到的就是
+     *       那个占位块或角标。此时
      *       `dragActiveChanged(false)` 已收回额外槽并重新居中，按松手坐标重算会落在
      *       另一套几何上，边界附近差一格。
      */
@@ -974,50 +948,13 @@ private:
     qsizetype indexOfClassAt(const QPoint& localPosition, core::ItemClass itemClass) const;
 
     /**
-     * @brief 当前容器落点的条目下标（Folder 或启动台）。
-     * @return 有容器落点时返回该条目下标；插入模式或没有落点时返回 -1。
-     * @note 两种容器落点共用同一套高亮环 + 「＋」角标，绘制与命中都读这一个入口。
-     */
-    qsizetype dropBadgeIndex() const;
-
-    /**
      * @brief 一个格子沿主轴的步进：图标边长 + 间距。
      * @return 逻辑像素；版面还没初始化时退回布局的图标边长加默认间距。
      */
     qreal dropSlotStride() const;
 
     /**
-     * @brief 切换落点模式并刷新逐条目目标偏移。
-     * @param folderIndex 命中的 Folder 下标，-1 表示插入模式。
-     * @param insertIndex 插入下标（仅插入模式使用）。
-     * @param launchpadIndex 启动台条目下标（仅容器落点使用；非负表示加进启动台）。
-     * @note 三个下标互斥：folderIndex < 0 且 launchpadIndex < 0 才是插入模式。
-     * @note 只在落点真的变化时重算目标偏移；窗口几何只与「本次拖拽是否要过插入位」有关，
-     *       在 Folder / 启动台 / 插入模式之间来回切换**不会**改几何（见 reserveDropSlot）。
-     */
-    void setDropTarget(qsizetype folderIndex, qsizetype insertIndex, qsizetype launchpadIndex = -1);
-
-    /**
-     * @brief 为插入位展开一格（幂等，只在首次进入插入模式时改几何）。
-     * @note 展开后**整次拖拽期间都保留**：拖拽在 Folder 与插入位之间扫动时不反复
-     *       `updateScreenGeometry()`（那会连带 setGeometry / 预热图标 / 预热背景 / AppBar）。
-     */
-    void reserveDropSlot();
-
-    /**
-     * @brief 收回为插入位多留的那一格（幂等）。
-     * @note 只能在让位动画收敛（偏移全为 0、占位块已淡出）之后调用：提前收回会把还在
-     *       退回途中的尾部图标裁到窗口外。
-     */
-    void releaseDropSlot();
-
-    /**
-     * @brief 按当前落点重写每个条目的目标偏移（插入点之后的条目让开一个格子）。
-     */
-    void refreshDropOffsetTargets();
-
-    /**
-     * @brief 内部拖动开始：清零让位偏移并启动共享的收敛定时器。
+     * @brief 内部拖动开始：清零让位偏移，之后由 m_dragTarget 驱动目标值。
      */
     void beginDragShift();
 
@@ -1030,29 +967,25 @@ private:
      * @brief 松手：按 FLIP 把当前绘制位置接到重排后的版面，再收敛到 0。
      * @param from 原下标。
      * @param to 目标下标。
-     * @note 内部拖动与外部拖入共用 m_dropOffsets / m_dropAnimTimer，但两条路径互斥。
+     * @note 内部拖动与外部拖入共用 `m_drop.animation()` 的偏移与定时器，但两条路径互斥。
      * @note 本函数内部会调用 endPress()（释放鼠标抓取、清拖动状态），调用方不要再调一次。
      */
     void commitDragReorder(qsizetype from, qsizetype to);
 
     /**
-     * @brief
-     * 中断拖动：清掉让位偏移并停表，避免邻居永久停在让位后的位置。
-
+     * @brief 中断拖动：清掉让位偏移并停表，避免邻居永久停在让位后的位置。
      */
     void cancelDragShift();
 
     /**
-     * @brief 让位动画的定时步进：`m_dropOpen` 与逐条目偏移向目标值收敛。
-     * @note 缓动是帧率无关的指数衰减（时间常数 kDropAnimTauMs），到位后自动停表。
+     * @brief 让位动画的定时步进：`m_drop.animation()` 收敛后收尾（收槽、恢复放大）。
+     * @note 缓动由 `DockDropAnimation` 负责（帧率无关的指数衰减），到位后停表。
      */
     void advanceDropAnimation();
 
     /**
      * @brief 清空外部拖入的全部状态（不改几何：调用方随后会按新条目数重算）。
      */
-    void resetDropState();
-
     // ---- 小部件宿主与全局快捷键 ----
 
     /**
@@ -1326,24 +1259,9 @@ protected:
     // ---- 外部文件拖入的状态与让位动画（绘制只读这些成员，不在 paintEvent 里算布局） ----
     /// 外部拖放处理器：安装在本窗口上的事件过滤器，拖入状态 / 位置 / 路径都从它来
     UrlDropHandler* m_dropHandler{nullptr};
-    bool m_externalDragActive{false};  ///< 是否有可接受的拖拽正压在 dock 上
-    /// 指示器（占位块 / Folder 角标 / 让位偏移）是否可见：拖离与松手时立刻关掉，
-    /// 但**不清落点**——松手落库要用最后一次拖动帧的下标
-    bool m_dropIndicatorActive{false};
-    /// 最后一次拖动帧的落点模式：true 是「插入新图标」，false 是「加入 Folder」
-    bool m_dropInsertMode{false};
-    /// 最后一次拖动帧的插入下标 0..条目数；-1 表示本次拖拽还没有落点
-    qsizetype m_dropInsertIndex{-1};
-    /// 最后一次拖动帧命中的 Folder 下标；-1 表示不是 Folder 落点
-    qsizetype m_dropFolderIndex{-1};
-    /// 最后一次拖动帧命中的启动台图标下标；-1 表示不是启动台落点
-    qsizetype m_dropLaunchpadIndex{-1};
-    /// 为插入位临时多留的槽数（0 或 1）：拖动期间 dock 条会先长出一格放占位块
-    qsizetype m_dropExtraSlots{0};
-    qreal m_dropOpen{0.0};             ///< 占位块展开进度 0..1（让位动画的驱动量）
-    QList<qreal> m_dropOffsets;        ///< 逐条目沿主轴的让位偏移（外部拖入 + 内部换位共用）
-    QList<qreal> m_dropOffsetTargets;  ///< 逐条目的目标偏移（按重排后版面求差，可为任意像素数）
-    QTimer m_dropAnimTimer;            ///< 让位动画定时器（按有效帧率步进）
+    /// 拖放落点（容器 / 插入位 / 指示器 / 多留的格）与让位动画（见 DockDropController.hpp）
+    DockDropController m_drop;
+
     /// 帧节奏：合并重绘请求、下发帧间隔、按慢帧自动降档（见 DockFramePacer.hpp）
     DockFramePacer m_frames;
     QTimer m_tipTimer;  ///< 图标名提示框的延迟显示定时器（单次）
@@ -1393,12 +1311,7 @@ protected:
     static constexpr qint32 kSlideDurationMs = 180;
     /// 贴边轮询间隔（毫秒）：隐藏态唤出与贴边唤出后的收起判定共用。
     static constexpr qint32 kRevealPollMs = 60;
-    /// 让位动画的指数衰减时间常数（毫秒）：3 倍时间常数 ≈ 135ms，落在 120–160ms 区间。
-    static constexpr qreal kDropAnimTauMs = 45.0;
 
-    /// 动画判稳阈值：偏移小于半个像素、展开进度误差小于 1% 就吸附到目标值并停表。
-    static constexpr qreal kDropOffsetEpsilon = 0.5;
-    static constexpr qreal kDropOpenEpsilon = 0.01;
     /// 背景位图沿主轴量化的步长（逻辑像素）：逐帧变长时按它复用缓存再拉伸绘制。
     /// 步长越小越平滑、缓存条目越多（缓存上限 32 条）；16px 时 3 个图标的全部增长
     /// 只占 8–12 条，不会触发整表清空，拉伸比例通常 < 5%。
