@@ -35,6 +35,7 @@
 #include "core/ErrorReport.hpp"
 #include "core/JsonFile.hpp"
 #include "core/PathText.hpp"
+#include "widgets/host/JsonPayloadIO.hpp"
 #include "widgets/host/WidgetStore.hpp"
 
 Q_LOGGING_CATEGORY(lcWidgetStore, "mydock.widgets.store")
@@ -273,44 +274,6 @@ bool isReservedWindowsName(const QString& name)
 }
 
 /**
- * @brief 原子写一段字节到指定路径（按需创建父目录）。
- * @param path 目标文件绝对路径。
- * @param payload 已序列化的内容。
- * @param error 可选错误输出。
- * @return 成功返回 true。
- */
-bool writeJsonPayload(const QString& path, const QByteArray& payload, QString* error)
-{
-    const QFileInfo info(path);
-    if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
-    {
-        setError(error,
-                 QStringLiteral("无法创建目录：%1").arg(core::toUserPath(info.absolutePath())));
-        return false;
-    }
-
-    // QSaveFile：写临时文件后原子替换，断电或崩溃不会留下半个 JSON
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-    {
-        setError(error, QStringLiteral("无法写入文件：%1").arg(core::toUserPath(path)));
-        return false;
-    }
-    if (file.write(payload) != payload.size())
-    {
-        setError(error, QStringLiteral("写入不完整：%1").arg(core::toUserPath(path)));
-        file.cancelWriting();
-        return false;
-    }
-    if (!file.commit())
-    {
-        setError(error, QStringLiteral("文件提交失败：%1").arg(core::toUserPath(path)));
-        return false;
-    }
-    return true;
-}
-
-/**
  * @brief 原子写一个 JSON 对象到指定路径（按需创建父目录）。
  * @param path 目标文件绝对路径。
  * @param root 待写入对象。
@@ -534,119 +497,6 @@ bool WidgetInstance::fromJson(const QJsonObject& object, WidgetInstance* instanc
 
     *instance = parsed;
     return true;
-}
-
-WidgetDataStorage::WidgetDataStorage(QString filePath, qint32 debounceMs)
-    : m_filePath(std::move(filePath))
-{
-    // 单次触发：每次 write() 重新计时，连续编辑只在最后一次之后落盘
-    m_timer.setSingleShot(true);
-    m_timer.setInterval(qMax<qint32>(0, debounceMs));
-    // 上下文对象用 m_timer 本身：连接的生命周期与定时器一致，不需要手工 disconnect
-    QObject::connect(&m_timer, &QTimer::timeout, &m_timer,
-                     [this]()
-                     {
-                         QString error;
-                         if (!flush(&error))
-                         {
-                             qCWarning(lcWidgetStore) << "widget data flush failed:" << error;
-                         }
-                     });
-}
-
-WidgetDataStorage::~WidgetDataStorage()
-{
-    // 兜底：正常情况下宿主卸载时会显式 flush()，这里只处理「忘了 flush」的路径
-    QString error;
-    if (m_dirty && !flush(&error))
-    {
-        qCWarning(lcWidgetStore) << "widget data lost on destroy:" << error;
-    }
-}
-
-QJsonObject WidgetDataStorage::read()
-{
-    // 防抖窗口内磁盘还是旧内容：按「读取当前内容」的约定返回内存里的最新副本
-    if (m_dirty)
-    {
-        return m_pending;
-    }
-
-    const core::JsonFileResult read = core::readJsonObjectFile(m_filePath, kWidgetStorageMaxBytes);
-    switch (read.status)
-    {
-        case core::JsonFileStatus::Ok:
-            break;
-        case core::JsonFileStatus::Missing:
-            return {};
-        case core::JsonFileStatus::OpenFailed:
-        case core::JsonFileStatus::ReadFailed:
-            qCWarning(lcWidgetStore) << "cannot read widget data:" << m_filePath;
-            return {};
-        case core::JsonFileStatus::TooLarge:
-            qCWarning(lcWidgetStore)
-                << "widget data file exceeds limit, ignored:" << m_filePath << read.size;
-            return {};
-        case core::JsonFileStatus::ParseFailed:
-        case core::JsonFileStatus::NotObject:
-            qCWarning(lcWidgetStore) << "widget data is not valid json:" << m_filePath;
-            return {};
-    }
-    return read.object;
-}
-
-bool WidgetDataStorage::write(const QJsonObject& data)
-{
-    QByteArray payload = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    if (payload.size() > static_cast<qsizetype>(kWidgetStorageMaxBytes))
-    {
-        // 拒绝而不是截断：静默丢弃内容再返回 true 会让用户的数据无声消失
-        qCWarning(lcWidgetStore) << "widget data rejected, exceeds limit:" << m_filePath
-                                 << payload.size() << static_cast<qint32>(kWidgetStorageMaxBytes);
-        return false;
-    }
-
-    m_pending = data;
-    m_payload = std::move(payload);
-    m_dirty = true;
-    m_timer.start();
-    return true;
-}
-
-bool WidgetDataStorage::flush(QString* error)
-{
-    m_timer.stop();
-    if (!m_dirty)
-    {
-        return true;
-    }
-
-    if (!writeJsonPayload(m_filePath, m_payload, error))
-    {
-        return false;
-    }
-    m_dirty = false;
-    // 落盘后磁盘内容与内存副本一致：清掉副本，让后续 read() 回落到磁盘
-    m_pending = QJsonObject();
-    return true;
-}
-
-QString WidgetDataStorage::filePath() const
-{
-    return m_filePath;
-}
-
-bool WidgetDataStorage::hasPendingWrite() const
-{
-    return m_dirty;
-}
-
-void WidgetDataStorage::discardPendingWrite()
-{
-    m_timer.stop();
-    m_dirty = false;
-    m_pending = QJsonObject();
-    m_payload.clear();
 }
 
 WidgetStore::WidgetStore(QString configDirectory, QString dataDirectory)

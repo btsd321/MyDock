@@ -79,6 +79,9 @@ inline constexpr qint32 kNotesMaxBytes = 64 * 1024;
 /// `storage.set` 的额度，内置小部件用这里的上限）。
 inline constexpr qint32 kWidgetStorageMaxBytes = 512 * 1024;
 
+/// 单实例数据写入的防抖时长（毫秒）：连续编辑只在最后一次之后落盘。
+inline constexpr qint32 kWidgetStorageDebounceMs = 1000;
+
 /// 频谱频段数下限。
 inline constexpr qint32 kMinSpectrumBands = 16;
 

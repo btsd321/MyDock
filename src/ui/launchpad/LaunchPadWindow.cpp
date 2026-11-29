@@ -46,6 +46,8 @@
 
 #include "core/DockSettings.hpp"
 #include "launcher/LaunchPadGrid.hpp"
+#include "launcher/LaunchPadLayout.hpp"
+#include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -57,17 +59,6 @@ namespace my_dock::ui
 {
 namespace
 {
-/**
- * @brief ease-out 立方缓动。
- * @param progress 线性进度 0..1。
- * @return 缓动后的进度 0..1；开头快、结尾收敛，让让位动画没有生硬的急停。
- */
-qreal easeOutCubic(qreal progress)
-{
-    const qreal inverse = 1.0 - qBound<qreal>(0.0, progress, 1.0);
-    return 1.0 - inverse * inverse * inverse;
-}
-
 /**
  * @brief 在两个同尺寸格子之间做线性插值。
  * @param from 起点矩形。
@@ -418,8 +409,7 @@ void LaunchPadWindow::advanceSlideAnimation()
     }
 
     m_slideElapsedMs = m_slideClock.elapsed();
-    const qint64 lastDelay = qMax<qsizetype>(0, m_filtered.size() - 1) * kSlideCellStaggerMs;
-    const qint64 total = kSlideCellDurationMs + lastDelay;
+    const qint64 total = launcher::slideTotalMs(m_filtered.size());
     if (m_slideElapsedMs >= total)
     {
         m_slideTimer.stop();
@@ -450,34 +440,15 @@ void LaunchPadWindow::stopSlideAnimation()
 
 qreal LaunchPadWindow::cellSlideVisibility(qsizetype index) const
 {
-    if (m_slidePhase == SlidePhase::Idle)
-    {
-        return 1.0;
-    }
-    if (index < 0 || index >= m_filtered.size())
-    {
-        return 1.0;
-    }
-
-    // 入场按编号从 0 开始；退场反向，最后一格先走，倒着收回去
-    // 逐格延迟封顶：200 项时也不能让入场超过约 0.8 秒
-    const auto staggerDelay = [](qsizetype slot) -> qint64
-    {
-        return qMin<qint64>(slot * kSlideCellStaggerMs, kMaxSlideStaggerMs);
-    };
-    const qint64 delay = (m_slidePhase == SlidePhase::Opening)
-                             ? staggerDelay(index)
-                             : staggerDelay(m_filtered.size() - 1 - index);
-    const qint64 local = m_slideElapsedMs - delay;
-    const qreal progress =
-        qBound<qreal>(0.0, static_cast<qreal>(local) / kSlideCellDurationMs, 1.0);
-    const qreal eased = easeOutCubic(progress);
-    if (m_slidePhase == SlidePhase::Opening)
-    {
-        return eased;
-    }
-    const qreal from = (index < m_slideStartOpen.size()) ? m_slideStartOpen.at(index) : 1.0;
-    return from * (1.0 - eased);
+    // 纯计算在 launcher::LaunchPadSlide 里（逐格延迟、缓动、退场起点都在那一处）
+    launcher::SlideWaveState state;
+    state.phase = m_slidePhase == SlidePhase::Opening   ? launcher::SlidePhase::Opening
+                  : m_slidePhase == SlidePhase::Closing ? launcher::SlidePhase::Closing
+                                                        : launcher::SlidePhase::Idle;
+    state.elapsedMs = m_slideElapsedMs;
+    state.cellCount = m_filtered.size();
+    state.startOpen = m_slideStartOpen;
+    return launcher::cellSlideVisibility(state, index);
 }
 
 QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
@@ -895,45 +866,32 @@ void LaunchPadWindow::updateLayout()
         return;
     }
 
-    // 放置区域：宽高各占窗口的 areaPercent%（整体居中），内容从顶部往下排。
-    // 列数由「区域宽度 ÷ 槽位宽度」自动算（见下方 columnsFor），行数随条目内容增长
-    const qint32 areaPercent =
+    // 放置区、格子尺寸与列数的换算全在 launcher::computeLaunchPadLayout()（纯几何、可单测）：
+    // 这里只把设置与窗口尺寸整理成输入，并处理「图标边长变了」的副作用
+    launcher::LaunchPadLayoutInput layoutInput;
+    layoutInput.windowSize = window.size();
+    layoutInput.areaPercent =
         qBound<qint32>(launcher::kMinAreaPercent, current.areaPercent, launcher::kMaxAreaPercent);
-    const qint32 areaWidth = qRound(static_cast<qreal>(window.width()) * areaPercent / 100.0);
-    const qint32 areaHeight = qRound(static_cast<qreal>(window.height()) * areaPercent / 100.0);
-    m_gridArea = QRect(window.left() + (window.width() - areaWidth) / 2,
-                       window.top() + (window.height() - areaHeight) / 2, areaWidth, areaHeight);
+    layoutInput.iconExtent = iconExtent();
+    layoutInput.labelExtent = this->labelExtent();
+    layoutInput.cellSizePercent = qBound<qint32>(
+        launcher::kMinCellSizePercent, current.cellSizePercent, launcher::kMaxCellSizePercent);
+    layoutInput.minIconSize = kMinIconSize;
+    layoutInput.cellPadH = kCellPadH;
+    layoutInput.cellPadV = kCellPadV;
+    const launcher::LaunchPadLayout layout = launcher::computeLaunchPadLayout(layoutInput);
 
-    // 格子：宽度 = 图标 + 左右内边距；高度再加上名称行（含上下内边距）
-    const qint32 labelExtent = this->labelExtent();
-    const qint32 configuredIcon = iconExtent();
-    // 至少给一列留出宽度：区域再窄也不会把图标压到 0
-    const qint32 maxIconByColumn = qMax<qint32>(kMinIconSize, areaWidth) - kCellPadH * 2;
-    const qint32 iconSize =
-        qBound<qint32>(kMinIconSize, qMin(configuredIcon, maxIconByColumn), configuredIcon);
-    if (iconSize != m_effectiveIconSize)
+    m_gridArea = layout.gridArea;
+    m_cellSize = layout.cellSize;
+    m_flowColumns = layout.columns;
+    if (layout.effectiveIconSize != m_effectiveIconSize)
     {
         // 图标边长变了，旧尺寸的位图没有复用价值；随后按新尺寸分帧重预热
-        m_effectiveIconSize = iconSize;
+        m_effectiveIconSize = layout.effectiveIconSize;
         m_iconCache.clear();
         m_indexedIcons.clear();
         scheduleIconWarm();
     }
-    // 槽位比图标大：宽度/高度由「图标大小 × 槽位倍率」决定（倍率可在设置里调），
-    // 名称行额外占高，图标在本格中心（见 entryIconRect）
-    // 槽位边长：图标 × 倍率，但不超过放置区宽度（否则一屏连一列都放不下、网格会溢出到区域外）
-    const qint32 cellSide = qMin<qint32>(
-        areaWidth,
-        qMax<qint32>(
-            iconSize + kCellPadH * 2,
-            qRound(static_cast<qreal>(iconSize) *
-                   static_cast<qreal>(qBound<qint32>(100, current.cellSizePercent, 200)) / 100.0)));
-    m_cellSize = QSize(qMax(cellSide, iconSize + kCellPadH * 2),
-                       qMax(cellSide + labelExtent, iconSize + kCellPadV * 2 + labelExtent));
-
-    // 网格只由「放置区域宽度 ÷ 格子宽度」决定，和条目多少无关：
-    // 它是放置图标的格子阵列，空网格也要能作为落点
-    m_flowColumns = launcher::columnsFor(areaWidth, m_cellSize.width());
 
     // 版面参数可能变了：拖动虚线网格缓存（按格子尺寸做键）作废后重算内容范围
     invalidateDragGridCache();
@@ -1272,7 +1230,7 @@ QRect LaunchPadWindow::drawnCellRect(qsizetype index) const
         index >= static_cast<qsizetype>(m_dropInsertion))
     {
         cell = interpolatedCellRect(cell, dropPreviewCellRect(static_cast<qint32>(index) + 1),
-                                    easeOutCubic(m_dropProgress));
+                                    launcher::easeOutCubic(m_dropProgress));
     }
     if (m_dragActive && index == m_dragFrom && !cell.isEmpty())
     {
@@ -1404,7 +1362,7 @@ void LaunchPadWindow::drawDropPlaceholder(QPainter& painter)
     }
     // 占位格按动画进度淡入：一层很淡的 accent 底 + 虚线边框，浅色壁纸上也能看清落点。
     // 只用画笔画刷，不分配位图、不做 IO（paintEvent 每帧都会走到这里）
-    const qreal eased = easeOutCubic(m_dropProgress);
+    const qreal eased = launcher::easeOutCubic(m_dropProgress);
     const QColor accent =
         m_skin.colors.selection.isValid() ? m_skin.colors.selection : QColor(120, 160, 255);
     QColor fill = accent;

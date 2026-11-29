@@ -32,6 +32,7 @@ mydock_add_test(
     NAME       widgetstore
     SOURCES    tst_widgetstore.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+               ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetContextImpl.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetFactory.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetWindow.cpp
@@ -114,6 +115,7 @@ qt_add_executable(tst_hostsupervisor
     ${CMAKE_SOURCE_DIR}/src/widgets/host/HostConnection.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetCodec.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
 )
 
 target_include_directories(tst_hostsupervisor PRIVATE
@@ -152,6 +154,7 @@ qt_add_executable(WidgetHostSmoke
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetContextImpl.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetFactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetWindow.cpp
     ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
     ${CMAKE_SOURCE_DIR}/src/render/SkinLoader.cpp

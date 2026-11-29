@@ -31,6 +31,7 @@
 #include "ui/dialogs/IconSettingsDialog.hpp"
 #include "ui/dock/DockMenuBuilder.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/ModalScope.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/AutoStart.hpp"
 #include "win/system/PowerActions.hpp"
@@ -57,7 +58,16 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
 {
     // 菜单是独立弹窗，打开期间 mouse leave 会触发自动隐藏，导致菜单锚点错位
     endPress();
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         // 文件夹子菜单可能在 exec() 期间打开（点击「打开」创建），此时指针在
+                         // 菜单上、不在 dock 上：照常 scheduleHide 会让 dock 滑走而子菜单留在原地
+                         if (!underMouse() && m_folderMenu == nullptr)
+                         {
+                             scheduleHide();
+                         }
+                     });
     cancelHide();
 
     QMenu menu(this);
@@ -79,14 +89,6 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
         submenu->setMinimumWidth(menuMinimumWidth());
     }
     menu.exec(event->globalPos());
-
-    m_visibility.setContextMenuOpen(false);
-    // 文件夹子菜单可能在 exec() 期间打开（点击「打开」创建），此时指针在菜单上、
-    // 不在 dock 上：照常 scheduleHide 会让 dock 滑走而子菜单留在原地
-    if (!underMouse() && m_folderMenu == nullptr)
-    {
-        scheduleHide();
-    }
 }
 
 void DockWindow::buildContextMenu(QMenu& menu, qsizetype index)
@@ -288,14 +290,20 @@ void DockWindow::openIconSettings(qsizetype index)
     }
 
     const core::DockItem original = m_model.items().at(index);
-    // 模态对话框期间禁止自动隐藏：dock 滑出屏幕会把对话框一起带走
-    m_visibility.setContextMenuOpen(true);
+    // 模态对话框期间禁止自动隐藏：dock 滑出屏幕会把对话框一起带走。
+    // 收尾必须写在回调里：作用域存活期间 shouldScheduleHide() 恒为 false
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         if (!underMouse())
+                         {
+                             scheduleHide();
+                         }
+                     });
     cancelHide();
 
     IconSettingsDialog dialog(original, m_iconLoader, m_skinManager.skin(), this);
     const bool accepted = dialog.exec() == QDialog::Accepted;
-
-    m_visibility.setContextMenuOpen(false);
     if (accepted)
     {
         const QString target = dialog.editedTarget();
@@ -322,11 +330,6 @@ void DockWindow::openIconSettings(qsizetype index)
             }
         }
     }
-
-    if (!underMouse())
-    {
-        scheduleHide();
-    }
 }
 
 void DockWindow::openDockSettings()
@@ -339,7 +342,14 @@ void DockWindow::openDockSettings()
     }
     m_settingsDialogOpen = true;
     // 模态窗口期间禁止自动隐藏：dock 滑出屏幕会把设置窗口一起带走
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         if (!underMouse())
+                         {
+                             scheduleHide();
+                         }
+                     });
     cancelHide();
     // 打开设置即把运行期的自动降档复位到用户选择的档位：否则下拉框显示 120、
     // 实际在 90，用户重新选 120 时值没变、不会触发任何动作
@@ -500,17 +510,19 @@ void DockWindow::openDockSettings()
     }
 
     m_settingsDialogOpen = false;
-    m_visibility.setContextMenuOpen(false);
-    if (!underMouse())
-    {
-        scheduleHide();
-    }
 }
 
 void DockWindow::showPowerMenu()
 {
     endPress();
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         if (!underMouse())
+                         {
+                             scheduleHide();
+                         }
+                     });
     cancelHide();
 
     QMenu menu(this);
@@ -575,12 +587,6 @@ void DockWindow::showPowerMenu()
             }
             break;
         }
-    }
-
-    m_visibility.setContextMenuOpen(false);
-    if (!underMouse())
-    {
-        scheduleHide();
     }
 }
 

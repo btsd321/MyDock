@@ -25,6 +25,8 @@ add_library(my_dock_ui STATIC
     dock/DockMenuBuilder.cpp
     dock/DockMenuBuilder.hpp
     dock/DockVisibilityController.cpp
+    dock/ModalScope.cpp
+    dock/ModalScope.hpp
     dock/DockVisibilityController.hpp
     dock/DockWidgetHost.cpp
     dock/DockWidgetHost.hpp

@@ -76,6 +76,7 @@
 #include <memory>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "launcher/LaunchPadSlide.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinLoader.hpp"
 #include "ui/common/IconWarmCache.hpp"
@@ -976,13 +977,8 @@ private:
     QElapsedTimer m_dropAnimationClock;
     qint64 m_dropLastTickMs{0};  ///< 上一帧的时间戳（毫秒，相对 m_dropAnimationClock）
 
-    /// 入场 / 退场波浪动画的阶段
-    enum class SlidePhase
-    {
-        Idle,     ///< 没有动画
-        Opening,  ///< 正在滑入
-        Closing,  ///< 正在滑出，结束后才真正 hide
-    };
+    /// 入场 / 退场波浪动画的阶段（定义在 launcher/LaunchPadSlide.hpp，与纯计算共用一份）
+    using SlidePhase = launcher::SlidePhase;
 
     /// 启动滑入或滑出：opening=true 入场，false 退场（先快照当前可见度再反向）
     void startSlideAnimation(bool opening);
@@ -1061,13 +1057,8 @@ private:
     static constexpr qint32 kDropShiftDurationMs = 140;
     /// 让位动画帧间隔（毫秒）：约 60fps，和现有拖动重绘同一量级。
     static constexpr qint32 kDropAnimationFrameMs = 16;
-    /// 启动台滑入/滑出：单格动画时长 350ms、逐格延迟 25ms（延迟总量封顶 400ms）
-    static constexpr qint32 kSlideCellDurationMs = 350;
-    static constexpr qint32 kSlideCellStaggerMs = 25;
-    /// 波浪动画帧间隔（毫秒）
+    /// 波浪动画帧间隔（毫秒）。单格时长 / 逐格延迟 / 延迟上限见 launcher/LaunchPadSlide.hpp
     static constexpr qint32 kSlideFrameMs = 16;
-    /// 逐格延迟总量上限（毫秒）：条目很多时也把整段入场控制在 ~0.75 秒
-    static constexpr qint32 kMaxSlideStaggerMs = 400;
     /// 外部拖入预览比真实条目多占的格子数：让位要整体后移一格，末尾还要留一格放占位。
     static constexpr qsizetype kPreviewExtraCells = 1;
 };
