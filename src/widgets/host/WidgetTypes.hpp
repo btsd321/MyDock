@@ -110,7 +110,9 @@ enum class WidgetType : qint32
     Battery = 4,   ///< 电量、充电状态、剩余时间
     Todo = 5,      ///< 待办列表
     Notes = 6,     ///< 多行便签
-    Weather = 7    ///< 当前天气 + 3 天预报（唯一联网的小部件）
+    Weather = 7,   ///< 当前天气 + 3 天预报（唯一联网的小部件）
+
+    Count = 8  ///< 哨兵：不是真实类型，只用于校验描述表是否漏项
 };
 
 /**
@@ -435,10 +437,15 @@ inline constexpr std::array<WidgetTypeTraits, 8> kWidgetTypeTraits{{
      ":/icons/ui/cloud.svg", 300, 220, &weatherDefaultSettings},
 }};
 
+// 表长必须等于枚举哨兵：新增类型却没加进表时，这里直接编译失败
+static_assert(kWidgetTypeTraits.size() == static_cast<std::size_t>(WidgetType::Count),
+              "新增 WidgetType 变体后必须同步追加到 kWidgetTypeTraits");
+
 /**
  * @brief 按类型查描述表。
  * @param type 内置类型。
- * @return 对应表项；类型不在表里时返回第一项（调用方都只传枚举值，正常不会走到）。
+ * @return 对应表项；表由上面的 `static_assert` 保证覆盖全部枚举值，这里的兜底只是
+ *         让函数总有返回值（传入 `WidgetType::Count` 这类非法值时才走到）。
  */
 inline const WidgetTypeTraits& widgetTypeTraits(WidgetType type)
 {

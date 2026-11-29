@@ -56,8 +56,11 @@ const QLoggingCategory& widgetLogCategory(WidgetType type)
             return lcWidgetNotes();
         case WidgetType::Weather:
             return lcWidgetWeather();
+        case WidgetType::Count:
+            // 哨兵与非法值：记在时钟分类下，日志不至于丢失。
+            // 显式列 Count 而不是 default，保留 -Wswitch 对「漏掉的新变体」的告警
+            break;
     }
-    // 枚举值都在上面覆盖：这里只是让编译器不再要求返回值
     return lcWidgetClock();
 }
 

@@ -101,11 +101,7 @@ qint32 previewSideFor(qint32 contentWidth)
 bool isAcceptableTarget(const QString& target)
 {
     const core::LaunchTarget parsed = core::analyzeLaunchTarget(target);
-    if (parsed.kind == core::LaunchTargetKind::Url)
-    {
-        return true;
-    }
-    return parsed.kind == core::LaunchTargetKind::LocalPath && parsed.exists;
+    return parsed.kind == core::LaunchTargetKind::Url || core::launchTargetExists(parsed);
 }
 
 /**

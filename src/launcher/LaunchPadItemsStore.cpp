@@ -182,7 +182,7 @@ QString fallbackName(const QString& target)
     // URL 用路径段参与文件名解析，例如 https://example.com/app.exe → app
     const core::LaunchTarget parsed = core::analyzeLaunchTarget(target);
     const QString path =
-        parsed.kind == core::LaunchTargetKind::Url ? QUrl(parsed.text).path() : target;
+        parsed.kind == core::LaunchTargetKind::Url ? QUrl(parsed.text).path() : parsed.text;
     const QFileInfo info(path);
     const QString baseName = info.completeBaseName();
     if (!baseName.isEmpty())
@@ -225,7 +225,7 @@ QList<LaunchPadItem> normalizedItems(const QList<LaunchPadItem>& items, bool dro
         }
         const core::LaunchTarget target = core::analyzeLaunchTarget(item.target);
         const bool urlTarget = target.kind == core::LaunchTargetKind::Url;
-        const bool existingPath = target.kind == core::LaunchTargetKind::LocalPath && target.exists;
+        const bool existingPath = core::launchTargetExists(target);
         if (!urlTarget && !existingPath)
         {
             if (dropUnusableTargets)

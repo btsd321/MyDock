@@ -21,6 +21,7 @@
 namespace
 {
 using my_dock::core::analyzeLaunchTarget;
+using my_dock::core::launchTargetExists;
 using my_dock::core::LaunchTargetKind;
 
 /**
@@ -48,7 +49,8 @@ private slots:
     void emptyInputIsEmpty();
     void blankInputIsEmpty();
     void existingAbsolutePathIsLocalPath();
-    void missingAbsolutePathIsLocalPathWithoutExists();
+    void missingAbsolutePathIsLocalPath();
+    void existenceProbeOnlyAppliesToLocalPaths();
     void urlsAreUrl();
     void customSchemeIsUrl();
     void relativePathIsUnusable();
@@ -76,10 +78,10 @@ void LaunchTargetTest::existingAbsolutePathIsLocalPath()
 
     const auto parsed = analyzeLaunchTarget(filePath);
     QCOMPARE(static_cast<int>(parsed.kind), static_cast<int>(LaunchTargetKind::LocalPath));
-    QVERIFY(parsed.exists);
+    QVERIFY(launchTargetExists(parsed));
 }
 
-void LaunchTargetTest::missingAbsolutePathIsLocalPathWithoutExists()
+void LaunchTargetTest::missingAbsolutePathIsLocalPath()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -88,7 +90,15 @@ void LaunchTargetTest::missingAbsolutePathIsLocalPathWithoutExists()
     const auto parsed = analyzeLaunchTarget(filePath);
     // 路径形态合法就算 LocalPath：是否可用由调用方按 exists 决定（定位时不要求存在）
     QCOMPARE(static_cast<int>(parsed.kind), static_cast<int>(LaunchTargetKind::LocalPath));
-    QVERIFY(!parsed.exists);
+    QVERIFY(!launchTargetExists(parsed));
+}
+
+void LaunchTargetTest::existenceProbeOnlyAppliesToLocalPaths()
+{
+    // 探测只对 LocalPath 有意义：其余种类直接返回 false，不去碰文件系统
+    QVERIFY(!launchTargetExists(analyzeLaunchTarget(QString())));
+    QVERIFY(!launchTargetExists(analyzeLaunchTarget(QStringLiteral("https://example.com/a"))));
+    QVERIFY(!launchTargetExists(analyzeLaunchTarget(QStringLiteral("relative/app.exe"))));
 }
 
 void LaunchTargetTest::urlsAreUrl()
