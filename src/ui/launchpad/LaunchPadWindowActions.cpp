@@ -35,6 +35,7 @@
 #include <memory>
 #include <utility>
 
+#include "core/LaunchTarget.hpp"
 #include "core/PathText.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -61,12 +62,12 @@ constexpr qint32 kBadgeGlyphAlpha = 240;
  * @brief 判断启动目标是不是可以「在资源管理器里定位」的本地路径。
  * @param target 条目启动目标。
  * @return 是本地绝对路径（盘符或 UNC）返回 true；URI（http / steam / mailto 等）返回 false。
- * @note 判据与 `activateEntry()` 打开目标时用的同一套（QFileInfo::isAbsolute），
+ * @note 判据与 `launchEntry()` 打开目标时共用 `core::analyzeLaunchTarget()`，
  *       这样「打开的」和「定位的」不会出现一个能用一个不能用的偏差。
  */
 bool isLocalTarget(const QString& target)
 {
-    return !target.isEmpty() && QFileInfo(target).isAbsolute();
+    return core::analyzeLaunchTarget(target).kind == core::LaunchTargetKind::LocalPath;
 }
 
 /**
@@ -407,9 +408,10 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     }
 
     // 本地绝对路径用 fromLocalFile（走 shell 的默认打开方式），URI 原样交给 QUrl
-    const QFileInfo info(entry.target);
-    const QUrl url =
-        info.isAbsolute() ? QUrl::fromLocalFile(info.absoluteFilePath()) : QUrl(entry.target);
+    const core::LaunchTarget target = core::analyzeLaunchTarget(entry.target);
+    const QUrl url = target.kind == core::LaunchTargetKind::LocalPath
+                         ? QUrl::fromLocalFile(QFileInfo(target.text).absoluteFilePath())
+                         : QUrl(target.text);
     qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
     if (!QDesktopServices::openUrl(url))
     {

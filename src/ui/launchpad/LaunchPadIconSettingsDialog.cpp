@@ -27,9 +27,9 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QShowEvent>
-#include <QUrl>
 #include <QVBoxLayout>
 
+#include "core/LaunchTarget.hpp"
 #include "core/PathText.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
@@ -95,26 +95,17 @@ qint32 previewSideFor(qint32 contentWidth)
  * @brief 判断目标是否可以作为启动台条目保存。
  * @param target 输入框里的文本（允许首尾空白）。
  * @return 存在的绝对路径、或带 scheme 的网址返回 true；空串与不存在的路径返回 false。
- * @note 判据与落盘层的 `LaunchPadItemsStore` 保持一致（存在的绝对路径 + scheme 长度 > 1）：
- *       否则会出现「对话框不让保存，但存储层本来认这条」的死角（例如目标是目录的条目）。
- * @note 网址判定用 `QUrl(target)` 而不是 `QUrl::fromUserInput()`：后者会把不存在的本地路径
- *       归一成 `file://` URL，于是打错的盘符路径也被判成合法网址，保存按钮永远可点；
- *       盘符 `C:` 会被 `QUrl` 解析成长度 1 的 scheme，因此再要求 scheme 长度 > 1。
+ * @note 分类（绝对路径 / 网址 / 不可用）与落盘层的 `LaunchPadItemsStore` 共用
+ *       `core::analyzeLaunchTarget()`，不会出现「对话框不让保存、存储层却认这条」的死角。
  */
 bool isAcceptableTarget(const QString& target)
 {
-    const QString trimmed = target.trimmed();
-    if (trimmed.isEmpty())
-    {
-        return false;
-    }
-    const QFileInfo info(trimmed);
-    if (info.isAbsolute() && info.exists())
+    const core::LaunchTarget parsed = core::analyzeLaunchTarget(target);
+    if (parsed.kind == core::LaunchTargetKind::Url)
     {
         return true;
     }
-    const QUrl url(trimmed);
-    return url.isValid() && url.scheme().size() > 1;
+    return parsed.kind == core::LaunchTargetKind::LocalPath && parsed.exists;
 }
 
 /**
