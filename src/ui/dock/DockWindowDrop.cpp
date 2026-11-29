@@ -1,6 +1,6 @@
 /**
  * @file   DockWindowDrop.cpp
- * @brief  外部文件拖入：落点判定、让位动画、插入占位块与 Folder 角标。
+ * @brief  外部文件拖入：落点判定、让位动画与落库。
  *
  * @details
  * 拖放事件本身由 `ui::UrlDropHandler`（安装在本窗口上的事件过滤器）处理，本文件只接它的
@@ -12,10 +12,10 @@
  *
  * 让位动效（参考 Cairo-Dock 的插入指示器）：
  * - 插入模式先给 dock 条多留一格（`m_dropExtraSlots = 1`，只在模式切换时重算一次几何），
- *   在这一格里画虚线半透明占位块；插入点之后的条目沿主轴让开一个格子；
+ *   占位块就画在这一格里（绘制见 `DropIndicatorPainter`）；插入点之后的条目沿主轴让开一格；
  * - 逐条目的偏移由 `m_dropOffsets` 持有，`advanceDropAnimation()` 按绘制帧率的定时器把它们
- *   指数收敛到目标值（时间常数 45ms ≈ 135ms 到位），`paintEvent` 只读这些预存状态；
- * - 命中 Folder 图标时不展开空槽，只画高亮环与「＋」角标（表示会作为子项加入）。
+ *   指数收敛到目标值（时间常数 45ms ≈ 135ms 到位）；
+ * - 命中 Folder 图标时不展开空槽，落点只记录在容器角标上（表示会作为子项加入）。
  *
  * @warning 松手落点**必须**用最后一次 `dragMoved` 记下的 `m_dropInsertIndex` /
  *          `m_dropFolderIndex`，不要在 `pathsDropped` 里按松手坐标重算。原因：
@@ -28,7 +28,8 @@
  *
  * @note 拖动期间放大、悬停高亮、名称提示与窗口预览全部让位：它们与让位动画抢同一块区域，
  *       而且松手后光标并不在 dock 上，保留高亮只会误导。
- * @warning `paintEvent` 里不做布局重建、不分配大对象：几何与偏移都在本文件的槽里算好。
+ * @note 落点提示的绘制不在本文件：绘制入口把当前状态装成 `DropIndicatorState` 交给
+ *       `DropIndicatorPainter`，本文件只负责算出落点与偏移。
  */
 
 #include <QCursor>
@@ -46,7 +47,6 @@
 #include "core/DroppedPath.hpp"
 #include "core/ItemClassTraits.hpp"
 #include "dock/DockLayout.hpp"
-#include "render/Skin.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/UrlDropHandler.hpp"
 #include "ui/dock/DockWindow.hpp"

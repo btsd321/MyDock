@@ -3,6 +3,7 @@
  * @brief  拖入落点提示的绘制实现（几何与配色说明见头文件）。
  */
 #include <QColor>
+#include <QPainter>
 #include <QPen>
 
 #include "render/Skin.hpp"
@@ -22,8 +23,9 @@ constexpr qint32 kDropPlaceholderWidth = 2;
 /**
  * @brief 按展开进度淡化颜色。
  * @param color 原色（已按皮肤透明度折算）。
- * @param progress 0..1，0 完全透明。
- * @return 新颜色的 Alpha 乘上进度；进度越界时夹到 0..1。
+ * @param progress 动画进度：0 表示完全透明，1 表示原样。
+ * @return 原色的 Alpha 乘上进度后夹到 0–255 的颜色；无效色原样返回。
+ * @note 进度只影响 Alpha：传大于 1 的值不会让颜色更浓（Alpha 上限 255）。
  */
 QColor fadedColor(const QColor& color, qreal progress)
 {
@@ -88,8 +90,7 @@ void paintDropPlaceholder(QPainter& painter, const dock::DockLayout& layout, con
 }
 
 void paintDropTargetBadge(QPainter& painter, const dock::DockLayout& layout, qsizetype itemCount,
-                          const DropIndicatorState& state, const render::SkinSpec& skin,
-                          render::SkinPainter& skinPainter)
+                          const DropIndicatorState& state, const render::SkinPainter& skinPainter)
 {
     // 容器落点（Folder / 启动台）共用同一套高亮环 + 「＋」角标：拖到这里是「加进去」，
     // 不展开空槽，只用高亮与角标表达
@@ -97,6 +98,7 @@ void paintDropTargetBadge(QPainter& painter, const dock::DockLayout& layout, qsi
     {
         return;
     }
+    const render::SkinSpec& skin = skinPainter.skin();
     const QRect iconRect = layout.scaledIconRect(state.badgeIndex, itemCount, layout.iconSize());
     if (iconRect.isEmpty())
     {

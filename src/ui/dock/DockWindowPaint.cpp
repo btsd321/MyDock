@@ -223,8 +223,7 @@ void DockWindow::paintEvent(QPaintEvent* event)
         dropState.open = m_dropOpen;
         paintDropPlaceholder(painter, m_layout, rect(), itemCount(), dropSlotStride(), dropState,
                              m_skinPainter.skin());
-        paintDropTargetBadge(painter, m_layout, itemCount(), dropState, m_skinPainter.skin(),
-                             m_skinPainter);
+        paintDropTargetBadge(painter, m_layout, itemCount(), dropState, m_skinPainter);
     }
 
     // 帧率自适应：只在让位动画期间采样，连续超预算时 notePaintCost() 会降一档
