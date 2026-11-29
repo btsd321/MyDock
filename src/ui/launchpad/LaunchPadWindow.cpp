@@ -46,6 +46,7 @@
 
 #include "core/DockSettings.hpp"
 #include "launcher/LaunchPadGrid.hpp"
+#include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "win/shell/ShellIcons.hpp"
@@ -865,45 +866,31 @@ void LaunchPadWindow::updateLayout()
         return;
     }
 
-    // 放置区域：宽高各占窗口的 areaPercent%（整体居中），内容从顶部往下排。
-    // 列数由「区域宽度 ÷ 槽位宽度」自动算（见下方 columnsFor），行数随条目内容增长
-    const qint32 areaPercent =
+    // 放置区、格子尺寸与列数的换算全在 launcher::computeLaunchPadLayout()（纯几何、可单测）：
+    // 这里只把设置与窗口尺寸整理成输入，并处理「图标边长变了」的副作用
+    launcher::LaunchPadLayoutInput layoutInput;
+    layoutInput.windowSize = window.size();
+    layoutInput.areaPercent =
         qBound<qint32>(launcher::kMinAreaPercent, current.areaPercent, launcher::kMaxAreaPercent);
-    const qint32 areaWidth = qRound(static_cast<qreal>(window.width()) * areaPercent / 100.0);
-    const qint32 areaHeight = qRound(static_cast<qreal>(window.height()) * areaPercent / 100.0);
-    m_gridArea = QRect(window.left() + (window.width() - areaWidth) / 2,
-                       window.top() + (window.height() - areaHeight) / 2, areaWidth, areaHeight);
+    layoutInput.iconExtent = iconExtent();
+    layoutInput.labelExtent = this->labelExtent();
+    layoutInput.cellSizePercent = qBound<qint32>(100, current.cellSizePercent, 200);
+    layoutInput.minIconSize = kMinIconSize;
+    layoutInput.cellPadH = kCellPadH;
+    layoutInput.cellPadV = kCellPadV;
+    const launcher::LaunchPadLayout layout = launcher::computeLaunchPadLayout(layoutInput);
 
-    // 格子：宽度 = 图标 + 左右内边距；高度再加上名称行（含上下内边距）
-    const qint32 labelExtent = this->labelExtent();
-    const qint32 configuredIcon = iconExtent();
-    // 至少给一列留出宽度：区域再窄也不会把图标压到 0
-    const qint32 maxIconByColumn = qMax<qint32>(kMinIconSize, areaWidth) - kCellPadH * 2;
-    const qint32 iconSize =
-        qBound<qint32>(kMinIconSize, qMin(configuredIcon, maxIconByColumn), configuredIcon);
-    if (iconSize != m_effectiveIconSize)
+    m_gridArea = layout.gridArea;
+    m_cellSize = layout.cellSize;
+    m_flowColumns = layout.columns;
+    if (layout.effectiveIconSize != m_effectiveIconSize)
     {
         // 图标边长变了，旧尺寸的位图没有复用价值；随后按新尺寸分帧重预热
-        m_effectiveIconSize = iconSize;
+        m_effectiveIconSize = layout.effectiveIconSize;
         m_iconCache.clear();
         m_indexedIcons.clear();
         scheduleIconWarm();
     }
-    // 槽位比图标大：宽度/高度由「图标大小 × 槽位倍率」决定（倍率可在设置里调），
-    // 名称行额外占高，图标在本格中心（见 entryIconRect）
-    // 槽位边长：图标 × 倍率，但不超过放置区宽度（否则一屏连一列都放不下、网格会溢出到区域外）
-    const qint32 cellSide = qMin<qint32>(
-        areaWidth,
-        qMax<qint32>(
-            iconSize + kCellPadH * 2,
-            qRound(static_cast<qreal>(iconSize) *
-                   static_cast<qreal>(qBound<qint32>(100, current.cellSizePercent, 200)) / 100.0)));
-    m_cellSize = QSize(qMax(cellSide, iconSize + kCellPadH * 2),
-                       qMax(cellSide + labelExtent, iconSize + kCellPadV * 2 + labelExtent));
-
-    // 网格只由「放置区域宽度 ÷ 格子宽度」决定，和条目多少无关：
-    // 它是放置图标的格子阵列，空网格也要能作为落点
-    m_flowColumns = launcher::columnsFor(areaWidth, m_cellSize.width());
 
     // 版面参数可能变了：拖动虚线网格缓存（按格子尺寸做键）作废后重算内容范围
     invalidateDragGridCache();
