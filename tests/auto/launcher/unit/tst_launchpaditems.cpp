@@ -569,7 +569,7 @@ void LaunchPadItemsTest::storeLoadRejectsOversizeFile()
     // 8 MiB 上限：写一个超限文件，确认不会整文件读进内存、也不会当成解析失败
     QFile file(configPath);
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    QVERIFY(file.write(QByteArray(9 * 1024 * 1024, QLatin1Char('x'))) == 9 * 1024 * 1024);
+    QVERIFY(file.write(QByteArray(9 * 1024 * 1024, 'x')) == 9 * 1024 * 1024);
     file.close();
     const QByteArray before = readFileBytes(configPath);
 

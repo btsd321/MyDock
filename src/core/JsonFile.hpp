@@ -13,6 +13,7 @@
 
 #include <QByteArray>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -64,14 +65,12 @@ inline JsonFileResult readJsonObjectFile(const QString& path, qint64 maxBytes)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
     {
-        // 用打开失败的具体原因区分「不存在」与「打不开」：只看 QFileInfo::exists()
-        // 会把「父目录无搜索权限」等 stat 失败也报成不存在
-        result.status = file.error() == QFileDevice::FileNotFoundError ? JsonFileStatus::Missing
-                                                                       : JsonFileStatus::OpenFailed;
-        if (result.status == JsonFileStatus::OpenFailed)
-        {
-            result.detail = file.errorString();
-        }
+        result.detail = file.errorString();
+        // QFileDevice::FileError 没有「文件不存在」这一类（打开失败一律 OpenError），
+        // 所以只在失败路径上补一次 stat 来区分「没有这个文件」与「有文件但打不开」；
+        // stat 本身失败（父目录不可搜索）也按不存在处理，与调用方的「按无配置启动」一致
+        result.status =
+            QFileInfo(path).exists() ? JsonFileStatus::OpenFailed : JsonFileStatus::Missing;
         return result;
     }
 
