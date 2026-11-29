@@ -69,6 +69,8 @@ private slots:
      * @brief 命中测试应返回光标所在的图标下标。
      */
     void indexAt_returnsIndexForIconArea();
+    void insertionIndexAt_countsIconsBeforeCursor();
+    void insertionIndexAt_clampsToEndsAndHandlesVertical();
 
     /**
      * @brief 落在图标之间的间距上不应命中。
@@ -390,6 +392,32 @@ void DockLayoutTest::indexAt_returnsIndexForIconArea()
     vertical.setOrientation(Qt::Vertical);
     QCOMPARE(vertical.indexAt(QPoint(40, 100), 3), qsizetype(1));
     QCOMPARE(vertical.indexAt(QPoint(10, 100), 3), qsizetype(-1));
+}
+
+void DockLayoutTest::insertionIndexAt_countsIconsBeforeCursor()
+{
+    const my_dock::dock::DockLayout layout;
+    // 三个图标的主轴区间：x ∈ [16,64) / [76,124) / [136,184)，
+    // 中心取 QRect::center()（整数除法）分别是 39 / 99 / 159
+    QCOMPARE(layout.insertionIndexAt(QPoint(0, 30), 3), qsizetype(0));
+    QCOMPARE(layout.insertionIndexAt(QPoint(40, 30), 3), qsizetype(1));
+    QCOMPARE(layout.insertionIndexAt(QPoint(100, 30), 3), qsizetype(2));
+    QCOMPARE(layout.insertionIndexAt(QPoint(160, 30), 3), qsizetype(3));
+    // 越过全部图标 → 追加到末尾
+    QCOMPARE(layout.insertionIndexAt(QPoint(400, 30), 3), qsizetype(3));
+}
+
+void DockLayoutTest::insertionIndexAt_clampsToEndsAndHandlesVertical()
+{
+    my_dock::dock::DockLayout layout;
+    // 没有条目时插入位只有 0
+    QCOMPARE(layout.insertionIndexAt(QPoint(100, 30), 0), qsizetype(0));
+
+    // 竖直停靠：主轴换成 y，结论与水平一致
+    my_dock::dock::DockLayout vertical;
+    vertical.setOrientation(Qt::Vertical);
+    QCOMPARE(vertical.insertionIndexAt(QPoint(40, 30), 3), qsizetype(0));
+    QCOMPARE(vertical.insertionIndexAt(QPoint(40, 400), 3), qsizetype(3));
 }
 
 void DockLayoutTest::indexAt_returnsMinusOneInGap()

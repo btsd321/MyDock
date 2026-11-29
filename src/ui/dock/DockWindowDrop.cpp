@@ -200,9 +200,9 @@ void DockWindow::onExternalDragMoved(const QPoint& globalPosition)
     const QPoint local = mapFromGlobal(globalPosition);
     // 启动台图标排在 Folder 之前判定：两者都是「把应用加进别处」的容器落点，
     // 拖到哪个图标上就加到哪个容器里，都不在 dock 里新增图标
-    const qsizetype launchpadIndex = launchpadIndexAt(local);
-    const qsizetype folderIndex = folderIndexAt(local);
-    const qsizetype insertIndex = insertionIndexAt(local);
+    const qsizetype launchpadIndex = indexOfClassAt(local, core::ItemClass::Launchpad);
+    const qsizetype folderIndex = indexOfClassAt(local, core::ItemClass::Folder);
+    const qsizetype insertIndex = m_layout.insertionIndexAt(local, itemCount());
     if (launchpadIndex >= 0)
     {
         setDropTarget(-1, -1, launchpadIndex);
@@ -236,9 +236,9 @@ void DockWindow::onPathsDropped(const QStringList& paths, const QPoint& globalPo
     {
         // 兜底：DragEnter 后直接松手（一个 DragMove 都没收到），只能按松手坐标算一次
         const QPoint local = mapFromGlobal(globalPosition);
-        launchpadIndex = launchpadIndexAt(local);
-        folderIndex = launchpadIndex >= 0 ? -1 : folderIndexAt(local);
-        insertIndex = insertionIndexAt(local);
+        launchpadIndex = indexOfClassAt(local, core::ItemClass::Launchpad);
+        folderIndex = launchpadIndex >= 0 ? -1 : indexOfClassAt(local, core::ItemClass::Folder);
+        insertIndex = m_layout.insertionIndexAt(local, itemCount());
     }
 
     resetDropState();
@@ -401,25 +401,14 @@ bool DockWindow::cursorOverDock() const
     return rect().contains(mapFromGlobal(QCursor::pos()));
 }
 
-qsizetype DockWindow::folderIndexAt(const QPoint& localPosition) const
+qsizetype DockWindow::indexOfClassAt(const QPoint& localPosition, core::ItemClass itemClass) const
 {
     const qsizetype index = m_layout.indexAt(localPosition, itemCount());
     if (index < 0 || index >= itemCount())
     {
         return -1;
     }
-    return m_model.items().at(index).itemClass == core::ItemClass::Folder ? index : -1;
-}
-
-qsizetype DockWindow::launchpadIndexAt(const QPoint& localPosition) const
-{
-    // 命中口径与 folderIndexAt 完全一致，只是认另一类条目：拖到启动台图标上 = 加进启动台
-    const qsizetype index = m_layout.indexAt(localPosition, itemCount());
-    if (index < 0 || index >= itemCount())
-    {
-        return -1;
-    }
-    return m_model.items().at(index).itemClass == core::ItemClass::Launchpad ? index : -1;
+    return m_model.items().at(index).itemClass == itemClass ? index : -1;
 }
 
 qsizetype DockWindow::dropBadgeIndex() const
@@ -429,34 +418,14 @@ qsizetype DockWindow::dropBadgeIndex() const
     return m_dropFolderIndex >= 0 ? m_dropFolderIndex : m_dropLaunchpadIndex;
 }
 
-qsizetype DockWindow::insertionIndexAt(const QPoint& localPosition) const
-{
-    const qsizetype count = itemCount();
-    const qint32 cursor = m_layout.mainAxis(localPosition);
-    // 「中心在光标之前」的条目数就是插入下标：0 表示插到最前，count 表示追加到末尾。
-    // 用未叠加让位偏移的矩形：让位是观感，命中不能跟着它一起动
-    qsizetype index = 0;
-    for (qsizetype i = 0; i < count; ++i)
-    {
-        const QRect rect = m_layout.iconRect(i, count);
-        if (rect.isEmpty())
-        {
-            continue;
-        }
-        if (m_layout.mainAxis(rect.center()) < cursor)
-        {
-            ++index;
-        }
-    }
-    return index;
-}
-
 qreal DockWindow::dropSlotStride() const
 {
     // 「图标 + 间距」就是让位要腾出的那一段；版面还没应用过时退回布局边长与默认间距
     if (!m_layoutMetricsValid)
     {
-        return static_cast<qreal>(m_layout.iconSize()) + 12.0;
+        // 版面还没应用过：用布局的默认间距，避免这里和 DockLayout::Metrics 各写一个数
+        return static_cast<qreal>(m_layout.iconSize()) +
+               static_cast<qreal>(dock::DockLayout::Metrics{}.spacing);
     }
     return static_cast<qreal>(m_layoutMetrics.iconSize + m_layoutMetrics.spacing);
 }

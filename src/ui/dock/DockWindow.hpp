@@ -980,20 +980,14 @@ private:
     bool cursorOverDock() const;
 
     /**
-     * @brief 命中测试：光标是否落在某个 Folder 图标上。
+     * @brief 命中测试：光标是否落在指定类型的条目上。
      * @param localPosition 窗口局部坐标。
-     * @return Folder 条目下标；不是 Folder 或落在间距 / 内边距上时返回 -1。
-     */
-    qsizetype folderIndexAt(const QPoint& localPosition) const;
-
-    /**
-     * @brief 命中测试：光标是否落在启动台图标上。
-     * @param localPosition 窗口局部坐标。
-     * @return 启动台条目下标；不是启动台或落在间距 / 内边距上时返回 -1。
+     * @param itemClass 期望的条目类型（外部拖入只区分 Folder 与启动台两种容器）。
+     * @return 该类型的条目下标；类型不符或落在间距 / 内边距上时返回 -1。
      * @note 拖到启动台图标上是「把应用加进启动台」：dock 里不新增图标，落位是启动台的
      *       最小空白网格（见 LaunchPadController::addFromPathsAtFirstFreeSlot）。
      */
-    qsizetype launchpadIndexAt(const QPoint& localPosition) const;
+    qsizetype indexOfClassAt(const QPoint& localPosition, core::ItemClass itemClass) const;
 
     /**
      * @brief 当前容器落点的条目下标（Folder 或启动台）。
@@ -1001,15 +995,6 @@ private:
      * @note 两种容器落点共用同一套高亮环 + 「＋」角标，绘制与命中都读这一个入口。
      */
     qsizetype dropBadgeIndex() const;
-
-    /**
-     * @brief 计算插入下标：主轴方向上「中心在光标之前」的条目数。
-     * @param localPosition 窗口局部坐标。
-     * @return 0..条目数（插到末尾时等于条目数）。
-     * @note 用的是**未叠加让位偏移**的图标矩形：平移只影响观感，不参与命中，否则
-     *       让位动画会让落点自己追着自己跑。
-     */
-    qsizetype insertionIndexAt(const QPoint& localPosition) const;
 
     /**
      * @brief 一个格子沿主轴的步进：图标边长 + 间距。
