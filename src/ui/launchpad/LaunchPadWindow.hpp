@@ -551,6 +551,13 @@ private:
     void updateContentExtent();
 
     /**
+     * @brief 重建「槽位 → 条目下标」缓存与已占槽位列表。
+     * @note 命中测试与拖入落点都按槽位查表：条目可以占用不连续的槽位（中间留空），
+     *       但每次鼠标移动都扫一遍全表会让命中退化成 O(n)，这里在条目集合变化时建一次。
+     */
+    void rebuildSlotCache();
+
+    /**
      * @brief 当前绘制裁剪区：放置区域，外部拖入预览期间向下多一格。
      * @return 窗口坐标下的裁剪矩形。
      */
@@ -905,6 +912,11 @@ private:
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
     QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
+    /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
+    QHash<qint32, qsizetype> m_slotToIndex;
+    /// 已被占用的槽位，升序；拖入落点计算直接用它，不再逐次扫描条目
+    QList<qint32> m_occupiedSlots;
+    qint32 m_maxSlot{-1};  ///< 最大已占槽位；内容高度按它算（-1 表示没有条目）
 
     qsizetype m_warmCursor{0};              ///< 分帧预热游标：下一个待预热的条目下标
     bool m_warmScheduled{false};            ///< 是否已经排入下一批预热，避免重复排队
