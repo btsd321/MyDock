@@ -30,12 +30,18 @@
 #include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinJson.hpp"
+#include "core/ErrorReport.hpp"
 #include "render/SkinLoader.hpp"
 
 Q_LOGGING_CATEGORY(lcSkin, "mydock.skin")
 
 namespace my_dock::render
 {
+namespace detail
+{
+using my_dock::core::setError;
+}
+
 namespace
 {
 /**

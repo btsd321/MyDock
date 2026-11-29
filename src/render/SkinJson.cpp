@@ -35,6 +35,8 @@
 
 namespace my_dock::render::detail
 {
+using my_dock::core::setError;
+
 namespace
 {
 /// 当前支持的 skin.json 格式版本。
