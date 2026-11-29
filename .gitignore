@@ -1,0 +1,69 @@
+# ===== C++ / CMake 构建产物 =====
+/build/
+/out/
+/dist/
+/release/
+/install/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+install_manifest.txt
+compile_commands.json
+CMakeUserPresets.json
+*.ninja
+.ninja_deps
+.ninja_log
+
+# ===== MSVC / Visual Studio =====
+.vs/
+*.sln
+*.vcxproj
+*.vcxproj.*
+*.user
+Debug/
+Release/
+x64/
+ARM64/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.idb
+
+# ===== Qt 生成物 =====
+moc_predefs.h
+moc_*.cpp
+moc_*.h
+qrc_*.cpp
+ui_*.h
+*.moc
+*.qm
+*.qmlc
+.qmlcache/
+
+# ===== vcpkg（由 manifest 解析，不入库）=====
+/vcpkg_installed/
+
+# ===== 逆向工作区与临时文件 =====
+.cache/
+.worktrees/
+*.log
+
+# ===== 本地环境（只提交示例）=====
+.env
+.env.*
+!.env.example
+
+# ===== 系统与编辑器 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# ===== 本地工作区（规划 / 设计 / 任务 / 审查等过程文档，不入库）=====
+/.agents/

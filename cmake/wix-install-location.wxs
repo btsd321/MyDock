@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自定义安装目录的持久化补丁（由 cmake/Package.cmake 的 CPACK_WIX_PATCH_FILE 引用）。
+
+  背景：CPack WIX 生成的 INSTALL_ROOT 在安装时取默认值（perUser 下是
+  %LOCALAPPDATA%\my_dock）或用户在安装向导 / 命令行里选的值；但卸载时它回退到默认
+  目录，于是「装到自定义目录 → 卸载」会把组件解析到默认目录、文件全部残留（实测）。
+  这里补两件事：
+  1. 安装时把最终安装目录写进 HKCU\Software\btsd321\my_dock（挂在 my_dock.exe
+     所在组件上，卸载该组件时一并清掉）；
+  2. 卸载 / 修复时先用 RegistrySearch 读回它，并在 CostFinalize 之前赋给
+     INSTALL_ROOT（命令行显式传了 INSTALL_ROOT 时以命令行为准，不覆盖）。
+-->
+<CPackWiXPatch>
+  <CPackWiXFragment Id="#PRODUCT">
+    <Property Id="MYDOCK_INSTALL_ROOT">
+      <RegistrySearch Id="MyDockInstallRootSearch" Type="raw" Root="HKCU"
+                      Key="Software\btsd321\my_dock" Name="InstallLocation" />
+    </Property>
+    <SetProperty Id="INSTALL_ROOT" Value="[MYDOCK_INSTALL_ROOT]" Before="CostFinalize"
+                 Sequence="both" Condition="MYDOCK_INSTALL_ROOT AND NOT INSTALL_ROOT" />
+  </CPackWiXFragment>
+  <CPackWiXFragment Id="CM_CP_my_dock.exe">
+    <RegistryValue Root="HKCU" Key="Software\btsd321\my_dock" Name="InstallLocation"
+                   Type="string" Value="[INSTALL_ROOT]" KeyPath="no" />
+  </CPackWiXFragment>
+</CPackWiXPatch>

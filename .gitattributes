@@ -1,0 +1,12 @@
+# 默认行为：自动处理文本文件
+* text=auto
+
+# 强制 .sh 文件使用 LF 换行符
+*.sh text eol=lf
+
+# 强制 .bat 文件使用 CRLF 换行符
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# 将 .jpg 文件标记为二进制文件
+*.jpg -text

@@ -1,0 +1,149 @@
+/**
+ * @file   RunningApps.hpp
+ * @brief  运行中应用监听：枚举可切换的顶层窗口，并在窗口增删时发出变化信号。
+ *
+ * @details
+ * - 窗口事件走 SetWinEventHook（WINEVENT_OUTOFCONTEXT），回调由 GUI 线程的消息循环派发，
+ *   不需要额外线程；事件非常密集，统一去抖后再重新枚举。
+ * - 枚举用 EnumWindows + core::isSwitchableWindow 过滤，进程路径用
+ *   QueryFullProcessImageNameW（PROCESS_QUERY_LIMITED_INFORMATION，普通权限即可）。
+ * - 另有低频兜底轮询：WinEvent 在部分提权进程、UWP 宿主上可能丢事件。
+ *
+ * @note
+ * - 只能在 GUI 线程使用。
+ * - 窗口句柄以 quintptr 暴露，不向 ui 层泄露 windows.h。
+ * - 无法查询路径的进程（提权进程、受保护进程）不会出现在快照里，对应条目不亮点。
+ */
+#pragma once
+
+#include <QList>
+#include <QObject>
+#include <QSet>
+#include <QString>
+#include <QTimer>
+#include <QtGlobal>
+
+namespace my_dock::win
+{
+/**
+ * @brief 一个可切换的顶层窗口。
+ */
+struct RunningWindow
+{
+    quintptr handle{0};  ///< 窗口句柄（HWND）
+    QString pathKey;     ///< 所属进程映像路径键，见 core::processPathKey
+    QString title;       ///< 窗口标题
+};
+
+/**
+ * @brief 一次枚举的结果。
+ */
+struct RunningSnapshot
+{
+    QList<RunningWindow> windows;  ///< 按 Z 序（自顶向下）排列的可切换窗口
+    QSet<QString> pathKeys;        ///< windows 中出现过的进程路径键
+    QSet<QString> nameKeys;        ///< 同上进程的文件名键
+
+    /**
+     * @brief 进程集合是否相同（不比较标题与句柄）。
+     * @param other 另一份快照。
+     * @return 运行指示需要重绘时返回 false。
+     */
+    bool sameProcesses(const RunningSnapshot& other) const;
+};
+
+/**
+ * @brief 同步枚举当前可切换窗口。
+ * @return 枚举结果；调用方线程无关，但通常在 GUI 线程调用。
+ */
+RunningSnapshot enumerateRunningWindows();
+
+/**
+ * @brief 把指定窗口恢复到前台：最小化先恢复，再置前。
+ * @param handle 目标窗口句柄（HWND 的 quintptr 形式，即 RunningWindow::handle）。
+ * @param error  可选错误输出；失败时写入可读中文原因，成功时不清空。
+ * @return 已置前、或已对最小化窗口投递恢复请求时返回 true；普通窗口置前被拒返回 false。
+ * @note 句柄为 0 或窗口已销毁时直接返回 false，不调用任何窗口 API。
+ * @note 已最小化的窗口必须先恢复：对它直接 SetForegroundWindow 只会让任务栏闪一下，
+ *       窗口仍旧缩在任务栏里。恢复走 `ShowWindowAsync`（异步投递），因为用户要切过去的
+ *       往往是「未响应」的应用，同步的 ShowWindow 会等目标进程处理完消息，把 dock 的
+ *       GUI 线程一起冻住；它的返回值只表示请求是否投递成功，不代表窗口状态。
+ * @note 判据按「窗口当时是否最小化」分开：最小化窗口只要恢复请求投递成功就返回 true
+ *       （异步恢复还没生效时 SetForegroundWindow 可能被拒，但恢复请求本身会激活窗口，
+ *       不能因此误报失败）；普通窗口才以 SetForegroundWindow 为唯一判据。目标进程
+ *       完全卡死时恢复请求不会被处理，这种极限情况无法在 GUI 线程等待，由界面现象判断。
+ * @note 普通窗口被前台锁定拒绝时：窗口会闪任务栏按钮而不置前，返回 false 并把原因写进
+ *       error，由调用方记日志——这不是致命错误，不重试、不改窗口样式绕过锁定。
+ */
+bool activateWindow(quintptr handle, QString* error = nullptr);
+
+/**
+ * @brief 运行中应用监听器。
+ */
+class RunningAppsMonitor : public QObject
+{
+    Q_OBJECT
+
+public:
+    /**
+     * @brief 构造未启动的监听器。
+     * @param parent 父对象。
+     */
+    explicit RunningAppsMonitor(QObject* parent = nullptr);
+
+    /**
+     * @brief 析构时卸载窗口事件钩子。
+     */
+    ~RunningAppsMonitor() override;
+
+    Q_DISABLE_COPY(RunningAppsMonitor)
+
+    /**
+     * @brief 安装窗口事件钩子并立即枚举一次。
+     * @param error 可选错误输出。
+     * @return 启动成功返回 true；钩子安装失败时仍返回 true，只靠兜底轮询工作。
+     */
+    bool start(QString* error = nullptr);
+
+    /**
+     * @brief 卸载钩子并停止轮询。
+     */
+    void stop();
+
+    /**
+     * @brief 是否已启动。
+     * @return 已启动返回 true。
+     */
+    bool isActive() const;
+
+    /**
+     * @brief 请求重新枚举；去抖间隔内的多次请求合并为一次。
+     */
+    void refresh();
+
+    /**
+     * @brief 获取最近一次枚举结果。
+     * @return 只读引用，在下一次 changed 信号前有效。
+     */
+    const RunningSnapshot& snapshot() const;
+
+signals:
+    /**
+     * @brief 运行中进程集合发生变化（含首次枚举）。
+     */
+    void processesChanged();
+
+private:
+    /**
+     * @brief 立即枚举并在进程集合变化时发出信号。
+     */
+    void rescan();
+
+    QList<quintptr> m_hooks;     ///< 已安装的 HWINEVENTHOOK
+    QTimer m_debounce;           ///< 合并密集窗口事件
+    QTimer m_fallback;           ///< 兜底轮询
+    RunningSnapshot m_snapshot;  ///< 最近一次结果
+    bool m_active{false};        ///< 是否已启动
+    bool m_hasSnapshot{false};   ///< 是否已完成首次枚举
+};
+}  // namespace my_dock::win

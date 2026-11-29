@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "my-dock",
+  "version": "0.1.0",
+  "description": "my_dock：离线本地版 Windows Dock（Qt 6 + C++17 原生实现）",
+  "builtin-baseline": "357b1a6f8343064ca982a20771e420fcecfe7efc",
+  "dependencies": [
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": [
+        "gui",
+        "widgets",
+        "concurrent",
+        "network",
+        "testlib",
+        "png",
+        "jpeg",
+        "windeployqt"
+      ]
+    },
+    "qtsvg",
+    "kdsingleapplication"
+  ]
+}

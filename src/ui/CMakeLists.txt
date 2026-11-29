@@ -1,0 +1,98 @@
+# my_dock_ui：界面层（窗口、对话框、菜单、绘制协调）。
+#
+# 依赖方向由目标表达：ui 依赖 dock 布局层 / render / win / launcher / core，
+# 反向依赖（core 或 win 反过来 include ui）在编译期就会失败。
+#
+# 子域划分：
+#   dock/      DockWindow 家族、动作表与菜单构建、可见性状态机、小部件宿主缓存、缩略图
+#   launchpad/ 启动台窗口与控制器、启动台设置/图标设置对话框
+#   dialogs/   应用中心、Dock 设置、快捷键、图标选择、图标设置、文件夹编辑
+#   common/    菜单主题与图标、面板对话框外壳、帧计时探针、图标预热缓存、文件夹子菜单
+
+add_library(my_dock_ui STATIC
+    dock/DockAction.cpp
+    dock/DockAction.hpp
+    dock/DockAppearanceSync.cpp
+    dock/DockAppearanceSync.hpp
+    dock/DockItemActions.cpp
+    dock/DockItemActions.hpp
+    dock/DockMenuBuilder.cpp
+    dock/DockMenuBuilder.hpp
+    dock/DockVisibilityController.cpp
+    dock/DockVisibilityController.hpp
+    dock/DockWidgetHost.cpp
+    dock/DockWidgetHost.hpp
+    dock/DockWindow.cpp
+    dock/DockWindow.hpp
+    dock/DockWindowDrop.cpp
+    dock/DockWindowHost.cpp
+    dock/DockWindowMagnify.cpp
+    dock/DockWindowMenu.cpp
+    dock/DockWindowPaint.cpp
+    dock/DockWindowSystem.cpp
+    dock/ThumbnailView.cpp
+    dock/ThumbnailView.hpp
+    launchpad/LaunchPadController.cpp
+    launchpad/LaunchPadController.hpp
+    launchpad/LaunchPadIconSettingsDialog.cpp
+    launchpad/LaunchPadIconSettingsDialog.hpp
+    launchpad/LaunchPadSettingsDialog.cpp
+    launchpad/LaunchPadSettingsDialog.hpp
+    launchpad/LaunchPadWindow.cpp
+    launchpad/LaunchPadWindow.hpp
+    launchpad/LaunchPadWindowActions.cpp
+    dialogs/AppCenterDialog.cpp
+    dialogs/AppCenterDialog.hpp
+    dialogs/DockSettingsDialog.cpp
+    dialogs/DockSettingsDialog.hpp
+    dialogs/FolderEditDialog.cpp
+    dialogs/FolderEditDialog.hpp
+    dialogs/IconPickerDialog.cpp
+    dialogs/IconPickerDialog.hpp
+    dialogs/IconSettingsDialog.cpp
+    dialogs/IconSettingsDialog.hpp
+    common/EmptyState.cpp
+    common/EmptyState.hpp
+    common/PageHeader.cpp
+    common/PageHeader.hpp
+    common/SegmentedControl.cpp
+    common/SegmentedControl.hpp
+    common/SettingCard.cpp
+    common/SettingCard.hpp
+    common/UiStyle.cpp
+    common/UiStyle.hpp    common/FrameTimingProbe.cpp
+    common/FrameTimingProbe.hpp
+    common/FolderMenu.cpp
+    common/FolderMenu.hpp
+    common/IconWarmCache.cpp
+    common/IconWarmCache.hpp
+    common/MagnifyAnimator.cpp
+    common/MagnifyAnimator.hpp
+    common/MenuActionIcons.cpp
+    common/MenuActionIcons.hpp
+    common/MenuTheme.cpp
+    common/MenuTheme.hpp
+    common/PanelDialog.cpp
+    common/PanelDialog.hpp
+    common/UrlDropHandler.cpp
+    common/UrlDropHandler.hpp
+)
+
+target_include_directories(my_dock_ui PUBLIC
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_BINARY_DIR}/generated
+)
+
+target_link_libraries(my_dock_ui PUBLIC
+    my_dock_core
+    my_dock_docklayer
+    my_dock_render
+    my_dock_launcher
+    my_dock_win
+    my_dock_widgets_proto
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Concurrent
+    Qt6::Network
+)

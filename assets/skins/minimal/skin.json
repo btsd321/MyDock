@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "id": "minimal",
+  "name": "极简",
+  "opacity": 100,
+  "backdrop": "none",
+  "metrics": {
+    "mainAxisPadding": 14,
+    "crossAxisPadding": 10,
+    "iconSpacing": 10,
+    "cornerRadius": 18,
+    "borderWidth": 0,
+    "hoverInset": 3,
+    "hoverRadius": 10,
+    "separatorInset": 6
+  },
+  "backgrounds": {
+    "bottom": {
+      "left": "",
+      "middle": "",
+      "right": "",
+      "fill": "stretch"
+    },
+    "top": {
+      "left": "",
+      "middle": "",
+      "right": "",
+      "fill": "stretch"
+    },
+    "left": {
+      "left": "",
+      "middle": "",
+      "right": "",
+      "fill": "stretch"
+    },
+    "right": {
+      "left": "",
+      "middle": "",
+      "right": "",
+      "fill": "stretch"
+    }
+  },
+  "colors": {
+    "background": "#CC16161A",
+    "border": "#00000000",
+    "hover": "#1FFFFFFF",
+    "separator": "#33FFFFFF",
+    "text": "#FFEDEDF2",
+    "textDim": "#8CEDEDF2",
+    "panelBackground": "#D916161A",
+    "panelBorder": "#1AFFFFFF",
+    "selection": "#2BFFFFFF",
+    "placeholder": "#1AFFFFFF",
+    "label": "#FFEDEDF2",
+    "labelShadow": "#99000000",
+    "emptyText": "#B3EDEDF2",
+    "pageDot": "#59FFFFFF",
+    "pageDotActive": "#E6FFFFFF",
+    "wallpaperFallbackTop": "#F01C1E22",
+    "wallpaperFallbackBottom": "#F8090A0C"
+  },
+  "runDot": {
+    "kind": "dot",
+    "color": "#CCFFFFFF",
+    "image": "",
+    "size": 3,
+    "offset": 5
+  }
+}

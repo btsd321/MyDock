@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "id": "default",
+  "name": "默认",
+  "opacity": 100,
+  "backdrop": "none",
+  "metrics": {
+    "mainAxisPadding": 16,
+    "crossAxisPadding": 12,
+    "iconSpacing": 12,
+    "cornerRadius": 18,
+    "borderWidth": 1,
+    "hoverInset": 4,
+    "hoverRadius": 10,
+    "separatorInset": 8
+  },
+  "backgrounds": {
+    "bottom": {
+      "left": "background/bottom-left.png",
+      "middle": "background/bottom-middle.png",
+      "right": "background/bottom-right.png",
+      "fill": "stretch"
+    },
+    "top": {
+      "left": "background/top-left.png",
+      "middle": "background/top-middle.png",
+      "right": "background/top-right.png",
+      "fill": "stretch"
+    },
+    "left": {
+      "left": "",
+      "middle": "",
+      "right": "",
+      "fill": "stretch"
+    },
+    "right": {
+      "left": "",
+      "middle": "",
+      "right": "",
+      "fill": "stretch"
+    }
+  },
+  "colors": {
+    "background": "#CD121216",
+    "border": "#26FFFFFF",
+    "hover": "#1AFFFFFF",
+    "separator": "#3CFFFFFF",
+    "text": "#FFE6E6EB",
+    "textDim": "#B4A0A0AA",
+    "panelBackground": "#D7121216",
+    "panelBorder": "#26FFFFFF",
+    "selection": "#34FFFFFF",
+    "placeholder": "#1EFFFFFF",
+    "label": "#EBF2F2F6",
+    "labelShadow": "#AA000000",
+    "emptyText": "#BEECECF2",
+    "pageDot": "#6EFFFFFF",
+    "pageDotActive": "#EBFFFFFF",
+    "wallpaperFallbackTop": "#F022242A",
+    "wallpaperFallbackBottom": "#F80A0B0E"
+  },
+  "runDot": {
+    "kind": "dot",
+    "color": "#DCFFFFFF",
+    "image": "",
+    "size": 4,
+    "offset": 6
+  }
+}

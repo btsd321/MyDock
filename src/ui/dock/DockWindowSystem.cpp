@@ -1,0 +1,528 @@
+/**
+ * @file   DockWindowSystem.cpp
+ * @brief  Dock 的条目操作与系统集成：增删图标、启动目标、回收站、桌面图标、设置入口
+ *         与开机自启动对账。
+ *
+ * @details
+ * `DockWindow` 按职责拆成多个编译单元，本文件覆盖「条目 → 动作」这条链路：
+ * 自定义添加 / 文件夹快捷方式 / 删除、`launchItem()` 的类型分派与各类型的打开方式、
+ * 回收站清空与状态回调、桌面图标切换、系统设置页入口，以及把 dock.json 里的
+ * 开机自启动设置对账到注册表（`syncAutoStart()`）。
+ *
+ * @note 类型能力（能不能启动、要不要 target）仍然只由 `core/ItemClassTraits.hpp` 决定，
+ *       本文件不重复判断，只做「点了做什么」的分派。
+ */
+
+#include <QAction>
+#include <QCursor>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMenu>
+#include <QMessageBox>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QUuid>
+#include <array>
+#include <optional>
+#include <utility>
+
+#include "core/ItemClassTraits.hpp"
+#include "ui/common/FolderMenu.hpp"
+#include "ui/dialogs/AppCenterDialog.hpp"
+#include "ui/dialogs/FolderEditDialog.hpp"
+#include "ui/dock/DockItemActions.hpp"
+#include "ui/dock/DockWindow.hpp"
+#include "widgets/host/WidgetTypes.hpp"
+#include "win/input/StartMenu.hpp"
+#include "win/shell/DesktopIcons.hpp"
+#include "win/shell/RecycleBin.hpp"
+#include "win/shell/Shortcut.hpp"
+#include "win/system/AutoStart.hpp"
+#include "win/system/PowerActions.hpp"
+
+namespace my_dock::ui
+{
+
+void DockWindow::openItem(qsizetype index)
+{
+    if (index < 0 || index >= itemCount())
+    {
+        return;
+    }
+    // 与左键点击同一条分派：Folder 展开子 dock、回收站 / 电源 / 启动台各走原有动作
+    launchItem(m_model.items().at(index), index);
+}
+
+void DockWindow::addCustomIcon()
+{
+    const QString startDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    const QString path =
+        QFileDialog::getOpenFileName(this, tr("选择要添加到 Dock 的程序"), startDir,
+                                     tr("程序 (*.exe *.EXE *.lnk *.LNK);;所有文件 (*.*)"));
+    if (path.isEmpty())
+    {
+        return;
+    }
+
+    const QFileInfo info(path);
+    // .lnk 先解析出真实目标再取名：快捷方式文件名往往带「- 快捷方式」后缀
+    QString name = info.completeBaseName();
+    if (win::isShortcutPath(path))
+    {
+        const QString resolved = win::resolveShortcutTarget(path);
+        if (!resolved.isEmpty())
+        {
+            name = QFileInfo(resolved).completeBaseName();
+        }
+    }
+
+    core::DockItem item;
+    item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+    item.name = name;
+    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    // getOpenFileName 只返回文件（选到目录会进入该目录），因此这里一定是 App；
+    // 想要文件夹快捷图标请走「添加文件夹」
+    item.itemClass = core::ItemClass::App;
+
+    QList<core::DockItem> items = m_model.items();
+    items.append(item);
+    applyItems(std::move(items), true);
+    qCInfo(lcDock) << "icon added:" << item.name << item.target;
+}
+
+void DockWindow::addFolderShortcut()
+{
+    // 文件夹选择框用 Qt 非原生控件（Look in / Directory / Choose 布局）
+    QFileDialog dialog(this, tr("请选择一个文件夹"));
+    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+    dialog.setOption(QFileDialog::ShowDirsOnly, true);
+    dialog.setFileMode(QFileDialog::Directory);
+    dialog.setLabelText(QFileDialog::Accept, tr("选择"));
+    dialog.setLabelText(QFileDialog::Reject, tr("取消"));
+    dialog.setDirectory(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+
+    const QStringList selected = dialog.selectedFiles();
+    if (selected.isEmpty())
+    {
+        return;
+    }
+    const QFileInfo info(selected.constFirst());
+    if (!info.isDir())
+    {
+        return;
+    }
+
+    // 只记录目录路径、children 留空：点击时走 openFolderEntry() 的空菜单退化路径，
+    // 用资源管理器打开该目录（文件夹快捷图标），不扫描目录内容
+    core::DockItem item;
+    item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+    item.name = info.fileName().isEmpty() ? info.absoluteFilePath() : info.fileName();
+    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.itemClass = core::ItemClass::Folder;
+
+    QList<core::DockItem> items = m_model.items();
+    items.append(item);
+    applyItems(std::move(items), true);
+    qCInfo(lcDock) << "folder shortcut added:" << item.name << item.target;
+}
+
+bool DockWindow::isItemDeletable(qsizetype index) const
+{
+    // 所有 dock 条目都允许删除（用户要求：默认条目也能删）。
+    // 唯一例外是越界下标。删到最后一条时会恢复默认图标集，见 deleteItem()
+    return index >= 0 && index < itemCount();
+}
+
+void DockWindow::deleteItem(qsizetype index)
+{
+    if (!isItemDeletable(index))
+    {
+        return;
+    }
+
+    // 直接删，不再弹二次确认（用户要求：右键「删除图标」即生效）。
+    // 删掉最后一条会恢复默认图标集，所以这里没有"删空后无法恢复"的风险
+    // isItemDeletable() 已经保证下标有效，且两行之间没有事件循环，模型不会变
+    QList<core::DockItem> items = m_model.items();
+    const core::DockItem item = items.at(index);
+    // 「删空恢复默认」由 helper 判定并通过出参回传：这里不重复推导规则，只用它选提示文案
+    bool restoredDefaults = false;
+    items = DockItemActions::withItemRemoved(std::move(items), index, &restoredDefaults);
+    if (restoredDefaults)
+    {
+        qCInfo(lcDock) << "dock emptied by delete, restoring default items";
+    }
+    applyItems(std::move(items), true);
+    qCInfo(lcDock) << "item deleted:" << item.name;
+    // 删除是即时生效的：给一条短暂提示，否则「点了没反应」和「删掉了」在视觉上一样
+    showTransientHint(restoredDefaults ? tr("已删除最后一项，已恢复默认图标")
+                                       : tr("已从 Dock 删除「%1」").arg(item.name));
+}
+
+void DockWindow::applyItems(QList<core::DockItem> items, bool iconsChanged)
+{
+    m_model.setItems(std::move(items));
+    saveItems();
+    updateScreenGeometry();
+    if (iconsChanged)
+    {
+        warmIconCache();
+    }
+    update();
+}
+
+void DockWindow::openLaunchPad()
+{
+    // Alt+Q / 菜单项都是切换语义：已经在显示就关掉，避免「只能开不能关」
+    if (m_launchPad.isActive())
+    {
+        m_launchPad.close();
+        return;
+    }
+    // 打开启动台期间不允许 dock 自动隐藏：启动台会铺满光标所在屏幕，鼠标必然离开 dock。
+    // 真正的占用判断在 scheduleHide() 里查 m_launchPad.isActive()，这里只取消待执行的隐藏
+    cancelHide();
+    m_launchPad.open();
+}
+
+void DockWindow::openAppCenterForLaunchPad()
+{
+    // 与 dock 的「应用中心」是同一个对话框：只是选中的条目交给启动台而不是 dock。
+    // 对话框保持打开，用户可以连续添加多个；每次选择立即落盘并刷新启动台
+    AppCenterDialog dialog(m_skinManager.skin(), this);
+    connect(&dialog, &AppCenterDialog::itemChosen, this,
+            [this](const core::DockItem& item)
+            {
+                // 分隔符 / 内建功能没有可启动目标，加进启动台也点不开：给一条提示而不是静默丢弃
+                if (!m_launchPad.addFromDockItem(item))
+                {
+                    showTransientHint(tr("「%1」没有可启动目标，不能加入启动台").arg(item.name));
+                }
+            });
+    // 小部件是桌面窗口，不是可启动条目：从启动台入口进来时直接说明，不静默忽略
+    connect(&dialog, &AppCenterDialog::widgetChosen, this,
+            [this](const QString&)
+            {
+                showTransientHint(tr("小部件不能加入启动台，请从 dock 的添加菜单添加"));
+            });
+    dialog.exec();
+}
+
+void DockWindow::emptyRecycleBin()
+{
+    // 系统确认框是模态的，期间不能自动隐藏，否则确认框的父窗口会滑出屏幕
+    m_visibility.setContextMenuOpen(true);
+    cancelHide();
+
+    QString error;
+    if (!win::emptyRecycleBin(winId(), true, &error))
+    {
+        // 用户点「否」也走这里，只记日志不弹错误
+        qCInfo(lcDock) << "empty recycle bin not completed:" << error;
+    }
+    m_visibility.setContextMenuOpen(false);
+    m_recycleBin.refresh();
+
+    if (!underMouse())
+    {
+        scheduleHide();
+    }
+}
+
+void DockWindow::onRecycleBinFullChanged(bool full)
+{
+    if (m_iconLoader.setRecycleBinFull(full))
+    {
+        qCInfo(lcDock) << "recycle bin" << (full ? "full" : "empty");
+        // 位图缓存的键不含空/满状态：只失效回收站条目再预热，其他条目的缓存与
+        // IconLoader 里已解析的图标都不受影响（换帧常发生在反复下载/删除时）
+        m_iconCache.invalidateClass(core::ItemClass::Recycle);
+        warmIconCache();
+        update();
+    }
+}
+
+void DockWindow::addChildItem(qsizetype folderIndex)
+{
+    if (folderIndex < 0 || folderIndex >= itemCount())
+    {
+        return;
+    }
+
+    FolderEditDialog dlg(this, nullptr);
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    const core::DockChildItem child = dlg.result();
+    if (child.id.isEmpty())
+    {
+        // 对话框填写不完整（非 Separator 时名称或目标为空）
+        return;
+    }
+
+    QList<core::DockItem> items = m_model.items();
+    items[folderIndex].children.append(child);
+    m_model.setItems(items);
+    saveItems();
+    update();
+    qCInfo(lcDock) << "child item added to folder" << items.at(folderIndex).id << ":" << child.name;
+}
+
+void DockWindow::removeChildItem(qsizetype folderIndex)
+{
+    if (folderIndex < 0 || folderIndex >= itemCount())
+    {
+        return;
+    }
+
+    const core::DockItem& folder = m_model.items().at(folderIndex);
+    if (folder.children.isEmpty())
+    {
+        return;
+    }
+
+    QMenu submenu(this);
+    for (qsizetype i = 0; i < folder.children.size(); ++i)
+    {
+        const core::DockChildItem& child = folder.children.at(i);
+        const QString label =
+            child.itemClass == core::ItemClass::Separator ? tr("— 分隔线 —") : child.name;
+        QAction* action = submenu.addAction(label);
+        connect(action, &QAction::triggered, this,
+                [this, folderIndex, i]()
+                {
+                    QList<core::DockItem> items = m_model.items();
+                    if (folderIndex < items.size() && i < items[folderIndex].children.size())
+                    {
+                        const QString childName = items[folderIndex].children.at(i).name;
+                        items[folderIndex].children.removeAt(i);
+                        m_model.setItems(items);
+                        saveItems();
+                        update();
+                        qCInfo(lcDock) << "child item removed:" << childName;
+                    }
+                });
+    }
+    submenu.exec(QCursor::pos());
+}
+
+void DockWindow::launchItem(const core::DockItem& item, qsizetype index)
+{
+    // 「能不能点」查能力表，「点了做什么」只在下面这个 switch 分派：
+    // 新增 ItemClass 变体时，编译器不会强制补 case，但 launchable 会先拦下未实现的动作，
+    // 不会出现点下去没反应又没有日志的半接状态
+    if (!core::traitsOf(item.itemClass).launchable)
+    {
+        return;
+    }
+
+    switch (item.itemClass)
+    {
+        case core::ItemClass::Launchpad:
+            qCInfo(lcDock) << "open launch pad";
+            openLaunchPad();
+            return;
+        case core::ItemClass::Widget:
+        {
+            widgets::WidgetType type = widgets::WidgetType::Clock;
+            if (!widgets::parseWidgetType(item.target, &type))
+            {
+                qCWarning(lcDock) << "unknown widget type:" << item.target;
+                return;
+            }
+            // 已有同类型实例：切换显隐；没有则新建一个（宿主负责落盘）
+            showOrCreateWidget(type, true);
+            return;
+        }
+        case core::ItemClass::StartMenu:
+            qCInfo(lcDock) << "open start menu";
+            if (!win::activateStartMenu())
+            {
+                qCWarning(lcDock) << "start menu activation rejected";
+            }
+            return;
+        case core::ItemClass::Recycle:
+            qCInfo(lcDock) << "open recycle bin";
+            if (!QDesktopServices::openUrl(QUrl(QStringLiteral("shell:RecycleBinFolder"))))
+            {
+                qCWarning(lcDock) << "open recycle bin failed";
+            }
+            return;
+        case core::ItemClass::Power:
+            // 应用中心可以放「注销 / 关机 / 睡眠 / 重启 / 锁定」这类指定动作的电源条目；
+            // target 为空才是默认电源菜单
+            if (!item.target.isEmpty())
+            {
+                performPowerTarget(item.target, item.name);
+                return;
+            }
+            showPowerMenu();
+            return;
+        case core::ItemClass::Folder:
+            openFolderEntry(item, index);
+            return;
+        case core::ItemClass::Separator:
+            // 分隔线不可启动（launchable 已拦截），保留显式分支让能力表与分派保持一致
+            return;
+        case core::ItemClass::App:
+        case core::ItemClass::Url:
+            openTarget(item);
+            return;
+        default:
+            // 新增变体漏补分支时留下可诊断的日志，而不是点了没反应；
+            // 打数值而不是字符串，避免 Count 哨兵 / 非法值被映射成 "app" 而误导
+            qCWarning(lcDock) << "no launch action for item class"
+                              << static_cast<qint32>(item.itemClass);
+            return;
+    }
+}
+
+void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
+{
+    // 锚点取**变换后**的矩形：悬停放大时图标中心与尺寸都变了，菜单要挂在用户点的那一格上
+    const QRect iconRect = frameItemRect(index);
+    const QRect screenAnchor(mapToGlobal(iconRect.topLeft()), iconRect.size());
+    // children 为空时退回直接打开 target（旧配置 / 子项全部无效），不创建菜单
+    if (item.children.isEmpty())
+    {
+        if (!item.target.isEmpty())
+        {
+            qCInfo(lcDock) << "folder fallback launch" << item.name;
+            openTarget(item);
+        }
+        else
+        {
+            // 空列表菜单（应用中心添加的「列表菜单」）：直接进入「添加子条目」，
+            // 否则点击没有任何反应
+            addChildItem(index);
+        }
+        return;
+    }
+
+    if (m_folderMenu != nullptr)
+    {
+        m_folderMenu->dismiss();
+        delete m_folderMenu;
+        m_folderMenu = nullptr;
+    }
+    m_folderMenu = new FolderMenu(m_iconLoader, nullptr);
+    // 记下这个菜单对应哪个 Folder（存 id 而不是下标）：菜单打开期间 dock 顶层条目可能
+    // 被拖入 / 删除 / 重排，下标会指错条目，落子项时按 id 现查才安全
+    m_folderMenuId = item.id;
+    // 子菜单跟随当前皮肤（面板配色由主 dock 传入，未传时用内置 Default）
+    m_folderMenu->setSkin(m_skinManager.skin());
+    // 子菜单打开期间抑制自动隐藏（与 contextMenuEvent 路径一致）
+    cancelHide();
+    // 拖入菜单的路径只负责交回来：写 DockModel 的地方仍然只有本类
+    connect(m_folderMenu, &FolderMenu::childPathsDropped, this,
+            &DockWindow::onFolderMenuPathsDropped);
+    connect(m_folderMenu, &FolderMenu::closeRequested, this, &DockWindow::closeFolderMenu);
+    // 一次显示多少个图标来自 Dock 设置（默认 5，1–20），超出部分在菜单里滚动
+    m_folderMenu->setMaxVisibleItems(m_model.settings().folderMenuVisibleItems);
+    // 弹出方向由 dock 停靠边推导：底边向上、顶边向下、左边向右、右边向左
+    m_folderMenu->openAt(item.children, screenAnchor, dockEdge());
+}
+
+void DockWindow::openTarget(const core::DockItem& item)
+{
+    const QFileInfo target(item.target);
+    const QUrl url =
+        target.exists() ? QUrl::fromLocalFile(target.absoluteFilePath()) : QUrl(item.target);
+
+    qCInfo(lcDock) << "launch" << item.name << url.toString();
+    if (!QDesktopServices::openUrl(url))
+    {
+        qCWarning(lcDock) << "launch failed:" << url.toString();
+    }
+}
+
+void DockWindow::toggleDesktopIcons()
+{
+    QString error;
+    const std::optional<bool> visible = win::DesktopIcons::isVisible(&error);
+    if (!visible.has_value())
+    {
+        // nullopt = 查询失败（资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事：
+        // 拿不到状态时任何翻转都是猜（可能把用户想要的「显示」变成再隐藏一次），只提示不动作
+        qCWarning(lcDock).noquote() << "query desktop icons failed:" << error;
+        showTransientHint(tr("读取桌面图标状态失败：%1").arg(error));
+        return;
+    }
+    if (!win::DesktopIcons::setVisible(!visible.value(), &error))
+    {
+        qCWarning(lcDock).noquote() << "toggle desktop icons failed:" << error;
+        showTransientHint(tr("切换桌面图标失败：%1").arg(error));
+        return;
+    }
+    qCInfo(lcDock) << "desktop icons visible:" << !visible.value();
+}
+
+void DockWindow::openSystemSettings()
+{
+    if (!QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:"))))
+    {
+        qCWarning(lcDock) << "open system settings failed";
+        showTransientHint(tr("打开 Windows 设置失败"));
+    }
+}
+
+void DockWindow::performPowerTarget(const QString& target, const QString& label)
+{
+    win::PowerAction action{};
+    if (!win::powerActionFromKey(target, &action))
+    {
+        // 写入侧（应用中心）与这里共用
+        // win::powerActionKey，正常情况下不会走到；留痕便于排查手改配置
+        qCWarning(lcDock) << "unknown power target:" << target;
+        return;
+    }
+
+    // 确认框 / 失败提示都是模态的，期间不能自动隐藏，否则对话框的父窗口会滑出屏幕
+    m_visibility.setContextMenuOpen(true);
+    cancelHide();
+
+    bool proceed = true;
+    if (action == win::PowerAction::Restart || action == win::PowerAction::Shutdown)
+    {
+        proceed = QMessageBox::question(this, tr("确认"), tr("确定要%1吗？").arg(label),
+                                        QMessageBox::Yes | QMessageBox::No,
+                                        QMessageBox::No) == QMessageBox::Yes;
+    }
+
+    if (proceed)
+    {
+        QString error;
+        if (!win::performPowerAction(action, &error))
+        {
+            qCWarning(lcDock) << "power action failed:" << error;
+            QMessageBox::warning(this, tr("操作失败"), tr("%1失败：%2").arg(label, error));
+        }
+    }
+
+    m_visibility.setContextMenuOpen(false);
+}
+
+bool DockWindow::syncAutoStart(QString* error)
+{
+    // 配置没加载成功时模型里是默认设置（autoStart=false），照着对账会删掉用户真实打开
+    // 的自启动项；DockModel::save() 在这种状态下也拒绝写盘，所以整个跳过，只报原因
+    if (m_model.loadFailed())
+    {
+        if (error != nullptr)
+        {
+            *error = tr("配置文件未加载，已跳过自启动项对账");
+        }
+        return false;
+    }
+    // 只做一次「配置 → 注册表」的对账：开着的配置要保证值指向当前 exe（换过目录后旧
+    // 路径失效），关着的配置要清掉遗留值。失败由调用方决定怎么提示（启动时只有日志）
+    return win::applyAutoStart(m_model.settings().autoStart, error);
+}
+}  // namespace my_dock::ui

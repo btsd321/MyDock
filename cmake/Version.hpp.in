@@ -1,0 +1,13 @@
+/**
+ * @file   Version.hpp
+ * @brief  构建期生成的版本号定义，唯一来源是顶层 CMakeLists.txt 的 project(VERSION)。
+ *
+ * @note 本文件由 CMake 从 cmake/Version.hpp.in 生成，禁止手工修改；
+ *       改版本号请改 CMakeLists.txt，然后重新配置。
+ */
+#pragma once
+
+#define MYDOCK_VERSION "@PROJECT_VERSION@"
+#define MYDOCK_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define MYDOCK_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define MYDOCK_VERSION_PATCH @PROJECT_VERSION_PATCH@

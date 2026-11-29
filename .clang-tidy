@@ -1,0 +1,108 @@
+---
+# my_dock 静态分析规则。
+#
+# 取舍说明：
+# - 只启用与缺陷、性能强相关的检查；纯风格问题交给 .clang-format 与代码评审。
+# - 函数命名检查暂不启用：Qt 的 paintEvent / eventFilter 等重写与 moc 生成代码容易误报，
+#   函数命名由评审按 docs/cpp-typle.md 第三章保证。
+# - C++17 项目，modernize 中依赖 C++20 的检查保持关闭。
+# - performance-no-int-to-ptr 关闭：Qt 的 WId 是整型，转 HWND 必然触发，属框架约定。
+# Win32 / Qt 约定下的有意写法（2026-11-21 复核，均为已证伪的告警）。
+# 这些是**整条检查**关闭而不是行内 NOLINT：clang-tidy 目前无法解析本工程
+# （见 scripts/clang-tidy.ps1 的「已知限制」），行内抑制无法验证，因此逐条记录
+# 受影响的调用点：
+#   bugprone-casting-through-void        src/win/system/DesktopWallpaper.cpp、src/win/system/WindowBackdrop.cpp
+#   performance-enum-size                src/win/system/DesktopWallpaper.cpp、src/win/system/WindowBackdrop.cpp
+#   bugprone-reserved-identifier         src/win/system/SystemLocation.cpp
+#   bugprone-empty-catch                 src/win/system/SystemLocation.cpp（两处）
+#   performance-unnecessary-value-param  src/core/DockModel.cpp、src/launcher/LaunchPadModel.cpp、
+#                                        src/widgets/host/IpLocator.cpp、src/widgets/host/WeatherClient.cpp、
+#                                        src/widgets/host/WidgetStore.cpp、src/win/system/LocationCache.cpp、
+#                                        src/win/system/SystemStats.cpp、src/widgets/items/WeatherWidget.cpp
+#   bugprone-suspicious-enum-usage       src/widgets/items/TodoWidget.cpp
+#   readability-non-const-parameter      src/widgets/items/SpectrumWidget.cpp
+# 理由：GetProcAddress 的 FARPROC 须经 void* 两步转成函数指针（否则 MSVC C4191）；
+# Win32 枚举取值须与 DWORD 布局一致；ATL/COM 头要求的宏不是本仓库命名；
+# COM/WinRT 兜底分支有意吞异常；sink 形参按值接收后 std::move 进成员是标准写法；
+# Qt 的 Alignment | TextFlag 是官方用法；输出缓冲区形参不能加 const。
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  readability-braces-around-statements,
+  readability-const-return-type,
+  readability-container-size-empty,
+  readability-delete-null-pointer,
+  readability-else-after-return,
+  readability-misleading-indentation,
+  readability-redundant-casting,
+  readability-redundant-member-init,
+  readability-redundant-string-init,
+  readability-simplify-boolean-expr,
+  readability-static-accessed-through-instance,
+  readability-use-anyofallof,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-macro-parentheses,
+  -modernize-use-trailing-return-type,
+  -modernize-use-nodiscard,
+  -modernize-use-auto,
+  -modernize-use-emplace,
+  -modernize-use-default-member-init,
+  -modernize-return-braced-init-list,
+  -modernize-loop-convert,
+  -modernize-avoid-c-arrays,
+  -modernize-concat-nested-namespaces,
+  -modernize-use-using,
+  -modernize-use-override,
+  -performance-no-int-to-ptr,
+  -bugprone-casting-through-void,
+  -performance-enum-size,
+  -bugprone-reserved-identifier,
+  -bugprone-empty-catch,
+  -performance-unnecessary-value-param,
+  -bugprone-suspicious-enum-usage,
+  -readability-non-const-parameter
+WarningsAsErrors: "bugprone-*,clang-analyzer-*"
+
+HeaderFilterRegex: "(src|tests)/.*\\.(hpp|cpp)$"
+
+FormatStyle: file
+
+CheckOptions:
+  # ---- 命名（仅覆盖能用静态检查稳定判定的类别）----
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.NamespaceCase
+    value: lower_case
+  - key: readability-identifier-naming.PrivateMemberPrefix
+    value: "m_"
+  - key: readability-identifier-naming.PrivateMemberCase
+    value: camelBack
+  - key: readability-identifier-naming.ProtectedMemberPrefix
+    value: "m_"
+  - key: readability-identifier-naming.ProtectedMemberCase
+    value: camelBack
+  - key: readability-identifier-naming.ConstexprVariablePrefix
+    value: "k"
+  - key: readability-identifier-naming.ConstexprVariableCase
+    value: CamelCase
+  - key: readability-identifier-naming.GlobalConstantCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.TypeAliasCase
+    value: CamelCase
+  # ---- 其他 ----
+  - key: readability-braces-around-statements.ShortStatementLines
+    value: "0"
+  - key: modernize-use-nullptr.NullMacros
+    value: "NULL"
+...
+
+
+

@@ -1,0 +1,106 @@
+/**
+ * @file   main.cpp
+ * @brief  程序入口：初始化 Qt 应用、单实例保护、日志与 Dock 主窗口。
+ *
+ * @details
+ * 进程内只创建一个 QApplication 与一个 Dock 窗口，采用单主窗口自绘结构，
+ * 不含账号、商店、更新等在线组件，保持完全离线。
+ *
+ * 单实例由 KDSingleApplication（MIT）负责：首个进程成为主实例并监听本地套接字；
+ * 再次启动时新进程把「reveal」消息发给主实例后立即退出，主实例唤出 dock，
+ * 不会出现第二个 dock 窗口。
+ *
+ * 启动时还会做一次自启动对账：配置里开着「开机自启动」就把 HKCU 的 Run 项改写成当前
+ * exe 路径（程序换过目录后旧路径会失效），关着就清掉遗留项；失败只记日志，配置读不到
+ * 时整个跳过，避免拿默认值误删用户真实打开的自启动项。
+ *
+ * @note 高 DPI 在 Qt 6 默认开启，这里只调整分数缩放的取整策略，
+ *       避免 125% / 150% 缩放下出现半像素导致的模糊。
+ *
+ * @warning 应用级属性必须在窗口创建前设置，否则部分平台会忽略；
+ *          KDSingleApplication 必须在 QApplication 之后、窗口之前构造。
+ */
+#include <kdsingleapplication.h>
+
+#include <QApplication>
+#include <QByteArray>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QLoggingCategory>
+#include <QString>
+
+#include "core/AppInfo.hpp"
+#include "ui/dock/DockWindow.hpp"
+
+Q_LOGGING_CATEGORY(lcApp, "mydock.app")
+
+namespace
+{
+/// 次实例发给主实例的唤出指令。
+QByteArray revealMessage()
+{
+    return QByteArrayLiteral("reveal");
+}
+}  // namespace
+
+/**
+ * @brief 应用入口。
+ * @param argc 命令行参数个数。
+ * @param argv 命令行参数数组。
+ * @return Qt 事件循环的退出码；次实例转交唤出请求后返回 0。
+ * @note 当前不接受任何命令行参数；后续命令行开关（如 --portable）在此解析。
+ */
+int main(int argc, char* argv[])
+{
+    // 允许 125% 等分数缩放按真实比例渲染，而不是取整到 100% / 200%
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+        Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(my_dock::core::appName());
+    QApplication::setOrganizationName(my_dock::core::appName());
+    QApplication::setApplicationVersion(my_dock::core::appVersion());
+    // 应用图标编译在资源系统里（assets/icons/app/ 的玻璃砖图标之一）
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app/app-launcher.png")));
+
+    // 套接字名带用户名与会话：不同用户 / 远程桌面会话各自保留一个 dock，互不抢占
+    KDSingleApplication single(my_dock::core::appName(),
+                               KDSingleApplication::Option::IncludeUsernameInSocketName |
+                                   KDSingleApplication::Option::IncludeSessionInSocketName);
+    if (!single.isPrimaryInstance())
+    {
+        qCInfo(lcApp) << "my_dock already running, forwarding reveal request";
+        if (!single.sendMessage(revealMessage()))
+        {
+            qCWarning(lcApp) << "failed to reach the running instance";
+        }
+        return 0;
+    }
+
+    qCInfo(lcApp) << "starting my_dock" << my_dock::core::appVersion();
+
+    my_dock::ui::DockWindow dock;
+    // 自启动对账：配置里开着就确保注册表项指向当前 exe（程序换过目录后旧路径会失效），
+    // 配置里关着就清掉遗留项。失败没有界面可提示，只记日志；用户开设置窗口改开关时
+    // 才会在对话框里看到具体原因
+    QString autoStartError;
+    if (!dock.syncAutoStart(&autoStartError))
+    {
+        qCWarning(lcApp).noquote() << "sync autostart failed:" << autoStartError;
+    }
+    QObject::connect(&single, &KDSingleApplication::messageReceived, &dock,
+                     [&dock](const QByteArray& message)
+                     {
+                         if (message == revealMessage())
+                         {
+                             dock.reveal();
+                         }
+                         else
+                         {
+                             qCWarning(lcApp) << "ignored unknown instance message" << message;
+                         }
+                     });
+    dock.show();
+
+    return QApplication::exec();
+}
