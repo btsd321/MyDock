@@ -300,8 +300,7 @@ HostReply HostSession::handleRemove(const QJsonObject& params)
     }
     if (!m_store->contains(instanceId))
     {
-        return HostReply::failure(ErrorCode::UnknownInstance,
-                                  QStringLiteral("实例不存在：%1").arg(instanceId));
+        return unknownInstanceReply(instanceId);
     }
 
     if (!removeInstanceNow(instanceId))
@@ -351,8 +350,7 @@ HostReply HostSession::handleSetVisible(const QJsonObject& params)
     const bool all = (requested == QStringLiteral("*"));
     if (!all && !m_store->contains(requested))
     {
-        return HostReply::failure(ErrorCode::UnknownInstance,
-                                  QStringLiteral("实例不存在：%1").arg(requested));
+        return unknownInstanceReply(requested);
     }
 
     for (const WidgetInstance& current : m_store->instances())
@@ -391,8 +389,7 @@ HostReply HostSession::handleConfigure(const QJsonObject& params)
     }
     if (!m_store->contains(instanceId))
     {
-        return HostReply::failure(ErrorCode::UnknownInstance,
-                                  QStringLiteral("实例不存在：%1").arg(instanceId));
+        return unknownInstanceReply(instanceId);
     }
 
     // 合并而不是整体替换：只改传来的字段，未给出的保持原值

@@ -116,7 +116,7 @@ private:
      * @note 卸载顺序固定：dispose → teardown → setContext(nullptr) → hide → deleteLater；
      *       反过来会让窗口在上下文析构后仍持有悬空指针。
      */
-    void disposeLive(HostLiveInstance& live, bool flushStorage);
+    static void disposeLive(HostLiveInstance& live, bool flushStorage);
 
     /**
      * @brief 按实例记录同步窗口几何、缩放、锁定与可见性。
