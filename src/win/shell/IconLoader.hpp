@@ -132,11 +132,36 @@ private:
     QIcon iconFor(const IconRequest& request);
 
     /**
-     * @brief 实际解析图标（不走缓存）。
+     * @brief 实际解析图标（不走缓存）：按「自定义 → 语义类型 → 文件」三段依次尝试。
      * @param request 图标请求。
-     * @return 解析得到的图标。
+     * @return 解析得到的图标；三段都没有结论时退回系统计算机图标。
      */
     QIcon resolve(const IconRequest& request) const;
+
+    /**
+     * @brief 第一段：用户自定义图标。
+     * @param request 图标请求。
+     * @param icon 命中时写入图标。
+     * @return 这一段给出结论返回 true（`icon` 可能为空表示「确实没有图标」）。
+     * @note 路径失效时返回 false，让后面两段继续兜底。
+     */
+    bool resolveCustomIcon(const IconRequest& request, QIcon* icon) const;
+
+    /**
+     * @brief 第二段：按语义类型给内置图标。
+     * @param request 图标请求。
+     * @param icon 命中时写入图标（分隔线是「命中但没有图标」）。
+     * @return 这一段给出结论返回 true。
+     */
+    bool resolveBuiltinIcon(const IconRequest& request, QIcon* icon) const;
+
+    /**
+     * @brief 第三段：按目标文件走 shell 解析。
+     * @param request 图标请求。
+     * @param icon 命中时写入图标。
+     * @return 目标存在且解析出图标返回 true。
+     */
+    bool resolveFileIcon(const IconRequest& request, QIcon* icon) const;
 
     /**
      * @brief 生成缓存键。
