@@ -34,8 +34,8 @@
 #include <limits>
 #include <utility>
 
-#include "core/PathText.hpp"
 #include "core/ErrorReport.hpp"
+#include "core/PathText.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/PinyinTable.hpp"
 
@@ -56,7 +56,6 @@ constexpr qint32 kMaxLaunchCount = std::numeric_limits<qint32>::max();
 // 模糊强度、图标尺寸、槽位倍率、放置区域与不透明度的钳制上下限全部来自契约头
 // （LaunchPadModel.hpp 的 kMin* / kMax* 常量）：这里与 LaunchPadItemsStore 共用同一份口径，
 // 不在本文件另写一遍。
-
 
 /**
  * @brief 判断文件后缀是否为可启动的条目类型。
@@ -220,8 +219,7 @@ void scanProgramsRoot(const QString& root, QList<LaunchEntry>& entries, QSet<QSt
     const QFileInfo rootInfo(root);
     if (!rootInfo.exists() || !rootInfo.isDir())
     {
-        qCInfo(lcLauncher) << "start menu directory missing, skipped:"
-                           << core::toUserPath(root);
+        qCInfo(lcLauncher) << "start menu directory missing, skipped:" << core::toUserPath(root);
         return;
     }
     if (!rootInfo.isReadable())
@@ -255,8 +253,7 @@ void scanDesktopRoot(const QString& root, QList<LaunchEntry>& entries, QSet<QStr
     const QDir dir(root);
     if (!dir.exists())
     {
-        qCInfo(lcLauncher) << "desktop directory missing, skipped:"
-                           << core::toUserPath(root);
+        qCInfo(lcLauncher) << "desktop directory missing, skipped:" << core::toUserPath(root);
         return;
     }
     const QFileInfoList files = dir.entryInfoList(QDir::Files, QDir::NoSort);
@@ -293,8 +290,7 @@ void scanPathDirs(const QStringList& pathDirs, QList<LaunchEntry>& entries,
         if (!dir.exists())
         {
             // PATH 里常有已卸载软件留下的目录，属于正常情况，只记 debug
-            qCDebug(lcLauncher) << "PATH directory missing, skipped:"
-                                << core::toUserPath(root);
+            qCDebug(lcLauncher) << "PATH directory missing, skipped:" << core::toUserPath(root);
             continue;
         }
         // 让 QDir 直接按 *.exe 过滤，避免为目录里成百上千个无关文件建 QFileInfo；

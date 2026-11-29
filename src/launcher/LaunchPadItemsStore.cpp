@@ -29,9 +29,9 @@
 #include <optional>
 #include <utility>
 
-#include "core/PathText.hpp"
 #include "core/ErrorReport.hpp"
 #include "core/JsonFile.hpp"
+#include "core/PathText.hpp"
 #include "launcher/LaunchPadItemJson.hpp"
 #include "launcher/LaunchPadItemsStore.hpp"
 
@@ -364,24 +364,25 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
 
     // 条目配置同样给一个上界：手误写入超大文件时不把整文件读进内存
     constexpr qint64 kMaxItemsConfigBytes = 8 * 1024 * 1024;
-    const core::JsonFileResult read =
-        core::readJsonObjectFile(m_filePath, kMaxItemsConfigBytes);
+    const core::JsonFileResult read = core::readJsonObjectFile(m_filePath, kMaxItemsConfigBytes);
     switch (read.status)
     {
         case core::JsonFileStatus::Ok:
             break;
         case core::JsonFileStatus::Missing:
             // 上面的 exists() 已处理首次运行；这里只可能是判存与打开之间被删的竞态
-            setError(error, QStringLiteral("启动台条目配置不存在：%1")
-                                .arg(core::toUserPath(m_filePath)));
+            setError(error,
+                     QStringLiteral("启动台条目配置不存在：%1").arg(core::toUserPath(m_filePath)));
             return false;
         case core::JsonFileStatus::ReadFailed:
-            setError(error, QStringLiteral("读取启动台条目配置失败：%1")
-                                .arg(core::toUserPath(m_filePath)));
+            setError(
+                error,
+                QStringLiteral("读取启动台条目配置失败：%1").arg(core::toUserPath(m_filePath)));
             return false;
         case core::JsonFileStatus::OpenFailed:
-            setError(error, QStringLiteral("无法打开启动台条目配置：%1")
-                                .arg(core::toUserPath(m_filePath)));
+            setError(
+                error,
+                QStringLiteral("无法打开启动台条目配置：%1").arg(core::toUserPath(m_filePath)));
             return false;
         case core::JsonFileStatus::TooLarge:
             setError(error, QStringLiteral("启动台条目配置过大：%1（上限 %2 字节）")
@@ -405,8 +406,8 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
     const QJsonValue versionValue = root.value(keyVersion());
     if (!versionValue.isDouble())
     {
-        qCWarning(lcLaunchPadStore) << "launchpad items config has no integer version:"
-                                    << core::toUserPath(m_filePath);
+        qCWarning(lcLaunchPadStore)
+            << "launchpad items config has no integer version:" << core::toUserPath(m_filePath);
         setError(error, QStringLiteral("启动台条目配置缺少 version 字段（本程序支持 %1）：%2")
                             .arg(kConfigVersion)
                             .arg(core::toUserPath(m_filePath)));
@@ -530,8 +531,9 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
         case core::JsonWriteStatus::Ok:
             break;
         case core::JsonWriteStatus::OpenFailed:
-            setError(error, QStringLiteral("无法写入启动台条目配置：%1")
-                                .arg(core::toUserPath(m_filePath)));
+            setError(
+                error,
+                QStringLiteral("无法写入启动台条目配置：%1").arg(core::toUserPath(m_filePath)));
             return false;
         case core::JsonWriteStatus::WriteIncomplete:
             setError(error, QStringLiteral("启动台条目配置写入不完整：%1（%2 / %3 字节）")
@@ -540,8 +542,9 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
                                 .arg(write.expected));
             return false;
         case core::JsonWriteStatus::CommitFailed:
-            setError(error, QStringLiteral("启动台条目配置提交失败：%1")
-                                .arg(core::toUserPath(m_filePath)));
+            setError(
+                error,
+                QStringLiteral("启动台条目配置提交失败：%1").arg(core::toUserPath(m_filePath)));
             return false;
     }
     return true;

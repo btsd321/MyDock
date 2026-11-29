@@ -5,7 +5,8 @@
  * @details
  * 窗口层只依赖 `launcher::LaunchPadSource` 接口（见 src/launcher/LaunchPadModel.hpp）：
  * 条目、过滤结果与外观设置全部来自数据源，本窗口不扫描开始菜单、不落盘。
- * 因此它可以脱离数据层实现单独编译与测试（tests/auto/ui/widget/tst_launchpadwindow.cpp 用纯内存假数据源）。
+ * 因此它可以脱离数据层实现单独编译与测试（tests/auto/ui/widget/tst_launchpadwindow.cpp
+ * 用纯内存假数据源）。
  *
  * 布局是「流式自动换行 + 竖向滚动」的单页网格：列数由
  * `放置区域宽度 ÷ 槽位宽度` 自动算出，行数随条目内容增长，没有行列数配置。
@@ -506,7 +507,6 @@ protected:
      */
     void wheelEvent(QWheelEvent* event) override;
 
-
 private:
     /**
      * @brief 设置无边框、透明、置顶、不占任务栏等窗口标志。
@@ -886,7 +886,7 @@ private:
      * @return 窗口坐标；网格铺满找不到空白时退回网格区中心。
      */
     QPoint blankAreaPoint() const;
-#endif  // MYDOCK_TESTING
+#endif                                             // MYDOCK_TESTING
     launcher::LaunchPadSource* m_source{nullptr};  ///< 数据源；不拥有所有权
 #if defined(MYDOCK_TESTING)
     /// 注入条目的内存数据源（仅测试目标）：setEntriesForTesting() 用它顶替真实数据源

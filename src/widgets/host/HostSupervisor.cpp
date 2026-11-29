@@ -260,7 +260,6 @@ void HostSupervisor::shutdownHost()
     }
 }
 
-
 HostSupervisor::HostState HostSupervisor::state() const
 {
     return m_state;

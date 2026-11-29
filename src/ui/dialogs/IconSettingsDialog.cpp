@@ -21,8 +21,8 @@
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
-#include "core/PathText.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "core/PathText.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"

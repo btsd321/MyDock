@@ -872,9 +872,10 @@ private:
      * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
      *
      * @details
-     * 首次打开由 `LaunchPadController::open()` 同步读取 `launchpad-items.json`（用户条目与外观设置）
-     * 并创建窗口；之后的打开只做 `refresh()` + `showOnCursorScreen()`，复用同一个窗口。
-     * 启动台激活期间 dock 不自动隐藏，关闭后恢复原来的自动隐藏行为。
+     * 首次打开由 `LaunchPadController::open()` 同步读取
+     * `launchpad-items.json`（用户条目与外观设置） 并创建窗口；之后的打开只做 `refresh()` +
+     * `showOnCursorScreen()`，复用同一个窗口。 启动台激活期间 dock
+     * 不自动隐藏，关闭后恢复原来的自动隐藏行为。
      *
      * @note 读盘发生在 GUI 线程，条目量大时会短暂占用事件循环；模型只服务应用中心的系统应用检索，
      *       启动台不经过 `LaunchPadModel`。

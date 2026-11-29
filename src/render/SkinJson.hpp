@@ -22,8 +22,8 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QString>
-#include "core/ErrorReport.hpp"
 
+#include "core/ErrorReport.hpp"
 #include "render/Skin.hpp"
 
 /// 皮肤数据层的统一日志 category，定义在 SkinLoader.cpp。

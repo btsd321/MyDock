@@ -23,8 +23,8 @@
 #include <QString>
 #include <array>
 
-#include "core/ErrorReport.hpp"
 #include "core/DockSettings.hpp"
+#include "core/ErrorReport.hpp"
 #include "core/HotkeyText.hpp"
 #include "win/input/GlobalHotkey.hpp"
 

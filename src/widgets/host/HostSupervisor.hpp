@@ -285,7 +285,6 @@ public:
      */
     void shutdownHost();
 
-
     /// @brief 当前状态。
     HostState state() const;
 

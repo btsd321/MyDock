@@ -349,7 +349,6 @@ QIcon IconLoader::resolve(const IconRequest& request) const
         }
     }
 
-
     // 7. 其余 URI 类条目（itemClass 为空的旧配置）：没有文件可查，用系统计算机图标兜底
     return m_provider.icon(QFileIconProvider::Computer);
 }

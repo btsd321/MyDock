@@ -232,7 +232,6 @@ public:
     qint32 launchCount(const QString& id) const;
 #endif  // MYDOCK_TESTING
 
-
 private:
     /**
      * @brief 过滤结果的匹配等级，数值越小越相关（排序时按升序）。

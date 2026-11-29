@@ -14,8 +14,8 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
-#include "core/PathText.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "core/PathText.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
 
 namespace my_dock::ui

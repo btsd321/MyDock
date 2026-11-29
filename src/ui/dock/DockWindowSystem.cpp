@@ -27,8 +27,8 @@
 #include <optional>
 #include <utility>
 
-#include "core/PathText.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "core/PathText.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"

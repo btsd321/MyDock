@@ -236,7 +236,6 @@ private slots:
      * @brief 注入条目后按「计数降序、名称升序」重排，且 filter("") 顺序与 entries() 一致。
      */
     void setEntriesForTesting_sortsByLaunchCount();
-
 };
 void LaunchPadModelTest::setSettings_clampsAreaAndOpacity()
 {
@@ -736,11 +735,11 @@ void LaunchPadModelTest::setEntriesForTesting_sortsByLaunchCount()
     model.recordLaunch(QStringLiteral("b"));
 
     model.setEntriesForTesting({makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
-                                        QStringLiteral("C:/apps/a.exe")),
-                          makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
-                                        QStringLiteral("C:/apps/b.exe")),
-                          makeTestEntry(QStringLiteral("c"), QStringLiteral("Charlie"),
-                                        QStringLiteral("C:/apps/c.exe"))});
+                                              QStringLiteral("C:/apps/a.exe")),
+                                makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
+                                              QStringLiteral("C:/apps/b.exe")),
+                                makeTestEntry(QStringLiteral("c"), QStringLiteral("Charlie"),
+                                              QStringLiteral("C:/apps/c.exe"))});
 
     // 替换的是条目、保留的是计数：b（1 次）在 a / c（0 次）之前，同计数按名称升序
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(3));

@@ -199,7 +199,6 @@ public:
     /// @brief 配置目录：`QStandardPaths::AppConfigLocation`（与 `dock.json` 同目录）。
     static QString defaultConfigDirectory();
 
-
     /**
      * @brief 从 `QGuiApplication::screens()` 采集屏幕信息。
      * @return 屏幕列表，主屏排在第一位；没有 GUI 会话时返回空列表。
@@ -264,7 +263,6 @@ public:
      * @note 生产代码用 `screensFromGui()`；用例里注入假屏幕以覆盖断屏场景。
      */
     void setScreens(const QList<WidgetScreen>& screens);
-
 
     // ---- 读写 ----
 

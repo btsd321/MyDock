@@ -399,7 +399,7 @@ LaunchPadIconSettingsDialog::LaunchPadIconSettingsDialog(const launcher::LaunchP
     // 只有本地绝对路径才转成 Windows 写法：这个输入框也接受网址，
     // 把 https:// 改成 https:\\ 会让 URL 失效
     m_path->setText(QFileInfo(m_item.target).isAbsolute() ? core::toUserPath(m_item.target)
-                                                                  : m_item.target);
+                                                          : m_item.target);
     // setText 会把光标移到末尾：长路径要在这里把它拨回起点，否则右侧截断看不到盘符/目录开头
     m_path->setCursorPosition(0);
     // 手输、粘贴、文件选择框最终都走这一条：一个入口同步目标、校验与预览

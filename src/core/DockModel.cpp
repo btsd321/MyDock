@@ -23,12 +23,12 @@
 #include <algorithm>
 #include <utility>
 
-#include "core/PathText.hpp"
-#include "core/ErrorReport.hpp"
-#include "core/JsonFile.hpp"
 #include "core/DockModel.hpp"
+#include "core/ErrorReport.hpp"
 #include "core/HotkeyText.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "core/JsonFile.hpp"
+#include "core/PathText.hpp"
 
 namespace my_dock::core
 {
@@ -374,11 +374,13 @@ bool DockModel::load(QString* error)
             m_loadFailed = true;
             return false;
         case core::JsonFileStatus::ReadFailed:
-            setError(error, QStringLiteral("读取配置文件失败：%1").arg(core::toUserPath(m_filePath)));
+            setError(error,
+                     QStringLiteral("读取配置文件失败：%1").arg(core::toUserPath(m_filePath)));
             m_loadFailed = true;
             return false;
         case core::JsonFileStatus::OpenFailed:
-            setError(error, QStringLiteral("无法打开配置文件：%1").arg(core::toUserPath(m_filePath)));
+            setError(error,
+                     QStringLiteral("无法打开配置文件：%1").arg(core::toUserPath(m_filePath)));
             m_loadFailed = true;
             return false;
         case core::JsonFileStatus::TooLarge:
@@ -394,7 +396,9 @@ bool DockModel::load(QString* error)
             m_loadFailed = true;
             return false;
         case core::JsonFileStatus::NotObject:
-            setError(error, QStringLiteral("配置文件根节点必须是对象：%1").arg(core::toUserPath(m_filePath)));
+            setError(
+                error,
+                QStringLiteral("配置文件根节点必须是对象：%1").arg(core::toUserPath(m_filePath)));
             m_loadFailed = true;
             return false;
     }
@@ -529,7 +533,8 @@ bool DockModel::load(QString* error)
     }
     if (loaded.isEmpty())
     {
-        setError(error, QStringLiteral("配置文件没有可用条目：%1").arg(core::toUserPath(m_filePath)));
+        setError(error,
+                 QStringLiteral("配置文件没有可用条目：%1").arg(core::toUserPath(m_filePath)));
         m_loadFailed = true;
         return false;
     }
@@ -556,14 +561,17 @@ bool DockModel::save(QString* error) const
     if (m_loadFailed)
     {
         // 读失败后内存里是空列表：此时写盘会覆盖用户仍可能修复的配置文件
-        setError(error, QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(core::toUserPath(m_filePath)));
+        setError(
+            error,
+            QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
     const QFileInfo info(m_filePath);
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
-        setError(error, QStringLiteral("无法创建配置目录：%1").arg(core::toUserPath(info.absolutePath())));
+        setError(error,
+                 QStringLiteral("无法创建配置目录：%1").arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -613,7 +621,8 @@ bool DockModel::save(QString* error) const
         case core::JsonWriteStatus::Ok:
             break;
         case core::JsonWriteStatus::OpenFailed:
-            setError(error, QStringLiteral("无法写入配置文件：%1").arg(core::toUserPath(m_filePath)));
+            setError(error,
+                     QStringLiteral("无法写入配置文件：%1").arg(core::toUserPath(m_filePath)));
             return false;
         case core::JsonWriteStatus::WriteIncomplete:
             setError(error, QStringLiteral("配置文件写入不完整：%1（%2 / %3 字节）")
@@ -622,7 +631,8 @@ bool DockModel::save(QString* error) const
                                 .arg(write.expected));
             return false;
         case core::JsonWriteStatus::CommitFailed:
-            setError(error, QStringLiteral("配置文件提交失败：%1").arg(core::toUserPath(m_filePath)));
+            setError(error,
+                     QStringLiteral("配置文件提交失败：%1").arg(core::toUserPath(m_filePath)));
             return false;
     }
     return true;
