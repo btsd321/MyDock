@@ -75,8 +75,8 @@ QColor mixColor(const QColor& from, const QColor& to, qreal ratio);
  * @return 可直接交给 `QLabel::setStyleSheet()` 的文字样式，不含内边距与背景。
  * @note 字重固定 600（与 `QFont::DemiBold` 同值）：页面标题、分组标题与空状态标题
  *       共用一套，调用方不要再用 `setFont()` 重复设一遍字号与字重。
- * @note 颜色走 `render::cssColor()`，与 `MenuTheme` / `panelStyleSheet()` 同一口径：
- *       标题会和其他文字一起按皮肤透明度淡出，不会出现「正文变透、标题不透明」。
+ * @note 标题与同组件的说明文字一样保持不透明（用 `QColor::name()` 丢弃 Alpha）：
+ *       皮肤透明度只作用于绘制层与菜单面板，不改变对话框里的文字深浅。
  */
 QString titleStyleSheet(const QColor& color, qint32 pixelSize);
 
