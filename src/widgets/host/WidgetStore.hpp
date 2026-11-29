@@ -72,14 +72,6 @@ struct WidgetScreen
 };
 
 /**
- * @brief 把缩放百分比对齐到合法档位。
- * @param percent 任意百分比（可能越界）。
- * @return 先夹到 [kMinWidgetScale, kMaxWidgetScale]，再对齐到最近的 kWidgetScaleStep 档位。
- * @note 例：10 → 50，130 → 125，260 → 200。截断而不是回落默认值。
- */
-qint32 normalizedScalePercent(qint32 percent);
-
-/**
  * @brief 归一化一个类型的设置：缺失补默认值、类型不符取默认值、越界截断。
  * @param type 内置类型。
  * @param settings 归一化前的设置对象（来自文件或 `widget.configure`）。
