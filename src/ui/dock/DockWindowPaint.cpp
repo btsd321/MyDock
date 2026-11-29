@@ -220,7 +220,7 @@ void DockWindow::paintEvent(QPaintEvent* event)
         dropState.insertMode = m_dropInsertMode;
         dropState.insertIndex = m_dropInsertIndex;
         dropState.badgeIndex = dropBadgeIndex();
-        dropState.open = m_dropOpen;
+        dropState.open = m_dropAnim.open();
         paintDropPlaceholder(painter, m_layout, rect(), itemCount(), dropSlotStride(), dropState,
                              m_skinPainter.skin());
         paintDropTargetBadge(painter, m_layout, itemCount(), dropState, m_skinPainter);
@@ -253,7 +253,8 @@ void DockWindow::drawItem(QPainter& painter, qsizetype index)
     // 让位的偏移（外部拖入的插位、内部拖动换位、松手后的 FLIP 残余）：沿主轴平移。
     // 四舍五入与 translate，不在绘制路径里重算布局
     // （拖拽期间放大强度为 0，所以这里的让位平移与放大 offset 不会双算）
-    const qint32 dropShift = (index < m_dropOffsets.size()) ? qRound(m_dropOffsets.at(index)) : 0;
+    const QList<qreal>& dropOffsets = m_dropAnim.offsets();
+    const qint32 dropShift = (index < dropOffsets.size()) ? qRound(dropOffsets.at(index)) : 0;
     const QPoint dropDelta = horizontal ? QPoint(dropShift, 0) : QPoint(0, dropShift);
     if (dropShift != 0)
     {

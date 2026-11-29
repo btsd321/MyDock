@@ -90,7 +90,7 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
         },
         [this](qint32 fps, qint32 intervalMs)
         {
-            m_dropAnimTimer.setInterval(intervalMs);
+            m_dropAnim.timer().setInterval(intervalMs);
             // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时仍按 5ms 重画
             m_magnify.setFrameIntervalMs(intervalMs);
             // 启动台窗口可能还没建：控制器先存下，建窗时补下发
@@ -194,7 +194,8 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 
     // 让位动画的步进跟随「绘制帧率」设置（30/60/90/120），只在有拖入状态或动画没收敛时运行
     applyFrameRate(m_model.settings().renderFps);
-    connect(&m_dropAnimTimer, &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
+    m_dropAnim.timer().setSingleShot(false);
+    connect(&m_dropAnim.timer(), &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
 
     // 悬停放大的弹簧动画：光标位置与放大强度任一未收敛时，动画器每 5ms 发一次 updated()，
     // 这里重算本帧布局与窗口几何；静止时它自己停表，不占 CPU
@@ -1344,7 +1345,7 @@ qint32 DockWindow::effectiveRenderFpsForTesting() const
 
 qint32 DockWindow::dropAnimIntervalForTesting() const
 {
-    return m_dropAnimTimer.interval();
+    return m_dropAnim.timer().interval();
 }
 
 void DockWindow::notePaintCostForTesting(qint32 costMs)
@@ -1400,12 +1401,13 @@ bool DockWindow::externalDropIndicatorActiveForTesting() const
 
 qreal DockWindow::externalDropOpenForTesting() const
 {
-    return m_dropOpen;
+    return m_dropAnim.open();
 }
 
 qreal DockWindow::externalDropOffsetForTesting(qsizetype index) const
 {
-    return (index >= 0 && index < m_dropOffsets.size()) ? m_dropOffsets.at(index) : 0.0;
+    return (index >= 0 && index < m_dropAnim.offsets().size()) ? m_dropAnim.offsets().at(index)
+                                                               : 0.0;
 }
 
 qreal DockWindow::dropSlotStrideForTesting() const

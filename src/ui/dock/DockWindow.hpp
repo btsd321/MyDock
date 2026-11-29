@@ -84,6 +84,7 @@
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dock/DockAction.hpp"
 #include "ui/dock/DockAppearanceSync.hpp"
+#include "ui/dock/DockDropAnimation.hpp"
 #include "ui/dock/DockFramePacer.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
@@ -1340,10 +1341,9 @@ protected:
     qsizetype m_dropLaunchpadIndex{-1};
     /// 为插入位临时多留的槽数（0 或 1）：拖动期间 dock 条会先长出一格放占位块
     qsizetype m_dropExtraSlots{0};
-    qreal m_dropOpen{0.0};             ///< 占位块展开进度 0..1（让位动画的驱动量）
-    QList<qreal> m_dropOffsets;        ///< 逐条目沿主轴的让位偏移（外部拖入 + 内部换位共用）
-    QList<qreal> m_dropOffsetTargets;  ///< 逐条目的目标偏移（按重排后版面求差，可为任意像素数）
-    QTimer m_dropAnimTimer;            ///< 让位动画定时器（按有效帧率步进）
+    /// 让位动画的数值状态：占位块展开进度 + 逐条目偏移（见 DockDropAnimation.hpp）
+    DockDropAnimation m_dropAnim;
+
     /// 帧节奏：合并重绘请求、下发帧间隔、按慢帧自动降档（见 DockFramePacer.hpp）
     DockFramePacer m_frames;
     QTimer m_tipTimer;  ///< 图标名提示框的延迟显示定时器（单次）
@@ -1393,12 +1393,7 @@ protected:
     static constexpr qint32 kSlideDurationMs = 180;
     /// 贴边轮询间隔（毫秒）：隐藏态唤出与贴边唤出后的收起判定共用。
     static constexpr qint32 kRevealPollMs = 60;
-    /// 让位动画的指数衰减时间常数（毫秒）：3 倍时间常数 ≈ 135ms，落在 120–160ms 区间。
-    static constexpr qreal kDropAnimTauMs = 45.0;
 
-    /// 动画判稳阈值：偏移小于半个像素、展开进度误差小于 1% 就吸附到目标值并停表。
-    static constexpr qreal kDropOffsetEpsilon = 0.5;
-    static constexpr qreal kDropOpenEpsilon = 0.01;
     /// 背景位图沿主轴量化的步长（逻辑像素）：逐帧变长时按它复用缓存再拉伸绘制。
     /// 步长越小越平滑、缓存条目越多（缓存上限 32 条）；16px 时 3 个图标的全部增长
     /// 只占 8–12 条，不会触发整表清空，拉伸比例通常 < 5%。
