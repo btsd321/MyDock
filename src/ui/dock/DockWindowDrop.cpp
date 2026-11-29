@@ -13,8 +13,8 @@
  * 让位动效（参考 Cairo-Dock 的插入指示器）：
  * - 插入模式先给 dock 条多留一格（`m_dropExtraSlots = 1`，只在模式切换时重算一次几何），
  *   占位块就画在这一格里（绘制见 `DropIndicatorPainter`）；插入点之后的条目沿主轴让开一格；
- * - 逐条目的偏移由 `m_dropOffsets` 持有，`advanceDropAnimation()` 按绘制帧率的定时器把它们
- *   指数收敛到目标值（时间常数 45ms ≈ 135ms 到位）；
+ * - 逐条目的偏移由 `DockDropAnimation` 持有，它的定时器按绘制帧率步进、把偏移指数收敛到
+ *   目标值（时间常数 45ms ≈ 135ms 到位）；窗口的 `advanceDropAnimation()` 只管收敛后的收尾；
  * - 命中 Folder 图标时不展开空槽，落点只记录在容器角标上（表示会作为子项加入）。
  *
  * @warning 松手落点**必须**用最后一次 `dragMoved` 记下的 `m_dropInsertIndex` /
@@ -40,7 +40,6 @@
 #include <QStringList>
 #include <QToolTip>
 #include <QUuid>
-#include <QtMath>
 #include <algorithm>
 #include <utility>
 
@@ -128,7 +127,7 @@ void DockWindow::onExternalDragActiveChanged(bool active)
         m_dropLaunchpadIndex = -1;
         // 起步时目标偏移全为 0（第一条 dragMoved 进来才决定往哪让）。
         // 偏移值**不清零**：上一次拖拽可能还在收回途中，从这里接着动画才不会跳一下
-        m_dropAnim.beginShift(itemCount());
+        m_dropAnim.beginShift(itemCount(), true);
         m_dropAnim.start();
         update();
         qCDebug(lcDock) << "external drag entered";
@@ -516,8 +515,8 @@ void DockWindow::resetDropState()
 
 void DockWindow::beginDragShift()
 {
-    // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下
-    m_dropAnim.beginShift(itemCount());
+    // 内部换位从静止版面起算：偏移与目标都清零，不带上一轮的反位移
+    m_dropAnim.beginShift(itemCount(), false);
     m_dropAnim.start();
 }
 

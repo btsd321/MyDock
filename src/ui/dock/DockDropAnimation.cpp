@@ -8,15 +8,21 @@
 
 namespace my_dock::ui
 {
+namespace
+{
+/// 默认帧间隔（毫秒）：60 帧/秒。窗口会按实际帧率覆盖它，这里只保证未设置时可用。
+constexpr qint32 kDefaultIntervalMs = 16;
+}  // namespace
+
+DockDropAnimation::DockDropAnimation()
+{
+    m_timer.setSingleShot(false);
+    m_timer.setInterval(kDefaultIntervalMs);
+}
 
 void DockDropAnimation::setOpenTarget(bool open)
 {
     m_openTarget = open;
-}
-
-bool DockDropAnimation::openTarget() const
-{
-    return m_openTarget;
 }
 
 void DockDropAnimation::refreshTargets(qsizetype count, qreal stride, qsizetype insertIndex)
@@ -54,24 +60,23 @@ QList<qreal>& DockDropAnimation::offsets()
     return m_offsets;
 }
 
-const QList<qreal>& DockDropAnimation::targets() const
-{
-    return m_targets;
-}
-
 QList<qreal>& DockDropAnimation::targets()
 {
     return m_targets;
 }
 
-void DockDropAnimation::beginShift(qsizetype count)
+void DockDropAnimation::beginShift(qsizetype count, bool keepOffsets)
 {
-    // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下
+    // 起拖时必须收起占位块：目标留着 true 的话，下一次落点会以「已经展开」的姿态跳出来
+    m_openTarget = false;
     m_targets.fill(0.0, count);
-    if (m_offsets.size() != count)
+    if (keepOffsets)
     {
-        m_offsets.fill(0.0, count);
+        // 外部拖入：保留在途偏移，接着收敛；只在条目数变了时补/截尾部
+        m_offsets.resize(count);
+        return;
     }
+    m_offsets.fill(0.0, count);
 }
 
 void DockDropAnimation::clear()
@@ -118,17 +123,17 @@ bool DockDropAnimation::advance(qsizetype count)
 
 void DockDropAnimation::start()
 {
+    // 间隔为 0 会让 alpha 恒为 0（永不收敛）而定时器持续触发，等于忙等
+    if (m_timer.interval() <= 0)
+    {
+        m_timer.setInterval(kDefaultIntervalMs);
+    }
     m_timer.start();
 }
 
 void DockDropAnimation::stop()
 {
     m_timer.stop();
-}
-
-bool DockDropAnimation::running() const
-{
-    return m_timer.isActive();
 }
 
 QTimer& DockDropAnimation::timer()

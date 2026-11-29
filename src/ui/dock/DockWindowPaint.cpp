@@ -235,7 +235,7 @@ void DockWindow::paintEvent(QPaintEvent* event)
 void DockWindow::drawItem(QPainter& painter, qsizetype index)
 {
     const qsizetype count = itemCount();
-    // 每个条目始终画在自己的格子上；内部拖动的让位由 m_dropOffsets 缓动出来，
+    // 每个条目始终画在自己的格子上；内部拖动的让位由 m_dropAnim.offsets() 缓动出来，
     // 松手后的落位再用 FLIP 接回新版面（见 commitDragReorder）
     QRect iconRect = m_layout.iconRect(index, count);
     if (iconRect.isEmpty())

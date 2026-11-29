@@ -496,8 +496,8 @@ private:
      * @param index 条目下标。
      * @note 放大倍率与位移来自本帧的 `m_frameLayout`（updateMagnifyFrame() 算好）；
      *       绘制里只做一次 magnifiedItemRect 变换，不重算布局。
-     * @note 外部拖入时按 `m_dropOffsets` 沿主轴平移，实现「让位」动画；偏移是预先算好的
-     *       成员状态，绘制里不做布局重算。
+     * @note 外部拖入时按 `m_dropAnim.offsets()` 沿主轴平移，实现「让位」动画；偏移是预先
+     *       算好的状态，绘制里不做布局重算。
      */
     void drawItem(QPainter& painter, qsizetype index);
 
@@ -1018,7 +1018,7 @@ private:
     void refreshDropOffsetTargets();
 
     /**
-     * @brief 内部拖动开始：清零让位偏移并启动共享的收敛定时器。
+     * @brief 内部拖动开始：清零让位偏移，之后由 m_dragTarget 驱动目标值。
      */
     void beginDragShift();
 
@@ -1031,7 +1031,7 @@ private:
      * @brief 松手：按 FLIP 把当前绘制位置接到重排后的版面，再收敛到 0。
      * @param from 原下标。
      * @param to 目标下标。
-     * @note 内部拖动与外部拖入共用 m_dropOffsets / m_dropAnimTimer，但两条路径互斥。
+     * @note 内部拖动与外部拖入共用 `m_dropAnim` 的偏移与定时器，但两条路径互斥。
      * @note 本函数内部会调用 endPress()（释放鼠标抓取、清拖动状态），调用方不要再调一次。
      */
     void commitDragReorder(qsizetype from, qsizetype to);
@@ -1044,8 +1044,8 @@ private:
     void cancelDragShift();
 
     /**
-     * @brief 让位动画的定时步进：`m_dropOpen` 与逐条目偏移向目标值收敛。
-     * @note 缓动是帧率无关的指数衰减（时间常数 kDropAnimTauMs），到位后自动停表。
+     * @brief 让位动画的定时步进：`m_dropAnim` 的展开进度与逐条目偏移收敛，然后收尾。
+     * @note 缓动由 `DockDropAnimation` 负责（帧率无关的指数衰减），到位后停表。
      */
     void advanceDropAnimation();
 

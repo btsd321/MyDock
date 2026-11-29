@@ -22,17 +22,16 @@ namespace my_dock::ui
 class DockDropAnimation
 {
 public:
-    /// @brief 构造空的动画状态：定时器由窗口连接到自己的步进槽。
-    DockDropAnimation() = default;
+    /// @brief 构造空的动画状态：默认按 60fps 步进，窗口可再按帧率设置间隔。
+    DockDropAnimation();
 
     /**
      * @brief 设置占位块的目标展开状态。
      * @param open 目标是否展开（插入位可见时为 true）。
+     * @note 展开目标是 `refreshTargets()` 判定让位的前提之一：插入位可见时必须先
+     *       把它置 true，否则目标偏移全为 0，占位块会盖在图标上而不是把图标推开。
      */
     void setOpenTarget(bool open);
-
-    /// @brief 目标是否展开。
-    bool openTarget() const;
 
     /**
      * @brief 重算逐条目偏移目标。
@@ -40,6 +39,8 @@ public:
      * @param stride 一格沿主轴的步进（图标边长 + 间距）。
      * @param insertIndex 插入位；为负表示当前不是插入模式，所有条目保持原位。
      * @note 插入位及其之后的条目让开一格，其余保持 0。
+     * @note 只有「展开目标为真」且 `insertIndex >= 0` 时才会让位：两处条件都保留，
+     *       展开动画与让位目标是同一份状态，避免占位块展开而图标不让开。
      */
     void refreshTargets(qsizetype count, qreal stride, qsizetype insertIndex);
 
@@ -58,14 +59,16 @@ public:
     /// @brief 可写的当前偏移（内部换位提交时按新下标写反位移）。
     QList<qreal>& offsets();
 
-    /// @brief 逐条目目标偏移。
-    const QList<qreal>& targets() const;
-
-    /// @brief 可写的目标偏移。
+    /// @brief 可写的目标偏移（内部换位 FLIP 与收敛判定直接读写它）。
     QList<qreal>& targets();
 
-    /// @brief 清空目标：所有条目回到原位（起拖瞬间不跳）。
-    void beginShift(qsizetype count);
+    /**
+     * @brief 进入一次拖拽：清空让位目标并收起占位块。
+     * @param count 条目总数。
+     * @param keepOffsets true 保留当前偏移（外部拖入：上一次可能还在收回途中，接着动画才不会跳），
+     *                    false 立即清零（内部换位：起拖瞬间不该带着上一轮的反位移）。
+     */
+    void beginShift(qsizetype count, bool keepOffsets);
 
     /// @brief 立即清零（松手 / 取消后）。
     void clear();
@@ -83,9 +86,6 @@ public:
 
     /// @brief 停止步进定时器（收敛后由调用方停表，避免空转重绘）。
     void stop();
-
-    /// @brief 动画定时器是否在跑。
-    bool running() const;
 
     /// @brief 步进定时器（窗口按帧率设置它的间隔）。
     QTimer& timer();
