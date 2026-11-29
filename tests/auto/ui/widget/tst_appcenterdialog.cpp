@@ -80,6 +80,11 @@ private slots:
     void clickingEntries_routesByCategory();
 
     /**
+     * @brief 「列表菜单」建出来是空 target 的 Folder，且用专属图标而不是文件夹图标。
+     */
+    void listMenu_usesDedicatedIcon();
+
+    /**
      * @brief 从启动台打开时不能被子窗口盖住：窗口必须带置顶标志。
      */
     void windowFlags_stayOnTop();
@@ -204,6 +209,27 @@ void AppCenterDialogTest::clickingEntries_routesByCategory()
     const auto app = itemSpy.at(0).at(0).value<my_dock::core::DockItem>();
     QCOMPARE(app.itemClass, my_dock::core::ItemClass::App);
     QVERIFY2(!app.target.isEmpty(), "calculator target must be resolved");
+}
+
+void AppCenterDialogTest::listMenu_usesDedicatedIcon()
+{
+    if (qEnvironmentVariableIsEmpty("MYDOCK_GUI_TESTS"))
+    {
+        QSKIP("GUI 用例默认跳过；设置 MYDOCK_GUI_TESTS=1 运行");
+    }
+    qRegisterMetaType<my_dock::core::DockItem>();
+    my_dock::ui::AppCenterDialog dialog(my_dock::render::SkinLoader::defaultSpec());
+    QSignalSpy itemSpy(&dialog, &my_dock::ui::AppCenterDialog::itemChosen);
+
+    QToolButton* listButton = findButton(&dialog, QStringLiteral("列表菜单"));
+    QVERIFY(listButton != nullptr);
+    listButton->click();
+    QCOMPARE(itemSpy.count(), 1);
+    const auto item = itemSpy.at(0).at(0).value<my_dock::core::DockItem>();
+    QCOMPARE(item.itemClass, my_dock::core::ItemClass::Folder);
+    QVERIFY2(item.target.isEmpty(), "列表菜单是空容器，建的时候不该带 target");
+    // 不能复用文件夹图标：列表菜单里可以放文件夹 / 网址 / 应用，三种语义都不一样
+    QCOMPARE(item.iconPath, QStringLiteral(":/icons/app/list-menu.png"));
 }
 
 void AppCenterDialogTest::windowFlags_stayOnTop()

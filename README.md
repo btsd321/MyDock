@@ -111,7 +111,7 @@ Qt 运行库与插件会自动部署到 `build\release\`，该目录可以整体
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "settings": {
     "autoHide": true,
     "reserveWorkArea": false,

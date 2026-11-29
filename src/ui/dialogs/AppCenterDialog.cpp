@@ -59,7 +59,9 @@ QList<BuiltinEntry> builtinEntries()
         {"待办", core::ItemClass::Widget, "todo", ":/icons/app/todo.png"},
         {"便签", core::ItemClass::Widget, "notes", ":/icons/app/note.png"},
         {"天气", core::ItemClass::Widget, "weather", ":/icons/app/weather.png"},
-        {"列表菜单", core::ItemClass::Folder, "", ":/icons/app/folder.png"},
+        // 列表菜单是「装着文件夹 / 网址 / 应用的容器」，不能借用文件夹图标：
+        // 用户看到文件夹砖会以为它只能指向一个目录
+        {"列表菜单", core::ItemClass::Folder, "", ":/icons/app/list-menu.png"},
         {"启动台", core::ItemClass::Launchpad, "", ":/icons/app/launchpad.png"},
         {"电源", core::ItemClass::Power, "", ":/icons/app/power.png"},
         {"回收站", core::ItemClass::Recycle, "shell:RecycleBinFolder", ":/icons/app/trash.png"},

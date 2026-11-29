@@ -70,6 +70,7 @@ set(MYDOCK_APP_ASSETS
     assets/icons/app/cpu.png
     assets/icons/app/folder.png
     assets/icons/app/launchpad.png
+    assets/icons/app/list-menu.png
     assets/icons/app/lock.png
     assets/icons/app/logout.png
     assets/icons/app/network.png

@@ -121,6 +121,16 @@ private slots:
     void settings_autoStart_roundTripAndFallback();
 
     /**
+     * @brief 「列表菜单」的旧文件夹图标应迁成专属图标，真实文件夹快捷方式的图标不动。
+     */
+    void load_migratesListMenuIcon();
+
+    /**
+     * @brief v4 之后用户显式改回文件夹图标的列表菜单不再被迁移覆盖。
+     */
+    void load_keepsVersion4ExplicitListMenuIcon();
+
+    /**
      * @brief 布局与行为偏好应完整序列化并还原。
      */
     void settings_layoutPreferencesRoundTrip();
@@ -478,6 +488,53 @@ void DockModelTest::settings_autoStart_roundTripAndFallback()
     QString error;
     QVERIFY2(model.load(&error), qPrintable(error));
     QVERIFY(!model.settings().autoStart);
+}
+
+void DockModelTest::load_migratesListMenuIcon()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("dock.json"));
+
+    // 三条：列表菜单（Folder + 空 target + 旧文件夹图标）、真实文件夹快捷方式（有 target，
+    // 但也写着文件夹图标）、以及一个正常应用。只有第一条该被迁走。
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(
+        R"({"version":3,"items":[{"id":"menu","name":"列表菜单","class":"folder","icon":":/icons/app/folder.png"},{"id":"work","name":"工作","class":"folder","target":"D:/Work","icon":":/icons/app/folder.png"},{"id":"notepad","name":"记事本","class":"app","target":"C:/Windows/notepad.exe"}]})");
+    file.close();
+
+    my_dock::core::DockModel model(path);
+    QString error;
+    QVERIFY2(model.load(&error), qPrintable(error));
+    QCOMPARE(model.items().size(), qsizetype{3});
+    QCOMPARE(model.items().at(0).iconPath, QStringLiteral(":/icons/app/list-menu.png"));
+    // 真实文件夹快捷方式保留原图标：用户可能就想要文件夹样式
+    QCOMPARE(model.items().at(1).iconPath, QStringLiteral(":/icons/app/folder.png"));
+
+    // 迁移结果要落盘，否则每次启动都要重跑一遍
+    my_dock::core::DockModel reloaded(path);
+    QVERIFY2(reloaded.load(&error), qPrintable(error));
+    QCOMPARE(reloaded.items().at(0).iconPath, QStringLiteral(":/icons/app/list-menu.png"));
+}
+
+void DockModelTest::load_keepsVersion4ExplicitListMenuIcon()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("dock.json"));
+
+    // v4 之后用户把列表菜单图标主动改回文件夹样式：那是他的选择，加载时不能再改回去
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(
+        R"({"version":4,"items":[{"id":"menu","name":"列表菜单","class":"folder","icon":":/icons/app/folder.png"}]})");
+    file.close();
+
+    my_dock::core::DockModel model(path);
+    QString error;
+    QVERIFY2(model.load(&error), qPrintable(error));
+    QCOMPARE(model.items().at(0).iconPath, QStringLiteral(":/icons/app/folder.png"));
 }
 
 void DockModelTest::settings_edge_roundTrip()
@@ -1400,7 +1457,7 @@ void DockModelTest::load_migratesVersion1MagnifyDefault()
     // v2→v3：旧默认放大 25% 抬到新默认 60%
     QCOMPARE(model.settings().magnifyPercent, 60);
     // 两段迁移都跑完后立刻写回当前版本号，下次启动不再重跑
-    QCOMPARE(readConfigVersion(path), 3);
+    QCOMPARE(readConfigVersion(path), 4);
 }
 
 void DockModelTest::load_migratesVersion2MagnifyDefault()
@@ -1418,7 +1475,7 @@ void DockModelTest::load_migratesVersion2MagnifyDefault()
     QString error;
     QVERIFY2(model.load(&error), qPrintable(error));
     QCOMPARE(model.settings().magnifyPercent, 60);
-    QCOMPARE(readConfigVersion(path), 3);
+    QCOMPARE(readConfigVersion(path), 4);
 }
 
 void DockModelTest::load_keepsVersion2CustomMagnify()
@@ -1455,6 +1512,8 @@ void DockModelTest::load_keepsVersion3ExplicitMagnify()
     QVERIFY2(model.load(&error), qPrintable(error));
     // v3 之后 25% 已经可能是用户的显式选择，不能再被当成旧默认值改写
     QCOMPARE(model.settings().magnifyPercent, 25);
+    // 这份配置没有任何需要迁移的内容（没有旧默认边、没有列表菜单旧图标），
+    // 所以不会触发「迁移后立刻写回」：文件里的版本号维持 3，等下次保存才升到当前版本
     QCOMPARE(readConfigVersion(path), 3);
 }
 
