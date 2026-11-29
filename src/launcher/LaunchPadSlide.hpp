@@ -28,13 +28,13 @@ enum class SlidePhase
 };
 
 /// @brief 单格动画时长（毫秒）。
-inline constexpr qint64 kSlideCellDurationMs = 220;
+inline constexpr qint64 kSlideCellDurationMs = 350;
 
 /// @brief 相邻格子之间的延迟（毫秒）。
-inline constexpr qint64 kSlideCellStaggerMs = 18;
+inline constexpr qint64 kSlideCellStaggerMs = 25;
 
-/// @brief 逐格延迟的上限（毫秒）：条目多时入场总时长仍控制在 0.8 秒内。
-inline constexpr qint64 kMaxSlideStaggerMs = 600;
+/// @brief 单格延迟的上限（毫秒）：第 17 格之后的格子与第 16 格同时开始。
+inline constexpr qint64 kMaxSlideStaggerMs = 400;
 
 /**
  * @brief 一段波浪动画的输入快照。

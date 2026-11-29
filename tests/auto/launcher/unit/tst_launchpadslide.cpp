@@ -81,10 +81,16 @@ void LaunchPadSlideTest::totalDurationIsCapped()
 {
     QCOMPARE(slideTotalMs(0), kSlideCellDurationMs);
     QCOMPARE(slideTotalMs(1), kSlideCellDurationMs);
-    // 条目很少时按「单格时长 + 逐格延迟」算
     QCOMPARE(slideTotalMs(3), kSlideCellDurationMs + 2 * kSlideCellStaggerMs);
-    // 条目很多时延迟封顶，总时长不会随条目数线性膨胀
-    QCOMPARE(slideTotalMs(200), kSlideCellDurationMs + kMaxSlideStaggerMs);
+    // 总时长不受逐格延迟上限影响：最后一格结束得多晚，收尾就得等多久
+    QCOMPARE(slideTotalMs(200), kSlideCellDurationMs + 199 * kSlideCellStaggerMs);
+    // 逐格延迟上限只影响「某一格何时开始」：第 199 格与第 16 格同时起步
+    SlideWaveState state;
+    state.phase = SlidePhase::Opening;
+    state.cellCount = 200;
+    state.elapsedMs = kMaxSlideStaggerMs;
+    QCOMPARE(cellSlideVisibility(state, 199), cellSlideVisibility(state, 16));
+    QCOMPARE(cellSlideVisibility(state, 199), 0.0);
 }
 
 void LaunchPadSlideTest::easingClampsInput()
