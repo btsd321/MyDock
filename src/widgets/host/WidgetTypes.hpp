@@ -50,6 +50,20 @@ inline constexpr qint32 kMaxWidgetScale = 200;
 /// 缩放档位步进（百分比）：50、75、100、…、200。
 inline constexpr qint32 kWidgetScaleStep = 25;
 
+/**
+ * @brief 把缩放百分比对齐到合法档位。
+ * @param percent 任意百分比（可能越界）。
+ * @return 先夹到 [kMinWidgetScale, kMaxWidgetScale]，再对齐到最近的 kWidgetScaleStep 档位。
+ * @note 例：10 → 50，130 → 125，260 → 200。截断而不是回落默认值。
+ */
+inline qint32 normalizedScalePercent(qint32 percent)
+{
+    // 先夹到区间再对齐档位：越界值截断到边界档位，不回落默认值
+    const qint32 clamped = qBound(kMinWidgetScale, percent, kMaxWidgetScale);
+    const qint32 snapped = ((clamped + kWidgetScaleStep / 2) / kWidgetScaleStep) * kWidgetScaleStep;
+    return qBound(kMinWidgetScale, snapped, kMaxWidgetScale);
+}
+
 /// 待办最多条数。
 inline constexpr qint32 kTodoMaxItems = 200;
 

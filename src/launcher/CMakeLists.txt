@@ -18,6 +18,7 @@ add_library(my_dock_launcher STATIC
     LaunchPadModel.hpp
     PinyinTable.cpp
     PinyinTable.hpp
+    PinyinTableData.inc
 )
 
 target_include_directories(my_dock_launcher PUBLIC

@@ -3,15 +3,16 @@
  * @brief  图标获取与缓存：把 dock 条目解析成可绘制的 QIcon。
  *
  * @details
- * 解析顺序（与 `resolve()` 里的编号一致）：
- * 1. 条目自带的 iconPath（用户自定义图标；资源里的 SVG 按皮肤描边色染色）；
- * 2. 小部件条目：图标由条目自带的内置资源决定；
- * 3. 开始菜单 / 计算机 / 回收站 / 终端按 itemClass 或 target 命中内置玻璃砖；
- * 4. `ms-settings:` 直接给齿轮，不去问 shell；
- * 5. 其余语义类型按 `core::ItemClassTraits` 的 `icon` 能力取内置玻璃砖；
- * 6. 本地文件 / 文件夹交给 shell（`QFileIconProvider`，.lnk 走
- *    win::shellIconWithoutOverlays() 避免叠加箭头）；
- * 7. 其余 URI 类条目用系统「计算机」图标兜底。
+ * `resolve()` 依次尝试三段，前一段给出结论就不再往下走：
+ * 1. `resolveCustomIcon()`：条目自带的 `iconPath`（用户自定义图标；资源里的 SVG 按皮肤
+ *    描边色染色）。路径失效时这一段不接管，交给后面两段兜底；
+ * 2. `resolveBuiltinIcon()`：小部件条目的自带资源、开始菜单 / 计算机 / 回收站 / 终端、
+ *    `ms-settings:` 齿轮，以及按 `core::ItemClassTraits` 的 `icon` 能力表取的玻璃砖；
+ *    分隔线在这一段「命中但图标为空」；
+ * 3. `resolveFileIcon()`：目标存在的本地文件 / 文件夹交给 shell（`QFileIconProvider`，
+ *    .lnk 走 win::shellIconWithoutOverlays() 避免叠加箭头）。
+ *
+ * 三段都没有结论时用系统「计算机」图标兜底。
  *
  * @note
  * - 缓存键包含 target 与 iconPath，避免不同条目复用同一张错误图标。
@@ -132,11 +133,39 @@ private:
     QIcon iconFor(const IconRequest& request);
 
     /**
-     * @brief 实际解析图标（不走缓存）。
+     * @brief 实际解析图标（不走缓存）：按「自定义 → 语义类型 → 文件」三段依次尝试。
      * @param request 图标请求。
-     * @return 解析得到的图标。
+     * @return 解析得到的图标；三段都没有结论时退回系统计算机图标。
      */
     QIcon resolve(const IconRequest& request) const;
+
+    /**
+     * @brief 第一段：用户自定义图标。
+     * @param request 图标请求。
+     * @param icon 命中时写入图标。
+     * @return 这一段给出结论返回 true（`icon` 可能为空表示「确实没有图标」）。
+     * @note 路径失效时返回 false，让后面两段继续兜底。
+     */
+    bool resolveCustomIcon(const IconRequest& request, QIcon* icon) const;
+
+    /**
+     * @brief 第二段：按内置资源与语义类型给图标。
+     * @param request 图标请求。
+     * @param icon 命中时写入图标（分隔线是「命中但没有图标」）。
+     * @return 这一段给出结论返回 true。
+     * @note 判据不止 `itemClass`：小部件看它自带的 `iconPath`，开始菜单看 `itemClass`，
+     *       计算机 / 回收站 / 终端按 `target` 前缀与基名判断（旧配置里 `itemClass` 可能是空的），
+     *       最后才落到 `core::ItemClassTraits::icon` 能力表。
+     */
+    bool resolveBuiltinIcon(const IconRequest& request, QIcon* icon) const;
+
+    /**
+     * @brief 第三段：按目标文件走 shell 解析。
+     * @param request 图标请求。
+     * @param icon 命中时写入图标；shell 没有可用图标时可能是空图标。
+     * @return 目标存在、这一段就此接管返回 true（即使拿到的图标为空，也不再退回兜底）。
+     */
+    bool resolveFileIcon(const IconRequest& request, QIcon* icon) const;
 
     /**
      * @brief 生成缓存键。

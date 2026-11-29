@@ -54,9 +54,11 @@
   原文：[`src/launcher/LICENSE-unihan.txt`](src/launcher/LICENSE-unihan.txt)（SHA256：`e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96`）。
 - 派生方式：取 GB2312 全部汉字（一级 3755 + 二级 3008，共 6763 字）的码位，
   与 `Unihan_Readings.txt` 的 `kMandarin` 主读音求交，去掉声调后**只保留拼音首字母**，
-  按码位升序写成 `src/launcher/PinyinTable.cpp` 中的 `std::array`。
-  这是对原始数据的转换（转换后不含任何 Unihan 原文），生成脚本不进入仓库也不进入构建流程。
+  按码位升序写成 `src/launcher/PinyinTableData.inc`。这是对原始数据的转换
+  （转换后不含任何 Unihan 原文）。
+- 生成与校验：`scripts/gen-pinyin-table.ps1` 生成该文件，`-Check` 只比对「码位 + 首字母」
+  序列（不比对排版）；`.github/workflows/pinyin-table.yml` 在数据或脚本变动时跑这个校验。
 - 用途：启动台搜索的拼音首字母匹配（如「微信」→ `wx`）。
-- 说明：生成文件 `PinyinTable.cpp` 的内容由数据表推导，重新生成时会变化，
-  因此不登记其自身 SHA256；需要复现时按 `PinyinTable.cpp` 文件头的步骤重新生成。
+- 说明：`PinyinTableData.inc` 的内容由数据表推导，重新生成时会变化，因此不登记其自身
+  SHA256；需要复现时按上面的脚本重新生成。
 

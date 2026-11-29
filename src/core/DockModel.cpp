@@ -342,6 +342,71 @@ QList<DockItem> parseItems(const QJsonArray& array)
     }
     return items;
 }
+/**
+ * @brief 按配置版本把老配置迁移到当前形态。
+ * @param configVersion 文件里的版本号。
+ * @param settings 读出的设置，可就地修改。
+ * @param items 读出的条目，可就地增删改。
+ * @return 迁移确实改了内容返回 true（调用方据此回写版本号）。
+ * @note 每个迁移都按版本号一次性生效：v1 移除已收进应用中心的默认条目、v3 把旧默认放大
+ *       25% 抬到 60%、v4 给「列表菜单」换专属图标。用户显式改过的东西不再覆盖。
+ */
+bool migrateLegacyConfig(qint32 configVersion, DockSettings* settings, QList<DockItem>* items)
+{
+    bool changed = false;
+    // v2 的悬停放大默认值是 25%：升到 v3 时抬到新默认 60%，否则老配置里写死的旧默认值
+    // 会让「默认值改大」永远不生效。只把 25 当迁移信号——语义上这仍是 v3 之前的文件
+    if (configVersion < 3 && settings->magnifyPercent == 25)
+    {
+        settings->magnifyPercent = 60;
+        changed = true;
+    }
+    // v4：「列表菜单」（Folder 且没有 target）早期借用了文件夹图标，和真正的文件夹快捷方式
+    // 长得一样。只认「空 target + 恰好是文件夹图标」，用户自定义过图标就不动
+    if (configVersion < 4)
+    {
+        for (DockItem& item : *items)
+        {
+            if (item.itemClass == ItemClass::Folder && item.target.isEmpty() &&
+                item.iconPath == QStringLiteral(":/icons/app/folder.png"))
+            {
+                item.iconPath = QStringLiteral(":/icons/app/list-menu.png");
+                changed = true;
+            }
+        }
+    }
+    // v1 的默认条目里带「计算器 / 截图工具」：已收进应用中心，升级时从 dock 上移除
+    if (configVersion < 2)
+    {
+        // 只删「旧默认条目」：id / 类型 / 目标三者都匹配才动手，避免误删用户同 id 的自建条目
+        const QList<DockItem> before = *items;
+        items->erase(
+            std::remove_if(items->begin(), items->end(),
+                           [](const DockItem& item)
+                           {
+                               const bool isCalc = item.id == QStringLiteral("calc") &&
+                                                   item.itemClass == ItemClass::App &&
+                                                   item.target.endsWith(QStringLiteral("calc.exe"));
+                               const bool isShot =
+                                   item.id == QStringLiteral("snippingtool") &&
+                                   item.itemClass == ItemClass::App &&
+                                   item.target.endsWith(QStringLiteral("snippingtool.exe"));
+                               return isCalc || isShot;
+                           }),
+            items->end());
+        if (items->isEmpty())
+        {
+            // 全是这两个条目时不能留下空 dock：退回默认条目
+            *items = DockModel::defaultItems();
+        }
+        else if (items->size() != before.size())
+        {
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 }  // namespace
 
 DockModel::DockModel(QString filePath) : m_filePath(std::move(filePath))
@@ -449,15 +514,7 @@ bool DockModel::load(QString* error)
                        kMaxMainAxisPadding);
     loadedSettings.magnifyPercent = readIntClamped(
         settingsObject, keyMagnifyPercent(), loadedSettings.magnifyPercent, 0, kMaxMagnifyPercent);
-    // v2 的悬停放大默认值是 25%：升级到 v3 时把它抬到新默认 60%，否则老用户配置里
-    // 写死的旧默认值会让「默认值改大」永远不生效。只把 25 当迁移信号——v3 之后用户
-    // 显式把放大调到 25% 的配置带 version 3，不会被再次改写。
-    // 缺 magnifyPercent 字段时上面读到的是新默认 60，不会命中这个条件。
-    if (configVersion < 3 && loadedSettings.magnifyPercent == 25)
-    {
-        loadedSettings.magnifyPercent = 60;
-        m_migratedConfig = true;
-    }
+
     loadedSettings.hideDelayMs = readIntClamped(settingsObject, keyHideDelayMs(),
                                                 loadedSettings.hideDelayMs, 0, kMaxHideDelayMs);
     loadedSettings.renderFps = snapRenderFps(readIntClamped(
@@ -484,52 +541,10 @@ bool DockModel::load(QString* error)
     }
 
     QList<DockItem> loaded = parseItems(root.value(keyItems()).toArray());
-    // v4：「列表菜单」（Folder 且没有 target）早期借用了文件夹图标，和真正的文件夹快捷方式
-    // 长得一样。升级到 v4 时换成专属图标：只认「空 target + 恰好是文件夹图标」这一组合，
-    // 用户给真实文件夹自定义过图标（路径不同）时不动。按版本一次性迁移——v4 之后用户
-    // 主动把列表菜单的图标改回文件夹样式是他的选择，不该每次加载都被改回去。
-    if (configVersion < 4)
+    // 按版本把老配置迁移到当前形态：改过内容就回写版本号，避免每次启动都重跑
+    if (migrateLegacyConfig(configVersion, &loadedSettings, &loaded))
     {
-        for (DockItem& item : loaded)
-        {
-            if (item.itemClass == ItemClass::Folder && item.target.isEmpty() &&
-                item.iconPath == QStringLiteral(":/icons/app/folder.png"))
-            {
-                item.iconPath = QStringLiteral(":/icons/app/list-menu.png");
-                m_migratedConfig = true;
-            }
-        }
-    }
-    // v1 的默认条目里带「计算器 / 截图工具」：已收进应用中心，升级时从 dock 上移除，
-    // 避免同一入口同时出现在 dock 与应用中心
-    if (configVersion < 2)
-    {
-        // 只删「旧默认条目」：id / 类型 / 目标三者都匹配才动手，避免误删用户同 id 的自建条目
-        const QList<DockItem> before = loaded;
-        loaded.erase(
-            std::remove_if(loaded.begin(), loaded.end(),
-                           [](const DockItem& item)
-                           {
-                               const bool isCalc = item.id == QStringLiteral("calc") &&
-                                                   item.itemClass == ItemClass::App &&
-                                                   item.target.endsWith(QStringLiteral("calc.exe"));
-                               const bool isShot =
-                                   item.id == QStringLiteral("snippingtool") &&
-                                   item.itemClass == ItemClass::App &&
-                                   item.target.endsWith(QStringLiteral("snippingtool.exe"));
-                               return isCalc || isShot;
-                           }),
-            loaded.end());
-        if (loaded.isEmpty())
-        {
-            // 全是这两个条目时不能留下空 dock：退回默认条目
-            loaded = withDefaultsIfEmpty(std::move(loaded));
-        }
-        else if (loaded.size() != before.size())
-        {
-            // 迁移确实改了内容：把当前版本号写回文件，避免每次启动都重跑一遍
-            m_migratedConfig = true;
-        }
+        m_migratedConfig = true;
     }
     if (loaded.isEmpty())
     {

@@ -422,14 +422,6 @@ QList<WidgetInstance> checkedInstances(const QList<WidgetInstance>& input,
 }
 }  // namespace
 
-qint32 normalizedScalePercent(qint32 percent)
-{
-    // 先夹到区间再对齐档位：越界值截断到边界档位，不回落默认值
-    const qint32 clamped = qBound(kMinWidgetScale, percent, kMaxWidgetScale);
-    const qint32 snapped = ((clamped + kWidgetScaleStep / 2) / kWidgetScaleStep) * kWidgetScaleStep;
-    return qBound(kMinWidgetScale, snapped, kMaxWidgetScale);
-}
-
 QJsonObject normalizedWidgetSettings(WidgetType type, const QJsonObject& settings)
 {
     // 经结构体的 fromJson / toJson 往返一次：缺字段补默认、类型不符取默认、未知键丢弃

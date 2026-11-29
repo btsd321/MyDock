@@ -42,6 +42,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtMath>
+#include <algorithm>
 
 #include "core/DockSettings.hpp"
 #include "launcher/LaunchPadGrid.hpp"
@@ -940,8 +941,29 @@ void LaunchPadWindow::updateLayout()
     updateContentExtent();
 }
 
+void LaunchPadWindow::rebuildSlotCache()
+{
+    m_slotToIndex.clear();
+    m_occupiedSlots.clear();
+    m_maxSlot = -1;
+    for (qsizetype index = 0; index < m_filtered.size(); ++index)
+    {
+        const qint32 slot = slotOf(index);
+        if (slot < 0)
+        {
+            continue;
+        }
+        m_slotToIndex.insert(slot, index);
+        m_occupiedSlots.append(slot);
+        m_maxSlot = qMax(m_maxSlot, slot);
+    }
+    std::sort(m_occupiedSlots.begin(), m_occupiedSlots.end());
+}
+
 void LaunchPadWindow::updateContentExtent()
 {
+    // 槽位缓存只依赖条目集合，几何不合法时也要建好，否则命中测试会读到上一批缓存
+    rebuildSlotCache();
     if (!m_gridArea.isValid() || m_cellSize.width() <= 0 || m_cellSize.height() <= 0 ||
         m_flowColumns < 1)
     {
@@ -949,11 +971,7 @@ void LaunchPadWindow::updateContentExtent()
     }
 
     // 行数按「最大槽位」算：槽位可以不连续，内容高度由最下面那个图标决定
-    qint32 maxSlot = -1;
-    for (qsizetype index = 0; index < m_filtered.size(); ++index)
-    {
-        maxSlot = qMax(maxSlot, slotOf(index));
-    }
+    const qint32 maxSlot = m_maxSlot;
     // 外部拖入预览期间多算一格：让位把插入位之后的条目整体后移一格，末尾还要留一格
     // 给占位格；不补这一格时最后一行会被推到滚动范围之外，滚动条与内容高度都少一行。
     // 拖离 / 松手后回到真实条目数（否则底部会多出一行空白、滚动条多一档）
@@ -1322,20 +1340,10 @@ qint32 LaunchPadWindow::dropSlotAt(const QPoint& position) const
         return -1;
     }
     // 判定规则在 launcher::LaunchPadGrid 里（纯几何，可无 GUI 单测）；
-    // 这里只把「当前的网格几何 + 已占槽位」整理好交给它
-    QList<qint32> takenSlots;
-    takenSlots.reserve(m_filtered.size());
-    for (qsizetype index = 0; index < m_filtered.size(); ++index)
-    {
-        const qint32 slot = slotOf(index);
-        if (slot >= 0)
-        {
-            takenSlots.append(slot);
-        }
-    }
+    // 已占槽位用缓存列表，不在每次拖动帧里扫一遍条目
     const launcher::LaunchPadGrid grid{m_cellSize, m_gridOrigin,
                                        static_cast<qsizetype>(m_flowColumns)};
-    return launcher::dropSlotFor(grid, m_gridArea, position, takenSlots);
+    return launcher::dropSlotFor(grid, m_gridArea, position, m_occupiedSlots);
 }
 
 qint32 LaunchPadWindow::insertionIndexAt(const QPoint& position) const
@@ -1346,20 +1354,10 @@ qint32 LaunchPadWindow::insertionIndexAt(const QPoint& position) const
         return 0;
     }
     // 判定规则在 launcher::insertionIndexFor() 里（纯几何，可无 GUI 单测）；
-    // 这里只把「当前网格 + 已占槽位」整理好交给它
-    QList<qint32> occupiedSlots;
-    occupiedSlots.reserve(m_filtered.size());
-    for (qsizetype index = 0; index < m_filtered.size(); ++index)
-    {
-        const qint32 slot = slotOf(index);
-        if (slot >= 0)
-        {
-            occupiedSlots.append(slot);
-        }
-    }
+    // 已占槽位用缓存列表，不在每次拖动帧里扫一遍条目
     const launcher::LaunchPadGrid grid{m_cellSize, m_gridOrigin,
                                        static_cast<qsizetype>(m_flowColumns)};
-    return launcher::insertionIndexFor(grid, position, occupiedSlots);
+    return launcher::insertionIndexFor(grid, position, m_occupiedSlots);
 }
 
 QRect LaunchPadWindow::dropPreviewCellRect(qint32 insertion) const
@@ -1576,15 +1574,9 @@ qsizetype LaunchPadWindow::indexAt(const QPoint& position) const
     {
         return -1;
     }
-    // 槽位可以不连续：找出占用该槽位的条目
-    for (qsizetype index = 0; index < m_filtered.size(); ++index)
-    {
-        if (slotOf(index) == slot)
-        {
-            return index;
-        }
-    }
-    return -1;
+    // 槽位可以不连续：按「槽位 → 下标」缓存查表，命中不再扫全表
+    const auto found = m_slotToIndex.constFind(slot);
+    return found == m_slotToIndex.constEnd() ? -1 : found.value();
 }
 
 qint32 LaunchPadWindow::slotAtPosition(const QPoint& position) const

@@ -211,146 +211,185 @@ QIcon lineIcon(const QString& path, QRgb tint)
 }  // namespace
 QIcon IconLoader::resolve(const IconRequest& request) const
 {
-    // 1. 用户自定义图标优先，路径失效时自动退回系统图标
-    if (!request.iconPath.isEmpty())
+    QIcon icon;
+    // 三段依次尝试：每段返回「是否已给出结论」，空图标也算结论（分隔线就是有结论但没图标）
+    if (resolveCustomIcon(request, &icon) || resolveBuiltinIcon(request, &icon) ||
+        resolveFileIcon(request, &icon))
     {
-        const QFileInfo custom(request.iconPath);
-        if (custom.exists() && custom.isFile())
+        return icon;
+    }
+    // 其余 URI 类条目（itemClass 为空的旧配置）：没有文件可查，用系统计算机图标兜底
+    return m_provider.icon(QFileIconProvider::Computer);
+}
+
+bool IconLoader::resolveCustomIcon(const IconRequest& request, QIcon* icon) const
+{
+    Q_ASSERT(icon != nullptr);
+    if (request.iconPath.isEmpty())
+    {
+        return false;
+    }
+    const QFileInfo custom(request.iconPath);
+    if (!custom.exists() || !custom.isFile())
+    {
+        return false;
+    }
+    // 只嗅探格式，不解像素：QIcon(path).pixmap() 会真解码一次，后面 pixmapFor()
+    // 还要按目标尺寸再解一次
+    const QImageReader reader(request.iconPath);
+    if (reader.canRead() && !reader.format().isEmpty())
+    {
+        // 应用中心添加的图标是内置 SVG：按皮肤文字色染色后才看得见
+        if (custom.suffix().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0 &&
+            request.iconPath.startsWith(QStringLiteral(":/icons/ui/")))
         {
-            // 只嗅探格式，不解像素：QIcon(path).pixmap() 会真解码一次，
-            // 后面 pixmapFor() 还要按目标尺寸再解一次
-            const QImageReader reader(request.iconPath);
-            if (reader.canRead() && !reader.format().isEmpty())
-            {
-                // 应用中心添加的图标是 内置SVG：按皮肤文字色染色后才看得见
-                if (custom.suffix().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0 &&
-                    request.iconPath.startsWith(QStringLiteral(":/icons/ui/")))
-                {
-                    return lineIcon(request.iconPath, request.tint);
-                }
-                return QIcon(request.iconPath);
-            }
-            // 非图片（exe / dll / lnk）或坏图：按文件向 shell 要图标，
-            // 拿不到再继续走下面的系统图标，避免「自定义路径存在但解不出来」时整项空白
-            QIcon asFile;
-            if (isShortcutPath(request.iconPath))
-            {
-                // 用户把 .lnk 当自定义图标时也不能带箭头：QFileIconProvider
-                // 取到的快捷方式图标带箭头
-                asFile = shellIconWithoutOverlays(custom.absoluteFilePath());
-                if (asFile.isNull())
-                {
-                    qCWarning(lcIconLoader)
-                        << "快捷方式自定义图标解析失败，退回 QFileIconProvider（会带箭头）"
-                        << request.iconPath;
-                }
-            }
-            if (asFile.isNull())
-            {
-                asFile = m_provider.icon(custom);
-            }
-            if (!asFile.pixmap(32).isNull())
-            {
-                return asFile;
-            }
+            *icon = lineIcon(request.iconPath, request.tint);
+            return true;
+        }
+        *icon = QIcon(request.iconPath);
+        return true;
+    }
+    // 非图片（exe / dll / lnk）或坏图：按文件向 shell 要图标，
+    // 拿不到再让后面两段兜底，避免「自定义路径存在但解不出来」时整项空白
+    QIcon asFile;
+    if (isShortcutPath(request.iconPath))
+    {
+        // 用户把 .lnk 当自定义图标时也不能带箭头：QFileIconProvider 取到的快捷方式图标带箭头
+        asFile = shellIconWithoutOverlays(custom.absoluteFilePath());
+        if (asFile.isNull())
+        {
+            qCWarning(lcIconLoader)
+                << "快捷方式自定义图标解析失败，退回 QFileIconProvider（会带箭头）"
+                << request.iconPath;
         }
     }
+    if (asFile.isNull())
+    {
+        asFile = m_provider.icon(custom);
+    }
+    if (asFile.pixmap(32).isNull())
+    {
+        return false;
+    }
+    *icon = asFile;
+    return true;
+}
 
-    // 2. 小部件入口：图标由条目自带（应用中心写入 内置资源），不再维护第二张映射表
+bool IconLoader::resolveBuiltinIcon(const IconRequest& request, QIcon* icon) const
+{
+    Q_ASSERT(icon != nullptr);
+    // 1. 小部件入口：图标由条目自身的 iconPath 决定（应用中心写入的是内置资源路径）
     if (request.itemClass == core::ItemClass::Widget)
     {
         if (request.iconPath.endsWith(QStringLiteral(".png")))
         {
-            return QIcon(request.iconPath);
+            *icon = QIcon(request.iconPath);
+            return true;
         }
         if (request.iconPath.startsWith(QStringLiteral(":/icons/ui/")))
         {
-            return lineIcon(request.iconPath, request.tint);
+            *icon = lineIcon(request.iconPath, request.tint);
+            return true;
         }
-        return tileIcon(QStringLiteral(":/icons/app/widgets.png"),
-                        QStringLiteral(":/icons/app/widgets.png"));
+        *icon = tileIcon(QStringLiteral(":/icons/app/widgets.png"),
+                         QStringLiteral(":/icons/app/widgets.png"));
+        return true;
     }
 
-    // 3. 开始菜单按 itemClass 判定（target 恒为空）；计算机 / 回收站 / 终端按 target 判定，
+    // 2. 开始菜单按 itemClass 判定（target 恒为空）；计算机 / 回收站 / 终端按 target 判定，
     //    旧配置里 itemClass 可能为空，只按 target 才能命中
     const QString targetLower = request.target.toLower();
     if (request.itemClass == core::ItemClass::StartMenu)
     {
-        return tileIcon(QStringLiteral(":/icons/app/start-menu.png"),
-                        QStringLiteral(":/icons/app/start-menu.png"));
+        *icon = tileIcon(QStringLiteral(":/icons/app/start-menu.png"),
+                         QStringLiteral(":/icons/app/start-menu.png"));
+        return true;
     }
     if (targetLower.startsWith(QStringLiteral("shell:mycomputerfolder")))
     {
-        return tileIcon(QStringLiteral(":/icons/app/computer.png"),
-                        QStringLiteral(":/icons/app/computer.png"));
+        *icon = tileIcon(QStringLiteral(":/icons/app/computer.png"),
+                         QStringLiteral(":/icons/app/computer.png"));
+        return true;
     }
     if (targetLower.startsWith(QStringLiteral("shell:recyclebinfolder")))
     {
-        return tileIcon(QStringLiteral(":/icons/app/trash.png"),
-                        QStringLiteral(":/icons/app/trash.png"));
+        *icon = tileIcon(QStringLiteral(":/icons/app/trash.png"),
+                         QStringLiteral(":/icons/app/trash.png"));
+        return true;
     }
     // 按基名全量比较：子串会误伤 mycmd.exe；带参数的目标先取第一段
     const QString baseName = QFileInfo(targetLower.section(QLatin1Char(' '), 0, 0)).fileName();
     if (baseName == QStringLiteral("cmd.exe") || baseName == QStringLiteral("powershell.exe") ||
         baseName == QStringLiteral("pwsh.exe") || baseName == QStringLiteral("wt.exe"))
     {
-        return tileIcon(QStringLiteral(":/icons/app/terminal.png"),
-                        QStringLiteral(":/icons/app/terminal.png"));
+        *icon = tileIcon(QStringLiteral(":/icons/app/terminal.png"),
+                         QStringLiteral(":/icons/app/terminal.png"));
+        return true;
     }
 
-    // 4. Windows 设置的 URI 没有专属 shell 图标（会退成通用文件图标），直接给齿轮
+    // 3. Windows 设置的 URI 没有专属 shell 图标（会退成通用文件图标），直接给齿轮
     if (request.itemClass == core::ItemClass::Url &&
         request.target.startsWith(QStringLiteral("ms-settings:"), Qt::CaseInsensitive))
     {
-        return tileIcon(QStringLiteral(":/icons/app/settings.png"),
-                        QStringLiteral(":/icons/app/settings.png"));
+        *icon = tileIcon(QStringLiteral(":/icons/app/settings.png"),
+                         QStringLiteral(":/icons/app/settings.png"));
+        return true;
     }
 
-    // 5. 语义类型有专属图标：来源由能力表决定，新增类型只改 core/ItemClassTraits
+    // 4. 语义类型有专属图标：来源由能力表决定，新增类型只改 core/ItemClassTraits
     switch (core::traitsOf(request.itemClass).icon)
     {
         case core::ItemIconKind::LaunchPadGrid:
-            return tileIcon(QStringLiteral(":/icons/app/launchpad.png"),
-                            QStringLiteral(":/icons/app/launchpad.png"));
+            *icon = tileIcon(QStringLiteral(":/icons/app/launchpad.png"),
+                             QStringLiteral(":/icons/app/launchpad.png"));
+            return true;
         case core::ItemIconKind::RecycleBin:
             // 与其它条目同一套玻璃砖风格；空 / 满状态由条目文案与运行点表达
-            return tileIcon(QStringLiteral(":/icons/app/trash.png"),
-                            QStringLiteral(":/icons/app/trash.png"));
+            *icon = tileIcon(QStringLiteral(":/icons/app/trash.png"),
+                             QStringLiteral(":/icons/app/trash.png"));
+            return true;
         case core::ItemIconKind::PowerFallback:
             // 系统 Computer 图标看起来像「我的电脑」，与电源语义不符：改用内置电源图标
-            return tileIcon(QStringLiteral(":/icons/app/power.png"),
-                            QStringLiteral(":/icons/app/power.png"));
+            *icon = tileIcon(QStringLiteral(":/icons/app/power.png"),
+                             QStringLiteral(":/icons/app/power.png"));
+            return true;
         case core::ItemIconKind::Divider:
-            // 分隔线不绘制图标；绘制侧按同一能力表跳过，这里返回空图标兜底
-            return {};
+            // 分隔线不绘制图标；绘制侧按同一能力表跳过，这里命中但给空图标
+            *icon = QIcon();
+            return true;
         case core::ItemIconKind::Shell:
             break;
     }
+    return false;
+}
 
-    // 6. 本地文件 / 文件夹：交给 shell 解析关联图标
-    if (!request.target.isEmpty())
+bool IconLoader::resolveFileIcon(const IconRequest& request, QIcon* icon) const
+{
+    Q_ASSERT(icon != nullptr);
+    if (request.target.isEmpty())
     {
-        const QFileInfo target(request.target);
-        if (target.exists())
-        {
-            if (isShortcutPath(request.target))
-            {
-                // .lnk 优先走不带叠加图标的路径：目标应用（或快捷方式自定义）图标，不带箭头；
-                // 取不到时退回 QFileIconProvider 兜底，至少不会让条目空白
-                const QIcon shortcut = shellIconWithoutOverlays(target.absoluteFilePath());
-                if (!shortcut.isNull())
-                {
-                    return shortcut;
-                }
-                qCWarning(lcIconLoader)
-                    << "快捷方式图标解析失败，退回 QFileIconProvider（会带箭头）" << request.target;
-            }
-            return m_provider.icon(target);
-        }
+        return false;
     }
-
-    // 7. 其余 URI 类条目（itemClass 为空的旧配置）：没有文件可查，用系统计算机图标兜底
-    return m_provider.icon(QFileIconProvider::Computer);
+    const QFileInfo target(request.target);
+    if (!target.exists())
+    {
+        return false;
+    }
+    if (isShortcutPath(request.target))
+    {
+        // .lnk 优先走不带叠加图标的路径：目标应用（或快捷方式自定义）图标，不带箭头；
+        // 取不到时退回 QFileIconProvider 兜底，至少不会让条目空白
+        const QIcon shortcut = shellIconWithoutOverlays(target.absoluteFilePath());
+        if (!shortcut.isNull())
+        {
+            *icon = shortcut;
+            return true;
+        }
+        qCWarning(lcIconLoader) << "快捷方式图标解析失败，退回 QFileIconProvider（会带箭头）"
+                                << request.target;
+    }
+    *icon = m_provider.icon(target);
+    return true;
 }
 
 QString IconLoader::cacheKey(const IconRequest& request) const
