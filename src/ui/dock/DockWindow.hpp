@@ -734,6 +734,15 @@ private:
     void openDockSettings();
 
     /**
+     * @brief 把设置对话框写回的新设置应用到运行中的 dock。
+     * @param before 改动前的设置（用来判断「改了什么」并做回滚）。
+     * @param dialog 设置对话框（换肤后要同步它自己的配色、自启动失败要回填状态）。
+     * @note 只在 `settingsEdited` 里调用；自启动是唯一写注册表的一步，失败会把模型里的值
+     *       回滚成改动前的，避免出现「开关显示开启、注册表里没有」的假状态。
+     */
+    void applyEditedSettings(const core::DockSettings& before, class DockSettingsDialog& dialog);
+
+    /**
      * @brief 打开应用中心（小部件应用 / 图标应用 / 系统应用 / 网址）。
      */
     void openAppCenter();
