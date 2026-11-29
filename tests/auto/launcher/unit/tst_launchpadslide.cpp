@@ -82,8 +82,8 @@ void LaunchPadSlideTest::totalDurationIsCapped()
     QCOMPARE(slideTotalMs(0), kSlideCellDurationMs);
     QCOMPARE(slideTotalMs(1), kSlideCellDurationMs);
     QCOMPARE(slideTotalMs(3), kSlideCellDurationMs + 2 * kSlideCellStaggerMs);
-    // 总时长不受逐格延迟上限影响：最后一格结束得多晚，收尾就得等多久
-    QCOMPARE(slideTotalMs(200), kSlideCellDurationMs + 199 * kSlideCellStaggerMs);
+    // 总时长与逐格可见度同一口径：最后一格的延迟也封顶，格子再多也不会空等
+    QCOMPARE(slideTotalMs(200), kSlideCellDurationMs + kMaxSlideStaggerMs);
     // 逐格延迟上限只影响「某一格何时开始」：第 199 格与第 16 格同时起步
     SlideWaveState state;
     state.phase = SlidePhase::Opening;

@@ -31,8 +31,6 @@ Q_DECLARE_LOGGING_CATEGORY(lcSkin)
 
 namespace my_dock::render::detail
 {
-using my_dock::core::setError;
-
 /// 皮肤标识与显示名的字符上限（docs/skin-format.md §2）。
 constexpr qint32 kMaxIdLength = 64;
 

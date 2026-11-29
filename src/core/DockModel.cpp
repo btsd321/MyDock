@@ -37,9 +37,10 @@ Q_LOGGING_CATEGORY(lcModel, "mydock.core.model")
 namespace
 {
 /// 配置格式版本，字段结构或默认值变化时递增。
-// v2：默认停靠边由「右侧」改为「底部」，并移除 v1 的两个默认条目（见 load()）
-// v3：悬停放大默认值由 25% 改为 60%，把「旧默认值 25」一次性迁移到 60（见 load()）
-// v4：「列表菜单」（Folder + 空 target）的文件夹图标换成专属 list-menu 图标（见 load()）
+// v2：默认停靠边由「右侧」改为「底部」，并移除 v1 的两个默认条目（见 migrateLegacyConfig()）
+// v3：悬停放大默认值由 25% 改为 60%，把「旧默认值 25」一次性迁移到 60（见 migrateLegacyConfig()）
+// v4：「列表菜单」（Folder + 空 target）的文件夹图标换成专属 list-menu 图标（见
+// migrateLegacyConfig()）
 constexpr qint32 kConfigVersion = 4;
 /// 配置文件的第一个版本号；缺 version 字段的文件按它处理（见 load()）。
 constexpr qint32 kFirstConfigVersion = 1;
@@ -354,6 +355,14 @@ QList<DockItem> parseItems(const QJsonArray& array)
 bool migrateLegacyConfig(qint32 configVersion, DockSettings* settings, QList<DockItem>* items)
 {
     bool changed = false;
+    // v1 的默认停靠边是右侧（写进了配置），升级时一次性迁回底部；
+    // 用户之后在 Dock 设置里选别的边会写成新版本配置，不再被覆盖
+    if (configVersion < 2 && settings->edge == Qt::RightEdge)
+    {
+        // 只改「旧默认值」：v1 里用户显式选过 top / left / bottom 的保持不变
+        settings->edge = Qt::BottomEdge;
+        changed = true;
+    }
     // v2 的悬停放大默认值是 25%：升到 v3 时抬到新默认 60%，否则老配置里写死的旧默认值
     // 会让「默认值改大」永远不生效。只把 25 当迁移信号——语义上这仍是 v3 之前的文件
     if (configVersion < 3 && settings->magnifyPercent == 25)
@@ -396,8 +405,9 @@ bool migrateLegacyConfig(qint32 configVersion, DockSettings* settings, QList<Doc
             items->end());
         if (items->isEmpty())
         {
-            // 全是这两个条目时不能留下空 dock：退回默认条目
+            // 全是这两个条目时不能留下空 dock：退回默认条目（这也是一次改动，要写回版本号）
             *items = DockModel::defaultItems();
+            changed = true;
         }
         else if (items->size() != before.size())
         {
@@ -485,13 +495,7 @@ bool DockModel::load(QString* error)
     // 缺 version 的极旧配置按 v1 处理：缺省值不能跟着 kConfigVersion 走，
     // 否则版本号一涨，这些文件就跳过了 v1→v2 那一段迁移
     const qint32 configVersion = root.value(keyVersion()).toInt(kFirstConfigVersion);
-    // v1 的默认停靠边是右侧（写进了配置），升级时一次性迁回底部；
-    // 用户之后在 Dock 设置里选别的边会写成新版本配置，不再被覆盖
-    if (configVersion < 2 && loadedSettings.edge == Qt::RightEdge)
-    {
-        // 只改「旧默认值」：v1 里用户显式选过 top / left / bottom 的保持不变
-        loadedSettings.edge = Qt::BottomEdge;
-    }
+
     // 皮肤标识：空串（或非字符串）视为未配置，保住默认的 "default"
     const QString skinId = settingsObject.value(keySkin()).toString().trimmed();
     if (!skinId.isEmpty())

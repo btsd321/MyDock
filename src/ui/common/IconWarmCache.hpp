@@ -86,7 +86,6 @@ public:
     /**
      * @brief 清空全部缓存内容（条目上限与像素比档位保留）。
      * @note 同时调用 `IconLoader::clear()`，会一并失效共享 loader 的 QIcon 与位图缓存。
-     *       只想失效某一类型时用 `invalidateClass()`。
      */
     void clear();
 
@@ -99,15 +98,6 @@ public:
      *       这里按尺寸裁剪，只丢掉真正不再需要的档位。
      */
     qsizetype retainSizeRange(qint32 minSize, qint32 maxSize);
-
-    /**
-     * @brief 失效某一类型的所有缓存条目（不动 IconLoader 的缓存）。
-     * @param itemClass 要失效的类型。
-     * @return 被移除的条目数。
-     * @note 键以类型编号开头，这里按前缀匹配；用于「只有某一类型的条目过期」的场景，
-     *       避免整表清空导致所有条目重新走 shell 解析。
-     */
-    qsizetype invalidateClass(core::ItemClass itemClass);
 
     /**
      * @brief 剔除解析失败的条目（空位图），给它们一次重试机会。

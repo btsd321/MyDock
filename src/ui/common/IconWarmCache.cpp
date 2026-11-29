@@ -80,26 +80,6 @@ bool IconWarmCache::syncDevicePixelRatio(qreal devicePixelRatio)
     return false;
 }
 
-qsizetype IconWarmCache::invalidateClass(core::ItemClass itemClass)
-{
-    // 键以类型编号开头（见 cacheKey），按前缀剔除即可，不动 IconLoader 的共享缓存
-    const QString prefix = QString::number(static_cast<qint32>(itemClass)) + QLatin1Char('|');
-    qsizetype removed = 0;
-    for (auto it = m_pixmaps.begin(); it != m_pixmaps.end();)
-    {
-        if (it.key().startsWith(prefix))
-        {
-            it = m_pixmaps.erase(it);
-            ++removed;
-        }
-        else
-        {
-            ++it;
-        }
-    }
-    return removed;
-}
-
 void IconWarmCache::clear()
 {
     m_pixmaps.clear();

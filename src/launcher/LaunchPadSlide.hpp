@@ -65,7 +65,7 @@ qreal cellSlideVisibility(const SlideWaveState& state, qsizetype index);
 /**
  * @brief 整段波浪动画的总时长。
  * @param cellCount 参与动画的格子数。
- * @return 单格时长 + 最后一格的延迟（延迟有上限）。
+ * @return 单格时长 + 最后一格的延迟（延迟按 `kMaxSlideStaggerMs` 封顶，与逐格可见度同一口径）。
  */
 qint64 slideTotalMs(qsizetype cellCount);
 }  // namespace my_dock::launcher
