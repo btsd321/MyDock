@@ -47,6 +47,7 @@
 #include <utility>
 
 #include "core/DroppedPath.hpp"
+#include "dock/DockLayout.hpp"
 #include "core/ItemClassTraits.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/FolderMenu.hpp"
