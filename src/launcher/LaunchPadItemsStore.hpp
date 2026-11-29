@@ -81,7 +81,8 @@ public:
      * @param items 输出参数：成功时写入归一化后的条目；失败时保持原值不动。
      * @param error 可选输出参数，失败时写入可读的中文错误描述。
      * @return 成功（含文件不存在，按空集合处理）返回 true；
-     *         文件不可读、JSON 损坏、根节点不是对象、版本不支持或 items 不是数组返回 false。
+     *         文件不可读、超过 8 MiB 上限、读取中途失败、JSON 损坏、根节点不是对象、
+     *         版本不支持或 items 不是数组返回 false。
      * @note 单条条目字段有问题只丢弃该条并记日志，不影响整体加载。
      */
     bool load(QList<LaunchPadItem>& items, QString* error = nullptr) const;

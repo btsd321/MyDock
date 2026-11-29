@@ -12,6 +12,7 @@ add_library(my_dock_core STATIC
     DroppedPath.cpp
     DroppedPath.hpp
     ErrorReport.hpp
+    JsonFile.hpp
     PathText.hpp
     RunningMatch.cpp
     RunningMatch.hpp
