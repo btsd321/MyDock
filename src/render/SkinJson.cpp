@@ -4,7 +4,8 @@
  *
  * @details
  * 校验顺序与降级策略严格按 docs/skin-format.md §8：
- * - 整体失败：skin.json 缺失 / 超过大小上限 / 打开失败 / JSON 解析失败 / 顶层不是对象；
+ * - 整体失败：skin.json 缺失 / 超过大小上限 / 打开或读取失败 / JSON 解析失败 /
+ *   顶层不是对象；
  * - 局部降级：未知键忽略、类型不符用默认值、数值越界钳制、颜色非法用默认值、
  *   图片路径不合规或方向分段不全时整组作废。局部降级只写 qCWarning，不污染 error。
  *
@@ -19,16 +20,14 @@
 
 #include <QColor>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QJsonValue>
 #include <QLoggingCategory>
 #include <QRegularExpression>
 #include <QtGlobal>
 
+#include "core/JsonFile.hpp"
 #include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinJson.hpp"
@@ -478,46 +477,39 @@ QString normalizedDisplayName(const QString& rawName, const QString& fallbackId)
 bool readSkinObject(const QString& baseDirectory, QJsonObject& root, QString* error)
 {
     const QString jsonPath = baseDirectory + QLatin1Char('/') + skinJsonName();
-    const QFileInfo jsonInfo(jsonPath);
-    if (!jsonInfo.exists())
+    const core::JsonFileResult read = core::readJsonObjectFile(jsonPath, kMaxSkinJsonBytes);
+    switch (read.status)
     {
-        setError(error, QStringLiteral("皮肤目录缺少 skin.json：%1")
-                            .arg(core::toUserPath(baseDirectory)));
-        return false;
-    }
-    if (jsonInfo.size() > kMaxSkinJsonBytes)
-    {
-        setError(error, QStringLiteral("皮肤配置过大（%1 字节，上限 %2 字节）：%3")
-                            .arg(jsonInfo.size())
-                            .arg(kMaxSkinJsonBytes)
-                            .arg(core::toUserPath(jsonPath)));
-        return false;
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            setError(
+                error,
+                QStringLiteral("皮肤目录缺少 skin.json：%1").arg(core::toUserPath(baseDirectory)));
+            return false;
+        case core::JsonFileStatus::OpenFailed:
+        case core::JsonFileStatus::ReadFailed:
+            setError(error, QStringLiteral("无法读取皮肤配置：%1").arg(core::toUserPath(jsonPath)));
+            return false;
+        case core::JsonFileStatus::TooLarge:
+            setError(error, QStringLiteral("皮肤配置过大（%1 字节，上限 %2 字节）：%3")
+                                .arg(read.size)
+                                .arg(kMaxSkinJsonBytes)
+                                .arg(core::toUserPath(jsonPath)));
+            return false;
+        case core::JsonFileStatus::ParseFailed:
+            setError(error, QStringLiteral("皮肤配置解析失败：%1（偏移 %2）")
+                                .arg(read.detail)
+                                .arg(read.offset));
+            return false;
+        case core::JsonFileStatus::NotObject:
+            setError(
+                error,
+                QStringLiteral("皮肤配置根节点不是 JSON 对象：%1").arg(core::toUserPath(jsonPath)));
+            return false;
     }
 
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        setError(error,
-                 QStringLiteral("无法读取皮肤配置：%1").arg(core::toUserPath(jsonPath)));
-        return false;
-    }
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    file.close();
-    if (parseError.error != QJsonParseError::NoError)
-    {
-        setError(error, QStringLiteral("皮肤配置解析失败：%1（偏移 %2）")
-                            .arg(parseError.errorString())
-                            .arg(parseError.offset));
-        return false;
-    }
-    if (!document.isObject())
-    {
-        setError(error, QStringLiteral("皮肤配置根节点不是 JSON 对象：%1")
-                            .arg(core::toUserPath(jsonPath)));
-        return false;
-    }
-    root = document.object();
+    root = read.object;
     return true;
 }
 
@@ -564,33 +556,27 @@ QString readDisplayName(const QString& directory)
 {
     const QString id = QFileInfo(directory).fileName();
     const QString jsonPath = directory + QLatin1Char('/') + skinJsonName();
-    const QFileInfo jsonInfo(jsonPath);
-    if (!jsonInfo.exists())
+    const core::JsonFileResult read = core::readJsonObjectFile(jsonPath, kMaxSkinJsonBytes);
+    switch (read.status)
     {
-        qCDebug(lcSkin) << "皮肤目录没有 skin.json，显示名退回目录名:" << directory;
-        return id;
-    }
-    if (jsonInfo.size() > kMaxSkinJsonBytes)
-    {
-        qCWarning(lcSkin) << "皮肤配置过大，显示名退回目录名:" << directory << jsonInfo.size();
-        return id;
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            qCDebug(lcSkin) << "皮肤目录没有 skin.json，显示名退回目录名:" << directory;
+            return id;
+        case core::JsonFileStatus::TooLarge:
+            qCWarning(lcSkin) << "皮肤配置过大，显示名退回目录名:" << directory << read.size;
+            return id;
+        case core::JsonFileStatus::OpenFailed:
+            qCWarning(lcSkin) << "皮肤配置无法读取，显示名退回目录名:" << directory;
+            return id;
+        case core::JsonFileStatus::ReadFailed:
+        case core::JsonFileStatus::ParseFailed:
+        case core::JsonFileStatus::NotObject:
+            qCWarning(lcSkin) << "皮肤配置无法解析，显示名退回目录名:" << directory;
+            return id;
     }
 
-    QFile file(jsonPath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        qCWarning(lcSkin) << "皮肤配置无法读取，显示名退回目录名:" << directory;
-        return id;
-    }
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    file.close();
-    if (parseError.error != QJsonParseError::NoError || !document.isObject())
-    {
-        qCWarning(lcSkin) << "皮肤配置无法解析，显示名退回目录名:" << directory;
-        return id;
-    }
-    return normalizedDisplayName(readString(document.object(), QStringLiteral("name"), QString()),
-                                 id);
+    return normalizedDisplayName(readString(read.object, QStringLiteral("name"), QString()), id);
 }
 }  // namespace my_dock::render::detail

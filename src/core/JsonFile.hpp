@@ -5,7 +5,7 @@
  * @details
  * `readJsonObjectFile()` 负责「打开 → 限额 → 读取 → 解析 → 要求根是对象」，
  * `writeJsonObjectFile()` 负责「QSaveFile 写入 → 提交」。两者都只返回状态与必要的
- * 细节（解析器描述、字节偏移、字节数），错误文案由调用方按自己的措辞组装。
+ * 细节（文件错误描述、解析器描述、字节偏移、字节数），错误文案由调用方按自己的措辞组装。
  *
  * @note 只依赖 QtCore，不碰 UI：可在无 GUI 的单测里用临时目录跑。
  */
@@ -26,13 +26,13 @@ namespace my_dock::core
  */
 enum class JsonFileStatus
 {
-    Ok,          ///< 读取并解析成功，根节点是对象
-    Missing,     ///< 文件不存在
-    OpenFailed,  ///< 打不开（权限、被占用等；不含「不存在」）
-    TooLarge,    ///< 超过调用方给的上限
-    ReadFailed,  ///< 打开成功但读取中途失败（磁盘错误等）
-    ParseFailed, ///< JSON 语法错误，细节见 `detail` / `offset`
-    NotObject,   ///< 语法正确但根节点不是对象
+    Ok,           ///< 读取并解析成功，根节点是对象
+    Missing,      ///< 文件不存在
+    OpenFailed,   ///< 打不开（权限、被占用等；不含「不存在」）
+    TooLarge,     ///< 超过调用方给的上限
+    ReadFailed,   ///< 打开成功但读取中途失败（磁盘错误等）
+    ParseFailed,  ///< JSON 语法错误，细节见 `detail` / `offset`
+    NotObject,    ///< 语法正确但根节点不是对象
 };
 
 /**
@@ -42,7 +42,8 @@ struct JsonFileResult
 {
     JsonFileStatus status{JsonFileStatus::Ok};  ///< 结果种类
     QJsonObject object;                         ///< `Ok` 时有效
-    QString detail;                             ///< `ParseFailed` 时的解析器描述
+    QString detail;                             ///< `OpenFailed` / `ReadFailed` 时的文件错误描述，
+                                                ///< `ParseFailed` 时的解析器描述
     qint64 offset{0};                           ///< `ParseFailed` 时的字节偏移
     qint64 size{0};                             ///< 实际文件大小（未能打开时为 0）
 };
@@ -67,6 +68,10 @@ inline JsonFileResult readJsonObjectFile(const QString& path, qint64 maxBytes)
         // 会把「父目录无搜索权限」等 stat 失败也报成不存在
         result.status = file.error() == QFileDevice::FileNotFoundError ? JsonFileStatus::Missing
                                                                        : JsonFileStatus::OpenFailed;
+        if (result.status == JsonFileStatus::OpenFailed)
+        {
+            result.detail = file.errorString();
+        }
         return result;
     }
 
@@ -89,6 +94,7 @@ inline JsonFileResult readJsonObjectFile(const QString& path, qint64 maxBytes)
     {
         file.close();
         result.status = JsonFileStatus::ReadFailed;
+        result.detail = file.errorString();
         return result;
     }
     file.close();
@@ -118,10 +124,10 @@ inline JsonFileResult readJsonObjectFile(const QString& path, qint64 maxBytes)
  */
 enum class JsonWriteStatus
 {
-    Ok,              ///< 写入并提交成功
-    OpenFailed,      ///< 打不开目标文件（权限、目录不存在等）
-    WriteIncomplete, ///< 写入字节数不足（随后已取消临时文件）
-    CommitFailed,    ///< 提交（原子替换）失败
+    Ok,               ///< 写入并提交成功
+    OpenFailed,       ///< 打不开目标文件（权限、目录不存在等）
+    WriteIncomplete,  ///< 写入字节数不足（随后已取消临时文件）
+    CommitFailed,     ///< 提交（原子替换）失败
 };
 
 /**
