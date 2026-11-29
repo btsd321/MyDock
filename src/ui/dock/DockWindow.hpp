@@ -737,10 +737,13 @@ private:
      * @brief 把设置对话框写回的新设置应用到运行中的 dock。
      * @param before 改动前的设置（用来判断「改了什么」并做回滚）。
      * @param dialog 设置对话框（换肤后要同步它自己的配色、自启动失败要回填状态）。
-     * @note 只在 `settingsEdited` 里调用；自启动是唯一写注册表的一步，失败会把模型里的值
-     *       回滚成改动前的，避免出现「开关显示开启、注册表里没有」的假状态。
+     * @note **前提**：调用方必须先把新设置写进模型（`m_model.setSettings(next)`），本函数再
+     *       读一次模型当作「改动后」；先调本函数会读到和 `before` 相同的内容而什么都不做。
+     * @note 自启动是唯一写注册表的一步，失败会把模型里的值回滚成改动前的，避免出现
+     *       「开关显示开启、注册表里没有」的假状态；失败时还会从设置对话框里弹一个模态警告。
+     * @note 除了那条提前返回，其余路径最后都会 `scheduleSettingsSave()` 安排延迟落盘。
      */
-    void applyEditedSettings(const core::DockSettings& before, class DockSettingsDialog& dialog);
+    void applyEditedSettings(const core::DockSettings& before, DockSettingsDialog& dialog);
 
     /**
      * @brief 打开应用中心（小部件应用 / 图标应用 / 系统应用 / 网址）。
