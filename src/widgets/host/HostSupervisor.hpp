@@ -16,8 +16,8 @@
  * - **心跳**：每 `pingIntervalMs` 发一次 `host.ping`，`pingTimeoutMs` 内没响应记一次超时，
  *   连续 `maxPingTimeouts` 次就结束宿主并计入崩溃；
  * - **重启**：按 1、2、4、8、16 秒退避；`crashBudgetWindowMs` 内崩溃次数超过
- *   `crashBudgetCount` 次即停止重启（`HostState::GaveUp`），由 dock 显示「小部件宿主已停止
- *   （点击重启）」，用户点击后调 `restartHost()` 并清零预算。
+ *   `crashBudgetCount` 次即停止重启（`HostState::GaveUp`）。这是终态：dock 清掉不可信的
+ *   实例缓存，要恢复只能重启 dock。
  *
  * @note
  * - 全部异步：只挂事件循环里的定时器与套接字信号，不做阻塞等待（唯一例外是析构时对已被
@@ -159,7 +159,7 @@ public:
         return static_cast<qint32>(qMin<qint64>(delay, m_backoffMaxMs));
     }
 
-    /// @brief 清零全部记录与退避档位（手动重启用）。
+    /// @brief 清零全部记录与退避档位（configure 与「预算耗尽后重新开始」时用）。
     void reset()
     {
         m_crashTimes.clear();
@@ -202,7 +202,8 @@ private:
  *    |                                               |
  *    +--shutdownHost()-------------------------------+
  * Starting/Ready --失败且预算未耗尽--> Restarting --退避到期--> Starting
- * Starting/Ready --失败且预算耗尽----> GaveUp --restartHost()--> Starting
+ * Starting/Ready --失败且预算耗尽----> GaveUp（终态，重启 dock 才恢复）
+ * Stopped/Restarting --监听失败或宿主程序缺失--> GaveUp（不记崩溃、不查预算）
  * ```
  */
 class HostSupervisor final : public QObject
@@ -213,8 +214,8 @@ public:
     /**
      * @brief 监督者的运行状态。
      *
-     * @note `GaveUp` 是给 UI 的明确信号：显示「小部件宿主已停止（点击重启）」，只提供
-     *       `restartHost()` 一条恢复路径（或等用户重启 dock）。
+     * @note `GaveUp` 是终态：崩溃次数超过预算后不再重启，dock 会清掉实例缓存；
+     *       恢复只能通过重启 dock。
      */
     enum class HostState : qint32
     {
@@ -222,7 +223,7 @@ public:
         Starting = 1,    ///< 已拉起进程，等待连接与 `host.hello`
         Ready = 2,       ///< 握手完成，可以收发命令
         Restarting = 3,  ///< 崩溃后等待退避定时器到期
-        GaveUp = 4       ///< 崩溃次数超过预算，已停止重启，等用户手动重启
+        GaveUp = 4       ///< 崩溃超预算或宿主不可用，已停止重启（终态，重启 dock 才恢复）
     };
     Q_ENUM(HostState)
 
@@ -272,8 +273,8 @@ public:
 
     /**
      * @brief 启动宿主：监听管道、生成令牌、拉起进程。
-     * @note 幂等：已在运行、正在退避或已放弃重启时调用不会重复拉起（`GaveUp` 请用
-     *       `restartHost()`）。监听失败或宿主程序缺失时发 `hostError()` 并进入 `GaveUp`。
+     * @note 幂等：已在运行、正在退避或已放弃重启时调用不会重复拉起（`GaveUp` 是终态）。
+     *       监听失败或宿主程序缺失时发 `hostError()` 并进入 `GaveUp`。
      */
     void start();
 
@@ -284,11 +285,6 @@ public:
      */
     void shutdownHost();
 
-    /**
-     * @brief 手动重启宿主并清零崩溃预算（UI「小部件宿主已停止（点击重启）」用）。
-     * @note 先结束仍在运行的宿主进程，再按 `start()` 的流程重新拉起。
-     */
-    void restartHost();
 
     /// @brief 当前状态。
     HostState state() const;
@@ -574,7 +570,6 @@ private:
 
     HostState m_state{HostState::Stopped};  ///< 当前状态
     bool m_shuttingDown{false};             ///< 是否处于正常关闭流程
-    bool m_restartPending{false};           ///< 是否已有排队中的重启
 };
 
 /**

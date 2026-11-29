@@ -277,9 +277,8 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
         }
     }
 
-    // 回收站双帧：只有配置里放了回收站条目才注册外壳通知，避免无谓的系统资源占用
-    connect(&m_recycleBin, &win::RecycleBinMonitor::fullChanged, this,
-            &DockWindow::onRecycleBinFullChanged);
+    // 回收站监听：只有配置里放了回收站条目才注册外壳通知，避免无谓的系统资源占用。
+    // 空 / 满状态只影响右键菜单项（清空可用性），图标不再双帧切换。
     const bool hasRecycle =
         std::any_of(m_model.items().cbegin(), m_model.items().cend(),
                     [](const core::DockItem& item)
@@ -1325,7 +1324,8 @@ void DockWindow::showDock()
     {
         resize(m_visibleRect.size());
     }
-    // 外壳通知不保证送达：唤出时主动校正一次回收站图标
+
+    // 外壳通知不保证送达：唤出时主动校正一次空 / 满状态（右键菜单的清空可用性）
     m_recycleBin.refresh();
 
     m_slide.stop();

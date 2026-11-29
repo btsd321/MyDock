@@ -3,12 +3,15 @@
  * @brief  图标获取与缓存：把 dock 条目解析成可绘制的 QIcon。
  *
  * @details
- * 图标来源优先级：
- * 1. 条目自带的 iconPath（用户自定义图标）；
- * 2. 系统 shell 图标（exe / 文件夹由 QFileIconProvider 读取关联图标；.lnk 走
- *    win::shellIconWithoutOverlays()，避免被叠加快捷方式箭头）；
- * 3. 回收站 / 计算机 / 开始菜单 / 终端取内置玻璃砖，不随系统空满换图；
- * 4. URI 类条目（如 ms-settings:）使用系统「计算机」图标兜底。
+ * 解析顺序（与 `resolve()` 里的编号一致）：
+ * 1. 条目自带的 iconPath（用户自定义图标；资源里的 SVG 按皮肤描边色染色）；
+ * 2. 小部件条目：图标由条目自带的内置资源决定；
+ * 3. 开始菜单 / 计算机 / 回收站 / 终端按 itemClass 或 target 命中内置玻璃砖；
+ * 4. `ms-settings:` 直接给齿轮，不去问 shell；
+ * 5. 其余语义类型按 `core::ItemClassTraits` 的 `icon` 能力取内置玻璃砖；
+ * 6. 本地文件 / 文件夹交给 shell（`QFileIconProvider`，.lnk 走
+ *    win::shellIconWithoutOverlays() 避免叠加箭头）；
+ * 7. 其余 URI 类条目用系统「计算机」图标兜底。
  *
  * @note
  * - 缓存键包含 target 与 iconPath，避免不同条目复用同一张错误图标。
@@ -98,13 +101,6 @@ public:
      *       QIcon 解析与尺寸无关，全部丢掉会让每个档位重走一遍 shell 解析。
      */
     void clearPixmapCache();
-
-    /**
-     * @brief 切换回收站图标的空 / 满帧。
-     * @param full 回收站是否非空。
-     * @return 状态确实变化返回 true，调用方据此决定是否重绘。
-     */
-    bool setRecycleBinFull(bool full);
 
 private:
     /**

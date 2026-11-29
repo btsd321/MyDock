@@ -691,16 +691,6 @@ QString WidgetStore::defaultConfigDirectory()
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
 }
 
-QString WidgetStore::defaultFilePath()
-{
-    return QDir(defaultConfigDirectory()).absoluteFilePath(widgetStoreFileName());
-}
-
-QString WidgetStore::defaultDataDirectory()
-{
-    return defaultDataDirectoryFor(defaultConfigDirectory());
-}
-
 QList<WidgetScreen> WidgetStore::screensFromGui()
 {
     QList<WidgetScreen> screens;
@@ -846,11 +836,6 @@ QString WidgetStore::dataFileName(QStringView instanceId)
 void WidgetStore::setScreens(const QList<WidgetScreen>& screens)
 {
     m_screens = screens;
-}
-
-QList<WidgetScreen> WidgetStore::screens() const
-{
-    return m_screens;
 }
 
 bool WidgetStore::load(QString* error)
