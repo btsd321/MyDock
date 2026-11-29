@@ -45,13 +45,7 @@ void SettingCard::setStyle(const UiStyle& style)
     m_content->setContentsMargins(0, style.space2, 0, 0);
     m_content->setSpacing(style.space2);
 
-    QFont titleFont = font();
-    titleFont.setPixelSize(style.sectionSize);
-    titleFont.setWeight(QFont::DemiBold);
-    m_title->setFont(titleFont);
-    m_title->setStyleSheet(QStringLiteral("color: %1; font-size: %2px; font-weight: 600;")
-                               .arg(style.text.name())
-                               .arg(style.sectionSize));
+    m_title->setStyleSheet(titleStyleSheet(style.text, style.sectionSize));
 
     QFont captionFont = font();
     captionFont.setPixelSize(style.captionSize);

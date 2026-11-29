@@ -184,11 +184,8 @@ QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
     }
 
     auto* menu = new QMenu(this);
-    // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，与 DockWindow 的处理一致：
-    // 缺这两个标志时 Windows 会用窗口底色填满圆角，alpha 也不参与合成
-    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint |
-                         Qt::NoDropShadowWindowHint);
-    menu->setAttribute(Qt::WA_TranslucentBackground);
+    // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，外壳统一由 MenuTheme 设置
+    applyMenuChrome(*menu);
     menu->setStyleSheet(menuStyleSheet(m_skin));
     menu->setMinimumWidth(menuMinimumWidth());
 

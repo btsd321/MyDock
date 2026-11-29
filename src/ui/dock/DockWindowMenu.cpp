@@ -60,10 +60,9 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
     cancelHide();
 
     QMenu menu(this);
-    // 圆角与半透明面板要求弹出窗口无边框 + 分层窗口：不加这两个标志时 Windows 会用
-    // 窗口底色填满圆角、alpha 也不参与合成（样式表本身没错，是宿主窗口没配好）
-    menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-    menu.setAttribute(Qt::WA_TranslucentBackground);
+    // 圆角与半透明面板要求弹出窗口无边框 + 分层窗口，外壳统一由 MenuTheme 设置：
+    // 不加这两个标志时 Windows 会用窗口底色填满圆角、alpha 也不参与合成
+    applyMenuChrome(menu);
     // 菜单与 dock 同屏出现：样式表按当前皮肤生成；QMenu 没有 setIconSize()，
     // 图标边长由样式表里的 `QMenu::icon{width/height}` 控制（见 MenuTheme）
     menu.setStyleSheet(menuStyleSheet(m_skinManager.skin()));
@@ -73,9 +72,7 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
     // 不逐个设置的话「添加图标 / 小部件」等子菜单会退回不透明窗口
     for (QMenu* submenu : menu.findChildren<QMenu*>())
     {
-        submenu->setWindowFlags(submenu->windowFlags() | Qt::FramelessWindowHint |
-                                Qt::NoDropShadowWindowHint);
-        submenu->setAttribute(Qt::WA_TranslucentBackground);
+        applyMenuChrome(*submenu);
         submenu->setStyleSheet(menuStyleSheet(m_skinManager.skin()));
         submenu->setMinimumWidth(menuMinimumWidth());
     }
@@ -515,10 +512,8 @@ void DockWindow::showPowerMenu()
     cancelHide();
 
     QMenu menu(this);
-    // 与 dock 右键菜单同一套样式、图标与圆角：无边框 + 分层窗口缺一不可，
-    // 否则 Windows 会用窗口底色填满圆角，alpha 也不参与合成
-    menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-    menu.setAttribute(Qt::WA_TranslucentBackground);
+    // 与 dock 右键菜单同一套样式、图标与圆角：外壳统一由 MenuTheme 设置
+    applyMenuChrome(menu);
     menu.setStyleSheet(menuStyleSheet(m_skinManager.skin()));
     menu.setMinimumWidth(menuMinimumWidth());
     QAction* lockAction = menu.addAction(actionIcon(MenuAction::Lock), tr("锁定"));
