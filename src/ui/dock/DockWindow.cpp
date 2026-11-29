@@ -80,6 +80,22 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 {
     initWindowFlags();
 
+    // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率；
+    // 节拍变化时要同时下发给让位动画、悬停放大与启动台，否则它们还按旧节拍推进。
+    // 必须装在 applySkin() 之前：它内部的几何重算会走 updateMagnifyFrame() → 请求重绘
+    m_frames.configure(
+        [this]()
+        {
+            update();
+        },
+        [this](qint32 fps, qint32 intervalMs)
+        {
+            m_dropAnimTimer.setInterval(intervalMs);
+            // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时仍按 5ms 重画
+            m_magnify.setFrameIntervalMs(intervalMs);
+            // 启动台窗口可能还没建：控制器先存下，建窗时补下发
+            m_launchPad.setRenderFps(fps);
+        });
     // 小部件宿主与全局热键：构造只建对象（HostSupervisor 由 m_widgetHost 持有，
     // 它不读文件、不起进程），真正的 start() / RegisterHotKey 推迟到首次 showEvent，
     // 避免构造期占用系统级资源
@@ -176,21 +192,6 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
     connect(m_dropHandler, &UrlDropHandler::dragMoved, this, &DockWindow::onExternalDragMoved);
     connect(m_dropHandler, &UrlDropHandler::pathsDropped, this, &DockWindow::onPathsDropped);
 
-    // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率；
-    // 节拍变化时要同时下发给让位动画、悬停放大与启动台，否则它们还按旧节拍推进
-    m_frames.configure(
-        [this]()
-        {
-            update();
-        },
-        [this](qint32 fps, qint32 intervalMs)
-        {
-            m_dropAnimTimer.setInterval(intervalMs);
-            // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时仍按 5ms 重画
-            m_magnify.setFrameIntervalMs(intervalMs);
-            // 启动台窗口可能还没建：控制器先存下，建窗时补下发
-            m_launchPad.setRenderFps(fps);
-        });
     // 让位动画的步进跟随「绘制帧率」设置（30/60/90/120），只在有拖入状态或动画没收敛时运行
     applyFrameRate(m_model.settings().renderFps);
     connect(&m_dropAnimTimer, &QTimer::timeout, this, &DockWindow::advanceDropAnimation);

@@ -38,10 +38,11 @@ public:
      */
     using IntervalFn = std::function<void(qint32 fps, qint32 intervalMs)>;
 
+    /// @brief 构造未注入回调的节拍器：调用 configure() 之后才会驱动重绘。
     DockFramePacer() = default;
 
     /**
-     * @brief 注入回调并启动内部定时器（只调用一次，构造窗口时）。
+     * @brief 注入回调并配置内部定时器（只调用一次；定时器在首次 requestRepaint() 时启动）。
      * @param repaint 立即重绘一帧。
      * @param onIntervalChanged 帧率 / 间隔变化时下发（让位动画、悬停放大、启动台共用）。
      */
@@ -63,14 +64,14 @@ public:
     /// @brief 申请重绘一帧：已排定则合并，未到期则等到节拍点。
     void requestRepaint();
 
-    /// @brief 标记「刚刚画完一帧」：把节拍起点对齐到这一帧。
+    /// @brief 标记一帧开始：把节拍起点对齐到当前帧，供 requestRepaint() 算下一帧。
     void markPainted();
 
-    /// @brief 运行期生效帧率（可能已被自动降档）。
+    /**
+     * @brief 运行期生效帧率（可能已被自动降档）。
+     * @return 当前生效帧率（30 / 60 / 90 / 120）。
+     */
     qint32 effectiveFps() const;
-
-    /// @brief 当前帧间隔（毫秒）。
-    qint32 intervalMs() const;
 
 private:
     /// @brief 帧率变化后重算间隔并下发。
@@ -83,8 +84,11 @@ private:
     IntervalFn m_onIntervalChanged;  ///< 节拍下发回调
     QTimer m_pacer;                  ///< 帧节奏单次定时器
     QElapsedTimer m_lastPaintClock;  ///< 上一次绘制时刻（算离下一帧还差多少）
-    qint32 m_effectiveFps{60};       ///< 运行期帧率（可能已被自动降档）
-    qint32 m_intervalMs{16};         ///< 当前帧间隔（毫秒）
-    qint32 m_slowPaintFrames{0};     ///< 连续超预算帧数
+    /// 默认帧间隔（毫秒）：60 帧/秒，与 DockSettings 的 renderFps 默认值一致
+    static constexpr qint32 kDefaultFrameIntervalMs = 16;
+
+    qint32 m_effectiveFps{60};                     ///< 运行期帧率（可能已被自动降档）
+    qint32 m_intervalMs{kDefaultFrameIntervalMs};  ///< 当前帧间隔（毫秒）
+    qint32 m_slowPaintFrames{0};                   ///< 连续超预算帧数
 };
 }  // namespace my_dock::ui

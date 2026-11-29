@@ -56,7 +56,6 @@
  */
 #pragma once
 
-#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QLoggingCategory>

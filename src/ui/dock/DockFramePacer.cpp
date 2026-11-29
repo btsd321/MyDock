@@ -3,6 +3,8 @@
  * @brief  帧节奏控制器实现（节拍合并与慢帧降档，说明见头文件）。
  */
 #include <QLoggingCategory>
+#include <algorithm>
+#include <array>
 #include <utility>
 
 #include "core/DockSettings.hpp"
@@ -14,9 +16,6 @@ namespace my_dock::ui
 {
 namespace
 {
-/// 默认帧间隔（毫秒）：60 帧/秒，与 DockSettings 的 renderFps 默认值一致。
-constexpr qint32 kDefaultFrameIntervalMs = 16;
-
 /// 连续多少帧超预算才降一档：太灵敏会被计时抖动触发，太钝则卡顿明显后才降。
 constexpr qint32 kSlowFramesBeforeDowngrade = 20;
 
@@ -65,8 +64,11 @@ void DockFramePacer::notePaintCost(qint32 costMs, bool painted)
         return;
     }
     m_slowPaintFrames = 0;
-    // 已在最低档时上面已提前返回，这里必然能降一档（120→90→60→30）
-    m_effectiveFps = (m_effectiveFps > 90) ? 90 : (m_effectiveFps > 60) ? 60 : 30;
+    // 档位表只在 core 维护：降一档 = 取当前档位的下一档（120→90→60→30）。
+    // 已在最低档时上面已提前返回，这里必然能取到更小的一档
+    const std::array<qint32, 4>& levels = core::renderFpsLevels();
+    const auto current = std::lower_bound(levels.begin(), levels.end(), m_effectiveFps);
+    m_effectiveFps = current == levels.begin() ? levels.front() : *(current - 1);
     publishInterval();
     qCInfo(lcDockFramePace) << "render fps downgraded to" << m_effectiveFps;
 }
@@ -98,11 +100,6 @@ void DockFramePacer::markPainted()
 qint32 DockFramePacer::effectiveFps() const
 {
     return m_effectiveFps;
-}
-
-qint32 DockFramePacer::intervalMs() const
-{
-    return m_intervalMs;
 }
 
 void DockFramePacer::publishInterval()
