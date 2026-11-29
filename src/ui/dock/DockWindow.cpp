@@ -55,9 +55,10 @@
 
 #include "core/AppInfo.hpp"
 #include "core/ItemClassTraits.hpp"
-#include "dock/MagnifyCursor.hpp"
 #include "core/RunningMatch.hpp"
 #include "dock/AutoHide.hpp"
+#include "dock/MagnifyCursor.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -531,7 +532,9 @@ void DockWindow::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton)
     {
         // 命中用**变换后**的矩形：放大后视觉中心与尺寸都变了，静止矩形会把点击判给邻居
-        const qsizetype index = hitIndexAt(event->position().toPoint());
+        const qsizetype index =
+            dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+                             event->position().toPoint(), itemCount(), isDragGeometry());
         // 分隔符也允许按住拖动：它同样参与排序，不能成为拖不动的死块
         if (index >= 0 && index < itemCount())
         {
@@ -557,7 +560,8 @@ void DockWindow::mouseMoveEvent(QMouseEvent* event)
     // leading，并与绘制 / 命中的坐标系不一致（见 magnifyCursorValue）
     m_lastPointerGlobal = mapToGlobal(localPosition);
     m_magnifyPointerValid = true;
-    updateHover(hitIndexAt(localPosition));
+    updateHover(dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, localPosition,
+                                 itemCount(), isDragGeometry()));
     if (!magnifyBlocked())
     {
         // 逐帧跟随光标：弹簧平滑后的位置喂给放大内核，相邻图标的倍率因此连续变化。
@@ -621,7 +625,9 @@ void DockWindow::mouseReleaseEvent(QMouseEvent* event)
     endPress();
 
     const qsizetype count = itemCount();
-    const qsizetype index = hitIndexAt(event->position().toPoint());
+    const qsizetype index =
+        dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, event->position().toPoint(),
+                         itemCount(), isDragGeometry());
     if (index >= 0 && index < count)
     {
         const core::DockItem& item = m_model.items().at(index);
@@ -881,7 +887,8 @@ void DockWindow::updateHover(qsizetype index)
             // 停靠边一并传下去：预览条要放到 dock 外侧，否则会挡住相邻图标 / 跑出屏幕
             // 锚点取**变换后**的图标矩形：预览条要跟着放大后的图标走，否则悬停放大时
             // 预览条会明显偏到邻居那一侧
-            const QRect anchorRect = m_layout.previewAnchorRect(frameItemRect(index));
+            const QRect anchorRect = m_layout.previewAnchorRect(dock::frameItemRect(
+                m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount()));
             const QRect anchor(mapToGlobal(anchorRect.topLeft()), anchorRect.size());
             m_thumbnail.show(handles, anchor, dockEdge());
             if (m_thumbnail.isVisible())
@@ -1011,7 +1018,8 @@ void DockWindow::showHoverTip()
 
     // 锚点取**变换后**的矩形：放大后图标中心外移，用静止矩形会让提示框挂在邻居头上。
     // 交叉轴仍按整条厚度计算（预览 / 提示都摆在条外，不能压住放大后的图标顶部）
-    const QRect iconRect = frameItemRect(m_hoverIndex);
+    const QRect iconRect = dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift,
+                                               m_hoverIndex, itemCount());
     const QString& name = m_model.items().at(m_hoverIndex).name;
     // 右边停靠时按文字宽度估算提示框大小，由 DockLayout 把锚点整体左移：
     // 提示框只能从锚点向右下展开，贴着屏幕右边缘会被夹回并盖住图标与光标
@@ -1038,7 +1046,7 @@ void DockWindow::enterEvent(QEnterEvent* event)
         m_magnifyPointerValid = true;
         m_cursorMain = m_layout.mainAxis(local);
         const qreal cursor =
-        dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
+            dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
         if (cursor >= 0.0)
         {
             m_magnify.snapTo(cursor, m_magnify.amount());

@@ -613,13 +613,11 @@ private:
     void updateMagnifyCursor();
 
     /**
-     * @brief 当前是否禁止放大（内部拖动 / 外部拖入 / 让位收回中 / 位置动画期间）。
-     * @return 禁止返回 true。
-     * @note 这些状态下让位偏移、插入位与窗口位置动画都要求静止几何：拖动时放大位移会与
-     *       让位叠加，滑入 / 滑出时逐帧 `setGeometry` 会与位置动画抢 `pos`。
-     * @note 外部拖入或内部换位提交后，直到让位偏移收敛（`m_resumeMagnifyAfterDrop`）
-     *       同样禁止：否则这期间一次鼠标移动就会把强度拉起来，与没归零的 dropShift 叠加。
+     * @brief 当前是否按静止几何命中（拖拽期间放大强度为 0）。
+     * @return 内部拖拽或外部拖入期间返回 true。
+     * @note 让位平移、插入位与命中都以静止矩形为准，绘制则读变换后的矩形。
      */
+    bool isDragGeometry() const;
     bool magnifyBlocked() const;
 
     /**

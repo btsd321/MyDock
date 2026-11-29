@@ -34,6 +34,7 @@
 
 #include "dock/DockLayout.hpp"
 #include "dock/MagnifyCursor.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "dock/MagnifyLayout.hpp"
 #include "ui/dock/DockWindow.hpp"
 
@@ -286,6 +287,11 @@ void DockWindow::resumeMagnify()
     updateMagnifyFrame();
 }
 
+bool DockWindow::isDragGeometry() const
+{
+    return m_dragging || m_drop.externalDragActive();
+}
+
 bool DockWindow::magnifyBlocked() const
 {
     // m_resumeMagnifyAfterDrop：外部拖入刚结束、让位偏移还在收回途中也算「禁止放大」，
@@ -294,51 +300,16 @@ bool DockWindow::magnifyBlocked() const
            m_slide.state() == QAbstractAnimation::Running;
 }
 
-QRect DockWindow::frameItemRect(qsizetype index) const
-{
-    const qsizetype count = itemCount();
-    QRect rest = m_layout.iconRect(index, count);
-    if (rest.isEmpty())
-    {
-        return {};
-    }
-
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    if (m_frameLeadingShift != 0)
-    {
-        rest.translate(horizontal ? QPoint(m_frameLeadingShift, 0)
-                                  : QPoint(0, m_frameLeadingShift));
-    }
-    const qreal scale = m_frameLayout.scales.value(index, 1.0);
-    const qreal offset = m_frameLayout.offsets.value(index, 0.0);
-    return dock::magnifiedItemRect(rest, scale, offset, m_layout.orientation());
-}
-
-qsizetype DockWindow::hitIndexAt(const QPoint& localPosition) const
-{
-    const qsizetype count = itemCount();
-    if (count <= 0)
-    {
-        return -1;
-    }
-    if (m_dragging || m_drop.externalDragActive())
-    {
-        // 拖拽期间放大强度为 0：命中必须回到静止布局，与让位 / 插入位的几何同源
-        return m_layout.indexAt(localPosition, count);
-    }
-    return m_layout.indexAtMagnified(localPosition, count, m_frameLayout.scales,
-                                     m_frameLayout.offsets, m_frameLeadingShift);
-}
-
 #ifdef MYDOCK_TESTING
 QRect DockWindow::frameItemRectForTesting(qsizetype index) const
 {
-    return frameItemRect(index);
+    return dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
 }
 
 qsizetype DockWindow::hitIndexForTesting(const QPoint& localPosition) const
 {
-    return hitIndexAt(localPosition);
+    return dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, localPosition,
+                            itemCount(), isDragGeometry());
 }
 
 qreal DockWindow::frameLeadingGrowthForTesting() const

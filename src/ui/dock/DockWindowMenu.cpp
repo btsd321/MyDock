@@ -21,6 +21,7 @@
 
 #include "core/AppInfo.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -67,7 +68,8 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
     // 图标边长由样式表里的 `QMenu::icon{width/height}` 控制（见 MenuTheme）
     menu.setStyleSheet(menuStyleSheet(m_skinManager.skin()));
     menu.setMinimumWidth(menuMinimumWidth());
-    buildContextMenu(menu, hitIndexAt(event->pos()));
+    buildContextMenu(menu, dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+                                            event->pos(), itemCount(), isDragGeometry()));
     // 子菜单是独立的 popup 顶层窗口，不会继承父菜单的窗口属性：
     // 不逐个设置的话「添加图标 / 小部件」等子菜单会退回不透明窗口
     for (QMenu* submenu : menu.findChildren<QMenu*>())
