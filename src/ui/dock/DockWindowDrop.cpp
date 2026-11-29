@@ -203,6 +203,9 @@ void DockWindow::onPathsDropped(const QStringList& paths, const QPoint& globalPo
     }
 
     m_drop.reset();
+    // reset() 会停掉让位定时器，收敛流程不会再跑：这里必须自己清掉「待恢复放大」标记，
+    // 否则 magnifyBlocked() 一直为真，松手之后悬停放大再也不出现
+    m_resumeMagnifyAfterDrop = false;
 
     // 三种落点：加入启动台（dock 图标不动）、作为 Folder 子项、在 dock 里插入新图标
     bool dockItemsChanged = false;
@@ -394,7 +397,7 @@ void DockWindow::advanceDropAnimation()
         return;
     }
     // 收敛就停表：拖拽期间状态不变时也不必每个节拍都重绘一次，
-    // 下一次落点变化（setDropTarget）或进出拖拽会重新启动
+    // 下一次落点变化（DockDropController::setTarget）或进出拖拽会重新启动
     m_drop.animation().stop();
     // 指示器已关且偏移全部归零，此刻收回为插入位多留的那一格最安全：
     // 画面里没有任何超出窗口的绘制（提前收会把退回途中的尾部图标裁掉）

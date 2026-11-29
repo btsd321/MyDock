@@ -54,9 +54,10 @@ public:
     /**
      * @brief 切换「有拖拽压在 dock 上」。
      * @param active 是否在拖入。
-     * @param resetTargets true 时把落点与指示器一并清掉（拖入结束 / 松手后）。
+     * @param dragStarted 仅拖入开始时传 true：清空上一次的落点与指示器并让位位偏移重新起步。
+     * @note 拖离与松手传 false：落点要留给随后的落库，清理走 `reset()`。
      */
-    void setExternalDragActive(bool active, bool resetTargets);
+    void setExternalDragActive(bool active, bool dragStarted);
 
     /// @brief 是否有拖拽压在 dock 上。
     bool externalDragActive() const;
@@ -64,7 +65,8 @@ public:
     /**
      * @brief 设置当前落点。
      * @param folderIndex Folder 落点；-1 表示不是 Folder。
-     * @param insertIndex 插入位；仅当两个容器落点都为 -1 时有效。
+     * @param insertIndex 插入位；仅当两个容器落点都为 -1 时有效，调用方保证非负
+     *        （`DockLayout::insertionIndexAt()` 返回 0..条目数），负值会被夹到 0。
      * @param launchpadIndex 启动台落点；-1 表示不是启动台。
      * @note 三个下标互斥：容器落点优先，都不命中才是插入模式。
      * @note 同一个落点反复进来只更新一次动画，不重算几何。

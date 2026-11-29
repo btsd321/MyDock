@@ -14,17 +14,18 @@ void DockDropController::configure(Hooks hooks)
     m_hooks = std::move(hooks);
 }
 
-void DockDropController::setExternalDragActive(bool active, bool resetTargets)
+void DockDropController::setExternalDragActive(bool active, bool dragStarted)
 {
     m_externalDragActive = active;
     if (m_hooks.externalDragActiveChanged)
     {
         m_hooks.externalDragActiveChanged(active);
     }
-    if (!resetTargets)
+    if (!dragStarted)
     {
         return;
     }
+    // 拖入开始：上一次拖拽的落点全部作废，让位偏移保留在途值（接着收敛才不会跳）
     m_indicatorActive = false;
     m_insertMode = false;
     m_insertIndex = -1;
