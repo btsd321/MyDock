@@ -9,6 +9,15 @@ mydock_add_test(
 # 因此不用 mydock_add_tests_in_dir 的目录级自动注册。
 
 mydock_add_test(
+    NAME    launchpadbackdrop
+    SOURCES tst_launchpadbackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
+    LIBS    my_dock_ui
+    LABELS  widget
+    TESTLIB OFF
+)
+
+mydock_add_test(
     NAME    modalscope
     SOURCES tst_modalscope.cpp
     LIBS    my_dock_ui

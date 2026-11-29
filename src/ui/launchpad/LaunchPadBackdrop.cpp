@@ -17,6 +17,8 @@ bool LaunchPadBackdrop::refresh(const LaunchPadBackdropRequest& request)
     {
         m_pixmap = QPixmap();
         m_key.clear();
+        // 「只告警一次」按壁纸算：请求无效时复位，换一张坏壁纸还能再提醒一次
+        m_failureLogged = false;
         return false;
     }
 

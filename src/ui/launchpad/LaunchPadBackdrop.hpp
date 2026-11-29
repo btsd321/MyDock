@@ -8,11 +8,11 @@
  * 模糊强度。不透明度只在绘制时用 `setOpacity` 叠加，位图字节完全一样，因此不进键——否则
  * 每次拖动不透明度滑杆都会白白重新解码整张壁纸。
  *
- * @note 只依赖 QtGui；壁纸路径的解析与系统模糊兜底由窗口负责，本类不碰 Win32。
+ * @note 壁纸的缩放与模糊走 `win::renderWallpaper()`（Windows 侧实现），因此本类依赖 `win` 模块；
+ *       壁纸路径的解析与系统模糊兜底仍由窗口负责。
  */
 #pragma once
 
-#include <QByteArray>
 #include <QPixmap>
 #include <QSize>
 #include <QString>
@@ -40,7 +40,8 @@ public:
     /**
      * @brief 按请求刷新背景位图（参数没变时什么都不做）。
      * @param request 生成输入。
-     * @return 真的走了生成路径返回 true（参数变了或还没有位图）；命中缓存返回 false。
+     * @return 真的走了生成路径返回 true（参数变了或还没有位图，**渲染失败也算**）；命中缓存或
+     *         请求本身无效（路径 / 尺寸为空）返回 false。
      * @note 生成失败（壁纸被占用或临时不可读）会清空位图与缓存键，让下一次 resize / show
      *       还能重试；警告只打一次，避免反复重试刷日志。
      */
