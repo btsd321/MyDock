@@ -38,6 +38,8 @@ add_library(my_dock_widgets_host STATIC
     host/HostSession.cpp
     host/HostSession.hpp
     host/WidgetContextImpl.cpp
+    host/WidgetDataStorage.cpp
+    host/WidgetDataStorage.hpp
     host/WidgetContextImpl.hpp
     host/WidgetFactory.cpp
     host/WidgetWindow.cpp
