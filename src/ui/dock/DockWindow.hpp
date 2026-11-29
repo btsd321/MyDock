@@ -501,22 +501,6 @@ private:
     void drawItem(QPainter& painter, qsizetype index);
 
     /**
-     * @brief 绘制外部拖入的插入位：虚线圆角占位块。
-     * @param painter 当前绘制上下文。
-     * @note 只在「插入新图标」模式下有落点时绘制；展开程度取 `m_dropOpen`，
-     *       颜色取皮肤的选中 / 悬停色并按 opacity 与展开进度折算。
-     */
-    void drawDropPlaceholder(QPainter& painter);
-
-    /**
-     * @brief 绘制容器落点的提示：高亮环 + 右上角「＋」角标。
-     * @param painter 当前绘制上下文。
-     * @note 拖到 Folder 图标上是「作为子项加入」、拖到启动台图标上是「加进启动台」，
-     *       两者都不展开空槽，因此只用同一套高亮与角标表达；有效目标见 dropBadgeIndex()。
-     */
-    void drawDropTargetBadge(QPainter& painter);
-
-    /**
      * @brief 启动条目对应的目标。
      * @param item 待启动的条目。
      * @note 本地路径走 QUrl::fromLocalFile，URI 类目标按原样交给 shell。

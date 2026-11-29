@@ -31,11 +31,8 @@
  * @warning `paintEvent` 里不做布局重建、不分配大对象：几何与偏移都在本文件的槽里算好。
  */
 
-#include <QColor>
 #include <QCursor>
 #include <QList>
-#include <QPainter>
-#include <QPen>
 #include <QPoint>
 #include <QSet>
 #include <QString>
@@ -47,8 +44,8 @@
 #include <utility>
 
 #include "core/DroppedPath.hpp"
-#include "dock/DockLayout.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "dock/DockLayout.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/UrlDropHandler.hpp"
@@ -59,34 +56,6 @@ namespace my_dock::ui
 {
 namespace
 {
-/**
- * @brief 占位虚线框相对图标格子的内缩量（逻辑像素）。
- * @note 内缩让虚线整条落在格子里，不会压到邻居的高亮或运行点。
- */
-constexpr qint32 kDropPlaceholderInset = 3;
-
-/**
- * @brief 占位虚线框的最小线宽（逻辑像素）。
- */
-constexpr qint32 kDropPlaceholderWidth = 2;
-
-/**
- * @brief 把颜色按「0..1 的进度」整体淡出/淡入。
- * @param color 皮肤里的颜色（已按 opacity 折算）。
- * @param progress 1 表示原样，0 表示完全透明。
- * @return 折算后的颜色；无效色原样返回。
- * @note 与 `render::blendedOpacity` 的区别：那个处理皮肤的透明度档位，这个只处理动画进度。
- */
-QColor fadedColor(const QColor& color, qreal progress)
-{
-    if (!color.isValid())
-    {
-        return color;
-    }
-    QColor result = color;
-    result.setAlpha(qBound(0, qRound(static_cast<qreal>(color.alpha()) * progress), 255));
-    return result;
-}
 
 /**
  * @brief 生成新的条目 / 子项标识。
@@ -589,100 +558,6 @@ void DockWindow::resetDropState()
     m_resumeMagnifyAfterDrop = false;
 }
 
-void DockWindow::drawDropPlaceholder(QPainter& painter)
-{
-    if (!m_dropIndicatorActive || !m_dropInsertMode || m_dropInsertIndex < 0 ||
-        m_dropOpen <= kDropOpenEpsilon)
-    {
-        return;
-    }
-    const qsizetype count = itemCount();
-    const qint32 iconSize = m_layout.iconSize();
-    // 占位块固定在**未让位**的那一格：邻居让开之后，空出来的正是它
-    QRect slot;
-    if (m_dropInsertIndex < count)
-    {
-        slot = m_layout.iconRect(m_dropInsertIndex, count);
-    }
-    else if (count > 0)
-    {
-        slot = m_layout.iconRect(count - 1, count);
-        const qint32 stride = qRound(dropSlotStride());
-        slot.translate(m_layout.orientation() == Qt::Horizontal ? QPoint(stride, 0)
-                                                                : QPoint(0, stride));
-    }
-    else
-    {
-        // 空 dock：直接摆在条中央，尺寸仍是图标边长
-        const QPoint center = rect().center();
-        slot = QRect(center.x() - iconSize / 2, center.y() - iconSize / 2, iconSize, iconSize);
-    }
-    if (slot.isEmpty())
-    {
-        return;
-    }
-
-    const render::SkinSpec& skin = m_skinPainter.skin();
-    const QColor penColor =
-        fadedColor(render::blendedOpacity(skin.colors.selection, skin.opacity), m_dropOpen);
-    const QColor fillColor =
-        fadedColor(render::blendedOpacity(skin.colors.hover, skin.opacity), m_dropOpen * 0.6);
-    QPen pen(penColor, kDropPlaceholderWidth);
-    pen.setStyle(Qt::DashLine);
-    pen.setCapStyle(Qt::FlatCap);
-    painter.setPen(pen);
-    painter.setBrush(fillColor);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.drawRoundedRect(slot.adjusted(kDropPlaceholderInset, kDropPlaceholderInset,
-                                          -kDropPlaceholderInset, -kDropPlaceholderInset),
-                            skin.metrics.hoverRadius, skin.metrics.hoverRadius);
-    painter.setBrush(Qt::NoBrush);
-}
-
-void DockWindow::drawDropTargetBadge(QPainter& painter)
-{
-    // 容器落点（Folder / 启动台）共用同一套高亮环 + 「＋」角标：拖到这里是「加进去」，
-    // 不展开空槽，只用高亮与角标表达
-    const qsizetype targetIndex = dropBadgeIndex();
-    if (!m_dropIndicatorActive || targetIndex < 0 || targetIndex >= itemCount())
-    {
-        return;
-    }
-    const qsizetype count = itemCount();
-    const QRect iconRect = m_layout.scaledIconRect(targetIndex, count, m_layout.iconSize());
-    if (iconRect.isEmpty())
-    {
-        return;
-    }
-
-    const render::SkinSpec& skin = m_skinPainter.skin();
-    // 高亮环沿用皮肤悬停高亮的几何（hoverInset / hoverRadius），再套一圈选中色描边：
-    // 底边 / 顶边 / 竖直三种停靠下都与其它高亮同形，一眼能认出「松手会加到这个图标里」
-    m_skinPainter.paintHover(painter, iconRect);
-    const qint32 inset = qMax<qint32>(1, skin.metrics.hoverInset);
-    QPen ring(render::blendedOpacity(skin.colors.selection, skin.opacity), 2);
-    painter.setPen(ring);
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(iconRect.adjusted(-inset, -inset, inset, inset),
-                            skin.metrics.hoverRadius, skin.metrics.hoverRadius);
-
-    // 「＋」角标：右上角小圆 + 两条短线，尺寸随图标边长走（48px 图标约 16px 角标）
-    const qint32 badge = qMax<qint32>(12, qRound(static_cast<qreal>(m_layout.iconSize()) * 0.34));
-    const QRect badgeRect(iconRect.right() - badge / 2, iconRect.top() - badge / 2, badge, badge);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(render::blendedOpacity(skin.colors.selection, skin.opacity));
-    painter.drawEllipse(badgeRect);
-
-    QPen plusPen(render::blendedOpacity(skin.colors.text, skin.opacity),
-                 qMax<qint32>(1, qRound(static_cast<qreal>(badge) * 0.12)));
-    plusPen.setCapStyle(Qt::RoundCap);
-    painter.setPen(plusPen);
-    const QPoint center = badgeRect.center();
-    const qint32 arm = qRound(static_cast<qreal>(badge) * 0.24);
-    painter.drawLine(center.x() - arm, center.y(), center.x() + arm, center.y());
-    painter.drawLine(center.x(), center.y() - arm, center.x(), center.y() + arm);
-    painter.setBrush(Qt::NoBrush);
-}
 void DockWindow::beginDragShift()
 {
     // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下

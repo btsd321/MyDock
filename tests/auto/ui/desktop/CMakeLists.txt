@@ -25,6 +25,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystem.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DropIndicatorPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FrameTimingProbe.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp

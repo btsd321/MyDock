@@ -32,6 +32,8 @@ add_library(my_dock_ui STATIC
     dock/DockWindowMenu.cpp
     dock/DockWindowPaint.cpp
     dock/DockWindowSystem.cpp
+    dock/DropIndicatorPainter.cpp
+    dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
     dock/ThumbnailView.hpp
     launchpad/LaunchPadController.cpp

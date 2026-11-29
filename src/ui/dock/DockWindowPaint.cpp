@@ -29,6 +29,7 @@
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/DropIndicatorPainter.hpp"
 #include "win/system/WindowBackdrop.hpp"
 
 namespace my_dock::ui
@@ -214,8 +215,16 @@ void DockWindow::paintEvent(QPaintEvent* event)
 
         // 外部拖入的落点提示：插入位虚框（其后的图标已按让位偏移画开），
         // 或容器图标（Folder / 启动台）上的高亮环与「＋」角标。两者都只读预存状态，不重算布局
-        drawDropPlaceholder(painter);
-        drawDropTargetBadge(painter);
+        DropIndicatorState dropState;
+        dropState.active = m_dropIndicatorActive;
+        dropState.insertMode = m_dropInsertMode;
+        dropState.insertIndex = m_dropInsertIndex;
+        dropState.badgeIndex = dropBadgeIndex();
+        dropState.open = m_dropOpen;
+        paintDropPlaceholder(painter, m_layout, rect(), itemCount(), dropSlotStride(), dropState,
+                             m_skinPainter.skin());
+        paintDropTargetBadge(painter, m_layout, itemCount(), dropState, m_skinPainter.skin(),
+                             m_skinPainter);
     }
 
     // 帧率自适应：只在让位动画期间采样，连续超预算时 notePaintCost() 会降一档
