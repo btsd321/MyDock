@@ -21,7 +21,8 @@ my_dock 是离线运行的 Windows Dock，用 C++17 + Qt 6 Widgets（QPainter �
 src/
 ├─ core/   条目模型、类型能力表（ItemClassTraits）、JSON 配置（DockModel）、设置、运行匹配（纯逻辑，不依赖 Widgets）
 ├─ dock/   布局与命中测试（DockLayout）、自动隐藏几何（AutoHide）（纯逻辑，可单测）
-├─ launcher/  启动台数据层：索引（开始菜单/桌面/PATH）、过滤与拼音首字母、流式布局的列数计算、设置
+├─ launcher/  启动台数据层：索引（开始菜单/桌面/PATH）、过滤与拼音首字母（数据在 PinyinTableData.inc，
+│             由 scripts/gen-pinyin-table.ps1 生成）、网格几何与波浪动画（LaunchPadLayout / LaunchPadSlide）、设置
 │             （纯 QtCore，可无 GUI 单测）
 ├─ render/ 皮肤层：数据契约（Skin.hpp）、JSON 校验与加载（SkinJson / SkinLoader）、
 │          当前皮肤与热加载（SkinManager）、三段式绘制与位图缓存（SkinPainter）
@@ -35,13 +36,14 @@ src/
 ├─ widgets/ 小部件宿主，分两个目录：
 │          host/（协议与数据契约 WidgetProtocol / WidgetTypes / WidgetContext、编解码 WidgetCodec、
 │                 窗口基类与注册表 WidgetWindow / WidgetFactory、上下文与持久化
-│                 WidgetContextImpl / WidgetStore、进程监督 HostSupervisor / HostConnection、
+│                 WidgetContextImpl / WidgetStore / WidgetDataStorage（单实例数据文件）、
 │                 天气与定位 WeatherClient / IpLocator）
 │          items/（8 个内置小部件）
 ├─ widgethost/ 宿主进程入口 main.cpp（产物 my_dock_widgets.exe）
 ├─ ui/     界面层，按子域分四个目录：
-│          dock/（DockWindow 家族与动作表、可见性状态机、小部件宿主缓存、ThumbnailView）
-│          launchpad/（LaunchPadWindow / LaunchPadController 与两个设置对话框）
+│          dock/（DockWindow 家族与动作表、可见性状态机、拖放 / 帧节奏 / 菜单外壳等协作对象、
+│                 小部件宿主缓存、ThumbnailView）
+│          launchpad/（LaunchPadWindow / LaunchPadController / LaunchPadBackdrop 与两个设置对话框）
 │          dialogs/（应用中心、Dock 设置、快捷键、图标选择/设置、文件夹编辑）
 │          common/（MenuTheme / MenuActionIcons / PanelDialog / FrameTimingProbe / IconWarmCache / FolderMenu）
 └─ main.cpp  入口与单实例（KDSingleApplication）
@@ -106,7 +108,7 @@ assets/    图标与内置皮肤（skins/<id>/skin.json + 背景 PNG，PNG 由 s
 ## 测试
 
 ```powershell
-.\scripts\build.ps1 -Test                    # Debug ctest，当前 66 组（unit 30 / widget 32 / desktop 4）
+.\scripts\build.ps1 -Test                    # Debug ctest，当前 77 组（unit 38 / widget 35 / desktop 4）
 .\scripts\build.ps1 -Preset release -Test    # Release ctest
 ```
 
