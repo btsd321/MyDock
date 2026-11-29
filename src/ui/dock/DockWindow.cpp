@@ -55,6 +55,7 @@
 
 #include "core/AppInfo.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "dock/MagnifyCursor.hpp"
 #include "core/RunningMatch.hpp"
 #include "dock/AutoHide.hpp"
 #include "ui/common/FolderMenu.hpp"
@@ -1036,7 +1037,8 @@ void DockWindow::enterEvent(QEnterEvent* event)
         m_lastPointerGlobal = mapToGlobal(local);
         m_magnifyPointerValid = true;
         m_cursorMain = m_layout.mainAxis(local);
-        const qreal cursor = magnifyCursorValue();
+        const qreal cursor =
+        dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
         if (cursor >= 0.0)
         {
             m_magnify.snapTo(cursor, m_magnify.amount());

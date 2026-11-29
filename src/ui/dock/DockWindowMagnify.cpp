@@ -33,6 +33,7 @@
 #include <cmath>
 
 #include "dock/DockLayout.hpp"
+#include "dock/MagnifyCursor.hpp"
 #include "dock/MagnifyLayout.hpp"
 #include "ui/dock/DockWindow.hpp"
 
@@ -144,7 +145,9 @@ void DockWindow::updateMagnifyFrame()
     // 弹簧的 0.9 阻尼会过冲：光标停在条首 / 左内边距附近、目标接近 0 时，值可能变成亚像素负值。
     // 内核把 `cursor < 0` 当「无光标」→ 整条塌回静止布局、下一帧再弹回（肉眼是闪缩）。
     // 所以喂进去之前必须把**值**也夹到条范围内，不能只夹目标
-    m_magnifyInput.cursor = hasCursor ? std::clamp(springCursor, 0.0, magnifyCursorSpan()) : -1.0;
+    m_magnifyInput.cursor =
+        hasCursor ? std::clamp(springCursor, 0.0, dock::magnifyCursorSpan(m_layout, itemCount()))
+                  : -1.0;
 
     // slack = 静止条到屏幕可用区的余量（换算到主轴）。条通常居中，两侧都有余量；
     // dock 贴屏幕边缘时那一侧为 0，内核的处理是「增长全部导向另一侧」而不是禁止放大
@@ -244,54 +247,17 @@ void DockWindow::updateMagnifyFrame()
     requestFrameRepaint();
 }
 
-qreal DockWindow::magnifyCursorValue() const
-{
-    const qsizetype count = itemCount();
-    if (count <= 0 || !m_magnifyPointerValid || m_visibleRect.isEmpty())
-    {
-        return -1.0;
-    }
-
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    const QRect first = m_layout.iconRect(0, count);
-    const qreal firstStart =
-        horizontal ? static_cast<qreal>(first.x()) : static_cast<qreal>(first.y());
-    // 指针与静止矩形都用**屏幕坐标**：窗口悬停变长后局部坐标会整体漂移
-    // m_frameLeadingShift，用局部坐标反推会让峰值偏一个 leading，并与绘制 / 命中
-    // （都按变换后的矩形算）对不上。静止矩形不受窗口增长影响，这条路径没有反馈
-    const qreal pointerMain = static_cast<qreal>(m_layout.mainAxis(m_lastPointerGlobal));
-    const qreal restMain = static_cast<qreal>(m_layout.mainAxis(m_visibleRect.topLeft()));
-    const qreal span = magnifyCursorSpan();
-    // 与 setCursor 的夹取同一口径：扫出条外时峰值停在最近的一端，不会突然消失
-    return std::clamp(pointerMain - restMain - firstStart, 0.0, span);
-}
-
-qreal DockWindow::magnifyCursorSpan() const
-{
-    const qsizetype count = itemCount();
-    if (count <= 0)
-    {
-        return 0.0;
-    }
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    const QRect first = m_layout.iconRect(0, count);
-    const QRect last = m_layout.iconRect(count - 1, count);
-    const qreal start = horizontal ? static_cast<qreal>(first.x()) : static_cast<qreal>(first.y());
-    const qreal end = horizontal ? static_cast<qreal>(last.x() + last.width())
-                                 : static_cast<qreal>(last.y() + last.height());
-    return std::max<qreal>(0.0, end - start);
-}
-
 void DockWindow::updateMagnifyCursor()
 {
-    const qreal value = magnifyCursorValue();
+    const qreal value =
+        dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
     if (value < 0.0)
     {
         // 空 dock 或光标未知：把强度压到 0，动画器随即停表
         m_magnify.setAmount(0.0);
         return;
     }
-    m_magnify.setCursor(value, 0.0, magnifyCursorSpan());
+    m_magnify.setCursor(value, 0.0, dock::magnifyCursorSpan(m_layout, itemCount()));
 }
 
 void DockWindow::suppressMagnifyForDrag()

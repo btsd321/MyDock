@@ -621,15 +621,11 @@ private:
      *       （都按变换后的矩形算）对不上，出现「高亮 / 点击的图标」不是放大峰的情况。
      * @note `m_visibleRect` 是静止矩形，天然不受窗口增长影响，这条路径没有反馈。
      */
-    qreal magnifyCursorValue() const;
-
     /**
      * @brief 条内坐标系的主轴总长度（首条目起点到末条目终点）。
      * @return 逻辑像素；没有条目时返回 0。
      * @note 作为光标弹簧的夹取上界：光标扫出条外时放大峰停在最近的一端，不会突然消失。
      */
-    qreal magnifyCursorSpan() const;
-
     /**
      * @brief 当前是否禁止放大（内部拖动 / 外部拖入 / 让位收回中 / 位置动画期间）。
      * @return 禁止返回 true。
