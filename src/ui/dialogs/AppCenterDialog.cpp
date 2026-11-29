@@ -3,7 +3,6 @@
  * @brief  应用中心对话框的实现。
  */
 #include <QButtonGroup>
-#include <QDir>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -21,6 +20,7 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include "core/PathText.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "ui/common/EmptyState.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -99,7 +99,7 @@ QString makeId()
 QString resolveExecutable(const QString& name)
 {
     const QString found = QStandardPaths::findExecutable(name);
-    return found.isEmpty() ? name : QDir::toNativeSeparators(found);
+    return found.isEmpty() ? name : core::toUserPath(found);
 }
 
 /**

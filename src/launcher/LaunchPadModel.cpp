@@ -34,6 +34,7 @@
 #include <limits>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "core/ErrorReport.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/PinyinTable.hpp"
@@ -220,13 +221,13 @@ void scanProgramsRoot(const QString& root, QList<LaunchEntry>& entries, QSet<QSt
     if (!rootInfo.exists() || !rootInfo.isDir())
     {
         qCInfo(lcLauncher) << "start menu directory missing, skipped:"
-                           << QDir::toNativeSeparators(root);
+                           << core::toUserPath(root);
         return;
     }
     if (!rootInfo.isReadable())
     {
         qCWarning(lcLauncher) << "start menu directory unreadable, skipped:"
-                              << QDir::toNativeSeparators(root);
+                              << core::toUserPath(root);
         return;
     }
     QDirIterator iterator(root, QDir::Files, QDirIterator::Subdirectories);
@@ -255,7 +256,7 @@ void scanDesktopRoot(const QString& root, QList<LaunchEntry>& entries, QSet<QStr
     if (!dir.exists())
     {
         qCInfo(lcLauncher) << "desktop directory missing, skipped:"
-                           << QDir::toNativeSeparators(root);
+                           << core::toUserPath(root);
         return;
     }
     const QFileInfoList files = dir.entryInfoList(QDir::Files, QDir::NoSort);
@@ -293,7 +294,7 @@ void scanPathDirs(const QStringList& pathDirs, QList<LaunchEntry>& entries,
         {
             // PATH 里常有已卸载软件留下的目录，属于正常情况，只记 debug
             qCDebug(lcLauncher) << "PATH directory missing, skipped:"
-                                << QDir::toNativeSeparators(root);
+                                << core::toUserPath(root);
             continue;
         }
         // 让 QDir 直接按 *.exe 过滤，避免为目录里成百上千个无关文件建 QFileInfo；

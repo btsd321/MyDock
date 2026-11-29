@@ -5,7 +5,6 @@
  * @details 布局自上而下：标题行（标题 + 关闭）、一句居中说明、128px 预览、显示名、目标路径行、
  *          按钮行（修正图标 / 选择图标 / 保存）。窗口无系统标题栏，靠标题行与空白区拖拽移动。
  */
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
@@ -22,6 +21,7 @@
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
+#include "core/PathText.hpp"
 #include "core/ItemClassTraits.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
@@ -265,7 +265,7 @@ void IconSettingsDialog::chooseTarget()
             return;
         }
         const QFileInfo info(dir);
-        m_item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+        m_item.target = core::toUserPath(info.absoluteFilePath());
         m_item.itemClass = core::ItemClass::Folder;
         m_item.name = info.fileName().isEmpty() ? info.absoluteFilePath() : info.fileName();
     }
@@ -280,7 +280,7 @@ void IconSettingsDialog::chooseTarget()
             return;
         }
         const QFileInfo info(path);
-        m_item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+        m_item.target = core::toUserPath(info.absoluteFilePath());
         m_item.itemClass = core::ItemClass::App;
         // 名字跟随新目标：DockModel 只在 name 为空时才回退成文件名，
         // 这里不同步会把旧名字写回配置，与「名字来自目标文件」的约定矛盾

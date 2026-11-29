@@ -24,7 +24,6 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileInfo>
 #include <QIcon>
 #include <QMenu>
@@ -36,6 +35,7 @@
 #include <memory>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
@@ -82,7 +82,7 @@ void revealInExplorer(const QString& target)
     {
         return;
     }
-    const QString nativePath = QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath());
+    const QString nativePath = core::toUserPath(QFileInfo(target).absoluteFilePath());
     if (!QProcess::startDetached(QStringLiteral("explorer.exe"),
                                  QStringList{QStringLiteral("/select,"), nativePath}))
     {

@@ -11,7 +11,6 @@
 #include <QAction>
 #include <QContextMenuEvent>
 #include <QCursor>
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenu>

@@ -34,6 +34,7 @@
 #include <utility>
 
 #include "core/ErrorReport.hpp"
+#include "core/PathText.hpp"
 #include "widgets/host/WidgetStore.hpp"
 
 Q_LOGGING_CATEGORY(lcWidgetStore, "mydock.widgets.store")
@@ -283,7 +284,7 @@ bool writeJsonPayload(const QString& path, const QByteArray& payload, QString* e
     const QFileInfo info(path);
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
-        setError(error, QStringLiteral("无法创建目录：%1").arg(info.absolutePath()));
+        setError(error, QStringLiteral("无法创建目录：%1").arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -291,18 +292,18 @@ bool writeJsonPayload(const QString& path, const QByteArray& payload, QString* e
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))
     {
-        setError(error, QStringLiteral("无法写入文件：%1").arg(path));
+        setError(error, QStringLiteral("无法写入文件：%1").arg(core::toUserPath(path)));
         return false;
     }
     if (file.write(payload) != payload.size())
     {
-        setError(error, QStringLiteral("写入不完整：%1").arg(path));
+        setError(error, QStringLiteral("写入不完整：%1").arg(core::toUserPath(path)));
         file.cancelWriting();
         return false;
     }
     if (!file.commit())
     {
-        setError(error, QStringLiteral("文件提交失败：%1").arg(path));
+        setError(error, QStringLiteral("文件提交失败：%1").arg(core::toUserPath(path)));
         return false;
     }
     return true;
@@ -357,7 +358,7 @@ bool readJsonFile(const QString& path, QJsonObject* root, QString* error)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
     {
-        setError(error, QStringLiteral("无法打开文件：%1").arg(path));
+        setError(error, QStringLiteral("无法打开文件：%1").arg(core::toUserPath(path)));
         return false;
     }
 
@@ -365,7 +366,7 @@ bool readJsonFile(const QString& path, QJsonObject* root, QString* error)
     {
         setError(error, QStringLiteral("文件超过读取上限（%1 字节）：%2")
                             .arg(static_cast<qint32>(kWidgetStoreFileMaxBytes))
-                            .arg(path));
+                            .arg(core::toUserPath(path)));
         return false;
     }
 
@@ -374,7 +375,7 @@ bool readJsonFile(const QString& path, QJsonObject* root, QString* error)
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
     {
         setError(error, QStringLiteral("JSON 解析失败：%1（%2，偏移 %3）")
-                            .arg(path, parseError.errorString())
+                            .arg(core::toUserPath(path), parseError.errorString())
                             .arg(parseError.offset));
         return false;
     }
@@ -852,13 +853,13 @@ bool WidgetStore::load(QString* error)
     {
         setError(error, QStringLiteral("widgets.json 版本不受支持（期望 %1）：%2")
                             .arg(kWidgetStoreVersion)
-                            .arg(m_filePath));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
     const QJsonValue instancesValue = root.value(keyInstances());
     if (!instancesValue.isArray())
     {
-        setError(error, QStringLiteral("widgets.json 缺少 instances 数组：%1").arg(m_filePath));
+        setError(error, QStringLiteral("widgets.json 缺少 instances 数组：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -1097,7 +1098,7 @@ bool WidgetStore::endInstanceLoad(QString* error)
     {
         return true;
     }
-    setError(error, QStringLiteral("无法清除隔离标记：%1").arg(m_hostStateFilePath));
+    setError(error, QStringLiteral("无法清除隔离标记：%1").arg(core::toUserPath(m_hostStateFilePath)));
     return false;
 }
 

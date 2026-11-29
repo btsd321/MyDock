@@ -29,6 +29,7 @@
 #include <QRegularExpression>
 #include <QtGlobal>
 
+#include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinJson.hpp"
 #include "render/SkinLoader.hpp"
@@ -481,7 +482,7 @@ bool readSkinObject(const QString& baseDirectory, QJsonObject& root, QString* er
     if (!jsonInfo.exists())
     {
         setError(error, QStringLiteral("皮肤目录缺少 skin.json：%1")
-                            .arg(QDir::toNativeSeparators(baseDirectory)));
+                            .arg(core::toUserPath(baseDirectory)));
         return false;
     }
     if (jsonInfo.size() > kMaxSkinJsonBytes)
@@ -489,7 +490,7 @@ bool readSkinObject(const QString& baseDirectory, QJsonObject& root, QString* er
         setError(error, QStringLiteral("皮肤配置过大（%1 字节，上限 %2 字节）：%3")
                             .arg(jsonInfo.size())
                             .arg(kMaxSkinJsonBytes)
-                            .arg(QDir::toNativeSeparators(jsonPath)));
+                            .arg(core::toUserPath(jsonPath)));
         return false;
     }
 
@@ -497,7 +498,7 @@ bool readSkinObject(const QString& baseDirectory, QJsonObject& root, QString* er
     if (!file.open(QIODevice::ReadOnly))
     {
         setError(error,
-                 QStringLiteral("无法读取皮肤配置：%1").arg(QDir::toNativeSeparators(jsonPath)));
+                 QStringLiteral("无法读取皮肤配置：%1").arg(core::toUserPath(jsonPath)));
         return false;
     }
     QJsonParseError parseError{};
@@ -513,7 +514,7 @@ bool readSkinObject(const QString& baseDirectory, QJsonObject& root, QString* er
     if (!document.isObject())
     {
         setError(error, QStringLiteral("皮肤配置根节点不是 JSON 对象：%1")
-                            .arg(QDir::toNativeSeparators(jsonPath)));
+                            .arg(core::toUserPath(jsonPath)));
         return false;
     }
     root = document.object();

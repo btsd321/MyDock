@@ -14,6 +14,7 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include "core/PathText.hpp"
 #include "core/ItemClassTraits.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
 
@@ -168,7 +169,7 @@ void FolderEditDialog::onBrowse()
     }
     if (!path.isEmpty())
     {
-        m_targetEdit->setText(QDir::toNativeSeparators(path));
+        m_targetEdit->setText(core::toUserPath(path));
         if (m_nameEdit->text().trimmed().isEmpty())
         {
             m_nameEdit->setText(QFileInfo(path).completeBaseName());

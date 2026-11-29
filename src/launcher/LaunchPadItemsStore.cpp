@@ -33,6 +33,7 @@
 #include <optional>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "core/ErrorReport.hpp"
 #include "launcher/LaunchPadItemJson.hpp"
 #include "launcher/LaunchPadItemsStore.hpp"
@@ -369,7 +370,7 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
     {
         setError(
             error,
-            QStringLiteral("无法打开启动台条目配置：%1").arg(QDir::toNativeSeparators(m_filePath)));
+            QStringLiteral("无法打开启动台条目配置：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -385,7 +386,7 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
     if (!document.isObject())
     {
         setError(error, QStringLiteral("启动台条目配置根节点不是 JSON 对象：%1")
-                            .arg(QDir::toNativeSeparators(m_filePath)));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -396,10 +397,10 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
     if (!versionValue.isDouble())
     {
         qCWarning(lcLaunchPadStore) << "launchpad items config has no integer version:"
-                                    << QDir::toNativeSeparators(m_filePath);
+                                    << core::toUserPath(m_filePath);
         setError(error, QStringLiteral("启动台条目配置缺少 version 字段（本程序支持 %1）：%2")
                             .arg(kConfigVersion)
-                            .arg(QDir::toNativeSeparators(m_filePath)));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
     // 无法表示为 int 的数字（1.5、1e30）用 -1 兜底落到「版本不受支持」，不能回退成当前版本放行
@@ -420,7 +421,7 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
     {
         // 字段结构整体错误时静默当空集合会让用户以为条目全丢了，直接报错更可排查
         setError(error, QStringLiteral("启动台条目配置的 items 不是数组：%1")
-                            .arg(QDir::toNativeSeparators(m_filePath)));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -452,7 +453,7 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
         *settings = parseSettings(root);
     }
     qCInfo(lcLaunchPadStore) << "launchpad items loaded:" << items.size() << "from"
-                             << QDir::toNativeSeparators(m_filePath);
+                             << core::toUserPath(m_filePath);
     return true;
 }
 
@@ -490,7 +491,7 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
         setError(error, QStringLiteral("无法创建启动台条目配置目录：%1")
-                            .arg(QDir::toNativeSeparators(info.absolutePath())));
+                            .arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -519,7 +520,7 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
     {
         setError(
             error,
-            QStringLiteral("无法写入启动台条目配置：%1").arg(QDir::toNativeSeparators(m_filePath)));
+            QStringLiteral("无法写入启动台条目配置：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
     const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
@@ -529,7 +530,7 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
         // 写入不完整时取消临时文件，避免 QSaveFile 把半截 JSON 提交上去
         file.cancelWriting();
         setError(error, QStringLiteral("启动台条目配置写入不完整：%1（%2 / %3 字节）")
-                            .arg(QDir::toNativeSeparators(m_filePath))
+                            .arg(core::toUserPath(m_filePath))
                             .arg(written)
                             .arg(payload.size()));
         return false;
@@ -538,7 +539,7 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
     {
         setError(
             error,
-            QStringLiteral("启动台条目配置提交失败：%1").arg(QDir::toNativeSeparators(m_filePath)));
+            QStringLiteral("启动台条目配置提交失败：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
     return true;

@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "core/ErrorReport.hpp"
 #include "core/DockModel.hpp"
 #include "core/HotkeyText.hpp"
@@ -310,7 +311,7 @@ QString keyChildren()
 QString findSystemExecutable(const QString& executable)
 {
     const QString path = QStandardPaths::findExecutable(executable);
-    return path.isEmpty() ? QString() : QDir::toNativeSeparators(path);
+    return path.isEmpty() ? QString() : core::toUserPath(path);
 }
 
 /**
@@ -365,7 +366,7 @@ bool DockModel::load(QString* error)
     QFile file(m_filePath);
     if (!file.open(QIODevice::ReadOnly))
     {
-        setError(error, QStringLiteral("无法打开配置文件：%1").arg(m_filePath));
+        setError(error, QStringLiteral("无法打开配置文件：%1").arg(core::toUserPath(m_filePath)));
         m_loadFailed = true;
         return false;
     }
@@ -375,7 +376,7 @@ bool DockModel::load(QString* error)
     if (file.size() > kMaxConfigBytes)
     {
         setError(error, QStringLiteral("配置文件过大：%1（上限 %2 字节）")
-                            .arg(m_filePath)
+                            .arg(core::toUserPath(m_filePath))
                             .arg(kMaxConfigBytes));
         m_loadFailed = true;
         return false;
@@ -398,7 +399,7 @@ bool DockModel::load(QString* error)
     }
     if (!document.isObject())
     {
-        setError(error, QStringLiteral("配置文件根节点必须是对象：%1").arg(m_filePath));
+        setError(error, QStringLiteral("配置文件根节点必须是对象：%1").arg(core::toUserPath(m_filePath)));
         m_loadFailed = true;
         return false;
     }
@@ -533,7 +534,7 @@ bool DockModel::load(QString* error)
     }
     if (loaded.isEmpty())
     {
-        setError(error, QStringLiteral("配置文件没有可用条目：%1").arg(m_filePath));
+        setError(error, QStringLiteral("配置文件没有可用条目：%1").arg(core::toUserPath(m_filePath)));
         m_loadFailed = true;
         return false;
     }
@@ -560,14 +561,14 @@ bool DockModel::save(QString* error) const
     if (m_loadFailed)
     {
         // 读失败后内存里是空列表：此时写盘会覆盖用户仍可能修复的配置文件
-        setError(error, QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(m_filePath));
+        setError(error, QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
     const QFileInfo info(m_filePath);
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
-        setError(error, QStringLiteral("无法创建配置目录：%1").arg(info.absolutePath()));
+        setError(error, QStringLiteral("无法创建配置目录：%1").arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -614,7 +615,7 @@ bool DockModel::save(QString* error) const
     QSaveFile file(m_filePath);
     if (!file.open(QIODevice::WriteOnly))
     {
-        setError(error, QStringLiteral("无法写入配置文件：%1").arg(m_filePath));
+        setError(error, QStringLiteral("无法写入配置文件：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -625,14 +626,14 @@ bool DockModel::save(QString* error) const
         // 写入不完整时取消临时文件，避免 QSaveFile 把半截 JSON 提交上去
         file.cancelWriting();
         setError(error, QStringLiteral("配置文件写入不完整：%1（%2 / %3 字节）")
-                            .arg(m_filePath)
+                            .arg(core::toUserPath(m_filePath))
                             .arg(written)
                             .arg(payload.size()));
         return false;
     }
     if (!file.commit())
     {
-        setError(error, QStringLiteral("配置文件提交失败：%1").arg(m_filePath));
+        setError(error, QStringLiteral("配置文件提交失败：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
     return true;

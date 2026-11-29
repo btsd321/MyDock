@@ -17,7 +17,6 @@
  */
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonValue>
@@ -29,6 +28,7 @@
 #include <QTimer>
 #include <QtGlobal>
 
+#include "core/PathText.hpp"
 #include "widgets/host/HostConnection.hpp"
 #include "widgets/host/HostProtocolChannel.hpp"
 #include "widgets/host/HostSupervisor.hpp"
@@ -384,7 +384,7 @@ bool HostSupervisor::launchHost()
     {
         // 装错目录时不要反复重试：直接放弃并把原因交给 UI
         const QString message =
-            QStringLiteral("找不到小部件宿主程序：%1").arg(QDir::toNativeSeparators(executable));
+            QStringLiteral("找不到小部件宿主程序：%1").arg(core::toUserPath(executable));
         qCCritical(lcHostSupervisor).noquote() << message;
         emit hostError(message);
         return false;

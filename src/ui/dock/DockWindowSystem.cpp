@@ -16,7 +16,6 @@
 #include <QAction>
 #include <QCursor>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenu>
@@ -28,6 +27,7 @@
 #include <optional>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "core/ItemClassTraits.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
@@ -81,7 +81,7 @@ void DockWindow::addCustomIcon()
     core::DockItem item;
     item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     item.name = name;
-    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.target = core::toUserPath(info.absoluteFilePath());
     // getOpenFileName 只返回文件（选到目录会进入该目录），因此这里一定是 App；
     // 想要文件夹快捷图标请走「添加文件夹」
     item.itemClass = core::ItemClass::App;
@@ -123,7 +123,7 @@ void DockWindow::addFolderShortcut()
     core::DockItem item;
     item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     item.name = info.fileName().isEmpty() ? info.absoluteFilePath() : info.fileName();
-    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.target = core::toUserPath(info.absoluteFilePath());
     item.itemClass = core::ItemClass::Folder;
 
     QList<core::DockItem> items = m_model.items();
