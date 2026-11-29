@@ -1,0 +1,38 @@
+# 拼音首字母表的数据完整性校验。
+#
+# 表的正本是 src/launcher/PinyinTableData.inc：由 scripts/gen-pinyin-table.ps1 从
+# Unicode Unihan 的 kMandarin 字段生成。这里只校验「仓库里的表能不能由脚本重新生成」，
+# 防止有人手改数据后生成脚本再也复现不出来。
+
+name: pinyin-table
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - 'src/launcher/PinyinTableData.inc'
+      - 'src/launcher/PinyinTable.cpp'
+      - 'scripts/gen-pinyin-table.ps1'
+      - '.github/workflows/pinyin-table.yml'
+  pull_request:
+    paths:
+      - 'src/launcher/PinyinTableData.inc'
+      - 'src/launcher/PinyinTable.cpp'
+      - 'scripts/gen-pinyin-table.ps1'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 缓存 Unihan 数据
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/Unihan-latest.zip
+          key: unihan-latest
+
+      - name: 重新生成并比对拼音表
+        shell: pwsh
+        run: ./scripts/gen-pinyin-table.ps1 -Check

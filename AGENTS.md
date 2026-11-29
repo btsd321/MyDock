@@ -46,7 +46,7 @@ src/
 │          common/（MenuTheme / MenuActionIcons / PanelDialog / FrameTimingProbe / IconWarmCache / FolderMenu）
 └─ main.cpp  入口与单实例（KDSingleApplication）
 tests/     Qt Test 用例：tests/auto/<模块>/<层>/tst_*.cpp（层 = unit / widget / desktop，决定 ctest label 与运行环境），公共夹具与测试支撑库在 tests/support/，约定见 tests/README.md
-scripts/   env / build / format / clang-tidy / pack-runtime / package / 沙盒 GUI 测试 / metrics / offline-check / make-skins
+scripts/   env / build / format / clang-tidy / pack-runtime / package / 沙盒 GUI 测试 / metrics / offline-check / make-skins / gen-pinyin-table
 cmake/     版本头模板、MSVC /showIncludes 前缀修正、Qt 插件与插件依赖部署
 docs/      规范（cpp-typle）、Git 流程、皮肤格式（skin-format.md）、小部件宿主契约（widget-host.md）
 .agents/   本地工作区（不入库）：plan / design / tasks / reviews / archive，见「本地工作区」一节
