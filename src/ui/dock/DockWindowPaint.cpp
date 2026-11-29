@@ -160,7 +160,7 @@ void DockWindow::paintEvent(QPaintEvent* event)
     Q_UNUSED(event)  // 透明窗口每次整块重绘，忽略局部区域
 
     // 帧节奏的起点：requestFrameRepaint() 按「距上一帧多久」决定下一帧何时画
-    m_lastPaintClock.restart();
+    m_frames.markPainted();
 
     // 帧成本只喂给帧率自适应：读一次单调时钟即可，不分配、不格式化
     QElapsedTimer frameClock;
