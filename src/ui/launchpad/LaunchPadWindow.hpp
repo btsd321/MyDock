@@ -81,6 +81,7 @@
 #include "render/SkinLoader.hpp"
 #include "ui/common/IconWarmCache.hpp"
 #include "ui/common/UrlDropHandler.hpp"
+#include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "win/shell/IconLoader.hpp"
 
 class QCloseEvent;
@@ -913,8 +914,8 @@ private:
     IconWarmCache m_iconCache;
     /// 用户从系统多图标里选定的那一个（按条目 id 索引；仅 iconIndex >= 0 且无自定义图标时使用）
     QHash<QString, QPixmap> m_indexedIcons;
-    QPixmap m_background;     ///< 壁纸背景位图（按窗口尺寸与像素比生成）
-    QString m_backgroundKey;  ///< 背景位图的生成键，用于判断缓存是否失效
+    /// 壁纸背景位图与其生成键（缓存规则见 LaunchPadBackdrop.hpp）
+    LaunchPadBackdrop m_backdrop;
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
     QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
@@ -924,11 +925,11 @@ private:
     QList<qint32> m_occupiedSlots;
     qint32 m_maxSlot{-1};  ///< 最大已占槽位；内容高度按它算（-1 表示没有条目）
 
-    qsizetype m_warmCursor{0};              ///< 分帧预热游标：下一个待预热的条目下标
-    bool m_warmScheduled{false};            ///< 是否已经排入下一批预热，避免重复排队
-    bool m_backgroundFailureLogged{false};  ///< 本轮壁纸失败是否已记过警告，避免重试刷屏
-    qsizetype m_selected{-1};               ///< 选中项在过滤结果中的下标，-1 表示无
-    qsizetype m_hoverIndex{-1};             ///< 悬停项在过滤结果中的下标，-1 表示无
+    qsizetype m_warmCursor{0};    ///< 分帧预热游标：下一个待预热的条目下标
+    bool m_warmScheduled{false};  ///< 是否已经排入下一批预热，避免重复排队
+
+    qsizetype m_selected{-1};    ///< 选中项在过滤结果中的下标，-1 表示无
+    qsizetype m_hoverIndex{-1};  ///< 悬停项在过滤结果中的下标，-1 表示无
     /// 是否处于批量编辑模式：图标右上角画 ✕ / ✎ 角标，角标优先于图标本体命中
     bool m_batchEditing{false};
     /// 数据源的全量索引是否非空：决定空态文案是「右键空白处添加图标」还是「没有匹配的应用」

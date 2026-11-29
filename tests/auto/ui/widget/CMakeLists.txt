@@ -9,6 +9,15 @@ mydock_add_test(
 # 因此不用 mydock_add_tests_in_dir 的目录级自动注册。
 
 mydock_add_test(
+    NAME    launchpadbackdrop
+    SOURCES tst_launchpadbackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
+    LIBS    my_dock_ui
+    LABELS  widget
+    TESTLIB OFF
+)
+
+mydock_add_test(
     NAME    modalscope
     SOURCES tst_modalscope.cpp
     LIBS    my_dock_ui
@@ -187,6 +196,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
@@ -262,6 +272,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp

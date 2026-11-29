@@ -383,108 +383,7 @@ void DockWindow::openDockSettings()
                 // 不再像以前那样从模型里把 hotkeys 覆盖回去
                 const core::DockSettings before = m_model.settings();
                 m_model.setSettings(next);
-                // 取副本而不是引用：下面写自启动失败时要 setSettings() 回滚，引用会失效
-                const core::DockSettings after = m_model.settings();
-
-                // 按「改了什么」决定要做多少事：皮肤/透明度/圆角才重读皮肤并通知宿主，
-                // 只有布局相关字段才重建几何；纯行为开关只同步定时器与重绘
-                const bool skinChanged = after.skin != before.skin ||
-                                         after.opacity != before.opacity ||
-                                         after.cornerRadius != before.cornerRadius;
-                const bool layoutChanged =
-                    after.iconSize != before.iconSize || after.iconSpacing != before.iconSpacing ||
-                    after.mainAxisPadding != before.mainAxisPadding ||
-                    after.magnifyPercent != before.magnifyPercent || after.edge != before.edge;
-                const bool workAreaChanged =
-                    after.autoHide != before.autoHide ||
-                    after.reserveWorkArea != before.reserveWorkArea ||
-                    after.hideDelayMs != before.hideDelayMs ||
-                    after.showRunDot != before.showRunDot ||
-                    after.showHoverPreview != before.showHoverPreview ||
-                    after.hideItemNames != before.hideItemNames ||
-                    after.folderMenuVisibleItems != before.folderMenuVisibleItems;
-                // 帧率不属于几何，但必须立刻改定时器步进并下发给启动台，不能等下次重开
-                const bool fpsChanged = after.renderFps != before.renderFps;
-                // 快捷键改动在编辑期间只落盘、不注册：registerGlobalHotkeys() 会调
-                // RegisterHotKey，那是全局抢占。exec() 之前已经 unregisterAll() 把旧热键
-                // 全部释放，关闭后由调用方无条件重注册（见 exec() 之后的注释）
-                const bool hotkeysChanged = after.hotkeys != before.hotkeys;
-
-                // 自启动开关：唯一会写注册表的一步。失败要把模型里的值回滚成改动前的，
-                // 否则配置会停在「开关显示开启、注册表里没有」的假状态。回滚后若本次没有
-                // 其它字段变化，下面的提前 return 会直接结束——文件里本来就是旧值，不需要
-                // 补写；回填显示与原因提示由对话框负责（它自己也持有一份设置副本）
-                bool autoStartApplied = false;
-                if (after.autoStart != before.autoStart)
-                {
-                    QString applyError;
-                    // 配置没加载成功时 DockModel::save() 拒绝写盘：这时写注册表会和配置
-                    // 分叉（下次成功加载后又被对账改回去），当成失败处理更诚实
-                    bool applied = false;
-                    if (m_model.loadFailed())
-                    {
-                        applyError = tr("配置文件未加载，设置无法保存");
-                    }
-                    else
-                    {
-                        applied = win::applyAutoStart(after.autoStart, &applyError);
-                    }
-                    if (applied)
-                    {
-                        autoStartApplied = true;
-                        dialog.setAutoStartState(after.autoStart, QString());
-                    }
-                    else
-                    {
-                        core::DockSettings reverted = m_model.settings();
-                        reverted.autoStart = before.autoStart;
-                        m_model.setSettings(reverted);
-                        const QString message = tr("设置开机自启动失败：%1").arg(applyError);
-                        qCWarning(lcDock).noquote() << "apply autostart failed:" << applyError;
-                        dialog.setAutoStartState(before.autoStart, message);
-                        QMessageBox::warning(&dialog, tr("开机自启动"), message);
-                    }
-                }
-
-                if (!skinChanged && !layoutChanged && !workAreaChanged && !fpsChanged &&
-                    !hotkeysChanged && !autoStartApplied)
-                {
-                    return;
-                }
-
-                if (skinChanged)
-                {
-                    m_skinManager.apply(after.skin, after.cornerRadius, after.opacity);
-                    // 设置窗口自己也要换配色，否则会停在旧皮肤的颜色上
-                    dialog.applySkin(m_skinManager.skin());
-                }
-                if (layoutChanged)
-                {
-                    applySettings();
-                }
-                else
-                {
-                    if (fpsChanged)
-                    {
-                        // 只改帧率时不必重建布局，但定时器与启动台必须立刻换成新步进
-                        applyFrameRate(after.renderFps);
-                    }
-                    m_visibility.setHideDelayMs(after.hideDelayMs);
-                    if (after.folderMenuVisibleItems != before.folderMenuVisibleItems &&
-                        m_folderMenu != nullptr)
-                    {
-                        m_folderMenu->setMaxVisibleItems(after.folderMenuVisibleItems);
-                    }
-                    if (workAreaChanged)
-                    {
-                        refreshWorkAreaReservation();
-                    }
-                    updateHover(-1);
-                    update();
-                    // 纯行为改动不会走 applySettings()，这里补上「关掉自动隐藏后唤出」
-                    revealIfAutoHideTurnedOff(before.autoHide);
-                }
-                scheduleSettingsSave();
+                applyEditedSettings(before, dialog);
             });
     // 编辑期间先释放全部全局热键：这些组合注册着的时候，RegisterHotKey 属于全局抢占，
     // 用户想把 Alt+D 之类录进设置窗口的 QKeySequenceEdit 时按键会被系统直接送进 dock
@@ -510,6 +409,109 @@ void DockWindow::openDockSettings()
     }
 
     m_settingsDialogOpen = false;
+}
+
+void DockWindow::applyEditedSettings(const core::DockSettings& before, DockSettingsDialog& dialog)
+{
+    // 取副本而不是引用：下面写自启动失败时要 setSettings() 回滚，引用会失效
+    const core::DockSettings after = m_model.settings();
+
+    // 按「改了什么」决定要做多少事：皮肤/透明度/圆角才重读皮肤并通知宿主，
+    // 只有布局相关字段才重建几何；纯行为开关只同步定时器与重绘
+    const bool skinChanged = after.skin != before.skin || after.opacity != before.opacity ||
+                             after.cornerRadius != before.cornerRadius;
+    const bool layoutChanged =
+        after.iconSize != before.iconSize || after.iconSpacing != before.iconSpacing ||
+        after.mainAxisPadding != before.mainAxisPadding ||
+        after.magnifyPercent != before.magnifyPercent || after.edge != before.edge;
+    const bool workAreaChanged =
+        after.autoHide != before.autoHide || after.reserveWorkArea != before.reserveWorkArea ||
+        after.hideDelayMs != before.hideDelayMs || after.showRunDot != before.showRunDot ||
+        after.showHoverPreview != before.showHoverPreview ||
+        after.hideItemNames != before.hideItemNames ||
+        after.folderMenuVisibleItems != before.folderMenuVisibleItems;
+    // 帧率不属于几何，但必须立刻改定时器步进并下发给启动台，不能等下次重开
+    const bool fpsChanged = after.renderFps != before.renderFps;
+    // 快捷键改动在编辑期间只落盘、不注册：registerGlobalHotkeys() 会调
+    // RegisterHotKey，那是全局抢占。exec() 之前已经 unregisterAll() 把旧热键
+    // 全部释放，关闭后由调用方无条件重注册（见 exec() 之后的注释）
+    const bool hotkeysChanged = after.hotkeys != before.hotkeys;
+
+    // 自启动开关：唯一会写注册表的一步。失败要把模型里的值回滚成改动前的，
+    // 否则配置会停在「开关显示开启、注册表里没有」的假状态。回滚后若本次没有
+    // 其它字段变化，下面的提前 return 会直接结束——文件里本来就是旧值，不需要
+    // 补写；回填显示与原因提示由对话框负责（它自己也持有一份设置副本）
+    bool autoStartApplied = false;
+    if (after.autoStart != before.autoStart)
+    {
+        QString applyError;
+        // 配置没加载成功时 DockModel::save() 拒绝写盘：这时写注册表会和配置
+        // 分叉（下次成功加载后又被对账改回去），当成失败处理更诚实
+        bool applied = false;
+        if (m_model.loadFailed())
+        {
+            applyError = tr("配置文件未加载，设置无法保存");
+        }
+        else
+        {
+            applied = win::applyAutoStart(after.autoStart, &applyError);
+        }
+        if (applied)
+        {
+            autoStartApplied = true;
+            dialog.setAutoStartState(after.autoStart, QString());
+        }
+        else
+        {
+            core::DockSettings reverted = m_model.settings();
+            reverted.autoStart = before.autoStart;
+            m_model.setSettings(reverted);
+            const QString message = tr("设置开机自启动失败：%1").arg(applyError);
+            qCWarning(lcDock).noquote() << "apply autostart failed:" << applyError;
+            dialog.setAutoStartState(before.autoStart, message);
+            QMessageBox::warning(&dialog, tr("开机自启动"), message);
+        }
+    }
+
+    if (!skinChanged && !layoutChanged && !workAreaChanged && !fpsChanged && !hotkeysChanged &&
+        !autoStartApplied)
+    {
+        return;
+    }
+
+    if (skinChanged)
+    {
+        m_skinManager.apply(after.skin, after.cornerRadius, after.opacity);
+        // 设置窗口自己也要换配色，否则会停在旧皮肤的颜色上
+        dialog.applySkin(m_skinManager.skin());
+    }
+    if (layoutChanged)
+    {
+        applySettings();
+    }
+    else
+    {
+        if (fpsChanged)
+        {
+            // 只改帧率时不必重建布局，但定时器与启动台必须立刻换成新步进
+            applyFrameRate(after.renderFps);
+        }
+        m_visibility.setHideDelayMs(after.hideDelayMs);
+        if (after.folderMenuVisibleItems != before.folderMenuVisibleItems &&
+            m_folderMenu != nullptr)
+        {
+            m_folderMenu->setMaxVisibleItems(after.folderMenuVisibleItems);
+        }
+        if (workAreaChanged)
+        {
+            refreshWorkAreaReservation();
+        }
+        updateHover(-1);
+        update();
+        // 纯行为改动不会走 applySettings()，这里补上「关掉自动隐藏后唤出」
+        revealIfAutoHideTurnedOff(before.autoHide);
+    }
+    scheduleSettingsSave();
 }
 
 void DockWindow::showPowerMenu()
