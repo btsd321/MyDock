@@ -303,7 +303,7 @@ qint32 LaunchPadWindow::badgeExtent() const
 
 QRect LaunchPadWindow::entryIconRect(qsizetype pageLocalIndex) const
 {
-    // 走 drawnCellRect 而不是 cellRect：拖动时图标要跟着格子一起平移
+    // 走 drawnCellRect 而不是 flowCellRect：拖动 / 让位时图标要跟着格子一起平移
     const QRect cell = drawnCellRect(pageLocalIndex);
     if (cell.isEmpty())
     {
@@ -427,6 +427,7 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     close();
 }
 
+#if defined(MYDOCK_TESTING)
 QPoint LaunchPadWindow::blankAreaPoint() const
 {
     // 网格整体在可用区居中，条目不满一页时左上角一定是空白；
@@ -455,7 +456,6 @@ QPoint LaunchPadWindow::blankAreaPoint() const
     return m_gridArea.center();
 }
 
-#if defined(MYDOCK_TESTING)
 namespace
 {
 /**
@@ -576,7 +576,7 @@ qsizetype LaunchPadWindow::hitTestForTesting(const QPoint& position) const
 
 QPoint LaunchPadWindow::cellCenterForTesting(qsizetype pageLocalIndex) const
 {
-    return cellRect(pageLocalIndex).center();
+    return flowCellRect(pageLocalIndex).center();
 }
 
 QPoint LaunchPadWindow::badgeCenterForTesting(qsizetype globalIndex, bool editBadge) const

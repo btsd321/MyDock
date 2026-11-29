@@ -1,11 +1,11 @@
 /**
  * @file   LaunchPadWindow.hpp
- * @brief  LaunchPad 全屏网格启动器窗口：壁纸背景、实时搜索、流式网格与键盘导航。
+ * @brief  LaunchPad 全屏网格启动器窗口：壁纸背景、流式网格与键盘导航。
  *
  * @details
  * 窗口层只依赖 `launcher::LaunchPadSource` 接口（见 src/launcher/LaunchPadModel.hpp）：
  * 条目、过滤结果与外观设置全部来自数据源，本窗口不扫描开始菜单、不落盘。
- * 因此它可以脱离数据层实现单独编译与测试（tests/LaunchPadWindow_test.cpp 用纯内存假数据源）。
+ * 因此它可以脱离数据层实现单独编译与测试（tests/auto/ui/widget/tst_launchpadwindow.cpp 用纯内存假数据源）。
  *
  * 布局是「流式自动换行 + 竖向滚动」的单页网格：列数由
  * `放置区域宽度 ÷ 槽位宽度` 自动算出，行数随条目内容增长，没有行列数配置。
@@ -17,8 +17,8 @@
  *   末格），上下键按整行移动；没有相邻格子时保持选中项不动，不回跳到首尾；
  * - Enter / 空格启动选中项，鼠标单击条目同样启动；启动前调用 `source->recordLaunch()`，
  *   启动后发出 entryLaunched()；
- * - 搜索框获得焦点时，上下方向键、滚动键、回车与 Esc 仍用于结果导航（事件过滤器转发），
- *   左右方向键留给光标移动；搜索框为空时左右键也用于选格。
+ * - 没有搜索框：上下方向键、PageUp / PageDown、回车与 Esc 都用于结果导航与启动，
+ *   左右方向键在网格里左右移动选格。
  *
  * 右键菜单与批量编辑（实现见 LaunchPadWindowActions.cpp）：
  * - 空白处菜单：「设置面板」「批量编辑」「添加图标」，分别发出 settingsRequested()、
@@ -146,7 +146,7 @@ public:
     qsizetype itemCount() const;
 
     /**
-     * @brief 应用皮肤：替换配色并立即重绘，搜索框占位文字颜色一并更新。
+     * @brief 应用皮肤：替换配色并立即重绘。
      * @param skin 当前生效的皮肤（已叠加用户透明度 / 圆角覆盖）。
      * @note 只取 `colors` 里的配色，网格与滚动条的尺寸仍由本类的布局常量决定，
      *       换肤不会改变布局，因此不需要重算几何或重新预热图标。
@@ -364,12 +364,12 @@ public:
 public slots:
     /**
      * @brief 按光标所在屏幕铺满显示启动台。
-     * @note 与直接 show() 等价，只是额外保证焦点落在搜索框上。
+     * @note 与直接 show() 等价，只是额外保证窗口拿到键盘焦点。
      */
     void showOnCursorScreen();
 
     /**
-     * @brief 按全量索引重建视图：清空搜索、回到顶部、重新预热图标，并按新设置刷新背景。
+     * @brief 按全量索引重建视图：回到顶部、重新预热图标，并按新设置刷新背景。
      */
     void refresh();
 
@@ -408,7 +408,7 @@ signals:
      * @brief 用户把外部文件 / 快捷方式拖进启动台并松手。
      * @param paths 去重后的本地路径（保持拖拽里的顺序），由 UrlDropHandler 判定过存在性。
      * @param insertionIndex 插入下标（0..当前条目数）：新条目出现在该下标处，
-     *        等于条目数表示追加到末尾。按窗口当前展示顺序给出（搜索过滤生效时是过滤结果下标）。
+     *        等于条目数表示追加到末尾。按窗口当前展示顺序给出（即当前过滤结果里的下标）。
      * @note 窗口不改数据：接收方负责建条目、去重与落盘，然后 refresh()。
      */
     void entriesDropped(const QStringList& paths, qint32 insertionIndex);
@@ -447,7 +447,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
     /**
-     * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并把焦点交给搜索框。
+     * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并让窗口拿到键盘焦点。
      * @param event 显示事件。
      */
     void showEvent(QShowEvent* event) override;
@@ -477,15 +477,15 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 
     /**
-     * @brief 更新悬停高亮。
-     * @param event 鼠标移动事件。
-     */
-    /**
      * @brief 左键按下：记下拖动起点，超过阈值后进入拖动排序。
      * @param event 鼠标事件。
      */
     void mousePressEvent(QMouseEvent* event) override;
 
+    /**
+     * @brief 更新悬停高亮；按住左键移动时更新拖动落点并重绘拖动脏区。
+     * @param event 鼠标移动事件。
+     */
     void mouseMoveEvent(QMouseEvent* event) override;
 
     /**
@@ -506,12 +506,6 @@ protected:
      */
     void wheelEvent(QWheelEvent* event) override;
 
-    /**
-     * @brief 搜索框的键盘事件转发：方向键 / PageUp / PageDown / 回车 / Esc 交给窗口处理。
-     * @param watched 事件目标，只处理搜索框。
-     * @param event 事件对象。
-     * @return 已处理返回 true，其余交回默认实现。
-     */
 
 private:
     /**
@@ -598,13 +592,6 @@ private:
     void warmIconBatch();
 
     /**
-     * @brief 计算某个格子的矩形。
-     * @param pageLocalIndex 条目下标（单页布局下与全局下标等价），从 0 开始。
-     * @return 格子矩形（窗口坐标）。
-     */
-    QRect cellRect(qsizetype pageLocalIndex) const;
-
-    /**
      * @brief 按当前绘制范围与滚动偏移，把条目排成「自动换行」的流式布局。
      * @param index 条目在过滤结果里的下标。
      * @return 格子矩形（窗口坐标）；越界返回空矩形。
@@ -644,7 +631,7 @@ private:
      * @brief 命中测试：给出窗口坐标下的条目全局下标。
      * @param position 窗口坐标。
      * @return 全局下标；未命中或落在网格外返回 -1。
-     * @note 动画期间格子在平移，绘制坐标与 cellRect() 不一致，因此一律判为未命中。
+     * @note 动画期间格子在平移，绘制坐标与静止矩形不一致，因此一律判为未命中。
      */
     qsizetype indexAt(const QPoint& position) const;
 
@@ -763,7 +750,7 @@ private:
     void repaintDragArea();
 
     /**
-     * @brief 应用搜索词：调用数据源过滤、清空选中并刷新视图。
+     * @brief 应用过滤词（当前只以空串调用，等价于展示全量）：调用数据源过滤、清空选中并刷新视图。
      * @param query 查询词；空串表示全部条目。
      */
     void applyFilter(const QString& query);
@@ -893,12 +880,13 @@ private:
      */
     void launchEntry(const launcher::LaunchEntry& entry);
 
+#if defined(MYDOCK_TESTING)
     /**
      * @brief 取网格区内一个不属于任何格子与角标的空白点。
      * @return 窗口坐标；网格铺满找不到空白时退回网格区中心。
      */
     QPoint blankAreaPoint() const;
-
+#endif  // MYDOCK_TESTING
     launcher::LaunchPadSource* m_source{nullptr};  ///< 数据源；不拥有所有权
 #if defined(MYDOCK_TESTING)
     /// 注入条目的内存数据源（仅测试目标）：setEntriesForTesting() 用它顶替真实数据源
@@ -1015,9 +1003,7 @@ private:
     QElapsedTimer m_blankClickGuard;
     qint64 m_blankClickSuppressMs{0};
     QSize m_cellSize;               ///< 单个格子的尺寸
-    QSize m_gridGap;                ///< 格子之间的横纵间距
     QPoint m_gridOrigin;            ///< 第一个格子的左上角
-    QSize m_gridSize;               ///< 整个网格的尺寸
     qint32 m_effectiveIconSize{0};  ///< 布局阶段按可用区缩小后的图标边长
 
     /// 当前皮肤（只用配色）；默认取内置 Default，避免默认构造的无效色导致整屏不绘制

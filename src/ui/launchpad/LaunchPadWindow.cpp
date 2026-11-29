@@ -1,10 +1,10 @@
 /**
  * @file   LaunchPadWindow.cpp
- * @brief  LaunchPad 全屏网格启动器窗口的实现：壁纸背景、搜索、流式网格与导航。
+ * @brief  LaunchPad 全屏网格启动器窗口的实现：壁纸背景、流式网格与导航。
  *
  * @details
  * 窗口把所有状态收敛在「过滤结果 + 滚动偏移 + 选中项」三个变量上：
- * - 过滤结果来自 `launcher::LaunchPadSource::filter()`，每次搜索词变化整体替换；
+ * - 过滤结果来自 `launcher::LaunchPadSource::filter()`，每次过滤词变化整体替换（当前只用空串）；
  * - 滚动偏移由内容总高与放置区域高度算出，滚轮 / PageUp / PageDown 都只改它；
  * - 选中项是过滤结果里的全局下标，键盘移动后自动把视角滚到可见位置。
  *
@@ -152,7 +152,7 @@ void LaunchPadWindow::initWindowFlags()
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_NoSystemBackground);
-    // 需要键盘焦点（搜索框输入），因此不设 WA_ShowWithoutActivating
+    // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
 }
@@ -538,7 +538,7 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     updateScreenGeometry();
     updateLayout();
 
-    // 每次打开都从全量索引开始（清空搜索框），并把焦点交给搜索框；
+    // 每次打开都从全量索引开始，并把键盘焦点交给窗口；
     // refresh() 内部会重建索引并预热图标（首帧要贴缓存，因此这里不推迟）
     refresh();
 
@@ -972,7 +972,6 @@ void LaunchPadWindow::updateContentExtent()
 
     // 水平居中：整行格子数 × 格子宽度（与条目数无关），行内左对齐，多行时自然成列
     const qint32 usedWidth = static_cast<qint32>(m_flowColumns) * m_cellSize.width();
-    m_gridSize = QSize(usedWidth, m_contentHeight);
     m_gridOrigin = QPoint(m_gridArea.left() + qMax<qint32>(0, (m_gridArea.width() - usedWidth) / 2),
                           m_gridArea.top() - m_scrollOffset);
 
@@ -1174,11 +1173,6 @@ void LaunchPadWindow::scheduleIconWarm()
     }
     m_warmScheduled = true;
     QTimer::singleShot(0, this, &LaunchPadWindow::warmIconBatch);
-}
-
-QRect LaunchPadWindow::cellRect(qsizetype pageLocalIndex) const
-{
-    return flowCellRect(pageLocalIndex);
 }
 
 #if defined(MYDOCK_TESTING)
@@ -1557,7 +1551,7 @@ void LaunchPadWindow::advanceDropAnimation()
             return;
         }
     }
-    // 动画只用重画网格区域（含预览多出来的一格），不整窗重绘壁纸与搜索框
+    // 动画只用重画网格区域（含预览多出来的一格），不整窗重绘壁纸与空态
     update(paintClipRect());
 }
 
@@ -1857,7 +1851,7 @@ void LaunchPadWindow::applyFilter(const QString& query)
     {
         m_gridOrigin.setY(m_gridArea.top() - m_scrollOffset);
     }
-    // 批量编辑态保留：搜索词变化不该把用户刚进入的批量模式踢出去
+    // 批量编辑态保留：过滤结果变化不该把用户刚进入的批量模式踢出去
     scheduleIconWarm();
     update();
     qCDebug(lcLaunchpad) << "filter" << query << "->" << m_filtered.size() << "items";
