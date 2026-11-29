@@ -42,6 +42,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtMath>
+#include <algorithm>
 
 #include "core/DockSettings.hpp"
 #include "launcher/LaunchPadGrid.hpp"
