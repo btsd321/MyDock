@@ -110,6 +110,15 @@ private:
     bool destroyInstance(const QString& id, bool flushStorage);
 
     /**
+     * @brief 卸载一个活实例：窗口 dispose → 上下文落盘 → 解绑上下文并安排销毁。
+     * @param live 目标实例（调用方负责从 m_live 移除）。
+     * @param flushStorage true 时把待写数据落盘；删除实例传 false（数据随记录一起删）。
+     * @note 卸载顺序固定：dispose → teardown → setContext(nullptr) → hide → deleteLater；
+     *       反过来会让窗口在上下文析构后仍持有悬空指针。
+     */
+    void disposeLive(HostLiveInstance& live, bool flushStorage);
+
+    /**
      * @brief 按实例记录同步窗口几何、缩放、锁定与可见性。
      * @param instance 实例记录。
      */
@@ -147,6 +156,13 @@ private:
 
     /// @brief `widget.list`：回全量实例。
     HostReply handleList();
+
+    /**
+     * @brief 构造「实例不存在」的失败回复。
+     * @param instanceId 请求里的实例 id。
+     * @return `UnknownInstance` + 用户可见文案。
+     */
+    static HostReply unknownInstanceReply(const QString& instanceId);
 
     /// @brief `widget.add`：新增实例并创建窗口。
     HostReply handleAdd(const QJsonObject& params);

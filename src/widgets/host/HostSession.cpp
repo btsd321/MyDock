@@ -122,6 +122,34 @@ void HostSession::start()
     }
 }
 
+void HostSession::disposeLive(HostLiveInstance& live, bool flushStorage)
+{
+    if (live.window != nullptr)
+    {
+        live.window->dispose();
+    }
+    if (live.context != nullptr)
+    {
+        QString error;
+        if (!live.context->teardown(&error, flushStorage))
+        {
+            qCWarning(lcHostSession).noquote() << "卸载实例时落盘失败：" << error;
+        }
+    }
+    if (live.window != nullptr)
+    {
+        live.window->setContext(nullptr);
+        live.window->hide();
+        live.window->deleteLater();
+    }
+}
+
+HostReply HostSession::unknownInstanceReply(const QString& instanceId)
+{
+    return HostReply::failure(ErrorCode::UnknownInstance,
+                              QStringLiteral("实例不存在：%1").arg(instanceId));
+}
+
 void HostSession::shutdown()
 {
     if (m_shutDown)
@@ -132,24 +160,7 @@ void HostSession::shutdown()
 
     for (const std::unique_ptr<HostLiveInstance>& live : m_live)
     {
-        if (live->window != nullptr)
-        {
-            live->window->dispose();
-        }
-        if (live->context != nullptr)
-        {
-            QString error;
-            if (!live->context->teardown(&error, true))
-            {
-                qCWarning(lcHostSession).noquote() << "卸载实例时落盘失败：" << error;
-            }
-        }
-        if (live->window != nullptr)
-        {
-            live->window->setContext(nullptr);
-            live->window->hide();
-            live->window->deleteLater();
-        }
+        disposeLive(*live, true);
     }
     m_live.clear();
 
@@ -519,25 +530,7 @@ bool HostSession::destroyInstance(const QString& id, bool flushStorage)
         {
             continue;
         }
-        HostLiveInstance& live = **iterator;
-        if (live.window != nullptr)
-        {
-            live.window->dispose();
-        }
-        if (live.context != nullptr)
-        {
-            QString error;
-            if (!live.context->teardown(&error, flushStorage))
-            {
-                qCWarning(lcHostSession).noquote() << "卸载实例时落盘失败：" << error;
-            }
-        }
-        if (live.window != nullptr)
-        {
-            live.window->setContext(nullptr);
-            live.window->hide();
-            live.window->deleteLater();
-        }
+        disposeLive(**iterator, flushStorage);
         m_live.erase(iterator);
         return true;
     }
