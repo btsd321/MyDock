@@ -6,7 +6,7 @@
  * 本文件只管「进程与策略」：协议细节（分帧、握手、请求表、心跳）在 `HostProtocolChannel`，
  * 实例语义在宿主的 `HostSession`，退避与崩溃预算在 `HostRestartPolicy`。三条主线：
  * - **进程**：`launchAttempt()` → `QProcess::start()` → `onProcessFinished()` 统一收尾
- *   （正常关闭 / 手动重启 / 崩溃重启三条分支）；
+ *   （正常关闭 / 崩溃重启两条分支）；
  * - **连接**：`QLocalServer` 收到连接就交给协议通道，通道的六类信号各接一个私有槽；
  * - **策略**：失败一次只记一次崩溃、只排一次重启。
  *
@@ -17,7 +17,6 @@
  */
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonValue>
@@ -29,6 +28,7 @@
 #include <QTimer>
 #include <QtGlobal>
 
+#include "core/PathText.hpp"
 #include "widgets/host/HostConnection.hpp"
 #include "widgets/host/HostProtocolChannel.hpp"
 #include "widgets/host/HostSupervisor.hpp"
@@ -201,7 +201,7 @@ void HostSupervisor::start()
 {
     if (m_state == HostState::GaveUp)
     {
-        qCInfo(lcHostSupervisor) << "widget host gave up earlier, use restartHost()";
+        qCInfo(lcHostSupervisor) << "widget host gave up earlier, restart the dock to retry";
         return;
     }
     if (m_state != HostState::Stopped)
@@ -217,7 +217,6 @@ void HostSupervisor::launchAttempt()
     {
         return;
     }
-    m_restartPending = false;
     m_shuttingDown = false;
 
     QString listenError;
@@ -239,7 +238,6 @@ void HostSupervisor::launchAttempt()
 void HostSupervisor::shutdownHost()
 {
     m_backoffTimer->stop();
-    m_restartPending = false;
     if (m_process->state() == QProcess::NotRunning && !m_channel->hasConnection())
     {
         setState(HostState::Stopped);
@@ -260,25 +258,6 @@ void HostSupervisor::shutdownHost()
     {
         setState(HostState::Stopped);
     }
-}
-
-void HostSupervisor::restartHost()
-{
-    m_policy.reset();
-    m_restartPending = true;
-    m_shuttingDown = false;
-    m_backoffTimer->stop();
-    if (m_process->state() == QProcess::NotRunning)
-    {
-        launchAttempt();
-        return;
-    }
-    // 进程还在：先结束它，由 onProcessFinished() 的「手动重启」分支重新拉起
-    qCInfo(lcHostSupervisor) << "restarting widget host on request";
-    m_handshakeTimer->stop();
-    m_channel->failAllPending(QStringLiteral("小部件宿主正在重启"));
-    m_channel->detach();
-    stopHostProcess();
 }
 
 HostSupervisor::HostState HostSupervisor::state() const
@@ -404,7 +383,7 @@ bool HostSupervisor::launchHost()
     {
         // 装错目录时不要反复重试：直接放弃并把原因交给 UI
         const QString message =
-            QStringLiteral("找不到小部件宿主程序：%1").arg(QDir::toNativeSeparators(executable));
+            QStringLiteral("找不到小部件宿主程序：%1").arg(core::toUserPath(executable));
         qCCritical(lcHostSupervisor).noquote() << message;
         emit hostError(message);
         return false;
@@ -453,9 +432,7 @@ void HostSupervisor::stopHostProcess()
 void HostSupervisor::onProcessFinished(qint32 exitCode, QProcess::ExitStatus exitStatus)
 {
     const bool normalClose = m_shuttingDown;
-    const bool manualRestart = m_restartPending;
     m_shuttingDown = false;
-    m_restartPending = false;
     m_shutdownTimer->stop();
 
     qCInfo(lcHostSupervisor) << "widget host exited, code" << exitCode << "status"
@@ -467,11 +444,6 @@ void HostSupervisor::onProcessFinished(qint32 exitCode, QProcess::ExitStatus exi
     if (normalClose)
     {
         setState(HostState::Stopped);
-        return;
-    }
-    if (manualRestart)
-    {
-        launchAttempt();
         return;
     }
     onHostFailure(QStringLiteral("小部件宿主反复崩溃"));

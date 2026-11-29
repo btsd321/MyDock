@@ -11,10 +11,10 @@
  *       后者说明注册表被策略/安全软件挡住，上层不能当成「没开」。
  */
 #include <QCoreApplication>
-#include <QDir>
 #include <QLoggingCategory>
 #include <QString>
 
+#include "core/PathText.hpp"
 #include "win/system/AutoStart.hpp"
 
 // clang-format off
@@ -81,7 +81,7 @@ QString systemErrorText(DWORD code)
  */
 QString quotedCommand(const QString& path)
 {
-    return QStringLiteral("\"") + QDir::toNativeSeparators(path) + QStringLiteral("\"");
+    return QStringLiteral("\"") + core::toUserPath(path) + QStringLiteral("\"");
 }
 
 /**

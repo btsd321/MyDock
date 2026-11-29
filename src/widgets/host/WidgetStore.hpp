@@ -13,8 +13,8 @@
  * @note
  * - 只依赖 QtCore + `WidgetTypes.hpp` / `WidgetContext.hpp`（后者只为 `WidgetStorage`
  *   接口与 `SkinSpec`），不依赖 QWidget 与 Win32，因此可以在无 GUI 的用例里跑。
- * - **所有路径都由构造参数注入**：生产代码用 `defaultFilePath()` / `defaultDataDirectory()`，
- *   测试用 `QTemporaryDir`。屏幕信息同理走 `setScreens()` 注入，不直接读
+ * - **所有路径都由构造参数注入**：生产代码用 `defaultConfigDirectory()` 拼路径，
+ *   测试用 `QTemporaryDir`。屏幕信息走 `setScreens()` 注入，不直接读
  *   `QGuiApplication::screens()`；生产代码用 `screensFromGui()` 采集。
  * - 越界值一律**截断**（夹到区间边界），不回落默认值——与 `DockModel::normalizedSettings`
  *   的口径一致；只有「字段缺失 / 类型不符」才取默认值。
@@ -199,12 +199,6 @@ public:
     /// @brief 配置目录：`QStandardPaths::AppConfigLocation`（与 `dock.json` 同目录）。
     static QString defaultConfigDirectory();
 
-    /// @brief `widgets.json` 的默认路径。
-    static QString defaultFilePath();
-
-    /// @brief `widget-data/` 的默认路径（`<配置目录>/widget-data`）。
-    static QString defaultDataDirectory();
-
     /**
      * @brief 从 `QGuiApplication::screens()` 采集屏幕信息。
      * @return 屏幕列表，主屏排在第一位；没有 GUI 会话时返回空列表。
@@ -269,9 +263,6 @@ public:
      * @note 生产代码用 `screensFromGui()`；用例里注入假屏幕以覆盖断屏场景。
      */
     void setScreens(const QList<WidgetScreen>& screens);
-
-    /// @brief 当前注入的屏幕列表。
-    QList<WidgetScreen> screens() const;
 
     // ---- 读写 ----
 

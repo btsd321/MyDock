@@ -123,7 +123,7 @@ public:
     bool sendRequest(WidgetMethod method, const QJsonObject& params, bool withTimeout, qint32* id);
 
     /**
-     * @brief 让所有待响应请求以失败收场（宿主退出、连接断开、手动重启时调用）。
+     * @brief 让所有待响应请求以失败收场（宿主退出、连接断开时调用）。
      * @param reason 可读原因，写进 `requestFailed()` 的说明。
      * @note `host.shutdown` 那条不发失败：正常关闭时它本来就不会有结果。
      */

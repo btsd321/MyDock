@@ -15,12 +15,15 @@
 #include <QtGlobal>
 #include <limits>
 
+#include "core/ErrorReport.hpp"
 #include "launcher/LaunchPadItemJson.hpp"
 
 Q_LOGGING_CATEGORY(lcLaunchPadItemJson, "mydock.launcher.items")
 
 namespace my_dock::launcher
 {
+using my_dock::core::setError;
+
 namespace
 {
 // ---- JSON 键名：读写共用，用函数返回 QStringLiteral 而不是命名空间级 QString 常量 ----
@@ -52,19 +55,6 @@ QString keyIconIndex()
 QString keyOrder()
 {
     return QStringLiteral("order");
-}
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述；传空串表示清空上一次的错误。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
 }
 
 /**

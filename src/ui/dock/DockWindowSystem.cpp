@@ -6,7 +6,7 @@
  * @details
  * `DockWindow` 按职责拆成多个编译单元，本文件覆盖「条目 → 动作」这条链路：
  * 自定义添加 / 文件夹快捷方式 / 删除、`launchItem()` 的类型分派与各类型的打开方式、
- * 回收站清空与状态回调、桌面图标切换、系统设置页入口，以及把 dock.json 里的
+ * 回收站清空、桌面图标切换、系统设置页入口，以及把 `dock.json` 里的
  * 开机自启动设置对账到注册表（`syncAutoStart()`）。
  *
  * @note 类型能力（能不能启动、要不要 target）仍然只由 `core/ItemClassTraits.hpp` 决定，
@@ -16,7 +16,6 @@
 #include <QAction>
 #include <QCursor>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenu>
@@ -29,6 +28,7 @@
 #include <utility>
 
 #include "core/ItemClassTraits.hpp"
+#include "core/PathText.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
@@ -81,7 +81,7 @@ void DockWindow::addCustomIcon()
     core::DockItem item;
     item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     item.name = name;
-    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.target = core::toUserPath(info.absoluteFilePath());
     // getOpenFileName 只返回文件（选到目录会进入该目录），因此这里一定是 App；
     // 想要文件夹快捷图标请走「添加文件夹」
     item.itemClass = core::ItemClass::App;
@@ -123,7 +123,7 @@ void DockWindow::addFolderShortcut()
     core::DockItem item;
     item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     item.name = info.fileName().isEmpty() ? info.absoluteFilePath() : info.fileName();
-    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.target = core::toUserPath(info.absoluteFilePath());
     item.itemClass = core::ItemClass::Folder;
 
     QList<core::DockItem> items = m_model.items();
@@ -232,19 +232,6 @@ void DockWindow::emptyRecycleBin()
     if (!underMouse())
     {
         scheduleHide();
-    }
-}
-
-void DockWindow::onRecycleBinFullChanged(bool full)
-{
-    if (m_iconLoader.setRecycleBinFull(full))
-    {
-        qCInfo(lcDock) << "recycle bin" << (full ? "full" : "empty");
-        // 位图缓存的键不含空/满状态：只失效回收站条目再预热，其他条目的缓存与
-        // IconLoader 里已解析的图标都不受影响（换帧常发生在反复下载/删除时）
-        m_iconCache.invalidateClass(core::ItemClass::Recycle);
-        warmIconCache();
-        update();
     }
 }
 

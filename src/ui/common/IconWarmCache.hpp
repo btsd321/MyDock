@@ -5,9 +5,8 @@
  * @details
  * DockWindow 与 LaunchPadWindow 各自实现过一遍同样的东西：按「条目 × 尺寸 × 像素比」
  * 拼键、像素比变化时清缓存、解析失败时用空位图占位。这里把三件事收成一处：
- * - **键规则**：`class|target|iconPath|size|dpr(×100)|tint`。注意它**不含**回收站空/满帧：
- *   回收站换帧后调用方必须用 `invalidateClass(ItemClass::Recycle)` 失效该类型条目，
- *   否则会贴到旧帧（`IconLoader` 的键含帧状态，所以重新预热会拿到新帧）；
+ * - **键规则**：`class|target|iconPath|size|dpr(×100)|tint`。图标与空 / 满状态无关，
+ *   所以键里不含回收站帧（回收站图标已统一为固定玻璃砖）；
  * - **DPR 失效**：`syncDevicePixelRatio()` 在像素比档位变化时同时清本缓存与 IconLoader 的位图缓存；
  * - **负缓存**：解析失败写入空位图，绘制侧因此不会每帧重试 shell 解析；
  * - **上限**：`setEntryLimit()` 给分批预热一个硬上界，达到后由调用方自行清空重建。
@@ -87,7 +86,7 @@ public:
     /**
      * @brief 清空全部缓存内容（条目上限与像素比档位保留）。
      * @note 同时调用 `IconLoader::clear()`，会一并失效共享 loader 的 QIcon 与位图缓存。
-     *       只想失效某一类型（例如回收站换帧）时用 `invalidateClass()`。
+     *       只想失效某一类型时用 `invalidateClass()`。
      */
     void clear();
 
@@ -105,7 +104,7 @@ public:
      * @brief 失效某一类型的所有缓存条目（不动 IconLoader 的缓存）。
      * @param itemClass 要失效的类型。
      * @return 被移除的条目数。
-     * @note 键以类型编号开头，这里按前缀匹配；用于回收站换帧等「只有部分条目过期」的场景，
+     * @note 键以类型编号开头，这里按前缀匹配；用于「只有某一类型的条目过期」的场景，
      *       避免整表清空导致所有条目重新走 shell 解析。
      */
     qsizetype invalidateClass(core::ItemClass itemClass);

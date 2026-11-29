@@ -1,6 +1,6 @@
 /**
  * @file   LaunchPadModel.cpp
- * @brief  启动台数据层实现：索引扫描、关键词过滤与设置持久化。
+ * @brief  启动台数据层实现：索引扫描、关键词过滤与排名。
  *
  * @details
  * 职责分三段：
@@ -8,7 +8,7 @@
  *   生成 LaunchEntry 并按「启动次数降序、名称升序」排序。
  * - 过滤：按「完全匹配 > 前缀 > 首字母缩写/拼音 > 子串」四档打分，
  *   同档再按启动次数与名称排序，保证结果稳定可测。
- * - 持久化：设置与启动计数以 QSaveFile 原子写入单个 JSON（供测试与非 GUI 调用方使用）。
+ * - 排名：过滤结果按四档相关性排序，同档再按启动次数与名称，保证顺序稳定可测。
  *
  * @note
  * - 本文件只依赖 QtCore，不引入 Widgets / Win32：`.lnk` 与 `.url` 的显示名
@@ -25,12 +25,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileInfoList>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonParseError>
-#include <QJsonValue>
 #include <QLoggingCategory>
-#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
@@ -39,6 +34,8 @@
 #include <limits>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
+#include "core/PathText.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/PinyinTable.hpp"
 
@@ -46,10 +43,10 @@ Q_LOGGING_CATEGORY(lcLauncher, "mydock.launcher")
 
 namespace my_dock::launcher
 {
+using my_dock::core::setError;
+
 namespace
 {
-/// 配置格式版本，字段结构变化时递增。
-constexpr qint32 kConfigVersion = 1;
 /// 条目 id 取 SHA-1 十六进制串的前若干位：16 位十六进制即 64 bit，碰撞概率可忽略。
 constexpr qsizetype kIdHexLength = 16;
 /// PATH 扫描收录上限：系统 PATH 很长，不设上限会让索引爆炸到上万条。
@@ -59,72 +56,6 @@ constexpr qint32 kMaxLaunchCount = std::numeric_limits<qint32>::max();
 // 模糊强度、图标尺寸、槽位倍率、放置区域与不透明度的钳制上下限全部来自契约头
 // （LaunchPadModel.hpp 的 kMin* / kMax* 常量）：这里与 LaunchPadItemsStore 共用同一份口径，
 // 不在本文件另写一遍。
-/// 配置文件名。
-const char kConfigFileName[] = "launchpad.json";
-
-// ---- JSON 键名：读写共用，用函数返回 QStringLiteral 而不是命名空间级 QString 常量 ----
-QString keyVersion()
-{
-    return QStringLiteral("version");
-}
-
-QString keySettings()
-{
-    return QStringLiteral("settings");
-}
-
-QString keyLaunchCounts()
-{
-    return QStringLiteral("launchCounts");
-}
-
-QString keyIconSize()
-{
-    return QStringLiteral("iconSize");
-}
-
-QString keyAreaPercent()
-{
-    return QStringLiteral("areaPercent");
-}
-
-QString keyCellSizePercent()
-{
-    return QStringLiteral("cellSizePercent");
-}
-
-QString keyShowNames()
-{
-    return QStringLiteral("showNames");
-}
-
-QString keyBackgroundPath()
-{
-    return QStringLiteral("backgroundPath");
-}
-
-QString keyBackgroundBlur()
-{
-    return QStringLiteral("backgroundBlur");
-}
-
-QString keyBackgroundOpacity()
-{
-    return QStringLiteral("backgroundOpacity");
-}
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述；传空串表示清空上一次的错误。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 判断文件后缀是否为可启动的条目类型。
@@ -288,14 +219,13 @@ void scanProgramsRoot(const QString& root, QList<LaunchEntry>& entries, QSet<QSt
     const QFileInfo rootInfo(root);
     if (!rootInfo.exists() || !rootInfo.isDir())
     {
-        qCInfo(lcLauncher) << "start menu directory missing, skipped:"
-                           << QDir::toNativeSeparators(root);
+        qCInfo(lcLauncher) << "start menu directory missing, skipped:" << core::toUserPath(root);
         return;
     }
     if (!rootInfo.isReadable())
     {
         qCWarning(lcLauncher) << "start menu directory unreadable, skipped:"
-                              << QDir::toNativeSeparators(root);
+                              << core::toUserPath(root);
         return;
     }
     QDirIterator iterator(root, QDir::Files, QDirIterator::Subdirectories);
@@ -323,8 +253,7 @@ void scanDesktopRoot(const QString& root, QList<LaunchEntry>& entries, QSet<QStr
     const QDir dir(root);
     if (!dir.exists())
     {
-        qCInfo(lcLauncher) << "desktop directory missing, skipped:"
-                           << QDir::toNativeSeparators(root);
+        qCInfo(lcLauncher) << "desktop directory missing, skipped:" << core::toUserPath(root);
         return;
     }
     const QFileInfoList files = dir.entryInfoList(QDir::Files, QDir::NoSort);
@@ -361,8 +290,7 @@ void scanPathDirs(const QStringList& pathDirs, QList<LaunchEntry>& entries,
         if (!dir.exists())
         {
             // PATH 里常有已卸载软件留下的目录，属于正常情况，只记 debug
-            qCDebug(lcLauncher) << "PATH directory missing, skipped:"
-                                << QDir::toNativeSeparators(root);
+            qCDebug(lcLauncher) << "PATH directory missing, skipped:" << core::toUserPath(root);
             continue;
         }
         // 让 QDir 直接按 *.exe 过滤，避免为目录里成百上千个无关文件建 QFileInfo；
@@ -512,110 +440,6 @@ QStringList defaultPathDirs()
         }
     }
     return dirs;
-}
-
-/**
- * @brief 读取 JSON 里的整数，类型不对或超出 qint32 范围时回退默认值。
- * @param object 配置对象。
- * @param key 键名。
- * @param fallback 字段缺失或类型错误时使用的默认值。
- * @return 读到的整数；值域检查交给 clampLaunchPadSettings()，这里只保证转换安全。
- */
-qint32 rawInt(const QJsonObject& object, const QString& key, qint32 fallback)
-{
-    const QJsonValue value = object.value(key);
-    if (!value.isDouble())
-    {
-        return fallback;
-    }
-    const qreal raw = value.toDouble();
-    if (!qIsFinite(raw) || raw <= std::numeric_limits<qint32>::min() ||
-        raw >= std::numeric_limits<qint32>::max())
-    {
-        // 非有限值或超出 int32 的输入按缺失处理，避免 double → qint32 的未定义行为
-        return fallback;
-    }
-    return static_cast<qint32>(raw);
-}
-
-/**
- * @brief 从 JSON 还原设置，缺失或非法字段回退默认值并钳制到合法范围。
- * @param object settings 子对象。
- * @return 还原后的设置，等价于对原始值调用 clampLaunchPadSettings()。
- * @note 旧配置里残留的 `rows` / `columns` 键不读、不报错：启动台是单页流式布局，
- *       列数由放置区域自动算，写盘时也不会再写出这两个键。
- */
-LaunchPadSettings settingsFromJson(const QJsonObject& object)
-{
-    LaunchPadSettings settings;
-    settings.iconSize = rawInt(object, keyIconSize(), settings.iconSize);
-    settings.cellSizePercent = rawInt(object, keyCellSizePercent(), settings.cellSizePercent);
-    settings.areaPercent = rawInt(object, keyAreaPercent(), settings.areaPercent);
-    settings.showNames = object.value(keyShowNames()).toBool(settings.showNames);
-    settings.backgroundPath = object.value(keyBackgroundPath()).toString();
-    settings.backgroundBlur = rawInt(object, keyBackgroundBlur(), settings.backgroundBlur);
-    settings.backgroundOpacity = rawInt(object, keyBackgroundOpacity(), settings.backgroundOpacity);
-    return clampLaunchPadSettings(settings);
-}
-
-/**
- * @brief 把设置序列化为 JSON 对象。
- * @param settings 待序列化设置。
- * @return settings 子对象。
- * @note 已废弃的 rows / columns 键不再写出：启动台是单页流式布局，行列由窗口自动算。
- */
-QJsonObject settingsToJson(const LaunchPadSettings& settings)
-{
-    QJsonObject object;
-    object.insert(keyIconSize(), settings.iconSize);
-    object.insert(keyCellSizePercent(), settings.cellSizePercent);
-    object.insert(keyAreaPercent(), settings.areaPercent);
-    object.insert(keyShowNames(), settings.showNames);
-    object.insert(keyBackgroundPath(), settings.backgroundPath);
-    object.insert(keyBackgroundBlur(), settings.backgroundBlur);
-    object.insert(keyBackgroundOpacity(), settings.backgroundOpacity);
-    return object;
-}
-
-/**
- * @brief 从 JSON 还原启动计数，跳过非数值与空 id。
- * @param object launchCounts 子对象。
- * @return id → 启动次数，负数按 0 处理。
- */
-QHash<QString, qint32> launchCountsFromJson(const QJsonObject& object)
-{
-    QHash<QString, qint32> counts;
-    counts.reserve(object.size());
-    for (auto it = object.constBegin(); it != object.constEnd(); ++it)
-    {
-        if (it.key().isEmpty() || !it.value().isDouble())
-        {
-            continue;
-        }
-        const qreal raw = it.value().toDouble();
-        if (!qIsFinite(raw) || raw <= 0)
-        {
-            // 0 与负数没有意义（负数会让「常用优先」把条目排到最后），直接丢弃
-            continue;
-        }
-        counts.insert(it.key(), static_cast<qint32>(qBound<qreal>(1, raw, kMaxLaunchCount)));
-    }
-    return counts;
-}
-
-/**
- * @brief 把启动计数序列化为 JSON 对象。
- * @param counts id → 启动次数。
- * @return launchCounts 子对象。
- */
-QJsonObject launchCountsToJson(const QHash<QString, qint32>& counts)
-{
-    QJsonObject object;
-    for (auto it = counts.constBegin(); it != counts.constEnd(); ++it)
-    {
-        object.insert(it.key(), it.value());
-    }
-    return object;
 }
 
 /**
@@ -829,122 +653,6 @@ LaunchPadSettings clampLaunchPadSettings(const LaunchPadSettings& settings)
     return clamped;
 }
 
-LaunchPadModel::LaunchPadModel(QString filePath) : m_filePath(std::move(filePath))
-{
-}
-
-bool LaunchPadModel::load(QString* error)
-{
-    setError(error, QString());
-    const QFileInfo info(m_filePath);
-    if (!info.exists())
-    {
-        // 首次运行：沿用契约头里的默认值，计数为空，不算失败
-        m_settings = LaunchPadSettings();
-        m_launchCounts.clear();
-        return true;
-    }
-
-    QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        setError(
-            error,
-            QStringLiteral("无法打开启动台配置：%1").arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
-    }
-
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError)
-    {
-        setError(error, QStringLiteral("启动台配置解析失败：%1（偏移 %2）")
-                            .arg(parseError.errorString())
-                            .arg(parseError.offset));
-        return false;
-    }
-    if (!document.isObject())
-    {
-        setError(error, QStringLiteral("启动台配置根节点不是 JSON 对象：%1")
-                            .arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
-    }
-
-    const QJsonObject root = document.object();
-    // 版本只用于提示：更高版本新增的字段按未知字段忽略，已知字段照常读取
-    const qint32 version = rawInt(root, keyVersion(), kConfigVersion);
-    if (version > kConfigVersion)
-    {
-        qCInfo(lcLauncher)
-            << "launchpad config version is newer than this build, ignoring unknown fields: version"
-            << version;
-    }
-
-    // 先在局部变量里解析完再提交，解析失败时保留内存中的旧值
-    const LaunchPadSettings loadedSettings = settingsFromJson(root.value(keySettings()).toObject());
-    QHash<QString, qint32> loadedCounts =
-        launchCountsFromJson(root.value(keyLaunchCounts()).toObject());
-    m_settings = loadedSettings;
-    m_launchCounts = std::move(loadedCounts);
-    // 启动计数变化会影响「常用优先」顺序，重排一次索引，保持 entries() 的顺序不变量
-    sortEntries(m_entries, m_launchCounts);
-    return true;
-}
-
-bool LaunchPadModel::save(QString* error) const
-{
-    setError(error, QString());
-    const QFileInfo info(m_filePath);
-    if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
-    {
-        setError(error, QStringLiteral("无法创建启动台配置目录：%1")
-                            .arg(QDir::toNativeSeparators(info.absolutePath())));
-        return false;
-    }
-
-    QJsonObject root;
-    root.insert(keyVersion(), kConfigVersion);
-    // 落盘前过一遍钳制：即使调用方绕过 setSettings() 直接改了非法值，也不会写出越界数据
-    root.insert(keySettings(), settingsToJson(clampLaunchPadSettings(m_settings)));
-    root.insert(keyLaunchCounts(), launchCountsToJson(m_launchCounts));
-
-    // QSaveFile：写临时文件后原子替换，断电或崩溃不会留下半个 JSON
-    QSaveFile file(m_filePath);
-    if (!file.open(QIODevice::WriteOnly))
-    {
-        setError(
-            error,
-            QStringLiteral("无法写入启动台配置：%1").arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
-    }
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    const qint64 written = file.write(payload);
-    if (written != payload.size())
-    {
-        // 写入不完整时取消临时文件，避免 QSaveFile 把半截 JSON 提交上去
-        file.cancelWriting();
-        setError(error, QStringLiteral("启动台配置写入不完整：%1（%2 / %3 字节）")
-                            .arg(QDir::toNativeSeparators(m_filePath))
-                            .arg(written)
-                            .arg(payload.size()));
-        return false;
-    }
-    if (!file.commit())
-    {
-        setError(
-            error,
-            QStringLiteral("启动台配置提交失败：%1").arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
-    }
-    return true;
-}
-
-QString LaunchPadModel::defaultFilePath()
-{
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    return QDir(dir).absoluteFilePath(QString::fromLatin1(kConfigFileName));
-}
-
 void LaunchPadModel::setShortcutResolver(std::function<QString(const QString&)> resolver)
 {
     m_shortcutResolver = std::move(resolver);
@@ -990,7 +698,7 @@ bool LaunchPadModel::rebuildIndex(QString* error)
 
 void LaunchPadModel::setSettings(const LaunchPadSettings& settings)
 {
-    // 与 settingsFromJson() 走同一套边界：内存里的值与落盘后读回的值必须一致
+    // 与落盘路径共用同一套边界常量：内存里的值也必须落在合法范围内
     m_settings = clampLaunchPadSettings(settings);
 }
 
@@ -1133,37 +841,11 @@ void LaunchPadModel::setScanRootsForTesting(const QStringList& programRoots,
 
 void LaunchPadModel::setEntriesForTesting(const QList<LaunchEntry>& entries)
 {
-    replaceEntries(entries);
-}
-#endif  // MYDOCK_TESTING
-
-void LaunchPadModel::replaceEntries(const QList<LaunchEntry>& entries)
-{
     m_entries = entries;
     m_nameKeyCache.clear();
     sortEntries(m_entries, m_launchCounts);
 }
-
-void LaunchPadModel::mergeLaunchCountsFrom(const LaunchPadModel& other)
-{
-    bool changed = false;
-    for (auto it = other.m_launchCounts.constBegin(); it != other.m_launchCounts.constEnd(); ++it)
-    {
-        const qint32 current = m_launchCounts.value(it.key(), 0);
-        if (it.value() > current)
-        {
-            m_launchCounts.insert(it.key(), it.value());
-            changed = true;
-        }
-    }
-    if (!changed)
-    {
-        return;
-    }
-    // 计数变了会影响「常用优先」排序：条目集合不变，只需按新计数重排
-    sortEntries(m_entries, m_launchCounts);
-}
-
+#endif  // MYDOCK_TESTING
 LaunchPadModel::NameKeys LaunchPadModel::nameKeysFor(const QString& name) const
 {
     // 以名称为键：缓存内容完全由名称决定，因此不依赖条目 id 的非空与唯一性

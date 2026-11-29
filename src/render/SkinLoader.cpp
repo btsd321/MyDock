@@ -27,6 +27,7 @@
 #include <QStandardPaths>
 #include <QtGlobal>
 
+#include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinJson.hpp"
 #include "render/SkinLoader.hpp"
@@ -236,7 +237,7 @@ SkinSpec SkinLoader::loadFromDirectory(const QString& directory, QString* error)
     if (directoryName.isEmpty())
     {
         const QString message =
-            QStringLiteral("皮肤目录路径非法：%1").arg(QDir::toNativeSeparators(directory));
+            QStringLiteral("皮肤目录路径非法：%1").arg(core::toUserPath(directory));
         qCWarning(lcSkin) << message;
         detail::setError(error, message);
         return defaults;

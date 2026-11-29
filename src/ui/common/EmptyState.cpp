@@ -108,13 +108,7 @@ QPushButton* EmptyState::actionButton() const
 
 void EmptyState::applyTextStyle()
 {
-    QFont titleFont = font();
-    titleFont.setPixelSize(m_style.sectionSize);
-    titleFont.setWeight(QFont::DemiBold);
-    m_title->setFont(titleFont);
-    m_title->setStyleSheet(QStringLiteral("color: %1; font-size: %2px; font-weight: 600;")
-                               .arg(m_style.text.name())
-                               .arg(m_style.sectionSize));
+    m_title->setStyleSheet(titleStyleSheet(m_style.text, m_style.sectionSize));
 
     QFont captionFont = font();
     captionFont.setPixelSize(m_style.captionSize);

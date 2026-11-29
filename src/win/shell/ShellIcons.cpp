@@ -24,7 +24,6 @@
  *
  * @warning `QPixmap` 只能在 GUI 线程构造，因此本文件的函数也只能在 GUI 线程调用。
  */
-#include <QDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QLoggingCategory>
@@ -34,6 +33,7 @@
 #include <string>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "win/shell/ShellIcons.hpp"
 
 // clang-format off
@@ -64,12 +64,12 @@ constexpr UINT kInvalidIconCount = 0xFFFFFFFFU;
  * @brief 把 Qt 路径转成 Win32 宽字符绝对路径写法。
  * @param path Qt 路径（可含正斜杠）。
  * @return 用 `\` 分隔的宽字符路径。
- * @note `QDir::toNativeSeparators` 只改分隔符；`ExtractIconExW` 本身接受相对路径，
+ * @note `core::toUserPath` 只改分隔符；`ExtractIconExW` 本身接受相对路径，
  *       但调用方传来的都是绝对路径，这里不做 `absoluteFilePath()`（避免多一次 IO）。
  */
 std::wstring nativePath(const QString& path)
 {
-    return QDir::toNativeSeparators(path).toStdWString();
+    return core::toUserPath(path).toStdWString();
 }
 
 /**

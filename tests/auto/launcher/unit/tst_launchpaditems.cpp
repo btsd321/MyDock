@@ -258,6 +258,11 @@ private slots:
     void storeLoadRejectsBrokenJsonAndKeepsOutput();
 
     /**
+     * @brief 超过 8 MiB 上限的条目配置应被拒绝，且保留调用方已有的条目与文件内容。
+     */
+    void storeLoadRejectsOversizeFile();
+
+    /**
      * @brief 缺少 version 字段的配置整体拒绝（不允许按当前版本硬读）。
      */
     void storeLoadRejectsMissingVersion();
@@ -555,6 +560,28 @@ void LaunchPadItemsTest::storeLoadRejectsBrokenJsonAndKeepsOutput()
     QCOMPARE(readFileBytes(configPath), before);
 }
 
+void LaunchPadItemsTest::storeLoadRejectsOversizeFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString configPath = dir.filePath(QStringLiteral("launchpad-items.json"));
+
+    // 8 MiB 上限：写一个超限文件，确认不会整文件读进内存、也不会当成解析失败
+    QFile file(configPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(QByteArray(9 * 1024 * 1024, 'x')) == 9 * 1024 * 1024);
+    file.close();
+    const QByteArray before = readFileBytes(configPath);
+
+    const LaunchPadItemsStore store(configPath);
+    QList<LaunchPadItem> items;
+    items.append(LaunchPadItem{});  // 调用方已有的条目：失败时不能被清空
+    QString error;
+    QVERIFY(!store.load(items, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(items.size(), static_cast<qsizetype>(1));
+    QCOMPARE(readFileBytes(configPath), before);
+}
 void LaunchPadItemsTest::storeLoadRejectsMissingVersion()
 {
     QTemporaryDir dir;

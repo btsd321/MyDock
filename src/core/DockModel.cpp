@@ -14,21 +14,21 @@
  * @warning 读取失败时不要清空内存中的条目，否则 UI 会突然变空；保留旧数据并返回错误。
  */
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
-#include <QSaveFile>
 #include <QStandardPaths>
 #include <Qt>
 #include <algorithm>
 #include <utility>
 
 #include "core/DockModel.hpp"
+#include "core/ErrorReport.hpp"
 #include "core/HotkeyText.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "core/JsonFile.hpp"
+#include "core/PathText.hpp"
 
 namespace my_dock::core
 {
@@ -301,19 +301,6 @@ QString keyChildren()
 }
 
 /**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
-
-/**
  * @brief 通过 PATH 查找系统自带程序。
  * @param executable 程序名，例如 "notepad.exe"。
  * @return 绝对路径；找不到时返回空字符串。
@@ -322,7 +309,7 @@ void setError(QString* error, const QString& message)
 QString findSystemExecutable(const QString& executable)
 {
     const QString path = QStandardPaths::findExecutable(executable);
-    return path.isEmpty() ? QString() : QDir::toNativeSeparators(path);
+    return path.isEmpty() ? QString() : core::toUserPath(path);
 }
 
 /**
@@ -374,48 +361,49 @@ bool DockModel::load(QString* error)
         return save(error);
     }
 
-    QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        setError(error, QStringLiteral("无法打开配置文件：%1").arg(m_filePath));
-        m_loadFailed = true;
-        return false;
-    }
-
     // 配置是人工可编辑的：给一个上界，避免手误写入超大文件时把整个文件读进内存
     constexpr qint64 kMaxConfigBytes = 8 * 1024 * 1024;
-    if (file.size() > kMaxConfigBytes)
+    const core::JsonFileResult read = core::readJsonObjectFile(m_filePath, kMaxConfigBytes);
+    switch (read.status)
     {
-        setError(error, QStringLiteral("配置文件过大：%1（上限 %2 字节）")
-                            .arg(m_filePath)
-                            .arg(kMaxConfigBytes));
-        m_loadFailed = true;
-        return false;
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            // 上面的 exists() 已处理首次运行；这里只可能是判存与打开之间被删的竞态
+            setError(error, QStringLiteral("配置文件不存在：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::ReadFailed:
+            setError(error,
+                     QStringLiteral("读取配置文件失败：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::OpenFailed:
+            setError(error,
+                     QStringLiteral("无法打开配置文件：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::TooLarge:
+            setError(error, QStringLiteral("配置文件过大：%1（上限 %2 字节）")
+                                .arg(core::toUserPath(m_filePath))
+                                .arg(kMaxConfigBytes));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::ParseFailed:
+            setError(error, QStringLiteral("配置文件解析失败：%1（偏移 %2）")
+                                .arg(read.detail)
+                                .arg(read.offset));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::NotObject:
+            setError(
+                error,
+                QStringLiteral("配置文件根节点必须是对象：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
     }
 
-    const QByteArray payload = file.readAll();
-    // 读完立刻关闭：迁移成功后要马上用 QSaveFile 覆盖同一个文件，
-    // Windows 上留着打开的读句柄会让提交（替换文件）失败，版本号就写不回去
-    file.close();
-
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError)
-    {
-        setError(error, QStringLiteral("配置文件解析失败：%1（偏移 %2）")
-                            .arg(parseError.errorString())
-                            .arg(parseError.offset));
-        m_loadFailed = true;
-        return false;
-    }
-    if (!document.isObject())
-    {
-        setError(error, QStringLiteral("配置文件根节点必须是对象：%1").arg(m_filePath));
-        m_loadFailed = true;
-        return false;
-    }
-
-    const QJsonObject root = document.object();
+    const QJsonObject root = read.object;
     const QJsonObject settingsObject = root.value(keySettings()).toObject();
     DockSettings loadedSettings;
     loadedSettings.autoHide = settingsObject.value(keyAutoHide()).toBool(loadedSettings.autoHide);
@@ -545,7 +533,8 @@ bool DockModel::load(QString* error)
     }
     if (loaded.isEmpty())
     {
-        setError(error, QStringLiteral("配置文件没有可用条目：%1").arg(m_filePath));
+        setError(error,
+                 QStringLiteral("配置文件没有可用条目：%1").arg(core::toUserPath(m_filePath)));
         m_loadFailed = true;
         return false;
     }
@@ -572,14 +561,17 @@ bool DockModel::save(QString* error) const
     if (m_loadFailed)
     {
         // 读失败后内存里是空列表：此时写盘会覆盖用户仍可能修复的配置文件
-        setError(error, QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(m_filePath));
+        setError(
+            error,
+            QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
     const QFileInfo info(m_filePath);
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
-        setError(error, QStringLiteral("无法创建配置目录：%1").arg(info.absolutePath()));
+        setError(error,
+                 QStringLiteral("无法创建配置目录：%1").arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -622,30 +614,26 @@ bool DockModel::save(QString* error) const
     root.insert(keyItems(), array);
     root.insert(keySettings(), settingsObject);
 
-    // QSaveFile：写临时文件后原子替换，断电或崩溃不会留下半个 JSON
-    QSaveFile file(m_filePath);
-    if (!file.open(QIODevice::WriteOnly))
+    // 原子写（QSaveFile）：写临时文件后替换，断电或崩溃不会留下半个 JSON
+    const core::JsonWriteResult write = core::writeJsonObjectFile(m_filePath, root);
+    switch (write.status)
     {
-        setError(error, QStringLiteral("无法写入配置文件：%1").arg(m_filePath));
-        return false;
-    }
-
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    const qint64 written = file.write(payload);
-    if (written != payload.size())
-    {
-        // 写入不完整时取消临时文件，避免 QSaveFile 把半截 JSON 提交上去
-        file.cancelWriting();
-        setError(error, QStringLiteral("配置文件写入不完整：%1（%2 / %3 字节）")
-                            .arg(m_filePath)
-                            .arg(written)
-                            .arg(payload.size()));
-        return false;
-    }
-    if (!file.commit())
-    {
-        setError(error, QStringLiteral("配置文件提交失败：%1").arg(m_filePath));
-        return false;
+        case core::JsonWriteStatus::Ok:
+            break;
+        case core::JsonWriteStatus::OpenFailed:
+            setError(error,
+                     QStringLiteral("无法写入配置文件：%1").arg(core::toUserPath(m_filePath)));
+            return false;
+        case core::JsonWriteStatus::WriteIncomplete:
+            setError(error, QStringLiteral("配置文件写入不完整：%1（%2 / %3 字节）")
+                                .arg(core::toUserPath(m_filePath))
+                                .arg(write.written)
+                                .arg(write.expected));
+            return false;
+        case core::JsonWriteStatus::CommitFailed:
+            setError(error,
+                     QStringLiteral("配置文件提交失败：%1").arg(core::toUserPath(m_filePath)));
+            return false;
     }
     return true;
 }

@@ -181,20 +181,8 @@ void IconLoader::clear()
     m_pixmapCache.clear();
 }
 
-bool IconLoader::setRecycleBinFull(bool full)
-{
-    // 图标已统一为玻璃砖，空 / 满不再换图；保留接口让状态变化调用方无需分叉
-    Q_UNUSED(full);
-    return false;
-}
-
 namespace
 {
-/**
- * @brief 小部件类型 → 内置图标资源。
- * @param typeName 内置小部件类型名（clock / calendar / …）。
- * @return 资源路径；未知类型退回通用网格图标。
- */
 /**
  * @brief 把 内置矢量图标光栅化并染成指定描边色。
  * @param path 资源路径（:/icons/ui/*.svg）。
@@ -310,7 +298,7 @@ QIcon IconLoader::resolve(const IconRequest& request) const
                         QStringLiteral(":/icons/app/terminal.png"));
     }
 
-    // 5. Windows 设置的 URI 没有专属 shell 图标（会退成通用文件图标），直接给齿轮
+    // 4. Windows 设置的 URI 没有专属 shell 图标（会退成通用文件图标），直接给齿轮
     if (request.itemClass == core::ItemClass::Url &&
         request.target.startsWith(QStringLiteral("ms-settings:"), Qt::CaseInsensitive))
     {
@@ -339,7 +327,7 @@ QIcon IconLoader::resolve(const IconRequest& request) const
             break;
     }
 
-    // 4. 本地文件 / 文件夹：交给 shell 解析关联图标
+    // 6. 本地文件 / 文件夹：交给 shell 解析关联图标
     if (!request.target.isEmpty())
     {
         const QFileInfo target(request.target);
@@ -361,7 +349,7 @@ QIcon IconLoader::resolve(const IconRequest& request) const
         }
     }
 
-    // 6. URI 类条目（ms-settings: 等）：没有文件可查，用系统计算机图标兜底
+    // 7. 其余 URI 类条目（itemClass 为空的旧配置）：没有文件可查，用系统计算机图标兜底
     return m_provider.icon(QFileIconProvider::Computer);
 }
 

@@ -41,13 +41,7 @@ void PageHeader::setStyle(const UiStyle& style)
     m_root->setContentsMargins(0, 0, 0, style.space2);
     m_root->setSpacing(style.space4);
 
-    QFont titleFont = font();
-    titleFont.setPixelSize(style.titleSize);
-    titleFont.setWeight(QFont::DemiBold);
-    m_title->setFont(titleFont);
-    m_title->setStyleSheet(QStringLiteral("color: %1; font-size: %2px; font-weight: 600;")
-                               .arg(style.text.name())
-                               .arg(style.titleSize));
+    m_title->setStyleSheet(titleStyleSheet(style.text, style.titleSize));
 
     QFont captionFont = font();
     captionFont.setPixelSize(style.captionSize);

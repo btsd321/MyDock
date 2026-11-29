@@ -24,7 +24,6 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileInfo>
 #include <QIcon>
 #include <QMenu>
@@ -36,6 +35,7 @@
 #include <memory>
 #include <utility>
 
+#include "core/PathText.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
@@ -82,7 +82,7 @@ void revealInExplorer(const QString& target)
     {
         return;
     }
-    const QString nativePath = QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath());
+    const QString nativePath = core::toUserPath(QFileInfo(target).absoluteFilePath());
     if (!QProcess::startDetached(QStringLiteral("explorer.exe"),
                                  QStringList{QStringLiteral("/select,"), nativePath}))
     {
@@ -184,11 +184,8 @@ QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
     }
 
     auto* menu = new QMenu(this);
-    // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，与 DockWindow 的处理一致：
-    // 缺这两个标志时 Windows 会用窗口底色填满圆角，alpha 也不参与合成
-    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint |
-                         Qt::NoDropShadowWindowHint);
-    menu->setAttribute(Qt::WA_TranslucentBackground);
+    // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，外壳统一由 MenuTheme 设置
+    applyMenuChrome(*menu);
     menu->setStyleSheet(menuStyleSheet(m_skin));
     menu->setMinimumWidth(menuMinimumWidth());
 
@@ -303,7 +300,7 @@ qint32 LaunchPadWindow::badgeExtent() const
 
 QRect LaunchPadWindow::entryIconRect(qsizetype pageLocalIndex) const
 {
-    // 走 drawnCellRect 而不是 cellRect：拖动时图标要跟着格子一起平移
+    // 走 drawnCellRect 而不是 flowCellRect：拖动 / 让位时图标要跟着格子一起平移
     const QRect cell = drawnCellRect(pageLocalIndex);
     if (cell.isEmpty())
     {
@@ -427,6 +424,7 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     close();
 }
 
+#if defined(MYDOCK_TESTING)
 QPoint LaunchPadWindow::blankAreaPoint() const
 {
     // 网格整体在可用区居中，条目不满一页时左上角一定是空白；
@@ -455,7 +453,6 @@ QPoint LaunchPadWindow::blankAreaPoint() const
     return m_gridArea.center();
 }
 
-#if defined(MYDOCK_TESTING)
 namespace
 {
 /**
@@ -576,7 +573,7 @@ qsizetype LaunchPadWindow::hitTestForTesting(const QPoint& position) const
 
 QPoint LaunchPadWindow::cellCenterForTesting(qsizetype pageLocalIndex) const
 {
-    return cellRect(pageLocalIndex).center();
+    return flowCellRect(pageLocalIndex).center();
 }
 
 QPoint LaunchPadWindow::badgeCenterForTesting(qsizetype globalIndex, bool editBadge) const

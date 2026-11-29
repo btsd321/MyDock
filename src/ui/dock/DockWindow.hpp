@@ -22,8 +22,8 @@
  * 本窗口还负责**小部件宿主**（`my_dock_widgets.exe`）的界面接线与控制面：
  * - `widgets::HostSupervisor` 是宿主生命周期与命令的唯一入口，本类只在菜单 / 快捷键槽里
  *   调用它，绘制与悬停路径一律不碰（它会在 GUI 线程的套接字与定时器上推进状态机）；
- * - 右键「小部件」子菜单：添加 8 种内置小部件、全部显示 / 隐藏、重试 / 移除被隔离实例、
- *   重启宿主，以及「小部件宿主已停止（点击重启）」；
+ * - 小部件的添加入口是「应用中心 → 小部件应用」，显示 / 隐藏走 Alt+W；本类不提供
+ *   「小部件」子菜单，宿主崩溃后由监督者按退避策略自动重启；
  * - 全局快捷键（7 个动作）的动作实现在本类里，注册交给 `win::GlobalHotkey`；
  *   改键入口是 Dock 设置的「快捷键」页，打开设置窗口期间释放全部热键、关闭后重注册；
  * - 皮肤转发：换肤后把「皮肤 id + 用户覆盖的圆角 / 透明度」转给宿主，宿主按同一口径折算。
@@ -100,7 +100,7 @@
 class QMenu;
 class QScreen;
 class QPainter;
-/// dock 主窗口的日志分类（五个 TU 共用一份声明，定义在 DockWindow.cpp）。
+/// dock 主窗口的日志分类（六个实现 TU 共用一份声明，定义在 DockWindow.cpp）。
 Q_DECLARE_LOGGING_CATEGORY(lcDock)
 
 namespace my_dock::ui
@@ -390,7 +390,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
     /**
-     * @brief 处理键盘事件；Esc 关闭窗口，供调试使用。
+     * @brief 处理键盘事件；Esc 退出程序（经 closeEvent 走 QCoreApplication::quit()）。
      * @param event 键盘事件。
      */
     void keyPressEvent(QKeyEvent* event) override;
@@ -592,7 +592,7 @@ private:
 
     /**
      * @brief 为每个条目预生成悬停放大可能用到的全部尺寸位图。
-     * @note 在 updateScreenGeometry 与回收站换帧时调用，保证 paintEvent 只做缓存查找。
+     * @note 在 updateScreenGeometry、applyItems 与 applySkin 时调用，保证 paintEvent 只做缓存查找。
      */
     void warmIconCache();
 
@@ -741,7 +741,7 @@ private:
     void addFolderShortcut();
 
     /**
-     * @brief 删除命中的条目（先二次确认）。
+     * @brief 删除命中的条目（立即生效，不弹确认框）。
      * @param index 条目下标。
      * @note 只有 `isItemDeletable()` 为真的条目才会走到这里。
      */
@@ -869,16 +869,16 @@ private:
     void removeChildItem(qsizetype folderIndex);
 
     /**
-     * @brief 打开全屏启动台；首次打开时先在后台线程建立索引。
+     * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
      *
      * @details
-     * 首次调用加载 `launchpad.json`，并用 QtConcurrent 在后台线程执行
-     * `LaunchPadModel::rebuildIndex()`（扫描开始菜单、桌面与 PATH，本机数百毫秒量级），
-     * 完成后经 QFutureWatcher::finished 回到 GUI 线程才创建窗口、绑定数据源并显示，
-     * 因此点击「启动台」不会卡住 dock 的绘制与自动隐藏定时器。
-     * 之后每次调用只做 `refresh()` + `showOnCursorScreen()`，复用同一个窗口。
+     * 首次打开由 `LaunchPadController::open()` 同步读取
+     * `launchpad-items.json`（用户条目与外观设置） 并创建窗口；之后的打开只做 `refresh()` +
+     * `showOnCursorScreen()`，复用同一个窗口。 启动台激活期间 dock
+     * 不自动隐藏，关闭后恢复原来的自动隐藏行为。
      *
-     * @note 索引构建期间重复触发只记日志并返回，不排队第二次扫描。
+     * @note 读盘发生在 GUI 线程，条目量大时会短暂占用事件循环；模型只服务应用中心的系统应用检索，
+     *       启动台不经过 `LaunchPadModel`。
      */
     void openLaunchPad();
 
@@ -889,15 +889,9 @@ private:
      */
     void openAppCenterForLaunchPad();
     /**
-     * @brief 让系统弹确认框后清空回收站，并在结束后刷新图标。
+     * @brief 让系统弹确认框后清空回收站；结束后刷新空 / 满状态供右键菜单判断可用性。
      */
     void emptyRecycleBin();
-
-    /**
-     * @brief 回收站空 / 满变化：切换图标帧并重绘。
-     * @param full 新状态。
-     */
-    void onRecycleBinFullChanged(bool full);
 
     /**
      * @brief 运行中进程集合变化：重新计算哪些已固定条目在运行，并在变化时重绘。
@@ -1032,16 +1026,6 @@ private:
     qreal dropSlotStride() const;
 
     /**
-     * @brief 插入下标对应的占位格子（完整图标边长，不受分隔符宽度影响）。
-     * @param insertIndex 插入下标，0..条目数。
-     * @return 占位块矩形（窗口局部坐标）；条目为空或参数非法时返回空矩形。
-     * @note 分隔符在布局里只占 `dividerWidth` 宽，直接拿它的 `iconRect()` 当占位块会窄一截；
-     *       这里统一按「起点取自该条目、边长取图标边长」算。追加（下标 == 条目数）时用
-     *       最后一个条目的真实右 / 下边缘加一个间距当起点。
-     */
-    QRect dropSlotRect(qsizetype insertIndex) const;
-
-    /**
      * @brief 切换落点模式并刷新逐条目目标偏移。
      * @param folderIndex 命中的 Folder 下标，-1 表示插入模式。
      * @param insertIndex 插入下标（仅插入模式使用）。
@@ -1154,13 +1138,13 @@ private:
     void onHostReady(qint32 pid, QStringList widgetTypes);
 
     /**
-     * @brief 实例列表变化：更新缓存（Alt+W 取反、菜单勾选态、隔离项都从这里取）。
+     * @brief 实例列表变化：更新缓存（Alt+W 取反、显示 / 隐藏判定都从这里取）。
      * @param instances 全量实例列表。
      */
     void onWidgetInstancesChanged(const QList<widgets::WidgetInstance>& instances);
 
     /**
-     * @brief 实例被崩溃隔离：记日志并记住原因，供菜单里的「重试 / 移除」提示。
+     * @brief 实例被崩溃隔离：记日志并记住原因（当前没有界面读取，只用于排查）。
      * @param instanceId 实例 id。
      * @param reason 宿主给出的可读原因。
      */
@@ -1186,7 +1170,7 @@ private:
     void toggleDockVisibility();
 
     /**
-     * @brief 根据缓存实例取反后显示 / 隐藏全部小部件（Alt+W 与菜单项共用）。
+     * @brief 根据缓存实例取反后显示 / 隐藏全部小部件（Alt+W 与设置窗口开关共用）。
      * @note 宿主未运行或还没有实例时只给一条非模态提示，不弹对话框。
      */
     void toggleWidgetsVisibility();
@@ -1423,7 +1407,6 @@ protected:
     QRect m_revealArea;
     /// 自动隐藏状态机：隐藏态、免打扰、菜单打开、条目按下都在它里面
     DockVisibilityController m_visibility;
-    qreal m_lastWarmedDpr{0.0};  ///< 上一次预热使用的像素比，变化时清空旧位图缓存
     qint32 m_warmedMinSize{-1};  ///< 上一次预热的图标尺寸下界（范围变化时清缓存）
     qint32 m_warmedMaxSize{-1};  ///< 上一次预热的图标尺寸上界（范围变化时清缓存）
     /// 上一次预热使用的图标描边色（换肤改文字色时要丢弃旧染色位图）

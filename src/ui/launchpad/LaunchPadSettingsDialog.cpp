@@ -10,7 +10,6 @@
  */
 
 #include <QCheckBox>
-#include <QDir>
 #include <QEasingCurve>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -30,6 +29,7 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
@@ -260,7 +260,7 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     m_backgroundPathEdit->setObjectName(QStringLiteral("backgroundPathEdit"));
     m_backgroundPathEdit->setReadOnly(true);
     m_backgroundPathEdit->setPlaceholderText(tr("未选择图片"));
-    m_backgroundPathEdit->setText(QDir::toNativeSeparators(m_settings.backgroundPath));
+    m_backgroundPathEdit->setText(core::toUserPath(m_settings.backgroundPath));
     // setText 会把光标移到末尾：长路径要把它拨回起点，否则右侧截断看不到盘符
     m_backgroundPathEdit->setCursorPosition(0);
     m_backgroundBrowseButton =
@@ -404,7 +404,7 @@ void LaunchPadSettingsDialog::applySettingsToWidgets()
     const bool custom = !m_settings.backgroundPath.isEmpty();
     m_backgroundCustomRadio->setChecked(custom);
     m_backgroundFollowRadio->setChecked(!custom);
-    m_backgroundPathEdit->setText(QDir::toNativeSeparators(m_settings.backgroundPath));
+    m_backgroundPathEdit->setText(core::toUserPath(m_settings.backgroundPath));
     m_backgroundPathEdit->setCursorPosition(0);
     m_blurSlider->setValue(m_settings.backgroundBlur);
     m_backgroundOpacitySlider->setValue(m_settings.backgroundOpacity);
@@ -556,7 +556,7 @@ void LaunchPadSettingsDialog::chooseBackgroundImage()
     }
     // 先写回输入框、再确保单选停在「指定图片」：textChanged 是唯一的同步入口，
     // 这样两条路径（先点单选再浏览 / 直接浏览）都只产生一次有效写回
-    m_backgroundPathEdit->setText(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()));
+    m_backgroundPathEdit->setText(core::toUserPath(QFileInfo(path).absoluteFilePath()));
     m_backgroundCustomRadio->setChecked(true);
 }
 
