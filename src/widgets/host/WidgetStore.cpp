@@ -274,14 +274,6 @@ bool isReservedWindowsName(const QString& name)
 }
 
 /**
- * @brief 原子写一段字节到指定路径（按需创建父目录）。
- * @param path 目标文件绝对路径。
- * @param payload 已序列化的内容。
- * @param error 可选错误输出。
- * @return 成功返回 true。
- */
-
-/**
  * @brief 原子写一个 JSON 对象到指定路径（按需创建父目录）。
  * @param path 目标文件绝对路径。
  * @param root 待写入对象。

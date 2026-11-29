@@ -5,8 +5,6 @@
  * @details
  * 本文件是契约 [docs/widget-host.md] §4、§5 的落地实现，包含三件事：
  * - `WidgetStore`：`widgets.json` 的唯一读写者（宿主进程），负责归一化、断屏拉回与崩溃隔离；
- * - `WidgetDataStorage`：单实例数据文件 `widget-data/<instanceId>.json` 的 `WidgetStorage`
- *   实现（1 秒防抖 + 大小上限）；
  * - 一组纯函数：缩放档位对齐、设置归一化、按档位折算尺寸——`WidgetWindow` 与
  *   `WidgetStore` 共用同一份刻度规则，避免「窗口尺寸」与「断屏拉回估算」算出两个值。
  *
@@ -56,8 +54,6 @@ inline constexpr qint32 kWidgetStoreFileMaxBytes = 1024 * 1024;
 /// 保证后续居中与夹取计算不会溢出。
 inline constexpr qint32 kWidgetPositionLimit = 100000;
 
-/// `widget-data/<instanceId>.json` 的写入防抖时长（毫秒），契约 §5。
-
 /**
  * @brief 一块可用的屏幕区域（注入用的最小信息）。
  *
@@ -90,21 +86,6 @@ QJsonObject normalizedWidgetSettings(WidgetType type, const QJsonObject& setting
  *       `WidgetStore` 的断屏拉回都用它，保证两处算出的窗口尺寸一致。
  */
 QSize scaledWidgetSize(const QSize& defaultSize, qint32 scalePercent);
-
-/**
- * @brief 单实例数据文件（`widget-data/<instanceId>.json`）的读写实现。
- *
- * @details
- * `write()` 只把内容留在内存并启动 1 秒防抖定时器，到期才 `QSaveFile` 原子落盘；
- * `flush()` 立即落盘并取消定时器（宿主卸载、`host.shutdown` 与 `widget.remove` 前调用）。
- *
- * @note
- * - 只能在 GUI 线程使用：内部 `QTimer` 有线程亲和性。
- * - 单次写入上限 `kWidgetStorageMaxBytes`（512 KiB）。超限时 `write()` 返回 false 并写
- *   warning，**不截断内容、不改写旧文件**——调用方必须据此提示用户，不能假设写入成功。
- * - `read()` 读不到、超过上限或 JSON 损坏时返回空对象并记录原因，绝不抛异常。
- * - 析构时若仍有未落盘的改动会尝试 flush 一次，失败只记日志（正常卸载应显式调 flush）。
- */
 
 /**
  * @brief `widgets.json` 的读写与归一化（宿主侧唯一入口）。

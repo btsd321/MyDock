@@ -3,11 +3,17 @@
  * @brief  单实例数据文件（`widget-data/<instanceId>.json`）的读写与防抖落盘。
  *
  * @details
- * 小部件每次 `storage.set()` 都写盘会很吵：这里用「内存副本 + 防抖定时器」把同一秒内的
- * 连续改动合并成一次原子写。读取约定是「读当前内容」——防抖窗口内也返回内存里的最新
- * 副本，因此调用方不会读到过时的磁盘内容。
+ * 小部件每次 `WidgetStorage::write()` 都写盘会很吵：这里用「内存副本 + 防抖定时器」把同一
+ * 秒内的连续改动合并成一次原子写。读取约定是「读当前内容」——防抖窗口内也返回内存里的
+ * 最新副本，因此调用方不会读到过时的磁盘内容。
  *
- * @note 只依赖 QtCore 与 `WidgetStorage` 接口，可在无 GUI 用例里用临时目录驱动。
+ * @note 依赖 `WidgetStorage` 接口（它带 `render::SkinSpec`，因此本头文件并非只依赖 QtCore）；
+ *       实现只做文件读写，可在无 GUI 用例里用临时目录驱动。
+ * @note **只能在 GUI 线程使用**：防抖靠内部 `QTimer`，它带线程亲和性且需要事件循环——
+ *       在没有事件循环的线程上 `write()` 永远不会自动落盘（只能显式 `flush()`）。
+ * @note 单次写入上限 `kWidgetStorageMaxBytes`（512 KiB）。超限时 `write()` 返回 false 并记
+ *       warning，**不截断内容、不改写旧文件**；调用方必须据此提示用户。
+ * @note `read()` 读不到、超过上限或 JSON 损坏时返回空对象并记录原因，绝不抛异常。
  */
 #pragma once
 
@@ -35,6 +41,10 @@ public:
      */
     explicit WidgetDataStorage(QString filePath, qint32 debounceMs = kWidgetStorageDebounceMs);
 
+    /**
+     * @brief 析构：还有未落盘的改动时尝试 flush 一次，失败只记日志。
+     * @note 正常卸载应显式调 `flush()`；析构里的兜底只是为了不让改动静默丢失。
+     */
     ~WidgetDataStorage() override;
 
     /**

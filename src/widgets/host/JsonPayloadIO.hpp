@@ -4,8 +4,8 @@
  *
  * @details
  * `widgets.json`、`widget-data/<id>.json` 与宿主状态文件都走同一条写入路径：先确保父目录
- * 存在，再用 `QSaveFile` 写临时文件并提交，断电或崩溃不会留下半个 JSON。错误文案由调用方
- * 用自己的措辞给出，这里只填文案本身（路径已经过 `core::toUserPath()`）。
+ * 存在，再用 `QSaveFile` 写临时文件并提交，断电或崩溃不会留下半个 JSON。失败文案由本函数
+ * 生成（路径已经过 `core::toUserPath()`），调用方只负责记录或展示。
  *
  * @note 只依赖 QtCore 与 core 的路径展示；不碰网络与 GUI。
  */

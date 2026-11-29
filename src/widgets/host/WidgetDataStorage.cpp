@@ -2,21 +2,17 @@
  * @file   WidgetDataStorage.cpp
  * @brief  单实例数据文件的读写与防抖落盘实现（契约见头文件）。
  */
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QLoggingCategory>
-#include <QSaveFile>
 #include <utility>
 
 #include "core/JsonFile.hpp"
-#include "core/PathText.hpp"
 #include "widgets/host/JsonPayloadIO.hpp"
 #include "widgets/host/WidgetDataStorage.hpp"
 
 namespace my_dock::widgets
 {
-Q_LOGGING_CATEGORY(lcWidgetStore, "mydock.widgets.store")
+Q_LOGGING_CATEGORY(lcWidgetDataStorage, "mydock.widgets.store")
 
 WidgetDataStorage::WidgetDataStorage(QString filePath, qint32 debounceMs)
     : m_filePath(std::move(filePath))
@@ -31,7 +27,7 @@ WidgetDataStorage::WidgetDataStorage(QString filePath, qint32 debounceMs)
                          QString error;
                          if (!flush(&error))
                          {
-                             qCWarning(lcWidgetStore) << "widget data flush failed:" << error;
+                             qCWarning(lcWidgetDataStorage) << "widget data flush failed:" << error;
                          }
                      });
 }
@@ -42,7 +38,7 @@ WidgetDataStorage::~WidgetDataStorage()
     QString error;
     if (m_dirty && !flush(&error))
     {
-        qCWarning(lcWidgetStore) << "widget data lost on destroy:" << error;
+        qCWarning(lcWidgetDataStorage) << "widget data lost on destroy:" << error;
     }
 }
 
@@ -63,15 +59,15 @@ QJsonObject WidgetDataStorage::read()
             return {};
         case core::JsonFileStatus::OpenFailed:
         case core::JsonFileStatus::ReadFailed:
-            qCWarning(lcWidgetStore) << "cannot read widget data:" << m_filePath;
+            qCWarning(lcWidgetDataStorage) << "cannot read widget data:" << m_filePath;
             return {};
         case core::JsonFileStatus::TooLarge:
-            qCWarning(lcWidgetStore)
+            qCWarning(lcWidgetDataStorage)
                 << "widget data file exceeds limit, ignored:" << m_filePath << read.size;
             return {};
         case core::JsonFileStatus::ParseFailed:
         case core::JsonFileStatus::NotObject:
-            qCWarning(lcWidgetStore) << "widget data is not valid json:" << m_filePath;
+            qCWarning(lcWidgetDataStorage) << "widget data is not valid json:" << m_filePath;
             return {};
     }
     return read.object;
@@ -83,8 +79,9 @@ bool WidgetDataStorage::write(const QJsonObject& data)
     if (payload.size() > static_cast<qsizetype>(kWidgetStorageMaxBytes))
     {
         // 拒绝而不是截断：静默丢弃内容再返回 true 会让用户的数据无声消失
-        qCWarning(lcWidgetStore) << "widget data rejected, exceeds limit:" << m_filePath
-                                 << payload.size() << static_cast<qint32>(kWidgetStorageMaxBytes);
+        qCWarning(lcWidgetDataStorage)
+            << "widget data rejected, exceeds limit:" << m_filePath << payload.size()
+            << static_cast<qint32>(kWidgetStorageMaxBytes);
         return false;
     }
 
