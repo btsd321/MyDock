@@ -224,6 +224,7 @@ QIcon IconLoader::resolve(const IconRequest& request) const
 
 bool IconLoader::resolveCustomIcon(const IconRequest& request, QIcon* icon) const
 {
+    Q_ASSERT(icon != nullptr);
     if (request.iconPath.isEmpty())
     {
         return false;
@@ -276,7 +277,8 @@ bool IconLoader::resolveCustomIcon(const IconRequest& request, QIcon* icon) cons
 
 bool IconLoader::resolveBuiltinIcon(const IconRequest& request, QIcon* icon) const
 {
-    // 1. 小部件入口：图标由条目自带（应用中心写入内置资源），不再维护第二张映射表
+    Q_ASSERT(icon != nullptr);
+    // 1. 小部件入口：图标由条目自身的 iconPath 决定（应用中心写入的是内置资源路径）
     if (request.itemClass == core::ItemClass::Widget)
     {
         if (request.iconPath.endsWith(QStringLiteral(".png")))
@@ -363,6 +365,7 @@ bool IconLoader::resolveBuiltinIcon(const IconRequest& request, QIcon* icon) con
 
 bool IconLoader::resolveFileIcon(const IconRequest& request, QIcon* icon) const
 {
+    Q_ASSERT(icon != nullptr);
     if (request.target.isEmpty())
     {
         return false;
