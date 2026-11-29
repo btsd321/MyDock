@@ -330,9 +330,7 @@ void DockWindow::openIconSettings(qsizetype index)
             }
         }
     }
-
 }
-
 
 void DockWindow::openDockSettings()
 {
