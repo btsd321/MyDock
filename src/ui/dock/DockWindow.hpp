@@ -869,16 +869,15 @@ private:
     void removeChildItem(qsizetype folderIndex);
 
     /**
-     * @brief 打开全屏启动台；首次打开时先在后台线程建立索引。
+     * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
      *
      * @details
-     * 首次调用加载 `launchpad.json`，并用 QtConcurrent 在后台线程执行
-     * `LaunchPadModel::rebuildIndex()`（扫描开始菜单、桌面与 PATH，本机数百毫秒量级），
-     * 完成后经 QFutureWatcher::finished 回到 GUI 线程才创建窗口、绑定数据源并显示，
-     * 因此点击「启动台」不会卡住 dock 的绘制与自动隐藏定时器。
-     * 之后每次调用只做 `refresh()` + `showOnCursorScreen()`，复用同一个窗口。
+     * 首次打开由 `LaunchPadController::open()` 同步读取 `launchpad-items.json`（用户条目与外观设置）
+     * 并创建窗口；之后的打开只做 `refresh()` + `showOnCursorScreen()`，复用同一个窗口。
+     * 启动台激活期间 dock 不自动隐藏，关闭后恢复原来的自动隐藏行为。
      *
-     * @note 索引构建期间重复触发只记日志并返回，不排队第二次扫描。
+     * @note 读盘发生在 GUI 线程，条目量大时会短暂占用事件循环；模型只服务应用中心的系统应用检索，
+     *       启动台不经过 `LaunchPadModel`。
      */
     void openLaunchPad();
 

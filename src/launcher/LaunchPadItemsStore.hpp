@@ -53,7 +53,7 @@ namespace my_dock::launcher
  * @brief 用户条目配置文件读写器。
  *
  * @details 无状态（除文件路径外），可反复构造；读写都是同步调用，调用方负责放到
- *          后台线程（与 LaunchPadModel::save() 的用法一致）。
+ *          后台线程（读写都是同步调用）。
  */
 class LaunchPadItemsStore final
 {
