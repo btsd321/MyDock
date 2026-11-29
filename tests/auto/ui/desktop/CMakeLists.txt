@@ -13,6 +13,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/render/SkinPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockAction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockVisibilityController.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/ModalScope.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWidgetHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockAppearanceSync.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockFramePacer.cpp

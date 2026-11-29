@@ -35,6 +35,7 @@
 #include "ui/dialogs/FolderEditDialog.hpp"
 #include "ui/dock/DockItemActions.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/ModalScope.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/StartMenu.hpp"
 #include "win/shell/DesktopIcons.hpp"
@@ -218,7 +219,14 @@ void DockWindow::openAppCenterForLaunchPad()
 void DockWindow::emptyRecycleBin()
 {
     // 系统确认框是模态的，期间不能自动隐藏，否则确认框的父窗口会滑出屏幕
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         if (!underMouse())
+                         {
+                             scheduleHide();
+                         }
+                     });
     cancelHide();
 
     QString error;
@@ -227,13 +235,7 @@ void DockWindow::emptyRecycleBin()
         // 用户点「否」也走这里，只记日志不弹错误
         qCInfo(lcDock) << "empty recycle bin not completed:" << error;
     }
-    m_visibility.setContextMenuOpen(false);
     m_recycleBin.refresh();
-
-    if (!underMouse())
-    {
-        scheduleHide();
-    }
 }
 
 void DockWindow::addChildItem(qsizetype folderIndex)
@@ -474,7 +476,10 @@ void DockWindow::performPowerTarget(const QString& target, const QString& label)
     }
 
     // 确认框 / 失败提示都是模态的，期间不能自动隐藏，否则对话框的父窗口会滑出屏幕
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                     });
     cancelHide();
 
     bool proceed = true;
@@ -494,8 +499,6 @@ void DockWindow::performPowerTarget(const QString& target, const QString& label)
             QMessageBox::warning(this, tr("操作失败"), tr("%1失败：%2").arg(label, error));
         }
     }
-
-    m_visibility.setContextMenuOpen(false);
 }
 
 bool DockWindow::syncAutoStart(QString* error)
