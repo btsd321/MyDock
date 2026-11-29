@@ -874,7 +874,8 @@ void LaunchPadWindow::updateLayout()
         qBound<qint32>(launcher::kMinAreaPercent, current.areaPercent, launcher::kMaxAreaPercent);
     layoutInput.iconExtent = iconExtent();
     layoutInput.labelExtent = this->labelExtent();
-    layoutInput.cellSizePercent = qBound<qint32>(100, current.cellSizePercent, 200);
+    layoutInput.cellSizePercent = qBound<qint32>(
+        launcher::kMinCellSizePercent, current.cellSizePercent, launcher::kMaxCellSizePercent);
     layoutInput.minIconSize = kMinIconSize;
     layoutInput.cellPadH = kCellPadH;
     layoutInput.cellPadV = kCellPadV;

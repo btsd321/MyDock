@@ -2,8 +2,6 @@
  * @file   LaunchPadLayout.cpp
  * @brief  启动台网格几何的纯计算实现（判据见头文件）。
  */
-#include <algorithm>
-
 #include "launcher/LaunchPadGrid.hpp"
 #include "launcher/LaunchPadLayout.hpp"
 
@@ -30,13 +28,16 @@ LaunchPadLayout computeLaunchPadLayout(const LaunchPadLayoutInput& input)
     layout.gridArea = QRect(0 + (window.width() - areaWidth) / 2,
                             0 + (window.height() - areaHeight) / 2, areaWidth, areaHeight);
 
-    // 至少给一列留出宽度：区域再窄也不会把图标压到 0
+    // 至少给一列留出宽度：区域再窄也不会把图标压到 0。
+    // 设置里的图标边长可能被写成低于下限的值，先把上限抬到下限，避免 qBound 断言
+    const qint32 iconCeiling = qMax<qint32>(input.minIconSize, input.iconExtent);
     const qint32 maxIconByColumn = qMax<qint32>(input.minIconSize, areaWidth) - input.cellPadH * 2;
-    const qint32 iconSize = qBound<qint32>(
-        input.minIconSize, qMin(input.iconExtent, maxIconByColumn), input.iconExtent);
+    const qint32 iconSize =
+        qBound<qint32>(input.minIconSize, qMin(iconCeiling, maxIconByColumn), iconCeiling);
     layout.effectiveIconSize = iconSize;
 
-    // 槽位边长：图标 × 倍率，但不超过放置区宽度（否则一屏连一列都放不下、网格会溢出）
+    // 槽位边长：图标 × 倍率，倍率那一路被放置区宽度封顶（否则一屏连一列都放不下）；
+    // 最终宽度取它与「图标 + 左右内边距」的较大者——区域极窄时宁可略宽也不压缩图标
     const qint32 cellSide = qMin<qint32>(
         areaWidth, qMax<qint32>(iconSize + input.cellPadH * 2,
                                 qRound(static_cast<qreal>(iconSize) *
