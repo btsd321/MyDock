@@ -89,11 +89,17 @@ inline JsonFileResult readJsonObjectFile(const QString& path, qint64 maxBytes)
         result.status = JsonFileStatus::TooLarge;
         return result;
     }
-    if (file.error() != QFileDevice::NoError)
+    // 读到的字节数必须和 stat 出来的大小一致：启动期间文件被改写 / 截断时，
+    // 只读回半个 JSON 会被当成语法错误，这里按读取失败上报更诚实
+    if (file.error() != QFileDevice::NoError || payload.size() < result.size)
     {
         file.close();
         result.status = JsonFileStatus::ReadFailed;
-        result.detail = file.errorString();
+        result.detail = file.error() != QFileDevice::NoError
+                            ? file.errorString()
+                            : QStringLiteral("文件在读取期间变短（%1 / %2 字节）")
+                                  .arg(payload.size())
+                                  .arg(result.size);
         return result;
     }
     file.close();

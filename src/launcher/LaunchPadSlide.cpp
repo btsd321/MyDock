@@ -56,9 +56,9 @@ qreal cellSlideVisibility(const SlideWaveState& state, qsizetype index)
 
 qint64 slideTotalMs(qsizetype cellCount)
 {
-    // 总时长按「单格时长 + 最后一格的**未封顶**延迟」算：每格延迟封顶只影响开始时间，
-    // 最后一格结束得多晚就得多晚收尾，否则退场会在格子还看得见时就 close()
-    const qint64 lastDelay = std::max<qsizetype>(0, cellCount - 1) * kSlideCellStaggerMs;
+    // 最后一格的延迟同样要经过 staggerDelay 的封顶：格子多时所有格子几乎同时收尾，
+    // 按未封顶的延迟算总时长会让退场在全部隐藏之后还空等好几秒（期间输入被屏蔽、窗口关不掉）
+    const qint64 lastDelay = staggerDelay(std::max<qsizetype>(0, cellCount - 1));
     return kSlideCellDurationMs + lastDelay;
 }
 }  // namespace my_dock::launcher
