@@ -44,6 +44,26 @@ jobs:
           ) | Set-Content -LiteralPath .env -Encoding UTF8
           Get-Content .env
 
+      # 放在最前面：标签与 project(VERSION) 不一致时应该几秒内失败，
+      # 而不是先花一小时编译 Qt 再报错
+      - name: Verify tag matches project version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          # 产物名 / MSI ProductVersion 都来自 project(VERSION)，标签必须与它一致，
+          # 否则会发布一个「标题 vX.Y.Z、资产却是旧版本号」的 Release。
+          # 用 Select-String 的 -Pattern 时不要要求 VERSION 后面紧跟 ")"：
+          # CMakeLists 里是 `project(my_dock VERSION 0.1.0 LANGUAGES CXX)`。
+          $match = Select-String -Path CMakeLists.txt `
+            -Pattern 'project\(\s*my_dock\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)'
+          if (-not $match) { throw '无法从 CMakeLists.txt 读取 project(VERSION)' }
+          $projectVersion = $match.Matches[0].Groups[1].Value
+          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($projectVersion -ne $tagVersion) {
+            throw "标签 $env:GITHUB_REF_NAME 与 CMakeLists.txt 的 project(VERSION) $projectVersion 不一致"
+          }
+          Write-Host "tag $env:GITHUB_REF_NAME 与 project(VERSION) $projectVersion 一致"
+
       - name: Cache vcpkg installed tree
         uses: actions/cache@v4
         with:
@@ -71,21 +91,6 @@ jobs:
       - name: Package ZIP + MSI
         shell: pwsh
         run: .\scripts\package.ps1 -SkipBuild -SkipRuntime
-
-      - name: Verify tag matches project version
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
-        run: |
-          # 产物名 / MSI ProductVersion 都来自 project(VERSION)，标签必须与它一致，
-          # 否则会发布一个「标题 vX.Y.Z、资产却是旧版本号」的 Release
-          $match = Select-String -Path CMakeLists.txt -Pattern 'project\(my_dock VERSION ([0-9]+\.[0-9]+\.[0-9]+)\)'
-          if (-not $match) { throw '无法从 CMakeLists.txt 读取 project(VERSION)' }
-          $projectVersion = $match.Matches[0].Groups[1].Value
-          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
-          if ($projectVersion -ne $tagVersion) {
-            throw "标签 $env:GITHUB_REF_NAME 与 CMakeLists.txt 的 project(VERSION) $projectVersion 不一致"
-          }
-          Write-Host "tag $env:GITHUB_REF_NAME 与 project(VERSION) $projectVersion 一致"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
