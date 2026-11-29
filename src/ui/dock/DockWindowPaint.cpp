@@ -216,11 +216,11 @@ void DockWindow::paintEvent(QPaintEvent* event)
         // 外部拖入的落点提示：插入位虚框（其后的图标已按让位偏移画开），
         // 或容器图标（Folder / 启动台）上的高亮环与「＋」角标。两者都只读预存状态，不重算布局
         DropIndicatorState dropState;
-        dropState.active = m_dropIndicatorActive;
-        dropState.insertMode = m_dropInsertMode;
-        dropState.insertIndex = m_dropInsertIndex;
-        dropState.badgeIndex = dropBadgeIndex();
-        dropState.open = m_dropAnim.open();
+        dropState.active = m_drop.indicatorActive();
+        dropState.insertMode = m_drop.insertMode();
+        dropState.insertIndex = m_drop.insertIndex();
+        dropState.badgeIndex = m_drop.badgeIndex();
+        dropState.open = m_drop.animation().open();
         paintDropPlaceholder(painter, m_layout, rect(), itemCount(), dropSlotStride(), dropState,
                              m_skinPainter.skin());
         paintDropTargetBadge(painter, m_layout, itemCount(), dropState, m_skinPainter);
@@ -235,7 +235,7 @@ void DockWindow::paintEvent(QPaintEvent* event)
 void DockWindow::drawItem(QPainter& painter, qsizetype index)
 {
     const qsizetype count = itemCount();
-    // 每个条目始终画在自己的格子上；内部拖动的让位由 m_dropAnim.offsets() 缓动出来，
+    // 每个条目始终画在自己的格子上；内部拖动的让位由 m_drop.animation().offsets() 缓动出来，
     // 松手后的落位再用 FLIP 接回新版面（见 commitDragReorder）
     QRect iconRect = m_layout.iconRect(index, count);
     if (iconRect.isEmpty())
@@ -253,7 +253,7 @@ void DockWindow::drawItem(QPainter& painter, qsizetype index)
     // 让位的偏移（外部拖入的插位、内部拖动换位、松手后的 FLIP 残余）：沿主轴平移。
     // 四舍五入与 translate，不在绘制路径里重算布局
     // （拖拽期间放大强度为 0，所以这里的让位平移与放大 offset 不会双算）
-    const QList<qreal>& dropOffsets = m_dropAnim.offsets();
+    const QList<qreal>& dropOffsets = m_drop.animation().offsets();
     const qint32 dropShift = (index < dropOffsets.size()) ? qRound(dropOffsets.at(index)) : 0;
     const QPoint dropDelta = horizontal ? QPoint(dropShift, 0) : QPoint(0, dropShift);
     if (dropShift != 0)
@@ -292,7 +292,7 @@ void DockWindow::drawItem(QPainter& painter, qsizetype index)
     // 图标位图按缩放后的边长取：预热档位就是 iconSize × 倍率，与这里同口径
     const qint32 scaledSize = qRound(static_cast<qreal>(m_layout.iconSize()) * scale);
 
-    if (index == m_hoverIndex && !m_externalDragActive)
+    if (index == m_hoverIndex && !m_drop.externalDragActive())
     {
         // 高亮的外扩量与圆角取自皮肤 metrics（绘制器内部按 hoverInset 外扩）
         m_skinPainter.paintHover(painter, drawRect);

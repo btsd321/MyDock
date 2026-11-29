@@ -318,7 +318,7 @@ bool DockWindow::magnifyBlocked() const
 {
     // m_resumeMagnifyAfterDrop：外部拖入刚结束、让位偏移还在收回途中也算「禁止放大」，
     // 否则这期间一次鼠标移动就会把强度拉起来，与还没归零的 dropShift 叠成双倍位移
-    return m_dragging || m_externalDragActive || m_resumeMagnifyAfterDrop ||
+    return m_dragging || m_drop.externalDragActive() || m_resumeMagnifyAfterDrop ||
            m_slide.state() == QAbstractAnimation::Running;
 }
 
@@ -349,7 +349,7 @@ qsizetype DockWindow::hitIndexAt(const QPoint& localPosition) const
     {
         return -1;
     }
-    if (m_dragging || m_externalDragActive)
+    if (m_dragging || m_drop.externalDragActive())
     {
         // 拖拽期间放大强度为 0：命中必须回到静止布局，与让位 / 插入位的几何同源
         return m_layout.indexAt(localPosition, count);

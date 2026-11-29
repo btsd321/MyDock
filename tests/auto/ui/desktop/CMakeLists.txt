@@ -17,6 +17,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockAppearanceSync.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockFramePacer.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDropAnimation.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDropController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp

@@ -84,7 +84,7 @@
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dock/DockAction.hpp"
 #include "ui/dock/DockAppearanceSync.hpp"
-#include "ui/dock/DockDropAnimation.hpp"
+#include "ui/dock/DockDropController.hpp"
 #include "ui/dock/DockFramePacer.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
@@ -979,8 +979,6 @@ private:
      * @return 有容器落点时返回该条目下标；插入模式或没有落点时返回 -1。
      * @note 两种容器落点共用同一套高亮环 + 「＋」角标，绘制与命中都读这一个入口。
      */
-    qsizetype dropBadgeIndex() const;
-
     /**
      * @brief 一个格子沿主轴的步进：图标边长 + 间距。
      * @return 逻辑像素；版面还没初始化时退回布局的图标边长加默认间距。
@@ -994,29 +992,21 @@ private:
      * @param launchpadIndex 启动台条目下标（仅容器落点使用；非负表示加进启动台）。
      * @note 三个下标互斥：folderIndex < 0 且 launchpadIndex < 0 才是插入模式。
      * @note 只在落点真的变化时重算目标偏移；窗口几何只与「本次拖拽是否要过插入位」有关，
-     *       在 Folder / 启动台 / 插入模式之间来回切换**不会**改几何（见 reserveDropSlot）。
+     *       在 Folder / 启动台 / 插入模式之间来回切换**不会**改几何（见 DockDropController）。
      */
-    void setDropTarget(qsizetype folderIndex, qsizetype insertIndex, qsizetype launchpadIndex = -1);
-
     /**
      * @brief 为插入位展开一格（幂等，只在首次进入插入模式时改几何）。
      * @note 展开后**整次拖拽期间都保留**：拖拽在 Folder 与插入位之间扫动时不反复
      *       `updateScreenGeometry()`（那会连带 setGeometry / 预热图标 / 预热背景 / AppBar）。
      */
-    void reserveDropSlot();
-
     /**
      * @brief 收回为插入位多留的那一格（幂等）。
      * @note 只能在让位动画收敛（偏移全为 0、占位块已淡出）之后调用：提前收回会把还在
      *       退回途中的尾部图标裁到窗口外。
      */
-    void releaseDropSlot();
-
     /**
      * @brief 按当前落点重写每个条目的目标偏移（插入点之后的条目让开一个格子）。
      */
-    void refreshDropOffsetTargets();
-
     /**
      * @brief 内部拖动开始：清零让位偏移，之后由 m_dragTarget 驱动目标值。
      */
@@ -1052,8 +1042,6 @@ private:
     /**
      * @brief 清空外部拖入的全部状态（不改几何：调用方随后会按新条目数重算）。
      */
-    void resetDropState();
-
     // ---- 小部件宿主与全局快捷键 ----
 
     /**
@@ -1327,22 +1315,10 @@ protected:
     // ---- 外部文件拖入的状态与让位动画（绘制只读这些成员，不在 paintEvent 里算布局） ----
     /// 外部拖放处理器：安装在本窗口上的事件过滤器，拖入状态 / 位置 / 路径都从它来
     UrlDropHandler* m_dropHandler{nullptr};
-    bool m_externalDragActive{false};  ///< 是否有可接受的拖拽正压在 dock 上
     /// 指示器（占位块 / Folder 角标 / 让位偏移）是否可见：拖离与松手时立刻关掉，
-    /// 但**不清落点**——松手落库要用最后一次拖动帧的下标
-    bool m_dropIndicatorActive{false};
-    /// 最后一次拖动帧的落点模式：true 是「插入新图标」，false 是「加入 Folder」
-    bool m_dropInsertMode{false};
-    /// 最后一次拖动帧的插入下标 0..条目数；-1 表示本次拖拽还没有落点
-    qsizetype m_dropInsertIndex{-1};
-    /// 最后一次拖动帧命中的 Folder 下标；-1 表示不是 Folder 落点
-    qsizetype m_dropFolderIndex{-1};
-    /// 最后一次拖动帧命中的启动台图标下标；-1 表示不是启动台落点
-    qsizetype m_dropLaunchpadIndex{-1};
-    /// 为插入位临时多留的槽数（0 或 1）：拖动期间 dock 条会先长出一格放占位块
-    qsizetype m_dropExtraSlots{0};
     /// 让位动画的数值状态：占位块展开进度 + 逐条目偏移（见 DockDropAnimation.hpp）
-    DockDropAnimation m_dropAnim;
+    /// 拖放落点与让位动画（见 DockDropController.hpp）
+    DockDropController m_drop;
 
     /// 帧节奏：合并重绘请求、下发帧间隔、按慢帧自动降档（见 DockFramePacer.hpp）
     DockFramePacer m_frames;
