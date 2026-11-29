@@ -187,6 +187,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
@@ -262,6 +263,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp

@@ -190,7 +190,7 @@ qint32 LaunchPadWindow::backgroundReloadCountForTesting() const
 
 QString LaunchPadWindow::backgroundKeyForTesting() const
 {
-    return m_backgroundKey;
+    return m_backdrop.key();
 }
 
 qint32 LaunchPadWindow::lastPaintedBackgroundOpacityForTesting() const
@@ -273,7 +273,7 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
     // 背景：壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
     // 读取失败时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
-    if (!m_background.isNull())
+    if (!m_backdrop.isNull())
     {
         const qint32 opacity =
             qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
@@ -283,7 +283,7 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         m_lastPaintedBackgroundOpacity = opacity;
 #endif  // MYDOCK_TESTING
         painter.setOpacity(static_cast<qreal>(opacity) / 100.0);
-        painter.drawPixmap(QPointF(0.0, 0.0), m_background);
+        painter.drawPixmap(QPointF(0.0, 0.0), m_backdrop.pixmap());
         // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
         painter.setOpacity(1.0);
     }
@@ -981,60 +981,24 @@ QRect LaunchPadWindow::paintClipRect() const
 
 void LaunchPadWindow::reloadBackground()
 {
+    // 位图缓存与生成在 LaunchPadBackdrop 里；这里只解析壁纸路径并把参数整理好
     const launcher::LaunchPadSettings& current = settings();
-    const QString path =
+    LaunchPadBackdropRequest request;
+    request.path =
         current.backgroundPath.isEmpty() ? win::systemWallpaperPath() : current.backgroundPath;
-    const QSize logical = size();
-    if (path.isEmpty() || logical.isEmpty())
-    {
-        m_background = QPixmap();
-        m_backgroundKey.clear();
-        return;
-    }
-
-    const qreal dpr = devicePixelRatioF();
-    const qint32 blur = qBound<qint32>(launcher::kMinBackgroundBlur, current.backgroundBlur,
-                                       launcher::kMaxBackgroundBlur);
-    // 键只覆盖「真正影响生成结果的参数」：路径、逻辑尺寸、像素比、模糊强度。
-    // 不透明度只在 paintEvent 里用 setOpacity 叠加，位图字节完全一样，因此不进键——
-    // 否则每次拖动不透明度滑杆都会白白重新解码整张全屏壁纸。
-    // 用显式拼接而不是链式 arg()：路径里若含 "%2" 这类占位符，链式替换会二次展开、键错乱。
-    QString key = path;
-    key += QLatin1Char('|');
-    key += QString::number(logical.width());
-    key += QLatin1Char('x');
-    key += QString::number(logical.height());
-    key += QStringLiteral("|blur=");
-    key += QString::number(blur);
-    key += QStringLiteral("|dpr=");
-    key += QString::number(qRound(dpr * 100.0));
-    if (!m_background.isNull() && key == m_backgroundKey)
-    {
-        return;
-    }
-
+    request.logicalSize = size();
+    request.devicePixelRatio = devicePixelRatioF();
+    request.blur = qBound<qint32>(launcher::kMinBackgroundBlur, current.backgroundBlur,
+                                  launcher::kMaxBackgroundBlur);
 #if defined(MYDOCK_TESTING)
-    // 真的要走一遍生成（键变了或还没有位图）：用例据此断言「设置变化后背景确实重绘」
-    ++m_backgroundReloadCount;
-#endif  // MYDOCK_TESTING
-    const QPixmap rendered = win::renderWallpaper(path, logical, dpr, blur);
-    if (rendered.isNull())
+    // 用例据此断言「设置变化后背景确实重绘」：只有真的走了生成路径才计数
+    if (m_backdrop.refresh(request))
     {
-        // 失败不落缓存键：文件被占用或临时不可读时，下次 resize / show 还能重试。
-        // 警告只打一次，避免每次重试都刷日志
-        m_background = QPixmap();
-        m_backgroundKey.clear();
-        if (!m_backgroundFailureLogged)
-        {
-            m_backgroundFailureLogged = true;
-            qCWarning(lcLaunchpad) << "wallpaper unavailable:" << path;
-        }
-        return;
+        ++m_backgroundReloadCount;
     }
-
-    m_background = rendered;
-    m_backgroundKey = key;
-    m_backgroundFailureLogged = false;
+#else
+    m_backdrop.refresh(request);
+#endif
 }
 
 void LaunchPadWindow::scheduleBackgroundRefresh()
@@ -1048,7 +1012,7 @@ void LaunchPadWindow::applyWindowBlurBackdrop()
 {
     // 壁纸拿不到（无壁纸或路径失效）且用户要求模糊时用系统模糊兜底；其余情况明确关闭，
     // 避免上一次打开时开启的强调策略残留。失败（系统不支持 / 无头平台）只记调试日志
-    const bool wantBlur = m_background.isNull() && settings().backgroundBlur > 0;
+    const bool wantBlur = m_backdrop.isNull() && settings().backgroundBlur > 0;
     if (!win::setWindowBlurBehind(static_cast<quintptr>(winId()), wantBlur) && wantBlur)
     {
         qCDebug(lcLaunchpad) << "window blur unavailable, using solid backdrop";

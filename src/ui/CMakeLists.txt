@@ -42,6 +42,8 @@ add_library(my_dock_ui STATIC
     dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
     dock/ThumbnailView.hpp
+    launchpad/LaunchPadBackdrop.cpp
+    launchpad/LaunchPadBackdrop.hpp
     launchpad/LaunchPadController.cpp
     launchpad/LaunchPadController.hpp
     launchpad/LaunchPadIconSettingsDialog.cpp
