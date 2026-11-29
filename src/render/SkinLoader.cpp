@@ -27,10 +27,10 @@
 #include <QStandardPaths>
 #include <QtGlobal>
 
+#include "core/ErrorReport.hpp"
 #include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinJson.hpp"
-#include "core/ErrorReport.hpp"
 #include "render/SkinLoader.hpp"
 
 Q_LOGGING_CATEGORY(lcSkin, "mydock.skin")
