@@ -19,6 +19,7 @@
 
 #include <QtConcurrent/QtConcurrentRun>
 
+#include "core/ErrorReport.hpp"
 #include "win/shell/RecycleBin.hpp"
 
 // clang-format off
@@ -38,6 +39,8 @@
 
 namespace my_dock::win
 {
+using my_dock::core::setError;
+
 namespace
 {
 /// 外壳通知消息号（发给隐藏消息窗口）。
@@ -50,19 +53,6 @@ constexpr qint32 kFallbackPollMs = 15000;
 constexpr std::array<qint32, 6> kIconSizes = {256, 128, 96, 64, 48, 32};
 /// 消息窗口类名；Win32 API 边界只接受以 NUL 结尾的宽字符串，这里是唯一例外。
 const wchar_t* const kWindowClassName = L"my_dock.RecycleBinMonitor";
-
-/**
- * @brief 记录错误描述。
- * @param error 可选输出参数。
- * @param message 错误文本。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 消息窗口过程：把外壳通知转给监听器。

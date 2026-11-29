@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
 #include "core/DockModel.hpp"
 #include "core/HotkeyText.hpp"
 #include "core/ItemClassTraits.hpp"
@@ -298,19 +299,6 @@ QString keyNote()
 QString keyChildren()
 {
     return QStringLiteral("children");
-}
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
 }
 
 /**

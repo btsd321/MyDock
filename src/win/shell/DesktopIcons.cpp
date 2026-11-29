@@ -31,6 +31,7 @@
 #include <QLoggingCategory>
 #include <QString>
 
+#include "core/ErrorReport.hpp"
 #include "win/shell/DesktopIcons.hpp"
 
 // clang-format off
@@ -52,6 +53,8 @@
 
 namespace my_dock::win
 {
+using my_dock::core::setError;
+
 Q_LOGGING_CATEGORY(lcDesktopIcons, "mydock.win.desktopicons")
 
 namespace
@@ -113,19 +116,6 @@ private:
     bool m_owned{false};       ///< 是否由本对象完成初始化（需要配对反初始化）
     HRESULT m_result{E_FAIL};  ///< 初始化返回值
 };
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 把 HRESULT 格式化成日志与错误提示里可读的十六进制。

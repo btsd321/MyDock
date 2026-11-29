@@ -33,12 +33,15 @@
 #include <QtMath>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
 #include "widgets/host/WidgetStore.hpp"
 
 Q_LOGGING_CATEGORY(lcWidgetStore, "mydock.widgets.store")
 
 namespace my_dock::widgets
 {
+using my_dock::core::setError;
+
 namespace
 {
 // ---- JSON 键名：写入与读取共用，避免同一个键名在四处各写一遍 ----
@@ -151,19 +154,6 @@ QString hostStateFileName()
  *       Windows 路径长度限制，也保证文件名不会长到无法定位。
  */
 constexpr qint32 kMaxDataFileNameLength = 64;
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 把一维坐标夹进「整窗可见」的合法区间。

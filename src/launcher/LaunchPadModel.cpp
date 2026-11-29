@@ -34,6 +34,7 @@
 #include <limits>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/PinyinTable.hpp"
 
@@ -41,6 +42,8 @@ Q_LOGGING_CATEGORY(lcLauncher, "mydock.launcher")
 
 namespace my_dock::launcher
 {
+using my_dock::core::setError;
+
 namespace
 {
 /// 条目 id 取 SHA-1 十六进制串的前若干位：16 位十六进制即 64 bit，碰撞概率可忽略。
@@ -53,19 +56,6 @@ constexpr qint32 kMaxLaunchCount = std::numeric_limits<qint32>::max();
 // （LaunchPadModel.hpp 的 kMin* / kMax* 常量）：这里与 LaunchPadItemsStore 共用同一份口径，
 // 不在本文件另写一遍。
 
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述；传空串表示清空上一次的错误。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 判断文件后缀是否为可启动的条目类型。

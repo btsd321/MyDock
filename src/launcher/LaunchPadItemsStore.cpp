@@ -33,6 +33,7 @@
 #include <optional>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
 #include "launcher/LaunchPadItemJson.hpp"
 #include "launcher/LaunchPadItemsStore.hpp"
 
@@ -40,6 +41,8 @@ Q_LOGGING_CATEGORY(lcLaunchPadStore, "mydock.launcher.items.store")
 
 namespace my_dock::launcher
 {
+using my_dock::core::setError;
+
 namespace
 {
 /// 配置格式版本，字段结构变化时递增。
@@ -129,19 +132,6 @@ LaunchPadSettings parseSettings(const QJsonObject& root)
         rawInt(object, QStringLiteral("backgroundOpacity"), settings.backgroundOpacity);
     return clampLaunchPadSettings(settings);
 }
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述；传空串表示清空上一次的错误。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
-
 /**
  * @brief 读取 JSON 里的整数，类型不对或超出 qint32 范围时回退默认值。
  * @param object 配置对象。

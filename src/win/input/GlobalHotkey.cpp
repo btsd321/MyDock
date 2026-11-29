@@ -23,6 +23,7 @@
 #include <QString>
 #include <array>
 
+#include "core/ErrorReport.hpp"
 #include "core/DockSettings.hpp"
 #include "core/HotkeyText.hpp"
 #include "win/input/GlobalHotkey.hpp"
@@ -40,6 +41,8 @@
 
 namespace my_dock::win
 {
+using my_dock::core::setError;
+
 Q_LOGGING_CATEGORY(lcHotkey, "mydock.win.hotkey")
 
 namespace
@@ -223,19 +226,6 @@ Qt::KeyboardModifiers qtModifiersOf(quint32 modifiers)
         result |= Qt::MetaModifier;
     }
     return result;
-}
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
 }
 
 /**

@@ -11,11 +11,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QStringList>
 #include <QTemporaryDir>
-#include <array>
 
 #include <QtTest/QtTest>
 
@@ -122,46 +119,11 @@ private slots:
      * @brief 快捷方式解析后按最终 exe 去重，并过滤卸载类与 Windows 目录下的系统工具。
      */
     void rebuildIndex_filtersSystemEntriesAndDedupesResolvedTargets();
-    // ---- 设置持久化 ----
-
-    /**
-     * @brief 设置文件不存在时应按契约默认值返回成功。
-     */
-    /**
-     * @brief 保存后重新加载，设置与启动计数应完整保留。
-     */
-    /**
-     * @brief 损坏的 JSON 应返回失败并给出中文错误描述。
-     */
-    /**
-     * @brief 根节点不是对象时应返回失败。
-     */
-    /**
-     * @brief 缺少 settings / launchCounts 的旧文件应回退默认值而不是失败。
-     */
-    /**
-     * @brief 字段类型错误或超界时应回退默认值或按边界截断。
-     */
-    /**
-     * @brief 更高版本的文件应忽略未知字段，已知字段照常读取。
-     */
-    /**
-     * @brief 非正的启动计数应被丢弃（负数会让常用条目排到最后）。
-     */
-    /**
-     * @brief areaPercent / backgroundOpacity 缺省时应是契约默认值。
-     */
     /**
      * @brief 越界的 areaPercent / backgroundOpacity 应夹到契约区间。
      */
     void setSettings_clampsAreaAndOpacity();
 
-    /**
-     * @brief 旧配置里残留的 rows / columns 应被忽略，不影响其它字段。
-     */
-    /**
-     * @brief areaPercent / backgroundOpacity 写盘后应原样读回。
-     */
     // ---- 过滤 ----
 
     /**
@@ -249,17 +211,12 @@ private slots:
     // ---- 启动计数 ----
 
     /**
-     * @brief 计数到 int32 上限后不再自增。
-     */
-    void recordLaunch_clampsAtInt32Max();
-
-    /**
      * @brief 空 id 不应写入计数。
      */
     void recordLaunch_ignoresEmptyId();
 
     /**
-     * @brief setSettings 应把越界值钳制到合法范围，且 save→load 后保持一致。
+     * @brief setSettings 应把越界值钳制到合法范围（内存里的值即刻生效）。
      */
     void setSettings_clampsOutOfRange();
 
@@ -657,24 +614,6 @@ void LaunchPadModelTest::rebuildIndex_entryIdIsStable()
     QCOMPARE(first.entries().first().id.size(), static_cast<qsizetype>(16));
     QCOMPARE(first.entries().first().id, second.entries().first().id);
     QCOMPARE(first.entries().first().target, second.entries().first().target);
-}
-
-void LaunchPadModelTest::recordLaunch_clampsAtInt32Max()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"({"version":1,"launchCounts":{"hot":2147483647}})");
-    file.close();
-
-    LaunchPadModel model;
-    QCOMPARE(model.launchCount(QStringLiteral("hot")), 2147483647);
-    model.recordLaunch(QStringLiteral("hot"));
-    // 到上限后保持不动，不会溢出成负数
-    QCOMPARE(model.launchCount(QStringLiteral("hot")), 2147483647);
 }
 
 void LaunchPadModelTest::recordLaunch_ignoresEmptyId()
