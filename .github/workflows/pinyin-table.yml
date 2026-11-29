@@ -3,6 +3,9 @@
 # 表的正本是 src/launcher/PinyinTableData.inc：由 scripts/gen-pinyin-table.ps1 从
 # Unicode Unihan 的 kMandarin 字段生成。这里只校验「仓库里的表能不能由脚本重新生成」，
 # 防止有人手改数据后生成脚本再也复现不出来。
+#
+# Unihan.zip 用固定 key 缓存：数据集有意「冻结」在第一次缓存到的版本上，-Check 因此是
+# 可复现的；要升级数据就换 key 并重新生成 .inc（见 scripts/gen-pinyin-table.ps1 的说明）。
 
 name: pinyin-table
 
@@ -19,19 +22,31 @@ on:
       - 'src/launcher/PinyinTableData.inc'
       - 'src/launcher/PinyinTable.cpp'
       - 'scripts/gen-pinyin-table.ps1'
+      - '.github/workflows/pinyin-table.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pinyin-table-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 校验不需要推送权限；不把 token 写进 .git/config，避免被仓库里的脚本读到
+          persist-credentials: false
 
       - name: 缓存 Unihan 数据
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/Unihan-latest.zip
-          key: unihan-latest
+          key: unihan-latest-v1
 
       - name: 重新生成并比对拼音表
         shell: pwsh

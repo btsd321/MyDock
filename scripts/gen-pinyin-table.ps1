@@ -12,10 +12,11 @@
     决定，数据才是契约。CI 用它防止「表被人手改过、生成脚本却再也复现不出来」。
 
 .PARAMETER UnihanZip
-    Unihan.zip 的本地路径。省略时按 -Version 从 unicode.org 下载到临时目录。
+    Unihan.zip 的本地路径。省略时按 -Version 下载到 $env:RUNNER_TEMP（CI）或系统临时目录。
 
 .PARAMETER Version
-    Unihan 版本，例如 16.0.0；默认 latest。只有需要下载时才有意义。
+    Unihan 版本：latest（默认）或具体版本号如 16.0.0。URL 规则不同：
+    latest → Public/UCD/latest/ucd/Unihan.zip；具体版本 → Public/<version>/ucd/Unihan.zip。
 
 .PARAMETER OutFile
     生成输出路径，默认 src/launcher/PinyinTableData.inc。
@@ -26,6 +27,7 @@
 .EXAMPLE
     .\scripts\gen-pinyin-table.ps1
     .\scripts\gen-pinyin-table.ps1 -Check
+    .\scripts\gen-pinyin-table.ps1 -Version 16.0.0 -Check
 #>
 [CmdletBinding()]
 param(
@@ -43,16 +45,35 @@ if (-not $OutFile)
     $OutFile = Join-Path $repoRoot 'src/launcher/PinyinTableData.inc'
 }
 
+# GB2312（936）不是 .NET Core 的默认编码集：PowerShell 7 上必须显式注册代码页提供程序，
+# 否则 GetEncoding(936) 直接抛异常。Windows PowerShell 5.1 没有这个类型，故按版本分支。
+if ($PSVersionTable.PSEdition -eq 'Core')
+{
+    [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance)
+}
+
 # ---- 1. 取得 Unihan_Readings.txt ----
 Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
 if (-not $UnihanZip)
 {
-    $UnihanZip = Join-Path ([System.IO.Path]::GetTempPath()) "Unihan-$Version.zip"
+    $cacheRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+    $UnihanZip = Join-Path $cacheRoot "Unihan-$Version.zip"
     if (-not (Test-Path -LiteralPath $UnihanZip))
     {
-        $url = "https://www.unicode.org/Public/UCD/$Version/ucd/Unihan.zip"
+        # 版本化归档不在 Public/UCD/<version> 下：只有 latest 是别名，具体版本是 Public/<version>/ucd
+        $url = if ($Version -eq 'latest')
+        {
+            'https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip'
+        }
+        else
+        {
+            "https://www.unicode.org/Public/$Version/ucd/Unihan.zip"
+        }
         Write-Host "[pinyin] downloading $url"
-        Invoke-WebRequest -Uri $url -OutFile $UnihanZip -UseBasicParsing
+        # 先下到临时名再改名：中断的下载不会被后续运行当成有效缓存
+        $partial = "$UnihanZip.partial"
+        Invoke-WebRequest -Uri $url -OutFile $partial -UseBasicParsing
+        Move-Item -LiteralPath $partial -Destination $UnihanZip -Force
     }
 }
 if (-not (Test-Path -LiteralPath $UnihanZip))
@@ -170,35 +191,48 @@ foreach ($point in $hanzi)
     }
 }
 
+# 数量不对说明数据源或解析规则变了：直接失败，不要写出一张会被 static_assert 拒绝的表
 if ($points.Count -ne 6763)
 {
-    Write-Warning "[pinyin] expected 6763 hanzi with kMandarin, got $($points.Count)"
+    throw "[pinyin] expected 6763 hanzi with kMandarin, got $($points.Count)"
 }
 
-# ---- 5. 输出 / 校验 ----
-function Format-Table([System.Collections.Generic.List[int]]$codePoints,
-                      [System.Collections.Generic.List[string]]$initialLetters)
+<#
+.SYNOPSIS
+    把码位与首字母列表渲染成 C++ 源文本。
+.PARAMETER CodePoints
+    升序码位列表。
+.PARAMETER InitialLetters
+    与码位一一对应的拼音首字母。
+.OUTPUTS
+    预格式化好的 C++ 源码行（含两张表的注释与定义）。
+#>
+function Format-PinyinTableSource(
+    [System.Collections.Generic.List[int]]$CodePoints,
+    [System.Collections.Generic.List[string]]$InitialLetters)
 {
     $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('/// 表中汉字码位，按码位升序排列，与 kPinyinInitials 下标一一对应。')
     $lines.Add('constexpr std::array kPinyinHanzi = {')
-    for ($i = 0; $i -lt $codePoints.Count; $i += 8)
+    for ($i = 0; $i -lt $CodePoints.Count; $i += 8)
     {
         $chunk = @()
-        for ($j = $i; $j -lt [Math]::Min($i + 8, $codePoints.Count); $j++)
+        for ($j = $i; $j -lt [Math]::Min($i + 8, $CodePoints.Count); $j++)
         {
-            $chunk += ("u'\\u{0:X4}'" -f $codePoints[$j])
+            $chunk += ("u'\u{0:X4}'" -f $CodePoints[$j])
         }
         $lines.Add('    ' + ($chunk -join ', ') + ',')
     }
     $lines.Add('};')
     $lines.Add('')
+    $lines.Add('/// 每个汉字的拼音首字母（小写 a–z），下标与 kPinyinHanzi 对齐。')
     $lines.Add('constexpr std::array kPinyinInitials = {')
-    for ($i = 0; $i -lt $initialLetters.Count; $i += 16)
+    for ($i = 0; $i -lt $InitialLetters.Count; $i += 16)
     {
         $chunk = @()
-        for ($j = $i; $j -lt [Math]::Min($i + 16, $initialLetters.Count); $j++)
+        for ($j = $i; $j -lt [Math]::Min($i + 16, $InitialLetters.Count); $j++)
         {
-            $chunk += ("'{0}'" -f $initialLetters[$j])
+            $chunk += ("'{0}'" -f $InitialLetters[$j])
         }
         $lines.Add('    ' + ($chunk -join ', ') + ',')
     }
@@ -206,10 +240,19 @@ function Format-Table([System.Collections.Generic.List[int]]$codePoints,
     return $lines
 }
 
-function Get-Tokens([string]$text)
+<#
+.SYNOPSIS
+    从已有 .inc 文本里取出「码位序列 + 首字母序列」。
+.PARAMETER Text
+    .inc 文件全文。
+.OUTPUTS
+    哈希表：Codes 是四位大写十六进制码位串，Letters 是小写首字母；排版被忽略。
+#>
+function Get-PinyinTableTokens([string]$Text)
 {
-    $codes = [regex]::Matches($text, "u'\\u([0-9A-Fa-f]{4})'") | ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() }
-    $letters = [regex]::Matches($text, "'([a-z])'") | ForEach-Object { $_.Groups[1].Value }
+    $codes = [regex]::Matches($Text, "u'\\u([0-9A-Fa-f]{4})'") |
+        ForEach-Object { $_.Groups[1].Value.ToUpperInvariant() }
+    $letters = [regex]::Matches($Text, "'([a-z])'") | ForEach-Object { $_.Groups[1].Value }
     return @{ Codes = $codes; Letters = $letters }
 }
 
@@ -219,7 +262,7 @@ if ($Check)
     {
         throw "table not found: $OutFile"
     }
-    $existing = Get-Tokens ([System.IO.File]::ReadAllText($OutFile))
+    $existing = Get-PinyinTableTokens ([System.IO.File]::ReadAllText($OutFile))
     $issues = New-Object System.Collections.Generic.List[string]
     if ($existing.Codes.Count -ne $points.Count)
     {
@@ -265,11 +308,11 @@ if ($Check)
 $header = @(
     '// 本文件由 scripts/gen-pinyin-table.ps1 生成，请勿手工修改。',
     '// 数据来源：Unicode Character Database (Unihan) 的 kMandarin 字段，取 GB2312 全部汉字的主读音首字母；',
-    '// 许可与登记见 THIRD_PARTY_NOTICES.md；CI 用 gen-pinyin-table.ps1 -Check 校验内容。',
-    ''
+    '// 许可与登记见 THIRD_PARTY_NOTICES.md；CI 用 scripts/gen-pinyin-table.ps1 -Check 校验内容。',
+    '// 表外汉字与多音字的备用读音见 src/launcher/PinyinTable.cpp（人工维护，不参与生成）。'
 )
-$body = Format-Table $points $letters
-$all = @($header) + @($body)
+$body = Format-PinyinTableSource $points $letters
+$all = @($header) + @('') + @($body)
 $newline = "`r`n"
 [System.IO.File]::WriteAllText($OutFile, (($all -join $newline) + $newline),
     (New-Object System.Text.UTF8Encoding($false)))

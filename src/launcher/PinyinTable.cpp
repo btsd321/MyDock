@@ -8,11 +8,10 @@
  * 每个汉字只保留**拼音首字母**（如「微」→ w、「信」→ x），因此这张表
  * 只有 6763 组 (码位, 首字母)，几乎不占体积，也没有任何动态初始化。
  *
- * 生成方式（一次性离线操作，不进入构建流程）：
- * 1. 下载 https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip；
- * 2. 从 Unihan_Readings.txt 里取每个码位的 kMandarin 主读音，去掉声调；
- * 3. 用 GB2312 编码展开全部汉字的码位集合（一级 0xB0A1–0xD7F9 + 二级 0xD8A1–0xF7FE）；
- * 4. 两者求交后按码位升序排列，写成下面的两个 std::array。
+ * 数据由 `scripts/gen-pinyin-table.ps1` 生成到 `PinyinTableData.inc`（本文件只在匿名命名空间
+ * 里 include 它），脚本的步骤是：下载 Unihan.zip → 取每个码位的 kMandarin 主读音去声调 →
+ * 用 GB2312 展开全部汉字码位（一级 0xB0A1–0xD7F9 + 二级 0xD8A1–0xF7FE）→ 求交后按码位
+ * 升序输出。`-Check` 只比对码位与首字母序列，CI 在数据或脚本变动时跑它。
  *
  * @note
  * - 表按码位升序排列，运行时用 std::lower_bound 做二分查找，单字 O(log n)。
@@ -39,7 +38,7 @@ namespace
 /// GB2312 汉字总数（一级 3755 + 二级 3008）；主表应完整覆盖，长度不变量由 static_assert 钉死。
 constexpr qsizetype kGb2312HanziCount = 6763;
 /// 表中的汉字码位，按码位升序排列，与 kPinyinInitials 下标一一对应。
-// 代码位表与首字母表都在 PinyinTableData.inc 里：数据由 scripts/gen-pinyin-table.ps1 生成，
+// 码位表与首字母表都在 PinyinTableData.inc 里：数据由 scripts/gen-pinyin-table.ps1 生成，
 // CI 会重新生成并比对，避免「表是人手改的、生成脚本却再也复现不出来」。
 #include "launcher/PinyinTableData.inc"
 /**
