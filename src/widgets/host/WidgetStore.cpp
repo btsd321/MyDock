@@ -461,6 +461,10 @@ QJsonObject normalizedWidgetSettings(WidgetType type, const QJsonObject& setting
         case WidgetType::Notes:
             // 待办与便签没有设置项：正文在 widget-data 里，不落在 widgets.json
             return {};
+        case WidgetType::Count:
+            // 哨兵与非法值：没有设置可归一化。
+            // 显式列 Count 而不是 default，保留 -Wswitch 对「漏掉的新变体」的告警
+            break;
     }
     return {};
 }

@@ -36,6 +36,7 @@
 #include <QStringView>
 #include <QtGlobal>
 #include <QtMath>
+#include <array>
 #include <limits>
 
 namespace my_dock::widgets
@@ -109,159 +110,10 @@ enum class WidgetType : qint32
     Battery = 4,   ///< 电量、充电状态、剩余时间
     Todo = 5,      ///< 待办列表
     Notes = 6,     ///< 多行便签
-    Weather = 7    ///< 当前天气 + 3 天预报（唯一联网的小部件）
+    Weather = 7,   ///< 当前天气 + 3 天预报（唯一联网的小部件）
+
+    Count = 8  ///< 哨兵：不是真实类型，只用于校验描述表是否漏项
 };
-
-/**
- * @brief 取类型的线上名称。
- * @param type 内置类型。
- * @return 形如 `clock` 的字符串。
- */
-inline QString widgetTypeName(WidgetType type)
-{
-    switch (type)
-    {
-        case WidgetType::Clock:
-            return QStringLiteral("clock");
-        case WidgetType::Calendar:
-            return QStringLiteral("calendar");
-        case WidgetType::SysMon:
-            return QStringLiteral("sysmon");
-        case WidgetType::Spectrum:
-            return QStringLiteral("spectrum");
-        case WidgetType::Battery:
-            return QStringLiteral("battery");
-        case WidgetType::Todo:
-            return QStringLiteral("todo");
-        case WidgetType::Notes:
-            return QStringLiteral("notes");
-        case WidgetType::Weather:
-            return QStringLiteral("weather");
-    }
-    return QString();
-}
-
-/**
- * @brief 解析类型名称。
- * @param text `widgets.json` 或 `widget.add` 里的类型原文。
- * @param type 解析成功时写入类型枚举。
- * @return 认识该类型返回 true；否则返回 false，调用方回 `unknown_type`。
- */
-inline bool parseWidgetType(QStringView text, WidgetType* type)
-{
-    for (const WidgetType candidate :
-         {WidgetType::Clock, WidgetType::Calendar, WidgetType::SysMon, WidgetType::Spectrum,
-          WidgetType::Battery, WidgetType::Todo, WidgetType::Notes, WidgetType::Weather})
-    {
-        if (widgetTypeName(candidate) == text)
-        {
-            if (type != nullptr)
-            {
-                *type = candidate;
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * @brief 全部内置类型，顺序即右键菜单「添加小部件」的顺序。
- * @return 8 个类型的列表。
- */
-inline QList<WidgetType> builtinWidgetTypes()
-{
-    return {WidgetType::Clock,   WidgetType::Calendar, WidgetType::SysMon, WidgetType::Spectrum,
-            WidgetType::Battery, WidgetType::Todo,     WidgetType::Notes,  WidgetType::Weather};
-}
-
-/**
- * @brief 取类型的界面显示名。
- * @param type 内置类型。
- * @return 中文显示名；随语言翻译。
- * @note 用 QCoreApplication::translate 而不是 tr()：本文件不属于某个 QObject 子类。
- */
-inline QString widgetTypeDisplayName(WidgetType type)
-{
-    switch (type)
-    {
-        case WidgetType::Clock:
-            return QCoreApplication::translate("my_dock::widgets", "时钟");
-        case WidgetType::Calendar:
-            return QCoreApplication::translate("my_dock::widgets", "日历");
-        case WidgetType::SysMon:
-            return QCoreApplication::translate("my_dock::widgets", "系统监控");
-        case WidgetType::Spectrum:
-            return QCoreApplication::translate("my_dock::widgets", "频谱");
-        case WidgetType::Battery:
-            return QCoreApplication::translate("my_dock::widgets", "电池");
-        case WidgetType::Todo:
-            return QCoreApplication::translate("my_dock::widgets", "待办");
-        case WidgetType::Notes:
-            return QCoreApplication::translate("my_dock::widgets", "便签");
-        case WidgetType::Weather:
-            return QCoreApplication::translate("my_dock::widgets", "天气");
-    }
-    return QString();
-}
-
-/**
- * @brief 取类型的图标资源路径。
- * @param type 内置类型。
- * @return `:/icons/ui/<name>.svg` 形式的资源路径（见 assets/README.md）。
- */
-inline QString widgetTypeIconPath(WidgetType type)
-{
-    switch (type)
-    {
-        case WidgetType::Clock:
-            return QStringLiteral(":/icons/ui/clock.svg");
-        case WidgetType::Calendar:
-            return QStringLiteral(":/icons/ui/calendar.svg");
-        case WidgetType::SysMon:
-            return QStringLiteral(":/icons/ui/device-desktop-analytics.svg");
-        case WidgetType::Spectrum:
-            return QStringLiteral(":/icons/ui/wave-sine.svg");
-        case WidgetType::Battery:
-            return QStringLiteral(":/icons/ui/gauge.svg");
-        case WidgetType::Todo:
-            return QStringLiteral(":/icons/ui/layout-dashboard.svg");
-        case WidgetType::Notes:
-            return QStringLiteral(":/icons/ui/apps.svg");
-        case WidgetType::Weather:
-            return QStringLiteral(":/icons/ui/cloud.svg");
-    }
-    return QString();
-}
-
-/**
- * @brief 取类型的默认窗口尺寸（逻辑像素，scale = 100）。
- * @param type 内置类型。
- * @return 默认尺寸；缩放档位在此基础上按百分比换算。
- */
-inline QSize widgetTypeDefaultSize(WidgetType type)
-{
-    switch (type)
-    {
-        case WidgetType::Clock:
-            return {220, 96};
-        case WidgetType::Calendar:
-            return {300, 260};
-        case WidgetType::SysMon:
-            return {260, 150};
-        case WidgetType::Spectrum:
-            return {320, 120};
-        case WidgetType::Battery:
-            return {220, 100};
-        case WidgetType::Todo:
-            return {280, 300};
-        case WidgetType::Notes:
-            return {280, 240};
-        case WidgetType::Weather:
-            return {300, 220};
-    }
-    return {240, 160};
-}
 
 /**
  * @brief 从 JSON 读一个整数。
@@ -502,6 +354,192 @@ struct WeatherSettings
 };
 
 /**
+ * @brief 一种内置类型的静态描述：线上名称、显示名、图标、默认尺寸与默认设置。
+ *
+ * @note 8 种内置类型只在这张表里描述一次：新增类型时改 `WidgetType` 枚举与本表，
+ *       名称解析、添加菜单顺序、显示名、图标、默认尺寸与默认设置都会自动跟上。
+ */
+struct WidgetTypeTraits
+{
+    WidgetType type;                   ///< 类型枚举
+    const char* name;                  ///< 线上名称（落盘与协议里的字符串）
+    const char* displayName;           ///< 中文显示名原文，经 `translate()` 取译文
+    const char* iconPath;              ///< 图标资源路径
+    qint32 defaultWidth;               ///< 默认内容宽度（逻辑像素，scale = 100）
+    qint32 defaultHeight;              ///< 默认内容高度（逻辑像素，scale = 100）
+    QJsonObject (*defaultSettings)();  ///< 默认设置工厂；待办、便签返回空对象
+};
+
+/// @brief 待办与便签没有设置项。
+inline QJsonObject emptyDefaultSettings()
+{
+    return {};
+}
+
+/// @brief 时钟的默认设置。
+inline QJsonObject clockDefaultSettings()
+{
+    return ClockSettings{}.toJson();
+}
+
+/// @brief 日历的默认设置。
+inline QJsonObject calendarDefaultSettings()
+{
+    return CalendarSettings{}.toJson();
+}
+
+/// @brief 系统监控的默认设置。
+inline QJsonObject sysMonDefaultSettings()
+{
+    return SysMonSettings{}.toJson();
+}
+
+/// @brief 频谱的默认设置。
+inline QJsonObject spectrumDefaultSettings()
+{
+    return SpectrumSettings{}.toJson();
+}
+
+/// @brief 电池的默认设置。
+inline QJsonObject batteryDefaultSettings()
+{
+    return BatterySettings{}.toJson();
+}
+
+/// @brief 天气的默认设置。
+inline QJsonObject weatherDefaultSettings()
+{
+    return WeatherSettings{}.toJson();
+}
+
+/**
+ * @brief 8 种内置类型的描述表。
+ * @note 表格顺序就是右键菜单「添加小部件」的顺序，也是 `builtinWidgetTypes()` 的顺序。
+ * @note 显示名用 `QT_TRANSLATE_NOOP` 标注上下文与原文：它只展开成字符串本身，
+ *       不参与运行期查找，但能让 lupdate 扫到这些需要翻译的文本。
+ */
+inline constexpr std::array<WidgetTypeTraits, 8> kWidgetTypeTraits{{
+    {WidgetType::Clock, "clock", QT_TRANSLATE_NOOP("my_dock::widgets", "时钟"),
+     ":/icons/ui/clock.svg", 220, 96, &clockDefaultSettings},
+    {WidgetType::Calendar, "calendar", QT_TRANSLATE_NOOP("my_dock::widgets", "日历"),
+     ":/icons/ui/calendar.svg", 300, 260, &calendarDefaultSettings},
+    {WidgetType::SysMon, "sysmon", QT_TRANSLATE_NOOP("my_dock::widgets", "系统监控"),
+     ":/icons/ui/device-desktop-analytics.svg", 260, 150, &sysMonDefaultSettings},
+    {WidgetType::Spectrum, "spectrum", QT_TRANSLATE_NOOP("my_dock::widgets", "频谱"),
+     ":/icons/ui/wave-sine.svg", 320, 120, &spectrumDefaultSettings},
+    {WidgetType::Battery, "battery", QT_TRANSLATE_NOOP("my_dock::widgets", "电池"),
+     ":/icons/ui/gauge.svg", 220, 100, &batteryDefaultSettings},
+    {WidgetType::Todo, "todo", QT_TRANSLATE_NOOP("my_dock::widgets", "待办"),
+     ":/icons/ui/layout-dashboard.svg", 280, 300, &emptyDefaultSettings},
+    {WidgetType::Notes, "notes", QT_TRANSLATE_NOOP("my_dock::widgets", "便签"),
+     ":/icons/ui/apps.svg", 280, 240, &emptyDefaultSettings},
+    {WidgetType::Weather, "weather", QT_TRANSLATE_NOOP("my_dock::widgets", "天气"),
+     ":/icons/ui/cloud.svg", 300, 220, &weatherDefaultSettings},
+}};
+
+// 表长必须等于枚举哨兵：新增类型却没加进表时，这里直接编译失败
+static_assert(kWidgetTypeTraits.size() == static_cast<std::size_t>(WidgetType::Count),
+              "新增 WidgetType 变体后必须同步追加到 kWidgetTypeTraits");
+
+/**
+ * @brief 按类型查描述表。
+ * @param type 内置类型。
+ * @return 对应表项；表由上面的 `static_assert` 保证覆盖全部枚举值，这里的兜底只是
+ *         让函数总有返回值（传入 `WidgetType::Count` 这类非法值时才走到）。
+ */
+inline const WidgetTypeTraits& widgetTypeTraits(WidgetType type)
+{
+    for (const WidgetTypeTraits& traits : kWidgetTypeTraits)
+    {
+        if (traits.type == type)
+        {
+            return traits;
+        }
+    }
+    return kWidgetTypeTraits.front();
+}
+
+/**
+ * @brief 取类型的线上名称。
+ * @param type 内置类型。
+ * @return 形如 `clock` 的字符串。
+ */
+inline QString widgetTypeName(WidgetType type)
+{
+    return QString::fromLatin1(widgetTypeTraits(type).name);
+}
+
+/**
+ * @brief 解析类型名称。
+ * @param text `widgets.json` 或 `widget.add` 里的类型原文。
+ * @param type 解析成功时写入类型枚举。
+ * @return 认识该类型返回 true；否则返回 false，调用方回 `unknown_type`。
+ */
+inline bool parseWidgetType(QStringView text, WidgetType* type)
+{
+    for (const WidgetTypeTraits& traits : kWidgetTypeTraits)
+    {
+        if (QString::fromLatin1(traits.name) != text)
+        {
+            continue;
+        }
+        if (type != nullptr)
+        {
+            *type = traits.type;
+        }
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief 全部内置类型，顺序即右键菜单「添加小部件」的顺序。
+ * @return 8 个类型的列表。
+ */
+inline QList<WidgetType> builtinWidgetTypes()
+{
+    QList<WidgetType> types;
+    types.reserve(static_cast<qsizetype>(kWidgetTypeTraits.size()));
+    for (const WidgetTypeTraits& traits : kWidgetTypeTraits)
+    {
+        types.append(traits.type);
+    }
+    return types;
+}
+
+/**
+ * @brief 取类型的界面显示名。
+ * @param type 内置类型。
+ * @return 中文显示名；随语言翻译。
+ * @note 用 QCoreApplication::translate 而不是 tr()：本文件不属于某个 QObject 子类。
+ */
+inline QString widgetTypeDisplayName(WidgetType type)
+{
+    return QCoreApplication::translate("my_dock::widgets", widgetTypeTraits(type).displayName);
+}
+
+/**
+ * @brief 取类型的图标资源路径。
+ * @param type 内置类型。
+ * @return `:/icons/ui/<name>.svg` 形式的资源路径（见 assets/README.md）。
+ */
+inline QString widgetTypeIconPath(WidgetType type)
+{
+    return QString::fromLatin1(widgetTypeTraits(type).iconPath);
+}
+
+/**
+ * @brief 取类型的默认窗口尺寸（逻辑像素，scale = 100）。
+ * @param type 内置类型。
+ * @return 默认尺寸；缩放档位在此基础上按百分比换算。
+ */
+inline QSize widgetTypeDefaultSize(WidgetType type)
+{
+    const WidgetTypeTraits& traits = widgetTypeTraits(type);
+    return QSize(traits.defaultWidth, traits.defaultHeight);
+}
+
+/**
  * @brief 取某个类型的默认设置。
  * @param type 内置类型。
  * @return 默认设置对象；待办与便签没有设置，返回空对象。
@@ -509,25 +547,7 @@ struct WeatherSettings
  */
 inline QJsonObject defaultWidgetSettings(WidgetType type)
 {
-    switch (type)
-    {
-        case WidgetType::Clock:
-            return ClockSettings{}.toJson();
-        case WidgetType::Calendar:
-            return CalendarSettings{}.toJson();
-        case WidgetType::SysMon:
-            return SysMonSettings{}.toJson();
-        case WidgetType::Spectrum:
-            return SpectrumSettings{}.toJson();
-        case WidgetType::Battery:
-            return BatterySettings{}.toJson();
-        case WidgetType::Weather:
-            return WeatherSettings{}.toJson();
-        case WidgetType::Todo:
-        case WidgetType::Notes:
-            return {};
-    }
-    return {};
+    return widgetTypeTraits(type).defaultSettings();
 }
 
 /**

@@ -1,6 +1,6 @@
 /**
  * @file   DockWindowDrop.cpp
- * @brief  外部文件拖入：落点判定、让位动画、插入占位块与 Folder 角标。
+ * @brief  外部文件拖入：落点判定、让位动画与落库。
  *
  * @details
  * 拖放事件本身由 `ui::UrlDropHandler`（安装在本窗口上的事件过滤器）处理，本文件只接它的
@@ -12,10 +12,10 @@
  *
  * 让位动效（参考 Cairo-Dock 的插入指示器）：
  * - 插入模式先给 dock 条多留一格（`m_dropExtraSlots = 1`，只在模式切换时重算一次几何），
- *   在这一格里画虚线半透明占位块；插入点之后的条目沿主轴让开一个格子；
+ *   占位块就画在这一格里（绘制见 `DropIndicatorPainter`）；插入点之后的条目沿主轴让开一格；
  * - 逐条目的偏移由 `m_dropOffsets` 持有，`advanceDropAnimation()` 按绘制帧率的定时器把它们
- *   指数收敛到目标值（时间常数 45ms ≈ 135ms 到位），`paintEvent` 只读这些预存状态；
- * - 命中 Folder 图标时不展开空槽，只画高亮环与「＋」角标（表示会作为子项加入）。
+ *   指数收敛到目标值（时间常数 45ms ≈ 135ms 到位）；
+ * - 命中 Folder 图标时不展开空槽，落点只记录在容器角标上（表示会作为子项加入）。
  *
  * @warning 松手落点**必须**用最后一次 `dragMoved` 记下的 `m_dropInsertIndex` /
  *          `m_dropFolderIndex`，不要在 `pathsDropped` 里按松手坐标重算。原因：
@@ -28,14 +28,12 @@
  *
  * @note 拖动期间放大、悬停高亮、名称提示与窗口预览全部让位：它们与让位动画抢同一块区域，
  *       而且松手后光标并不在 dock 上，保留高亮只会误导。
- * @warning `paintEvent` 里不做布局重建、不分配大对象：几何与偏移都在本文件的槽里算好。
+ * @note 落点提示的绘制不在本文件：绘制入口把当前状态装成 `DropIndicatorState` 交给
+ *       `DropIndicatorPainter`，本文件只负责算出落点与偏移。
  */
 
-#include <QColor>
 #include <QCursor>
 #include <QList>
-#include <QPainter>
-#include <QPen>
 #include <QPoint>
 #include <QSet>
 #include <QString>
@@ -48,7 +46,7 @@
 
 #include "core/DroppedPath.hpp"
 #include "core/ItemClassTraits.hpp"
-#include "render/Skin.hpp"
+#include "dock/DockLayout.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/UrlDropHandler.hpp"
 #include "ui/dock/DockWindow.hpp"
@@ -58,34 +56,6 @@ namespace my_dock::ui
 {
 namespace
 {
-/**
- * @brief 占位虚线框相对图标格子的内缩量（逻辑像素）。
- * @note 内缩让虚线整条落在格子里，不会压到邻居的高亮或运行点。
- */
-constexpr qint32 kDropPlaceholderInset = 3;
-
-/**
- * @brief 占位虚线框的最小线宽（逻辑像素）。
- */
-constexpr qint32 kDropPlaceholderWidth = 2;
-
-/**
- * @brief 把颜色按「0..1 的进度」整体淡出/淡入。
- * @param color 皮肤里的颜色（已按 opacity 折算）。
- * @param progress 1 表示原样，0 表示完全透明。
- * @return 折算后的颜色；无效色原样返回。
- * @note 与 `render::blendedOpacity` 的区别：那个处理皮肤的透明度档位，这个只处理动画进度。
- */
-QColor fadedColor(const QColor& color, qreal progress)
-{
-    if (!color.isValid())
-    {
-        return color;
-    }
-    QColor result = color;
-    result.setAlpha(qBound(0, qRound(static_cast<qreal>(color.alpha()) * progress), 255));
-    return result;
-}
 
 /**
  * @brief 生成新的条目 / 子项标识。
@@ -200,9 +170,9 @@ void DockWindow::onExternalDragMoved(const QPoint& globalPosition)
     const QPoint local = mapFromGlobal(globalPosition);
     // 启动台图标排在 Folder 之前判定：两者都是「把应用加进别处」的容器落点，
     // 拖到哪个图标上就加到哪个容器里，都不在 dock 里新增图标
-    const qsizetype launchpadIndex = launchpadIndexAt(local);
-    const qsizetype folderIndex = folderIndexAt(local);
-    const qsizetype insertIndex = insertionIndexAt(local);
+    const qsizetype launchpadIndex = indexOfClassAt(local, core::ItemClass::Launchpad);
+    const qsizetype folderIndex = indexOfClassAt(local, core::ItemClass::Folder);
+    const qsizetype insertIndex = m_layout.insertionIndexAt(local, itemCount());
     if (launchpadIndex >= 0)
     {
         setDropTarget(-1, -1, launchpadIndex);
@@ -236,9 +206,9 @@ void DockWindow::onPathsDropped(const QStringList& paths, const QPoint& globalPo
     {
         // 兜底：DragEnter 后直接松手（一个 DragMove 都没收到），只能按松手坐标算一次
         const QPoint local = mapFromGlobal(globalPosition);
-        launchpadIndex = launchpadIndexAt(local);
-        folderIndex = launchpadIndex >= 0 ? -1 : folderIndexAt(local);
-        insertIndex = insertionIndexAt(local);
+        launchpadIndex = indexOfClassAt(local, core::ItemClass::Launchpad);
+        folderIndex = launchpadIndex >= 0 ? -1 : indexOfClassAt(local, core::ItemClass::Folder);
+        insertIndex = m_layout.insertionIndexAt(local, itemCount());
     }
 
     resetDropState();
@@ -401,25 +371,14 @@ bool DockWindow::cursorOverDock() const
     return rect().contains(mapFromGlobal(QCursor::pos()));
 }
 
-qsizetype DockWindow::folderIndexAt(const QPoint& localPosition) const
+qsizetype DockWindow::indexOfClassAt(const QPoint& localPosition, core::ItemClass itemClass) const
 {
     const qsizetype index = m_layout.indexAt(localPosition, itemCount());
     if (index < 0 || index >= itemCount())
     {
         return -1;
     }
-    return m_model.items().at(index).itemClass == core::ItemClass::Folder ? index : -1;
-}
-
-qsizetype DockWindow::launchpadIndexAt(const QPoint& localPosition) const
-{
-    // 命中口径与 folderIndexAt 完全一致，只是认另一类条目：拖到启动台图标上 = 加进启动台
-    const qsizetype index = m_layout.indexAt(localPosition, itemCount());
-    if (index < 0 || index >= itemCount())
-    {
-        return -1;
-    }
-    return m_model.items().at(index).itemClass == core::ItemClass::Launchpad ? index : -1;
+    return m_model.items().at(index).itemClass == itemClass ? index : -1;
 }
 
 qsizetype DockWindow::dropBadgeIndex() const
@@ -429,34 +388,14 @@ qsizetype DockWindow::dropBadgeIndex() const
     return m_dropFolderIndex >= 0 ? m_dropFolderIndex : m_dropLaunchpadIndex;
 }
 
-qsizetype DockWindow::insertionIndexAt(const QPoint& localPosition) const
-{
-    const qsizetype count = itemCount();
-    const qint32 cursor = m_layout.mainAxis(localPosition);
-    // 「中心在光标之前」的条目数就是插入下标：0 表示插到最前，count 表示追加到末尾。
-    // 用未叠加让位偏移的矩形：让位是观感，命中不能跟着它一起动
-    qsizetype index = 0;
-    for (qsizetype i = 0; i < count; ++i)
-    {
-        const QRect rect = m_layout.iconRect(i, count);
-        if (rect.isEmpty())
-        {
-            continue;
-        }
-        if (m_layout.mainAxis(rect.center()) < cursor)
-        {
-            ++index;
-        }
-    }
-    return index;
-}
-
 qreal DockWindow::dropSlotStride() const
 {
     // 「图标 + 间距」就是让位要腾出的那一段；版面还没应用过时退回布局边长与默认间距
     if (!m_layoutMetricsValid)
     {
-        return static_cast<qreal>(m_layout.iconSize()) + 12.0;
+        // 版面还没应用过：用布局的默认间距，避免这里和 DockLayout::Metrics 各写一个数
+        return static_cast<qreal>(m_layout.iconSize()) +
+               static_cast<qreal>(dock::DockLayout::Metrics{}.spacing);
     }
     return static_cast<qreal>(m_layoutMetrics.iconSize + m_layoutMetrics.spacing);
 }
@@ -619,100 +558,6 @@ void DockWindow::resetDropState()
     m_resumeMagnifyAfterDrop = false;
 }
 
-void DockWindow::drawDropPlaceholder(QPainter& painter)
-{
-    if (!m_dropIndicatorActive || !m_dropInsertMode || m_dropInsertIndex < 0 ||
-        m_dropOpen <= kDropOpenEpsilon)
-    {
-        return;
-    }
-    const qsizetype count = itemCount();
-    const qint32 iconSize = m_layout.iconSize();
-    // 占位块固定在**未让位**的那一格：邻居让开之后，空出来的正是它
-    QRect slot;
-    if (m_dropInsertIndex < count)
-    {
-        slot = m_layout.iconRect(m_dropInsertIndex, count);
-    }
-    else if (count > 0)
-    {
-        slot = m_layout.iconRect(count - 1, count);
-        const qint32 stride = qRound(dropSlotStride());
-        slot.translate(m_layout.orientation() == Qt::Horizontal ? QPoint(stride, 0)
-                                                                : QPoint(0, stride));
-    }
-    else
-    {
-        // 空 dock：直接摆在条中央，尺寸仍是图标边长
-        const QPoint center = rect().center();
-        slot = QRect(center.x() - iconSize / 2, center.y() - iconSize / 2, iconSize, iconSize);
-    }
-    if (slot.isEmpty())
-    {
-        return;
-    }
-
-    const render::SkinSpec& skin = m_skinPainter.skin();
-    const QColor penColor =
-        fadedColor(render::blendedOpacity(skin.colors.selection, skin.opacity), m_dropOpen);
-    const QColor fillColor =
-        fadedColor(render::blendedOpacity(skin.colors.hover, skin.opacity), m_dropOpen * 0.6);
-    QPen pen(penColor, kDropPlaceholderWidth);
-    pen.setStyle(Qt::DashLine);
-    pen.setCapStyle(Qt::FlatCap);
-    painter.setPen(pen);
-    painter.setBrush(fillColor);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.drawRoundedRect(slot.adjusted(kDropPlaceholderInset, kDropPlaceholderInset,
-                                          -kDropPlaceholderInset, -kDropPlaceholderInset),
-                            skin.metrics.hoverRadius, skin.metrics.hoverRadius);
-    painter.setBrush(Qt::NoBrush);
-}
-
-void DockWindow::drawDropTargetBadge(QPainter& painter)
-{
-    // 容器落点（Folder / 启动台）共用同一套高亮环 + 「＋」角标：拖到这里是「加进去」，
-    // 不展开空槽，只用高亮与角标表达
-    const qsizetype targetIndex = dropBadgeIndex();
-    if (!m_dropIndicatorActive || targetIndex < 0 || targetIndex >= itemCount())
-    {
-        return;
-    }
-    const qsizetype count = itemCount();
-    const QRect iconRect = m_layout.scaledIconRect(targetIndex, count, m_layout.iconSize());
-    if (iconRect.isEmpty())
-    {
-        return;
-    }
-
-    const render::SkinSpec& skin = m_skinPainter.skin();
-    // 高亮环沿用皮肤悬停高亮的几何（hoverInset / hoverRadius），再套一圈选中色描边：
-    // 底边 / 顶边 / 竖直三种停靠下都与其它高亮同形，一眼能认出「松手会加到这个图标里」
-    m_skinPainter.paintHover(painter, iconRect);
-    const qint32 inset = qMax<qint32>(1, skin.metrics.hoverInset);
-    QPen ring(render::blendedOpacity(skin.colors.selection, skin.opacity), 2);
-    painter.setPen(ring);
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRoundedRect(iconRect.adjusted(-inset, -inset, inset, inset),
-                            skin.metrics.hoverRadius, skin.metrics.hoverRadius);
-
-    // 「＋」角标：右上角小圆 + 两条短线，尺寸随图标边长走（48px 图标约 16px 角标）
-    const qint32 badge = qMax<qint32>(12, qRound(static_cast<qreal>(m_layout.iconSize()) * 0.34));
-    const QRect badgeRect(iconRect.right() - badge / 2, iconRect.top() - badge / 2, badge, badge);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(render::blendedOpacity(skin.colors.selection, skin.opacity));
-    painter.drawEllipse(badgeRect);
-
-    QPen plusPen(render::blendedOpacity(skin.colors.text, skin.opacity),
-                 qMax<qint32>(1, qRound(static_cast<qreal>(badge) * 0.12)));
-    plusPen.setCapStyle(Qt::RoundCap);
-    painter.setPen(plusPen);
-    const QPoint center = badgeRect.center();
-    const qint32 arm = qRound(static_cast<qreal>(badge) * 0.24);
-    painter.drawLine(center.x() - arm, center.y(), center.x() + arm, center.y());
-    painter.drawLine(center.x(), center.y() - arm, center.x(), center.y() + arm);
-    painter.setBrush(Qt::NoBrush);
-}
 void DockWindow::beginDragShift()
 {
     // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下

@@ -15,6 +15,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockVisibilityController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWidgetHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockAppearanceSync.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockFramePacer.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp
@@ -24,6 +25,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystem.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DropIndicatorPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FrameTimingProbe.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp

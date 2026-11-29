@@ -56,7 +56,6 @@
  */
 #pragma once
 
-#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QLoggingCategory>
@@ -85,6 +84,7 @@
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dock/DockAction.hpp"
 #include "ui/dock/DockAppearanceSync.hpp"
+#include "ui/dock/DockFramePacer.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
 #include "ui/dock/ThumbnailView.hpp"
@@ -501,22 +501,6 @@ private:
     void drawItem(QPainter& painter, qsizetype index);
 
     /**
-     * @brief 绘制外部拖入的插入位：虚线圆角占位块。
-     * @param painter 当前绘制上下文。
-     * @note 只在「插入新图标」模式下有落点时绘制；展开程度取 `m_dropOpen`，
-     *       颜色取皮肤的选中 / 悬停色并按 opacity 与展开进度折算。
-     */
-    void drawDropPlaceholder(QPainter& painter);
-
-    /**
-     * @brief 绘制容器落点的提示：高亮环 + 右上角「＋」角标。
-     * @param painter 当前绘制上下文。
-     * @note 拖到 Folder 图标上是「作为子项加入」、拖到启动台图标上是「加进启动台」，
-     *       两者都不展开空槽，因此只用同一套高亮与角标表达；有效目标见 dropBadgeIndex()。
-     */
-    void drawDropTargetBadge(QPainter& painter);
-
-    /**
      * @brief 启动条目对应的目标。
      * @param item 待启动的条目。
      * @note 本地路径走 QUrl::fromLocalFile，URI 类目标按原样交给 shell。
@@ -823,9 +807,7 @@ private:
     /**
      * @brief 记录一帧绘制耗时；持续超预算时自动降一档帧率。
      * @param costMs 本次 paintEvent 的耗时（毫秒）。
-     * @note 只在 dock 可见时统计；超过当前帧预算的 80% 记为慢帧，夹一帧快帧即清零，
-     *       连续 kSlowFramesBeforeDowngrade 帧慢帧才降一档（120→90→60→30）。
-     *       最低档不再降；用户改档位或改设置会重新从所选档位开始统计。
+     * @note 只在 dock 可见时统计；阈值与降档档位见 `DockFramePacer::notePaintCost()`。
      */
     void notePaintCost(qint32 costMs);
 
@@ -835,12 +817,6 @@ private:
      *       鼠标事件率走（120Hz 鼠标就是 120fps），用户选的帧率形同虚设。
      */
     void requestFrameRepaint();
-
-    /**
-     * @brief 慢帧计数与降档的实际实现：入口是 notePaintCost()，可见性由调用方判定。
-     * @param costMs 本帧耗时（毫秒）。
-     */
-    void recordPaintCost(qint32 costMs);
 
     /**
      * @brief 进入「免打扰」：隐藏 dock 后不再随光标贴边唤出。
@@ -988,20 +964,14 @@ private:
     bool cursorOverDock() const;
 
     /**
-     * @brief 命中测试：光标是否落在某个 Folder 图标上。
+     * @brief 命中测试：光标是否落在指定类型的条目上。
      * @param localPosition 窗口局部坐标。
-     * @return Folder 条目下标；不是 Folder 或落在间距 / 内边距上时返回 -1。
-     */
-    qsizetype folderIndexAt(const QPoint& localPosition) const;
-
-    /**
-     * @brief 命中测试：光标是否落在启动台图标上。
-     * @param localPosition 窗口局部坐标。
-     * @return 启动台条目下标；不是启动台或落在间距 / 内边距上时返回 -1。
+     * @param itemClass 期望的条目类型（外部拖入只区分 Folder 与启动台两种容器）。
+     * @return 该类型的条目下标；类型不符或落在间距 / 内边距上时返回 -1。
      * @note 拖到启动台图标上是「把应用加进启动台」：dock 里不新增图标，落位是启动台的
      *       最小空白网格（见 LaunchPadController::addFromPathsAtFirstFreeSlot）。
      */
-    qsizetype launchpadIndexAt(const QPoint& localPosition) const;
+    qsizetype indexOfClassAt(const QPoint& localPosition, core::ItemClass itemClass) const;
 
     /**
      * @brief 当前容器落点的条目下标（Folder 或启动台）。
@@ -1009,15 +979,6 @@ private:
      * @note 两种容器落点共用同一套高亮环 + 「＋」角标，绘制与命中都读这一个入口。
      */
     qsizetype dropBadgeIndex() const;
-
-    /**
-     * @brief 计算插入下标：主轴方向上「中心在光标之前」的条目数。
-     * @param localPosition 窗口局部坐标。
-     * @return 0..条目数（插到末尾时等于条目数）。
-     * @note 用的是**未叠加让位偏移**的图标矩形：平移只影响观感，不参与命中，否则
-     *       让位动画会让落点自己追着自己跑。
-     */
-    qsizetype insertionIndexAt(const QPoint& localPosition) const;
 
     /**
      * @brief 一个格子沿主轴的步进：图标边长 + 间距。
@@ -1383,16 +1344,8 @@ protected:
     QList<qreal> m_dropOffsets;        ///< 逐条目沿主轴的让位偏移（外部拖入 + 内部换位共用）
     QList<qreal> m_dropOffsetTargets;  ///< 逐条目的目标偏移（按重排后版面求差，可为任意像素数）
     QTimer m_dropAnimTimer;            ///< 让位动画定时器（按有效帧率步进）
-    /// 运行期实际帧率：绘制持续超预算时自动降档
-    qint32 m_effectiveRenderFps{60};
-    /// 连续超预算帧数：达到阈值触发一次降档后清零
-    qint32 m_slowPaintFrames{0};
-    /// 当前帧节拍（毫秒）：= 1000 / 有效帧率，requestFrameRepaint() 用它合并重绘
-    qint32 m_frameIntervalMs{kDefaultFrameIntervalMs};
-    /// 帧节奏单次定时器：动画期间的重绘请求合并到它的超时上
-    QTimer m_framePacer;
-    /// 上一次 paintEvent 的单调时钟：算「离下一帧还差多少」
-    QElapsedTimer m_lastPaintClock;
+    /// 帧节奏：合并重绘请求、下发帧间隔、按慢帧自动降档（见 DockFramePacer.hpp）
+    DockFramePacer m_frames;
     QTimer m_tipTimer;  ///< 图标名提示框的延迟显示定时器（单次）
     /// 预览条的存续轮询：鼠标从图标移到预览条上时 dock 会收到 leaveEvent，
     /// 靠它判断「是否还停在 dock 或预览条范围内」，避免刚移过去预览就消失
@@ -1442,12 +1395,7 @@ protected:
     static constexpr qint32 kRevealPollMs = 60;
     /// 让位动画的指数衰减时间常数（毫秒）：3 倍时间常数 ≈ 135ms，落在 120–160ms 区间。
     static constexpr qreal kDropAnimTauMs = 45.0;
-    /// 连续慢帧达到这个数量才降一档绘制帧率：约 0.2–0.5 秒的持续压力，排除偶发抖动。
-    static constexpr qint32 kSlowFramesBeforeDowngrade = 20;
-    /// 默认帧节拍（毫秒）：60 帧/秒，与 DockSettings 的 renderFps 默认值一致。
-    static constexpr qint32 kDefaultFrameIntervalMs = 16;
-    /// 帧节拍的调度容差（毫秒）：只差这么点就当本帧已到期，避免定时器抖动把节拍越拖越慢。
-    static constexpr qint32 kFramePaceToleranceMs = 2;
+
     /// 动画判稳阈值：偏移小于半个像素、展开进度误差小于 1% 就吸附到目标值并停表。
     static constexpr qreal kDropOffsetEpsilon = 0.5;
     static constexpr qreal kDropOpenEpsilon = 0.01;

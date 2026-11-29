@@ -31,6 +31,7 @@
 
 #include "core/ErrorReport.hpp"
 #include "core/JsonFile.hpp"
+#include "core/LaunchTarget.hpp"
 #include "core/PathText.hpp"
 #include "launcher/LaunchPadItemJson.hpp"
 #include "launcher/LaunchPadItemsStore.hpp"
@@ -154,34 +155,6 @@ qint32 rawInt(const QJsonObject& object, const QString& key, qint32 fallback)
 }
 
 /**
- * @brief 判断 target 是否为 URL。
- * @param target 启动目标。
- * @return 带合法 scheme 的 URL 返回 true。
- * @note Windows 盘符路径（如 `C:/apps/a.exe`）会被 QUrl 解析成 scheme "c"，
- *       所以 scheme 长度必须大于 1 才算 URL，否则所有绝对路径都会被当 URL 放行。
- */
-bool isUrlTarget(const QString& target)
-{
-    if (target.isEmpty())
-    {
-        return false;
-    }
-    const QUrl url(target);
-    return url.isValid() && url.scheme().size() > 1;
-}
-
-/**
- * @brief 判断 target 是否为存在的绝对路径。
- * @param target 启动目标。
- * @return 绝对且存在返回 true；相对路径、不存在的路径返回 false。
- */
-bool isExistingAbsolutePath(const QString& target)
-{
-    const QFileInfo info(target);
-    return info.isAbsolute() && info.exists();
-}
-
-/**
  * @brief 生成一个不与已收录 id 冲突的 8 位 UUID 片段。
  * @param seenIds 已收录的 id 集合。
  * @return 8 位十六进制小写串。
@@ -207,7 +180,9 @@ QString freshItemId(QSet<QString>& seenIds)
 QString fallbackName(const QString& target)
 {
     // URL 用路径段参与文件名解析，例如 https://example.com/app.exe → app
-    const QString path = isUrlTarget(target) ? QUrl(target).path() : target;
+    const core::LaunchTarget parsed = core::analyzeLaunchTarget(target);
+    const QString path =
+        parsed.kind == core::LaunchTargetKind::Url ? QUrl(parsed.text).path() : parsed.text;
     const QFileInfo info(path);
     const QString baseName = info.completeBaseName();
     if (!baseName.isEmpty())
@@ -248,8 +223,10 @@ QList<LaunchPadItem> normalizedItems(const QList<LaunchPadItem>& items, bool dro
             qCWarning(lcLaunchPadStore) << "drop launchpad item without target:" << item.name;
             continue;
         }
-        const bool urlTarget = isUrlTarget(item.target);
-        if (!urlTarget && !isExistingAbsolutePath(item.target))
+        const core::LaunchTarget target = core::analyzeLaunchTarget(item.target);
+        const bool urlTarget = target.kind == core::LaunchTargetKind::Url;
+        const bool existingPath = core::launchTargetExists(target);
+        if (!urlTarget && !existingPath)
         {
             if (dropUnusableTargets)
             {

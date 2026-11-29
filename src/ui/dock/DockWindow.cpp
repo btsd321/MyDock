@@ -80,6 +80,22 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 {
     initWindowFlags();
 
+    // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率；
+    // 节拍变化时要同时下发给让位动画、悬停放大与启动台，否则它们还按旧节拍推进。
+    // 必须装在 applySkin() 之前：它内部的几何重算会走 updateMagnifyFrame() → 请求重绘
+    m_frames.configure(
+        [this]()
+        {
+            update();
+        },
+        [this](qint32 fps, qint32 intervalMs)
+        {
+            m_dropAnimTimer.setInterval(intervalMs);
+            // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时仍按 5ms 重画
+            m_magnify.setFrameIntervalMs(intervalMs);
+            // 启动台窗口可能还没建：控制器先存下，建窗时补下发
+            m_launchPad.setRenderFps(fps);
+        });
     // 小部件宿主与全局热键：构造只建对象（HostSupervisor 由 m_widgetHost 持有，
     // 它不读文件、不起进程），真正的 start() / RegisterHotKey 推迟到首次 showEvent，
     // 避免构造期占用系统级资源
@@ -178,14 +194,6 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 
     // 让位动画的步进跟随「绘制帧率」设置（30/60/90/120），只在有拖入状态或动画没收敛时运行
     applyFrameRate(m_model.settings().renderFps);
-    // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率
-    m_framePacer.setSingleShot(true);
-    connect(&m_framePacer, &QTimer::timeout, this,
-            [this]()
-            {
-                m_lastPaintClock.restart();
-                update();
-            });
     connect(&m_dropAnimTimer, &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
 
     // 悬停放大的弹簧动画：光标位置与放大强度任一未收敛时，动画器每 5ms 发一次 updated()，
@@ -666,78 +674,18 @@ void DockWindow::revealIfAutoHideTurnedOff(bool autoHideBefore)
 
 void DockWindow::applyFrameRate(qint32 fps)
 {
-    // 档位表与吸附规则只在 core 里维护一份：手改配置的越界值也收敛到四档
-    m_effectiveRenderFps = core::snapRenderFps(fps);
-    m_slowPaintFrames = 0;
-    const qint32 intervalMs = 1000 / m_effectiveRenderFps;
-    m_frameIntervalMs = intervalMs;
-    m_dropAnimTimer.setInterval(intervalMs);
-    // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时悬停仍按 5ms 重画
-    m_magnify.setFrameIntervalMs(intervalMs);
-    // 启动台窗口可能还没建：控制器先存下，建窗时补下发
-    m_launchPad.setRenderFps(m_effectiveRenderFps);
+    m_frames.applyUserFrameRate(fps);
 }
 
 void DockWindow::notePaintCost(qint32 costMs)
 {
     // 只在 dock 可见时统计：自动隐藏 / 免打扰期间不绘制，没有渲染压力可言
-    if (!isVisible())
-    {
-        m_slowPaintFrames = 0;
-        return;
-    }
-    recordPaintCost(costMs);
-}
-
-void DockWindow::recordPaintCost(qint32 costMs)
-{
-    if (m_effectiveRenderFps <= core::kMinRenderFps)
-    {
-        m_slowPaintFrames = 0;
-        return;
-    }
-    // 超过预算 80% 记为慢帧（留 20% 余量，避免把计时抖动当成压力）；
-    // 中间夹一帧快帧就清零，只有持续超预算才会降档
-    const qint32 budget = qMax<qint32>(1, 1000 / m_effectiveRenderFps);
-    if (costMs * 5 <= budget * 4)
-    {
-        m_slowPaintFrames = 0;
-        return;
-    }
-    if (++m_slowPaintFrames < kSlowFramesBeforeDowngrade)
-    {
-        return;
-    }
-    m_slowPaintFrames = 0;
-    // 已在最低档时上面已提前返回，这里必然能降一档（120→90→60→30）
-    m_effectiveRenderFps = (m_effectiveRenderFps > 90) ? 90 : (m_effectiveRenderFps > 60) ? 60 : 30;
-    const qint32 intervalMs = 1000 / m_effectiveRenderFps;
-    m_frameIntervalMs = intervalMs;
-    m_dropAnimTimer.setInterval(intervalMs);
-    m_magnify.setFrameIntervalMs(intervalMs);
-    m_launchPad.setRenderFps(m_effectiveRenderFps);
-    qCInfo(lcDock) << "render fps downgraded to" << m_effectiveRenderFps;
+    m_frames.notePaintCost(costMs, isVisible());
 }
 
 void DockWindow::requestFrameRepaint()
 {
-    // 已经排定一帧：这次请求把它带走，不重复安排，靠合并把绘制压到帧率上限
-    if (m_framePacer.isActive())
-    {
-        return;
-    }
-    // 还没画过任何一帧时按「已到期」处理，立即画出第一帧
-    const qint64 elapsed =
-        m_lastPaintClock.isValid() ? m_lastPaintClock.elapsed() : m_frameIntervalMs;
-    const qint64 remaining = static_cast<qint64>(m_frameIntervalMs) - elapsed;
-    // 已经到期（或只差调度抖动）：立即重绘，并把节拍起点对齐到这一帧
-    if (remaining <= kFramePaceToleranceMs)
-    {
-        m_lastPaintClock.restart();
-        update();
-        return;
-    }
-    m_framePacer.start(static_cast<qint32>(remaining));
+    m_frames.requestRepaint();
 }
 
 void DockWindow::applySettings()
@@ -1391,7 +1339,7 @@ core::DockSettings DockWindow::settingsForTesting() const
 
 qint32 DockWindow::effectiveRenderFpsForTesting() const
 {
-    return m_effectiveRenderFps;
+    return m_frames.effectiveFps();
 }
 
 qint32 DockWindow::dropAnimIntervalForTesting() const
@@ -1401,8 +1349,8 @@ qint32 DockWindow::dropAnimIntervalForTesting() const
 
 void DockWindow::notePaintCostForTesting(qint32 costMs)
 {
-    // 用例里 dock 通常不可见，绕过 notePaintCost() 的可见性前置条件，逻辑仍是同一份
-    recordPaintCost(costMs);
+    // 用例里 dock 通常不可见，按「已绘制」喂给帧节奏，可见性判定不参与这段逻辑
+    m_frames.notePaintCost(costMs, true);
 }
 
 void DockWindow::setItemsForTesting(const QList<core::DockItem>& items)
