@@ -476,10 +476,8 @@ void DockWindow::performPowerTarget(const QString& target, const QString& label)
     }
 
     // 确认框 / 失败提示都是模态的，期间不能自动隐藏，否则对话框的父窗口会滑出屏幕
-    ModalScope modal(m_visibility,
-                     [this]()
-                     {
-                     });
+    ModalScope modal(m_visibility, {});
+
     cancelHide();
 
     bool proceed = true;

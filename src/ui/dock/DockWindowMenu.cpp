@@ -290,10 +290,15 @@ void DockWindow::openIconSettings(qsizetype index)
     }
 
     const core::DockItem original = m_model.items().at(index);
-    // 模态对话框期间禁止自动隐藏：dock 滑出屏幕会把对话框一起带走
+    // 模态对话框期间禁止自动隐藏：dock 滑出屏幕会把对话框一起带走。
+    // 收尾必须写在回调里：作用域存活期间 shouldScheduleHide() 恒为 false
     ModalScope modal(m_visibility,
                      [this]()
                      {
+                         if (!underMouse())
+                         {
+                             scheduleHide();
+                         }
                      });
     cancelHide();
 
@@ -326,11 +331,8 @@ void DockWindow::openIconSettings(qsizetype index)
         }
     }
 
-    if (!underMouse())
-    {
-        scheduleHide();
-    }
 }
+
 
 void DockWindow::openDockSettings()
 {

@@ -9,6 +9,14 @@ mydock_add_test(
 # 因此不用 mydock_add_tests_in_dir 的目录级自动注册。
 
 mydock_add_test(
+    NAME    modalscope
+    SOURCES tst_modalscope.cpp
+    LIBS    my_dock_ui
+    LABELS  widget
+    TESTLIB OFF
+)
+
+mydock_add_test(
     NAME    dockaction
     SOURCES tst_dockaction.cpp
     LIBS    my_dock_ui
