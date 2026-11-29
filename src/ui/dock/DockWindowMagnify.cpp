@@ -249,11 +249,17 @@ void DockWindow::updateMagnifyFrame()
 
 void DockWindow::updateMagnifyCursor()
 {
+    // 指针有效性由窗口判断：dock 层的换算只认坐标，无法表达「还没收到过鼠标事件」
+    if (!m_magnifyPointerValid)
+    {
+        m_magnify.setAmount(0.0);
+        return;
+    }
     const qreal value =
         dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
     if (value < 0.0)
     {
-        // 空 dock 或光标未知：把强度压到 0，动画器随即停表
+        // 空 dock 或几何未就绪：把强度压到 0，动画器随即停表
         m_magnify.setAmount(0.0);
         return;
     }

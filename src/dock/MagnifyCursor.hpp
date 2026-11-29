@@ -35,6 +35,8 @@ qreal magnifyCursorSpan(const DockLayout& layout, qsizetype count);
  * @param pointerGlobal 指针屏幕坐标。
  * @return 光标位置，已夹到 `[0, magnifyCursorSpan()]`；没有条目或矩形为空时返回 -1。
  * @note 扫出条外时峰值停在最近的一端，不会突然消失。
+ * @note 「指针是否已知」由调用方判断：本函数只认坐标，未收到鼠标事件时调用方不要再调用
+ *       （默认的 (0,0) 会被当成真实光标，峰值直接跳到第一个图标）。
  */
 qreal magnifyCursorValue(const DockLayout& layout, qsizetype count, const QRect& restRect,
                          const QPoint& pointerGlobal);
