@@ -22,7 +22,7 @@
  * 公开、只能盲发一次"切换"（读不出当前状态），而且命令在不同 Windows 版本上会漂移。
  * 走 `IFolderView2` 时读写都用同一个标志位，失败也有 HRESULT 可以写进日志。
  *
- * @note COM 以单线程套间（STA）初始化：Qt 的 Windows 平台插件通常已经初始化过，
+ * @note COM 以单线程套间（STA）初始化（`ComApartment`）：Qt 的 Windows 平台插件通常已经初始化过，
  *       此时 `CoInitializeEx` 返回 `S_FALSE`，按文档仍需配对 `CoUninitialize`。
  *
  * @warning 本文件只切换显隐，不持久化任何状态：用户重启资源管理器后桌面图标会回到
@@ -32,6 +32,8 @@
 #include <QString>
 
 #include "core/ErrorReport.hpp"
+#include "win/common/ComApartment.hpp"
+#include "win/common/Win32ErrorText.hpp"
 #include "win/shell/DesktopIcons.hpp"
 
 // clang-format off
@@ -69,65 +71,6 @@ constexpr GUID kTopLevelBrowserServiceId = {
 constexpr DWORD kHideIconsFlag = static_cast<DWORD>(FWF_NOICONS);
 
 /**
- * @brief COM 套间初始化守卫：进入作用域时初始化，退出时按需反初始化。
- *
- * @note `SUCCEEDED(CoInitializeEx(...))` 覆盖 `S_OK`（首次初始化）与 `S_FALSE`
- *       （本线程已初始化过）两种成功返回，两者都要配对一次 `CoUninitialize`。
- */
-class ComApartment final
-{
-public:
-    ComApartment()
-    {
-        m_result = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        m_owned = SUCCEEDED(m_result);
-    }
-
-    ~ComApartment()
-    {
-        if (m_owned)
-        {
-            ::CoUninitialize();
-        }
-    }
-
-    Q_DISABLE_COPY(ComApartment)
-
-    /**
-     * @brief 判断当前线程的 COM 套间是否可用于 Shell 调用。
-     * @return 初始化成功，或线程已经以多线程套间初始化（`RPC_E_CHANGED_MODE`，
-     *         此时仍尝试调用，由调用方按 HRESULT 判断成败）时返回 true。
-     */
-    bool usable() const
-    {
-        return m_owned || m_result == RPC_E_CHANGED_MODE;
-    }
-
-    /**
-     * @brief 初始化调用的原始返回值。
-     * @return `CoInitializeEx` 的 HRESULT。
-     */
-    HRESULT result() const
-    {
-        return m_result;
-    }
-
-private:
-    bool m_owned{false};       ///< 是否由本对象完成初始化（需要配对反初始化）
-    HRESULT m_result{E_FAIL};  ///< 初始化返回值
-};
-
-/**
- * @brief 把 HRESULT 格式化成日志与错误提示里可读的十六进制。
- * @param result 待格式化的返回值。
- * @return 形如 `0x80004005` 的文本。
- */
-QString hexCode(HRESULT result)
-{
-    return QStringLiteral("0x%1").arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0'));
-}
-
-/**
  * @brief 拼一条「第 X 步失败」的错误文本，同时写日志。
  * @param error 可选错误输出。
  * @param step 失败步骤的中文描述。
@@ -136,7 +79,8 @@ QString hexCode(HRESULT result)
  */
 void reportStepFailure(QString* error, const QString& step, HRESULT result)
 {
-    const QString message = QStringLiteral("%1失败（%2）").arg(step, hexCode(result));
+    const QString message =
+        QStringLiteral("%1失败（%2）").arg(step, hresultHex(static_cast<qint32>(result)));
     setError(error, message);
     qCWarning(lcDesktopIcons) << message;
 }
@@ -253,11 +197,11 @@ bool currentFolderFlags(IFolderView2* view, DWORD* flags, QString* error)
 
 std::optional<bool> DesktopIcons::isVisible(QString* error)
 {
-    const ComApartment apartment;
+    const ComApartment apartment(ComApartment::Model::SingleThreaded);
     if (!apartment.usable())
     {
         reportStepFailure(error, QStringLiteral("COM 初始化（读桌面图标状态）"),
-                          apartment.result());
+                          static_cast<HRESULT>(apartment.result()));
         return std::nullopt;
     }
 
@@ -278,10 +222,11 @@ std::optional<bool> DesktopIcons::isVisible(QString* error)
 
 bool DesktopIcons::setVisible(bool visible, QString* error)
 {
-    const ComApartment apartment;
+    const ComApartment apartment(ComApartment::Model::SingleThreaded);
     if (!apartment.usable())
     {
-        reportStepFailure(error, QStringLiteral("COM 初始化（切换桌面图标）"), apartment.result());
+        reportStepFailure(error, QStringLiteral("COM 初始化（切换桌面图标）"),
+                          static_cast<HRESULT>(apartment.result()));
         return false;
     }
 
