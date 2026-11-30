@@ -42,6 +42,7 @@
 #include "win/shell/RecycleBin.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/AutoStart.hpp"
+#include "win/system/InstallerOptions.hpp"
 #include "win/system/PowerActions.hpp"
 
 namespace my_dock::ui
@@ -540,5 +541,32 @@ bool DockWindow::syncAutoStart(QString* error)
     // 只做一次「配置 → 注册表」的对账：开着的配置要保证值指向当前 exe（换过目录后旧
     // 路径失效），关着的配置要清掉遗留值。失败由调用方决定怎么提示（启动时只有日志）
     return win::applyAutoStart(m_model.settings().autoStart, error);
+}
+
+bool DockWindow::adoptInstallerOptions(QString* error)
+{
+    // 安装向导的选择以一次性注册表值交接：先写进 dock.json 再对账，Run 值才不会被误删。
+    // 配置读失败时 adoptInstallerAutoStart() 不采纳也不删值，留给下次成功加载后再处理
+    QString adoptError;
+    switch (win::adoptInstallerAutoStart(m_model, win::InstallerOptionsTarget{}, &adoptError))
+    {
+        case win::InstallerAdoptResult::NotPresent:
+        case win::InstallerAdoptResult::Adopted:
+        case win::InstallerAdoptResult::DiscardedInvalid:
+            return true;
+        case win::InstallerAdoptResult::SkippedLoadFailed:
+            if (error != nullptr)
+            {
+                *error = tr("配置文件未加载，已跳过安装器自启动选项");
+            }
+            return false;
+        case win::InstallerAdoptResult::Failed:
+            if (error != nullptr)
+            {
+                *error = adoptError;
+            }
+            return false;
+    }
+    return false;
 }
 }  // namespace my_dock::ui

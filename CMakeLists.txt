@@ -183,6 +183,8 @@ add_subdirectory(src/launcher)
 add_subdirectory(src/win)
 add_subdirectory(src/widgets)
 add_subdirectory(src/ui)
+# 卸载自定义动作 DLL：不链接 Qt，只给 MSI 用（见 src/installer/CMakeLists.txt）
+add_subdirectory(src/installer)
 
 qt_add_executable(my_dock
     src/main.cpp
@@ -232,6 +234,12 @@ set_target_properties(my_dock PROPERTIES
     WIN32_EXECUTABLE TRUE
     OUTPUT_NAME "my_dock"
 )
+
+# ---- exe 图标与版本信息 ----
+# 多尺寸 ICO 构建时生成（scripts/make-app-icon.ps1），经 .rc 嵌入；开始菜单 / 桌面快捷方式
+# 与资源管理器都显示这个图标。MSI 产品图标复用同一份 ICO（见 cmake/Package.cmake）。
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/AppIcon.cmake)
+mydock_add_app_resources(TARGET my_dock DESCRIPTION "my_dock Windows 桌面 Dock")
 
 # ---- 资源 ----
 # FILE 清单在文件开头定义成 MYDOCK_APP_ASSETS，由 dock 与宿主两个目标共用。
@@ -315,6 +323,7 @@ set_target_properties(my_dock_widgets PROPERTIES
     WIN32_EXECUTABLE TRUE
     OUTPUT_NAME "my_dock_widgets"
 )
+mydock_add_app_resources(TARGET my_dock_widgets DESCRIPTION "my_dock 小部件宿主")
 
 # 宿主也要自己的资源：SkinLoader 查 :/skins/<id>，items 查 :/icons/ui/*。
 qt_add_resources(my_dock_widgets "app_assets"
