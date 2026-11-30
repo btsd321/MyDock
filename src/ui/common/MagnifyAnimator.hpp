@@ -30,6 +30,7 @@
 
 namespace my_dock::ui
 {
+struct MagnifyAnimatorTestApi;  ///< 用例专用入口（tests/support/ui/common/）
 /**
  * @brief 放大动画器：见文件头说明。
  */
@@ -98,48 +99,8 @@ public:
     void setFrameIntervalMs(qint32 intervalMs);
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 测试观察：动画定时器当前是否在跑。
-     * @return 在跑返回 true。
-     */
-    bool tickingForTesting() const;
-
-    /**
-     * @brief 测试观察：动画定时器当前的节拍间隔。
-     * @return 毫秒；默认 5，setFrameIntervalMs() 后为新值（夹到 1–40）。
-     */
-    qint32 tickIntervalForTesting() const;
-
-    /**
-     * @brief 测试驱动：不依赖真实定时器，按固定 dt 推进若干步。
-     * @param dtSeconds 每步的秒数。
-     * @param steps     步数。
-     * @note 只给无头用例做确定性断言用（先 setActive(false) 接管定时器，再手动推进）；
-     *       生产构建没有这个接口。
-     */
-    void advanceForTesting(qreal dtSeconds, qsizetype steps = 1);
-
-    /**
-     * @brief 测试观察：光标弹簧实际使用的速度容差（单位 / 秒）。
-     * @return 等于「位置容差 / 一帧秒数」，即 kCursorSettleEpsilon * 60。
-     * @note 用来锁住判据的方向：写成「位置容差 × 一帧秒数」会让它比位置容差小 3600 倍，
-     *       弹簧尾巴要多跑几百毫秒才肯停表。
-     */
-    qreal cursorSettleVelocityForTesting() const;
-
-    /**
-     * @brief 测试观察：两根弹簧是否都已收敛（动画器自己的判据，不是 Spring 的默认容差）。
-     * @return 都收敛返回 true。
-     */
-    bool settledForTesting() const;
-
-    /**
-     * @brief 测试注入：替换两根弹簧的配置。
-     * @param config 弹簧参数。
-     * @note 宿主没有这个入口（配置固定用 SpringConfig 的缺省值）；只用于验证异常参数
-     *       （例如 damping = 0）下动画器仍能在有限时间内收表、不再发 updated()。
-     */
-    void setSpringConfigForTesting(const dock::SpringConfig& config);
+    // 用例专用接口收在 MagnifyAnimatorTestApi（tests/support/ui/common/）。
+    friend struct MagnifyAnimatorTestApi;
 #endif
 
 signals:
@@ -180,6 +141,15 @@ private:
 
     /// 光标弹簧的吸附容差（逻辑像素）：亚像素残差不值得再占一个定时器节拍。
     static constexpr qreal kCursorSettleEpsilon = 0.05;
+
+    /**
+     * @brief 由位置容差推出速度容差：一帧内走不出位置容差即视为停住。
+     * @param positionEpsilon 位置容差（像素或 0..1 强度）。
+     * @return 速度容差（单位 / 秒）。
+     * @note 是**除**不是乘：写成 `positionEpsilon * 帧长` 会把判据收紧 3600 倍，
+     *       弹簧尾巴要多跑几百毫秒才肯停表。
+     */
+    static qreal settleVelocityEpsilon(qreal positionEpsilon);
     /// 放大强度弹簧的吸附容差：强度值域是 0..1，0.002 对应 0.2% 的倍率误差。
     static constexpr qreal kAmountSettleEpsilon = 0.002;
     /// 吸附判定用的换算帧长在实现文件里（见 settleVelocityEpsilon()）：

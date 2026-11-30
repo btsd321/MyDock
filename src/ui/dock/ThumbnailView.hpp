@@ -52,6 +52,7 @@
 
 namespace my_dock::ui
 {
+struct ThumbnailViewTestApi;  ///< 用例专用入口（tests/support/ui/dock/）
 /**
  * @brief 单个缩略图槽的元数据。
  */
@@ -110,47 +111,8 @@ public:
     void setSkin(const render::SkinSpec& skin);
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 测试观察：当前帧每个槽的矩形（本窗口客户区坐标）。
-     * @return 槽矩形列表；未显示时为空。
-     */
-    QList<QRect> slotRectsForTesting() const;
-
-    /**
-     * @brief 测试观察：当前光标命中的槽下标。
-     * @return 槽下标，-1 表示不在任何槽上。
-     */
-    qsizetype hoverSlotForTesting() const;
-
-    /**
-     * @brief 测试观察：覆盖「预览条所在屏幕可用区」。
-     * @param area 可用区（屏幕坐标）；传空矩形恢复按锚点查真实屏幕。
-     * @note 无头平台（minimal）的虚拟屏幕只有 240×320，比预览条还窄，位置会被夹成
-     *       固定值，无法断言「贴 dock 的边不动、朝屏幕内长」。用例用它在无头环境里
-     *       给一块 1920×1080 的可预测区域；生产目标不定义 MYDOCK_TESTING，看不到这个接口。
-     */
-    void setScreenAreaForTesting(const QRect& area);
-
-    /**
-     * @brief 测试观察：放大动画器本体。
-     * @return 动画器指针，可读 cursor() / amount()，也可用 setActive(false) +
-     *         advanceForTesting() 做确定性推进。
-     * @note 无头用例靠它把弹簧手动推到收敛，避免依赖真实定时器节拍造成断言抖动。
-     */
-    MagnifyAnimator* animatorForTesting();
-
-    /**
-     * @brief 测试观察：已提交（几何 + DWM 目标矩形）的帧数。
-     * @return 自本次 show() 起的提交次数。
-     * @note 弹簧是按 5ms 一拍推进的，提交却按 DWM 合成节拍节流，两者次数不该相等。
-     */
-    qsizetype commitCountForTesting() const;
-
-    /**
-     * @brief 测试控制：覆盖提交节流间隔。
-     * @param intervalMs 毫秒；0 表示每个变化帧都立即提交（逐像素断言用）。
-     */
-    void setCommitIntervalForTesting(qint32 intervalMs);
+    // 用例专用接口收在 ThumbnailViewTestApi（tests/support/ui/dock/）。
+    friend struct ThumbnailViewTestApi;
 #endif
 
 signals:
