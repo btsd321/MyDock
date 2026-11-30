@@ -44,6 +44,9 @@ inline constexpr qint32 kMaxDecodeFramesPerTick = 8;
 /// 视频解码落后墙钟超过这个毫秒数时直接对齐到当前时间。
 inline constexpr qint64 kMaxVideoLagMs = 1000;
 
+/// 同一场景里渲染器设备丢失后允许重建的次数；超过即上报 `backend_unavailable`。
+inline constexpr qint32 kMaxRendererRebuilds = 3;
+
 /**
  * @brief 工作线程里的出帧器。
  */
@@ -154,6 +157,13 @@ private:
      */
     std::optional<QImage> nextVideoFrame(bool force, QString* error);
 
+    /**
+     * @brief 场景：渲染一帧；设备丢失时重建渲染器后再试（次数受 `kMaxRendererRebuilds` 限制）。
+     * @param error 失败原因。
+     * @return 帧；重建次数用尽或重建失败返回 `nullopt`。
+     */
+    std::optional<QImage> nextSceneFrame(QString* error);
+
     /// @brief 当前播放时间（毫秒，暂停不计）。
     qint64 playedMs() const;
 
@@ -172,6 +182,8 @@ private:
     Mode m_mode{Mode::None};                         ///< 当前出帧方式
     wallpaper::media::VideoDecoder m_decoder;        ///< 视频解码器
     wallpaper::scene::SceneRenderer m_renderer;      ///< 场景渲染器
+    wallpaper::SceneSource m_sceneSource;            ///< 当前场景（设备丢失后重建渲染器用）
+    qint32 m_rendererRebuilds{0};                    ///< 当前场景已重建渲染器的次数
     std::optional<ipc::SharedFrameWriter> m_writer;  ///< 共享内存写端
     wallpaper::PlaybackSpec m_spec;                  ///< 当前播放参数
     QSize m_frameSize;                               ///< 当前帧尺寸

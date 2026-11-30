@@ -160,6 +160,9 @@ bool FrameProducer::openScene(const wallpaper::SceneSource& source,
         return false;
     }
     m_mode = Mode::Scene;
+    m_sceneSource = source;
+    m_rendererRebuilds = 0;
+    // 只有 GIF 动画纹理会让输出随时间变化（effect 不执行）：false 时只出一帧
     m_animated = m_renderer.isAnimated();
     const std::optional<wallpaper::RenderBackendKind> kind = m_renderer.backend();
     m_backend = kind.has_value() ? wallpaper::renderBackendKindKey(*kind) : QString();
@@ -232,11 +235,32 @@ void FrameProducer::closeSource()
     m_timer->stop();
     m_decoder.close();
     m_renderer.close();
+    m_sceneSource = wallpaper::SceneSource{};
+    m_rendererRebuilds = 0;
     m_writer.reset();
     m_mode = Mode::None;
     m_animated = false;
     m_firstFrameSent = false;
     m_backend.clear();
+}
+
+std::optional<QImage> FrameProducer::nextSceneFrame(QString* error)
+{
+    std::optional<QImage> frame = m_renderer.render(m_frameSize, playedMs(), error);
+    // 设备丢失后渲染器之后每次都失败：换一个新实例重新打开同一场景，次数有上限
+    while (!frame.has_value() && m_rendererRebuilds < kMaxRendererRebuilds)
+    {
+        ++m_rendererRebuilds;
+        qCWarning(lcFrameProducer).noquote()
+            << "scene render failed, rebuilding renderer" << m_rendererRebuilds << ":" << *error;
+        m_renderer = wallpaper::scene::SceneRenderer();
+        if (!m_renderer.open(m_sceneSource, m_spec.backend, error))
+        {
+            continue;
+        }
+        frame = m_renderer.render(m_frameSize, playedMs(), error);
+    }
+    return frame;
 }
 
 qint64 FrameProducer::playedMs() const
@@ -307,7 +331,7 @@ bool FrameProducer::produce(bool force)
     }
     else
     {
-        frame = m_renderer.render(m_frameSize, playedMs(), &error);
+        frame = nextSceneFrame(&error);
         if (!frame.has_value())
         {
             fail(wallpaper::WallpaperErrorCode::BackendUnavailable, error);
