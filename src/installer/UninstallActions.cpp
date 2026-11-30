@@ -4,7 +4,7 @@
  *         注册表子树、用户数据目录与空安装目录。
  *
  * @details
- * 两个导出函数，都只在真正卸载时运行（`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`，
+ * 两个导出函数，都只在真正卸载时运行（`REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE`，
  * 条件写在 `cmake/wix-installer-options.wxs.in`）：
  * - `MyDockUninstallPrompt`（立即阶段）：`UILevel >= 3` 时用 `MsiProcessMessage` 弹「是 /
  *   否」询问框，默认「否」；静默卸载一律保留数据。结果与 `INSTALL_ROOT` 编码后写进与
