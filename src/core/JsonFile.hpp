@@ -93,13 +93,15 @@ inline JsonFileResult readJsonObjectFile(const QString& path, qint64 maxBytes)
     // 只读回半个 JSON 会被当成语法错误，这里按读取失败上报更诚实
     if (file.error() != QFileDevice::NoError || payload.size() < result.size)
     {
+        // 先取文案再 close()：close() 成功时会 unsetError()，之后 errorString() 就成了空串
+        const QString readError = file.errorString();
+        const bool ioFailed = file.error() != QFileDevice::NoError;
         file.close();
         result.status = JsonFileStatus::ReadFailed;
-        result.detail = file.error() != QFileDevice::NoError
-                            ? file.errorString()
-                            : QStringLiteral("文件在读取期间变短（%1 / %2 字节）")
-                                  .arg(payload.size())
-                                  .arg(result.size);
+        result.detail = ioFailed ? readError
+                                 : QStringLiteral("文件在读取期间变短（%1 / %2 字节）")
+                                       .arg(payload.size())
+                                       .arg(result.size);
         return result;
     }
     file.close();

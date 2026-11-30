@@ -416,8 +416,8 @@ void DockWindow::advanceDropAnimation()
 
 void DockWindow::beginDragShift()
 {
-    // 内部换位从静止版面起算：偏移与目标都清零，不带上一轮的反位移
-    m_drop.animation().beginShift(itemCount(), false);
+    // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下
+    m_drop.animation().beginShift(itemCount(), true);
     m_drop.animation().start();
 }
 

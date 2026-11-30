@@ -454,9 +454,32 @@ inline constexpr std::array<WidgetTypeTraits, 8> kWidgetTypeTraits{{
      ":/icons/ui/cloud.svg", 300, 220, &weatherDefaultSettings},
 }};
 
-// 表长必须等于枚举哨兵：新增类型却没加进表时，这里直接编译失败
+/**
+ * @brief 描述表是否恰好覆盖每个类型各一次。
+ * @return 没有重复项返回 true。
+ * @note 只在编译期用：表长对了但漏了某个类型、同时把另一个类型写了两次时，长度断言查不出来。
+ */
+constexpr bool widgetTypeTraitsCoverEachTypeOnce()
+{
+    for (std::size_t left = 0; left < kWidgetTypeTraits.size(); ++left)
+    {
+        for (std::size_t right = left + 1; right < kWidgetTypeTraits.size(); ++right)
+        {
+            if (kWidgetTypeTraits[left].type == kWidgetTypeTraits[right].type)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// 表长必须等于枚举哨兵：新增类型却没加进表时，这里直接编译失败；
+// 第二条再挡住「少写一个、另一个写两遍」这种长度仍然相等的情况
 static_assert(kWidgetTypeTraits.size() == static_cast<std::size_t>(WidgetType::Count),
               "新增 WidgetType 变体后必须同步追加到 kWidgetTypeTraits");
+static_assert(widgetTypeTraitsCoverEachTypeOnce(),
+              "kWidgetTypeTraits 里每个 WidgetType 必须恰好出现一次");
 
 /**
  * @brief 按类型查描述表。
