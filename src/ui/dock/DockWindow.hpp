@@ -20,7 +20,7 @@
  * - worker 线程不触碰 DockWindow、窗口或任何 GUI 状态。
  *
  * 本窗口还负责**小部件宿主**（`my_dock_widgets.exe`）的界面接线与控制面：
- * - `widgets::HostSupervisor` 是宿主生命周期与命令的唯一入口，本类只在菜单 / 快捷键槽里
+ * - `widgets::WidgetHostSupervisor` 是宿主生命周期与命令的唯一入口，本类只在菜单 / 快捷键槽里
  *   调用它，绘制与悬停路径一律不碰（它会在 GUI 线程的套接字与定时器上推进状态机）；
  * - 小部件的添加入口是「应用中心 → 小部件应用」，显示 / 隐藏走 Alt+W；本类不提供
  *   「小部件」子菜单，宿主崩溃后由监督者按退避策略自动重启；
@@ -90,7 +90,7 @@
 #include "ui/dock/DockWidgetHost.hpp"
 #include "ui/dock/ThumbnailView.hpp"
 #include "ui/launchpad/LaunchPadController.hpp"
-#include "widgets/host/HostSupervisor.hpp"
+#include "widgets/host/WidgetHostSupervisor.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/GlobalHotkey.hpp"
 #include "win/input/RunningApps.hpp"
@@ -780,7 +780,7 @@ private:
     // ---- 小部件宿主与全局快捷键 ----
 
     /**
-     * @brief 把 `HostSupervisor` 的全部信号接到本类的处理函数。
+     * @brief 把 `WidgetHostSupervisor` 的全部信号接到本类的处理函数。
      * @note 只接线，不做任何命令调用：命令一律由菜单或快捷键槽发出。
      */
     void connectHostSignals();
@@ -804,7 +804,7 @@ private:
      * @brief 记录并把当前皮肤（id + 用户覆盖的圆角 / 透明度）转发给宿主。
      * @note 传的是**用户覆盖值**（-1 表示跟随皮肤），不是皮肤折算后的最终值：宿主按同一
      *       口径自己算，dock 与宿主才不会各算一份而出现半档差异。
-     * @note 宿主未就绪时不发命令：`HostProtocolChannel` 对每条未就绪的请求都会回
+     * @note 宿主未就绪时不发命令：`ipc::ProtocolChannel` 对每条未就绪的请求都会回
      *       `not_ready`，换肤期间刷屏日志没有意义。就绪时由 `onHostReady()` 补发一次。
      */
     void pushSkinToHost();
@@ -814,7 +814,7 @@ private:
      * @param state 新状态。
      * @note 不弹模态框：dock 正在被使用，弹窗会打断操作；需要用户动作的提示只进右键菜单。
      */
-    void onHostStateChanged(widgets::HostSupervisor::HostState state);
+    void onHostStateChanged(widgets::WidgetHostSupervisor::HostState state);
 
     /**
      * @brief 握手完成：先转发皮肤，再同步一次实例列表（契约 §4）。

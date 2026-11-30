@@ -37,7 +37,7 @@ struct DockWindowTestApi
     /**
      * @brief 关掉「首次显示自动拉起宿主」。
      * @param window 目标窗口。
-     * @param enable false 表示 showEvent 不再调 `HostSupervisor::start()`。
+     * @param enable false 表示 showEvent 不再调 `WidgetHostSupervisor::start()`。
      * @note 必须在 `show()` **之前**调用：测试机上不一定有 `my_dock_widgets.exe`，
      *       而 `start()` 会真的 `QProcess` 起一个进程。
      */

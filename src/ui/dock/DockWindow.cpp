@@ -12,7 +12,7 @@
  * - 图标来自系统 shell，不打包任何第三方皮肤素材。
  * - 配色、内边距与运行点样式来自 render::SkinManager，绘制交给 render::SkinPainter：
  *   paintEvent 只贴 SkinPainter 预合成的背景位图，绘制路径里不读图、不合成。
- * - 小部件宿主（`widgets::HostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
+ * - 小部件宿主（`widgets::WidgetHostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
  *   菜单 / 快捷键槽驱动，`paintEvent`、悬停与布局路径一律不调用它们的命令入口，
  *   否则会在绘制回调里排队等套接字响应或引发事件风暴。
  * - 窗口预览的存续由保活带 + 预览条自身矩形判定（见 `cursorOverPreview()`），
@@ -120,7 +120,7 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
             // 启动台窗口可能还没建：控制器先存下，建窗时补下发
             m_launchPad.setRenderFps(fps);
         });
-    // 小部件宿主与全局热键：构造只建对象（HostSupervisor 由 m_widgetHost 持有，
+    // 小部件宿主与全局热键：构造只建对象（WidgetHostSupervisor 由 m_widgetHost 持有，
     // 它不读文件、不起进程），真正的 start() / RegisterHotKey 推迟到首次 showEvent，
     // 避免构造期占用系统级资源
     connectHostSignals();

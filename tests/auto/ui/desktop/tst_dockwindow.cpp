@@ -50,7 +50,7 @@
 
 using my_dock::ui::DockWindowTestApi;
 #include "ui/launchpad/LaunchPadWindow.hpp"
-#include "widgets/host/HostSupervisor.hpp"
+#include "widgets/host/WidgetHostSupervisor.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/shell/IconLoader.hpp"
 #include "win/shell/Taskbar.hpp"
