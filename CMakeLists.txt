@@ -183,6 +183,8 @@ add_subdirectory(src/launcher)
 add_subdirectory(src/win)
 add_subdirectory(src/widgets)
 add_subdirectory(src/ui)
+# 卸载自定义动作 DLL：不链接 Qt，只给 MSI 用（见 src/installer/CMakeLists.txt）
+add_subdirectory(src/installer)
 
 qt_add_executable(my_dock
     src/main.cpp

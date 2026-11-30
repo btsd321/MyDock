@@ -1,0 +1,5 @@
+; 卸载自定义动作 DLL 的导出表：wxs 里 CustomAction/@DllEntry 按这里的名字查找。
+LIBRARY my_dock_uninstall
+EXPORTS
+    MyDockUninstallPrompt
+    MyDockUninstallCleanup
