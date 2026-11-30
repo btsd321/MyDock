@@ -233,7 +233,7 @@ struct LaunchPadWindowTestApi
             return {};
         }
         return window.badgeRect(local, editBadge ? LaunchPadWindow::BadgeKind::Edit
-                                                : LaunchPadWindow::BadgeKind::Delete);
+                                                 : LaunchPadWindow::BadgeKind::Delete);
     }
 
     /**
