@@ -32,6 +32,7 @@
 
 namespace my_dock::ui
 {
+struct LaunchPadControllerTestApi;  ///< 用例专用入口（tests/support/ui/launchpad/）
 class LaunchPadSettingsDialog;
 class LaunchPadWindow;
 
@@ -151,19 +152,8 @@ public:
     qsizetype itemCount() const;
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 用例专用：换一个条目配置路径（例如 QTemporaryDir 下的文件）。
-     * @param path 配置文件绝对路径；传空串恢复默认路径。
-     * @note 只换读写器，不重新加载：用例接着调 open() 才读文件，避免读到一半的状态。
-     */
-    void setItemsFilePathForTesting(const QString& path);
-
-    /**
-     * @brief 用例专用：启动台窗口当前的动画定时器步进。
-     * @return 窗口已建时返回它的步进（毫秒）；还没打开过启动台（窗口未建）时返回 -1。
-     * @note 用来验证 setRenderFps() 的两条路径：建窗前暂存、建窗时下发。
-     */
-    qint32 animationFrameIntervalForTesting() const;
+    // 用例专用接口收在 LaunchPadControllerTestApi（tests/support/ui/launchpad/）。
+    friend struct LaunchPadControllerTestApi;
 #endif
 
 signals:

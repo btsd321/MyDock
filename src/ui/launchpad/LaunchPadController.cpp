@@ -457,29 +457,6 @@ bool LaunchPadController::addPaths(const QStringList& paths, qint32 insertionInd
     return true;
 }
 
-#ifdef MYDOCK_TESTING
-void LaunchPadController::setItemsFilePathForTesting(const QString& path)
-{
-    m_store = launcher::LaunchPadItemsStore(
-        path.isEmpty() ? launcher::LaunchPadItemsStore::defaultFilePath() : path);
-    // 路径变了等于「还没读过配置」：让 save() 重新走一次读盘后的判定。
-    // 窗口持有 m_items 的裸指针（LaunchPadSource*），模型一销毁就必须先丢掉窗口，
-    // 否则下次 open() 会拿悬垂指针去读条目
-    if (m_window != nullptr)
-    {
-        m_window->hide();
-        m_window.reset();
-    }
-    m_items.reset();
-    m_loaded = false;
-}
-
-qint32 LaunchPadController::animationFrameIntervalForTesting() const
-{
-    return m_window != nullptr ? m_window->animationFrameIntervalForTesting() : -1;
-}
-#endif
-
 qsizetype LaunchPadController::itemCount() const
 {
     return m_items != nullptr ? m_items->items().size() : 0;

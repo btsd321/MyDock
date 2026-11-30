@@ -300,36 +300,4 @@ bool DockWindow::magnifyBlocked() const
            m_slide.state() == QAbstractAnimation::Running;
 }
 
-#ifdef MYDOCK_TESTING
-QRect DockWindow::frameItemRectForTesting(qsizetype index) const
-{
-    return dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
-}
-
-qsizetype DockWindow::hitIndexForTesting(const QPoint& localPosition) const
-{
-    return dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, localPosition,
-                            itemCount(), isDragGeometry());
-}
-
-qreal DockWindow::frameLeadingGrowthForTesting() const
-{
-    return m_frameLayout.leadingGrowth;
-}
-
-qreal DockWindow::frameTrailingGrowthForTesting() const
-{
-    return m_frameLayout.trailingGrowth;
-}
-
-void DockWindow::forceMagnifyCursorForTesting(qreal cursor)
-{
-    // 冻结定时器后直接写弹簧状态：模拟「指针有效、但光标弹簧过冲到负值」的那一帧，
-    // 再走生产用的 updateMagnifyFrame()，用来断言喂给内核的光标已被夹回条范围
-    m_magnifyPointerValid = true;
-    m_magnify.setActive(false);
-    m_magnify.snapTo(cursor, 1.0);
-    updateMagnifyFrame();
-}
-#endif
 }  // namespace my_dock::ui

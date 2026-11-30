@@ -106,6 +106,7 @@ Q_DECLARE_METATYPE(my_dock::launcher::LaunchEntry)
 
 namespace my_dock::ui
 {
+struct LaunchPadWindowTestApi;  ///< 用例专用入口（tests/support/ui/launchpad/）
 /**
  * @brief LaunchPad 全屏网格启动器窗口。
  *
@@ -171,197 +172,9 @@ public:
     void setRenderFps(qint32 fps);
 
 #if defined(MYDOCK_TESTING)
-    // ---- 测试观察接口：只在定义了 MYDOCK_TESTING 的测试目标里可见 ----
-
-    /**
-     * @brief 获取选中项在过滤结果中的下标。
-     * @return 全局下标；没有选中项时为 -1。
-     */
-    qsizetype selectedIndex() const;
-
-    /**
-     * @brief 用内存条目替换数据源（测试用：不碰真实索引与配置文件）。
-     * @param entries 全量条目列表。
-     * @note 内部建一个只存在于测试目标里的假数据源并 `setSource()` 到它；
-     *       窗口不拥有条目列表之外的任何资源，用例结束时随窗口一起销毁。
-     */
-    void setEntriesForTesting(const QList<launcher::LaunchEntry>& entries);
-
-    /**
-     * @brief 改写假数据源里的外观设置（测试用：不影响真实配置文件）。
-     * @param settings 新设置。
-     * @note 只写设置、不触发额外刷新（数据源尚未绑定时会顺带绑定）；用例自己决定何时
-     *       调用 refresh()，才能断言「改设置后刷新会重绘背景 / 重算放置区域」。
-     */
-    void setSettingsForTesting(const launcher::LaunchPadSettings& settings);
-
-    /**
-     * @brief 当前是否处于批量编辑模式。
-     * @return 批量编辑态返回 true。
-     */
-    bool isBatchEditing() const;
-
-    /**
-     * @brief 构建与 contextMenuEvent 相同内容的右键菜单，但不 exec()。
-     * @param globalIndex 右键命中的条目全局下标；-1（或越界）表示空白处。
-     * @return 新建的菜单，父对象是本窗口；调用方负责释放。
-     * @note 空白处菜单会顺带退出批量编辑（与真实右键一致），因此可以直接
-     *       用 `createContextMenuForTesting(-1)` 断言「空白处右键退出批量编辑」。
-     */
-    QMenu* createContextMenuForTesting(qsizetype globalIndex);
-
-    /**
-     * @brief 窗口坐标命中测试（等价于单击时用的那套判断）。
-     * @param position 窗口坐标。
-     * @return 命中的条目全局下标；未命中返回 -1。
-     */
-    qsizetype hitTestForTesting(const QPoint& position) const;
-
-    /**
-     * @brief 取某个格子（条目下标）的中心点。
-     * @param pageLocalIndex 条目下标（单页布局下与全局下标等价），从 0 开始。
-     * @return 窗口坐标下的格子中心；没有该格子时返回空点。
-     */
-    QPoint cellCenterForTesting(qsizetype pageLocalIndex) const;
-
-    /**
-     * @brief 用例专用：当前竖向滚动偏移（像素，向下滚为正）。
-     */
-    qint32 scrollOffsetForTesting() const;
-
-    /**
-     * @brief 用例专用：最大可滚动偏移（0 表示一屏放得下）。
-     */
-    qint32 maxScrollForTesting() const;
-
-    /**
-     * @brief 用例专用：直接设置滚动偏移（走与滚轮相同的夹取逻辑）。
-     */
-    void setScrollOffsetForTesting(qint32 offset);
-
-    /**
-     * @brief 用例专用：直接开关批量编辑模式（等价于点空白处菜单里的「批量编辑」）。
-     */
-    void setBatchEditingForTesting(bool enabled);
-
-    /**
-     * @brief 用例专用：网格列数（只由放置区域宽度与格子宽度决定，与条目数无关）。
-     */
-    qsizetype gridColumnsForTesting() const;
-
-    /**
-     * @brief 用例专用：放置区域的矩形（窗口坐标）。
-     */
-    QRect gridAreaForTesting() const;
-
-    /**
-     * @brief 用例专用：模拟「右键菜单刚收起」的空白单击屏蔽窗口。
-     * @param milliseconds 从现在起屏蔽多久（0 = 立即恢复）。
-     */
-    void suppressBlankClickForTesting(qint64 milliseconds);
-
-    /**
-     * @brief 取某个条目的批量编辑角标中心点。
-     * @param globalIndex 条目全局下标。
-     * @param editBadge true 取 ✎（编辑）角标，false 取 ✕（删除）角标。
-     * @return 窗口坐标下的角标中心；批量编辑未开启时角标矩形为空，返回 (0, 0)。
-     * @note 调用前先用 isBatchEditing() 确认已进入批量编辑模式。
-     */
-    QPoint badgeCenterForTesting(qsizetype globalIndex, bool editBadge) const;
-
-    /**
-     * @brief 取某个条目的批量编辑角标矩形。
-     * @param globalIndex 条目全局下标。
-     * @param editBadge true 取 ✎（编辑）角标，false 取 ✕（删除）角标。
-     * @return 窗口坐标下的角标矩形；批量编辑未开启或下标越界时返回空矩形。
-     * @note 用例据此在格子里找「不在角标上」的点，从而验证批量编辑只接管角标区域。
-     */
-    QRect badgeRectForTesting(qsizetype globalIndex, bool editBadge) const;
-
-    /**
-     * @brief 用例专用：背景位图的重载次数。
-     * @return reloadBackground() 真正重新生成背景位图的累计次数。
-     * @note 只在 MYDOCK_TESTING 目标里可见：用来断言「设置变化后背景会按新参数重绘」，
-     *       无头平台上壁纸可能取不到，因此也不该用像素颜色做断言。
-     */
-    qint32 backgroundReloadCountForTesting() const;
-
-    /**
-     * @brief 用例专用：当前背景位图的生成键。
-     * @return 缓存键；背景尚未成功生成时为置空串。
-     * @note 键里包含路径、窗口尺寸、像素比与模糊强度（不透明度只在绘制时叠加，
-     *       不进键），用例据此断言「改模糊后键会变、改不透明度后键不变」。
-     */
-    QString backgroundKeyForTesting() const;
-
-    /**
-     * @brief 用例专用：最近一次绘制壁纸时用的背景不透明度。
-     * @return 0–100 的百分比；最近一次绘制走的是「无壁纸 → 深色渐变」兜底时返回 -1。
-     * @note 只在 MYDOCK_TESTING 目标里可见，供用例在 `grab()` 后断言「绘制确实用了新
-     *       不透明度」；生产代码不读它。
-     */
-    qint32 lastPaintedBackgroundOpacityForTesting() const;
-
-    /**
-     * @brief 用例专用：右侧滚动条轨道矩形（窗口坐标）。
-     * @return 轨道矩形；内容一屏放得下时为空矩形。
-     */
-    QRect scrollBarRectForTesting() const;
-
-    /**
-     * @brief 取网格区内一个确定不属于任何格子与角标的空白点。
-     * @return 窗口坐标下的空白点；找不到时退回网格区中心。
-     */
-    QPoint blankPointForTesting() const;
-
-    /**
-     * @brief 用例专用：外部拖动当前的插入下标。
-     * @return 插入下标（0..条目数）；没有外部拖拽或占位已收回时返回 -1。
-     */
-    qint32 dropInsertionIndexForTesting() const;
-
-    /**
-     * @brief 用例专用：让位动画进度。
-     * @return 0（未让位）..1（条目已整体后移一格）。
-     */
-    qreal dropAnimationProgressForTesting() const;
-
-    /**
-     * @brief 用例专用：动画定时器的当前步进间隔。
-     * @return 入场 / 拖入让位定时器共用的间隔（毫秒）；两者本应一致。
-     * @note setRenderFps() 只改间隔，用例据此断言 30/60/90/120 映射到 33/16/11/8ms。
-     */
-    qint32 animationFrameIntervalForTesting() const;
-
-    /**
-     * @brief 用例专用：当前虚线占位格的矩形。
-     * @return 窗口坐标下的占位格；没有预览态时为空矩形。
-     */
-    QRect dropPreviewCellRectForTesting() const;
-
-    /**
-     * @brief 用例专用：某个条目当前的绘制矩形（含让位插值）。
-     * @param index 条目下标。
-     * @return 绘制矩形；越界或没有该格子时为空矩形。
-     */
-    QRect drawnCellRectForTesting(qsizetype index) const;
-
-    /**
-     * @brief 用例专用：当前绘制裁剪区（预览期间比放置区域向下多一格）。
-     * @return 窗口坐标下的绘制范围。
-     */
-    QRect dropPaintAreaForTesting() const;
-
-    /// 用例专用：显式打开波浪动画（测试构建默认关闭，避免干扰鼠标坐标用例）
-    void setSlideAnimationEnabledForTesting(bool enabled);
-    /// 用例专用：当前是否在播放入场 / 退场动画
-    bool slideAnimationActiveForTesting() const;
-    /// 用例专用：冻结动画进度后读取某格可见度（1 = 在位，0 = 完全滑出）
-    qreal cellSlideVisibilityForTesting(qsizetype index) const;
-    /// 用例专用：把动画时间推进到指定毫秒（不依赖真实等待）
-    void setSlideElapsedForTesting(qint64 ms);
-    /// 用例专用：某一格当前的滑入/滑出位移
-    QPoint cellSlideOffsetForTesting(qsizetype index) const;
+    // 用例专用接口全部收在 LaunchPadWindowTestApi（tests/support/ui/launchpad/）：这里只保留
+    // 友元，生产构建没有 MYDOCK_TESTING，连这一行也不编译。
+    friend struct LaunchPadWindowTestApi;
 #endif  // MYDOCK_TESTING
 
 public slots:
@@ -894,16 +707,9 @@ private:
      */
     void launchEntry(const launcher::LaunchEntry& entry);
 
-#if defined(MYDOCK_TESTING)
-    /**
-     * @brief 取网格区内一个不属于任何格子与角标的空白点。
-     * @return 窗口坐标；网格铺满找不到空白时退回网格区中心。
-     */
-    QPoint blankAreaPoint() const;
-#endif                                             // MYDOCK_TESTING
     launcher::LaunchPadSource* m_source{nullptr};  ///< 数据源；不拥有所有权
 #if defined(MYDOCK_TESTING)
-    /// 注入条目的内存数据源（仅测试目标）：setEntriesForTesting() 用它顶替真实数据源
+    /// 注入条目的内存数据源（仅测试目标）：setEntries() 用它顶替真实数据源
     std::unique_ptr<launcher::LaunchPadSource> m_testSource;
     qint32 m_backgroundReloadCount{0};  ///< 背景真正重新生成过几次（仅测试目标读）
     /// 最近一次绘制壁纸时叠加的不透明度（仅测试目标读；-1 表示最近一次绘制没有壁纸）

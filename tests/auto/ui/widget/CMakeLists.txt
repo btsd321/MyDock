@@ -224,7 +224,8 @@ mydock_add_test(
             comctl32
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 mydock_add_test(
@@ -292,7 +293,8 @@ mydock_add_test(
             comctl32
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 # 放大动画器：光标与强度两根弹簧 → 5ms 精确定时器 → 收敛停表。

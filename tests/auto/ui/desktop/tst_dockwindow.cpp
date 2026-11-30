@@ -46,6 +46,9 @@
 #include "launcher/LaunchPadItemsStore.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/DockWindowTestApi.hpp"
+
+using my_dock::ui::DockWindowTestApi;
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "widgets/host/HostSupervisor.hpp"
 #include "widgets/host/WidgetTypes.hpp"
@@ -251,15 +254,15 @@ void sendLeave(QWidget& target)
  */
 bool setupMagnifyWindow(my_dock::ui::DockWindow& window, qsizetype count)
 {
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(count));
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(count));
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.edge = Qt::BottomEdge;
     baseline.autoHide = false;
     baseline.reserveWorkArea = false;
     // 100% = 2.0 倍上限，几何变化足够大，断言不会被取整吃掉
     baseline.magnifyPercent = 100;
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
@@ -270,7 +273,7 @@ bool setupMagnifyWindow(my_dock::ui::DockWindow& window, qsizetype count)
     sendLeave(window);
     for (qint32 attempt = 0; attempt < 100; ++attempt)
     {
-        if (window.animatorForTesting().amount() < 1e-6)
+        if (DockWindowTestApi::animator(window).amount() < 1e-6)
         {
             break;
         }
@@ -334,7 +337,7 @@ void sendDragLeave(QWidget& target)
  */
 void applyDropBaseline(my_dock::ui::DockWindow& window, qint32 hideDelayMs = 0)
 {
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.edge = Qt::BottomEdge;
     baseline.autoHide = hideDelayMs > 0;
     baseline.reserveWorkArea = false;
@@ -342,7 +345,7 @@ void applyDropBaseline(my_dock::ui::DockWindow& window, qint32 hideDelayMs = 0)
     {
         baseline.hideDelayMs = hideDelayMs;
     }
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
 }
 
 /**
@@ -356,17 +359,17 @@ QPoint slotBoundary(const my_dock::ui::DockWindow& window, qsizetype afterIndex)
     if (afterIndex < 0)
     {
         // 最前：取第一个图标中心左侧一段，保证「没有任何中心在光标之前」
-        const QRect first = window.iconRectForTesting(0);
+        const QRect first = DockWindowTestApi::iconRect(window, 0);
         return QPoint(first.center().x() - first.width(), first.center().y());
     }
-    if (afterIndex + 1 >= window.itemsForTesting().size())
+    if (afterIndex + 1 >= DockWindowTestApi::items(window).size())
     {
         // 末尾：取最后一个图标中心右侧一段，保证「所有中心都在光标之前」
-        const QRect last = window.iconRectForTesting(afterIndex);
+        const QRect last = DockWindowTestApi::iconRect(window, afterIndex);
         return QPoint(last.center().x() + last.width(), last.center().y());
     }
-    const QPoint left = window.iconRectForTesting(afterIndex).center();
-    const QPoint right = window.iconRectForTesting(afterIndex + 1).center();
+    const QPoint left = DockWindowTestApi::iconRect(window, afterIndex).center();
+    const QPoint right = DockWindowTestApi::iconRect(window, afterIndex + 1).center();
     return QPoint((left.x() + right.x()) / 2, left.y());
 }
 }  // namespace
@@ -631,14 +634,14 @@ void DockWindowTest::hoverMagnify_growsBarAndPushesNeighbours()
 
     // 没有任何交互时是静止几何
     const QRect restRect(window.pos(), window.size());
-    const QRect iconRest = window.iconRectForTesting(1);
-    const QRect neighbourRest = window.iconRectForTesting(2);
+    const QRect iconRest = DockWindowTestApi::iconRect(window, 1);
+    const QRect neighbourRest = DockWindowTestApi::iconRect(window, 2);
 
     sendEnterAt(window, iconRest.center());
     sendMouseMove(window, iconRest.center());
 
     // 弹簧收敛：强度到 1（放大倍率 = 配置上限）
-    QTRY_VERIFY_WITH_TIMEOUT(window.animatorForTesting().amount() > 0.9, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.9, 3000);
     QTRY_VERIFY_WITH_TIMEOUT(window.width() > restRect.width(), 3000);
 
     // 窗口按两端增长变长并朝增长方向移动：底边停靠、光标在中间 → 起点侧左移
@@ -647,7 +650,7 @@ void DockWindowTest::hoverMagnify_growsBarAndPushesNeighbours()
 
     // 关键：光标必须落在**悬停的那个图标**上，而不是被放大的邻居。
     // 光标坐标系若按窗口局部坐标反推（条变长后局部坐标漂移 leading），峰值会整体偏一格
-    const QList<qreal> scales = window.frameScalesForTesting();
+    const QList<qreal> scales = DockWindowTestApi::frameScales(window);
     QCOMPARE(scales.size(), qsizetype(3));
     qsizetype peakIndex = 0;
     for (qsizetype index = 1; index < scales.size(); ++index)
@@ -664,9 +667,9 @@ void DockWindowTest::hoverMagnify_growsBarAndPushesNeighbours()
     // 补上「静止窗口 → 当前窗口」的平移量（window.x() 相对 restRect.x()），否则窗口左移
     // 会让这条断言恒真
     const qint32 frameShift = restRect.x() - window.x();
-    const QRect iconVisual = window.frameItemRectForTesting(1);
+    const QRect iconVisual = DockWindowTestApi::frameItemRect(window, 1);
     QVERIFY2(iconVisual.width() > iconRest.width(), "the hovered icon must be magnified");
-    const QRect neighbourVisual = window.frameItemRectForTesting(2);
+    const QRect neighbourVisual = DockWindowTestApi::frameItemRect(window, 2);
     QVERIFY2(neighbourVisual.center().x() > neighbourRest.center().x() + frameShift + 1,
              "the right neighbour must be pushed away");
     // 峰值图标仍停在光标下（两侧增长对称时它的位移接近 0，允许几像素的 erf 偏置）
@@ -675,7 +678,7 @@ void DockWindowTest::hoverMagnify_growsBarAndPushesNeighbours()
 
     // 离开：强度回 0，几何逐像素回到静止矩形
     sendLeave(window);
-    QTRY_VERIFY_WITH_TIMEOUT(window.animatorForTesting().amount() < 0.05, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() < 0.05, 3000);
     QTRY_COMPARE_WITH_TIMEOUT(QRect(window.pos(), window.size()), restRect, 3000);
 }
 
@@ -688,15 +691,15 @@ void DockWindowTest::hoverMagnify_amountStartsAtZeroAndConverges()
     }
 
     // 静止时强度为 0、实际倍率为 1：没有被悬停拉起过就不该有任何放大
-    QVERIFY(window.animatorForTesting().amount() < 1e-6);
-    QCOMPARE(window.frameMaxScaleForTesting(), 1.0);
+    QVERIFY(DockWindowTestApi::animator(window).amount() < 1e-6);
+    QCOMPARE(DockWindowTestApi::frameMaxScale(window), 1.0);
 
-    sendEnterAt(window, window.iconRectForTesting(0).center());
-    sendMouseMove(window, window.iconRectForTesting(0).center());
-    QTRY_VERIFY_WITH_TIMEOUT(window.animatorForTesting().amount() > 0.99, 3000);
+    sendEnterAt(window, DockWindowTestApi::iconRect(window, 0).center());
+    sendMouseMove(window, DockWindowTestApi::iconRect(window, 0).center());
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.99, 3000);
     // 强度到位后确实放大了，且不超过配置上限（基线把 magnifyPercent 钉成 100 → 2.0）。
     // 不写死 ==2.0：窄屏或贴边时内核会按屏幕余量压低有效倍率，那是合法结果
-    const qreal maxScale = window.frameMaxScaleForTesting();
+    const qreal maxScale = DockWindowTestApi::frameMaxScale(window);
     QVERIFY2(maxScale > 1.0, "reaching full amount must actually magnify");
     QVERIFY2(maxScale <= my_dock::dock::DockLayout::kMaxMagnifyScale + 1e-9,
              "effective scale must stay within the configured cap");
@@ -710,7 +713,7 @@ void DockWindowTest::hoverMagnify_leaveDecaysSmoothly()
         QSKIP("window could not be exposed on this session");
     }
     const QRect restRect(window.pos(), window.size());
-    const QPoint hovered = window.iconRectForTesting(1).center();
+    const QPoint hovered = DockWindowTestApi::iconRect(window, 1).center();
     sendEnterAt(window, hovered);
     sendMouseMove(window, hovered);
     QTRY_VERIFY_WITH_TIMEOUT(window.width() > restRect.width() + 4, 3000);
@@ -721,7 +724,9 @@ void DockWindowTest::hoverMagnify_leaveDecaysSmoothly()
     QTest::qWait(30);
     QVERIFY2(window.width() > restRect.width(),
              "leaving must not collapse the bar in a single frame");
-    QVERIFY2(window.frameLeadingGrowthForTesting() + window.frameTrailingGrowthForTesting() > 0.0,
+    QVERIFY2(DockWindowTestApi::frameLeadingGrowth(window) +
+                     DockWindowTestApi::frameTrailingGrowth(window) >
+                 0.0,
              "growth must decay with the spring, not snap to zero");
     // 最终仍要完全回到静止矩形
     QTRY_COMPARE_WITH_TIMEOUT(QRect(window.pos(), window.size()), restRect, 3000);
@@ -739,17 +744,22 @@ void DockWindowTest::hoverMagnify_negativeCursorOvershootKeepsGrowing()
     // 弹簧阻尼 0.9 会过冲：光标停在条首 / 左内边距附近、目标接近 0 时，值会短暂变成
     // 亚像素负值。内核把 cursor < 0 当「无光标」→ 整条塌回静止布局、下一帧再弹回。
     // 这里直接把弹簧写成负值，断言喂给内核之前已经被夹回条范围
-    window.forceMagnifyCursorForTesting(-0.4);
-    QVERIFY2(window.frameMaxScaleForTesting() > 1.0,
+    DockWindowTestApi::forceMagnifyCursor(window, -0.4);
+    QVERIFY2(DockWindowTestApi::frameMaxScale(window) > 1.0,
              "a negative overshoot must not be treated as 'no cursor'");
-    QVERIFY2(window.frameLeadingGrowthForTesting() + window.frameTrailingGrowthForTesting() > 0.0,
+    QVERIFY2(DockWindowTestApi::frameLeadingGrowth(window) +
+                     DockWindowTestApi::frameTrailingGrowth(window) >
+                 0.0,
              "the bar must keep its growth while the cursor overshoots below zero");
     QVERIFY2(window.width() >= restRect.width(), "the bar must never shrink below its rest width");
 
     // 显著超调同样被夹住（不是只挡了 -0.x）
-    window.forceMagnifyCursorForTesting(-25.0);
-    QVERIFY2(window.frameMaxScaleForTesting() > 1.0, "large overshoot must also be clamped");
-    QVERIFY2(window.frameLeadingGrowthForTesting() + window.frameTrailingGrowthForTesting() > 0.0,
+    DockWindowTestApi::forceMagnifyCursor(window, -25.0);
+    QVERIFY2(DockWindowTestApi::frameMaxScale(window) > 1.0,
+             "large overshoot must also be clamped");
+    QVERIFY2(DockWindowTestApi::frameLeadingGrowth(window) +
+                     DockWindowTestApi::frameTrailingGrowth(window) >
+                 0.0,
              "large overshoot must keep the growth");
     QVERIFY2(window.width() >= restRect.width(), "the bar must never shrink below its rest width");
 }
@@ -761,23 +771,24 @@ void DockWindowTest::hoverMagnify_clickHitsTransformedIcon()
     {
         QSKIP("window could not be exposed on this session");
     }
-    const QRect restLast = window.iconRectForTesting(2);
+    const QRect restLast = DockWindowTestApi::iconRect(window, 2);
 
     sendEnterAt(window, restLast.center());
     sendMouseMove(window, restLast.center());
-    QTRY_VERIFY_WITH_TIMEOUT(window.animatorForTesting().amount() > 0.9, 3000);
-    QTRY_VERIFY_WITH_TIMEOUT(window.frameItemRectForTesting(2).width() > restLast.width(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.9, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::frameItemRect(window, 2).width() > restLast.width(),
+                             3000);
 
     // 取放大后视觉矩形的右沿：静止矩形里这里已经在图标之外了
-    const QRect visual = window.frameItemRectForTesting(2);
+    const QRect visual = DockWindowTestApi::frameItemRect(window, 2);
     const QPoint probe(visual.right() - 2, visual.center().y());
     QVERIFY2(!restLast.contains(probe), "probe must sit outside the resting rect");
     // 命中测试与按下事件都判给被放大的那个条目
-    QCOMPARE(window.hitIndexForTesting(probe), qsizetype(2));
+    QCOMPARE(DockWindowTestApi::hitIndex(window, probe), qsizetype(2));
     QMouseEvent press(QEvent::MouseButtonPress, QPointF(probe), QPointF(window.mapToGlobal(probe)),
                       Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(&window, &press);
-    QCOMPARE(window.pressedIndexForTesting(), qsizetype(2));
+    QCOMPARE(DockWindowTestApi::pressedIndex(window), qsizetype(2));
     // 松开之前撤掉按下状态：用例不真的启动程序
     sendLeave(window);
 }
@@ -789,10 +800,10 @@ void DockWindowTest::hoverMagnify_suppressedWhileDragReordering()
     {
         QSKIP("window could not be exposed on this session");
     }
-    const QPoint start = window.iconRectForTesting(0).center();
+    const QPoint start = DockWindowTestApi::iconRect(window, 0).center();
     sendEnterAt(window, start);
     sendMouseMove(window, start);
-    QTRY_VERIFY_WITH_TIMEOUT(window.animatorForTesting().amount() > 0.9, 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.9, 3000);
 
     // 按住第一个图标拖过阈值：进入拖动排序
     const QPoint end = start + QPoint(QGuiApplication::styleHints()->startDragDistance() + 20, 0);
@@ -802,9 +813,10 @@ void DockWindowTest::hoverMagnify_suppressedWhileDragReordering()
     sendMouseMove(window, end, Qt::LeftButton);
 
     // 拖动期间强度立即归零、本帧倍率全为 1：让位平移与放大位移不会叠加
-    QVERIFY2(window.animatorForTesting().amount() < 1e-9, "drag must zero the magnify amount");
-    QCOMPARE(window.frameMaxScaleForTesting(), 1.0);
-    const QList<qreal> scales = window.frameScalesForTesting();
+    QVERIFY2(DockWindowTestApi::animator(window).amount() < 1e-9,
+             "drag must zero the magnify amount");
+    QCOMPARE(DockWindowTestApi::frameMaxScale(window), 1.0);
+    const QList<qreal> scales = DockWindowTestApi::frameScales(window);
     QCOMPARE(scales.size(), qsizetype(3));
     for (const qreal scale : scales)
     {
@@ -829,24 +841,24 @@ void DockWindowTest::hoverMagnify_suppressedWhileExternalDrag()
     {
         QSKIP("window could not be exposed on this session");
     }
-    sendEnterAt(window, window.iconRectForTesting(1).center());
-    sendMouseMove(window, window.iconRectForTesting(1).center());
-    QTRY_VERIFY_WITH_TIMEOUT(window.animatorForTesting().amount() > 0.9, 3000);
+    sendEnterAt(window, DockWindowTestApi::iconRect(window, 1).center());
+    sendMouseMove(window, DockWindowTestApi::iconRect(window, 1).center());
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.9, 3000);
 
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
-    sendDragEnter(window, mime, window.iconRectForTesting(0).center());
-    QVERIFY(window.externalDragActiveForTesting());
+    sendDragEnter(window, mime, DockWindowTestApi::iconRect(window, 0).center());
+    QVERIFY(DockWindowTestApi::externalDragActive(window));
     // 拖入期间强度与倍率归零：插入位与让位都按静止布局命中
-    QVERIFY2(window.animatorForTesting().amount() < 1e-9,
+    QVERIFY2(DockWindowTestApi::animator(window).amount() < 1e-9,
              "external drag must zero the magnify amount");
-    QCOMPARE(window.frameMaxScaleForTesting(), 1.0);
+    QCOMPARE(DockWindowTestApi::frameMaxScale(window), 1.0);
 
     // 落点判定仍在静止布局上：压在第二个图标中心 → 插入下标 1
-    sendDragMove(window, mime, window.iconRectForTesting(1).center());
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(1));
+    sendDragMove(window, mime, DockWindowTestApi::iconRect(window, 1).center());
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(1));
     sendDragLeave(window);
-    QVERIFY(!window.externalDragActiveForTesting());
+    QVERIFY(!DockWindowTestApi::externalDragActive(window));
 }
 
 void DockWindowTest::leave_triggersAutoHide()
@@ -984,18 +996,18 @@ void DockWindowTest::launchpadItem_opensLaunchPad()
 void DockWindowTest::contextMenu_groupsAndIcons()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
 
     // 显式注入条目，避免依赖上一次用例写下的 dock.json（首跑与全量跑的 index 0 可能不同）
     my_dock::core::DockItem launchpadItem;
     launchpadItem.id = QStringLiteral("launchpad");
     launchpadItem.name = QStringLiteral("启动台");
     launchpadItem.itemClass = my_dock::core::ItemClass::Launchpad;
-    window.setItemsForTesting({launchpadItem});
+    DockWindowTestApi::setItems(window, {launchpadItem});
 
     // 图标上右键：图标组与 Dock 组同时出现
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(0));
+        QScopedPointer<QMenu> menu(DockWindowTestApi::createContextMenu(window, 0));
         QVERIFY2(!menu.isNull(), "context menu could not be built");
 
         // 「打开」必须精确匹配：findAction 用 contains，会先命中「打开启动台」
@@ -1034,7 +1046,7 @@ void DockWindowTest::contextMenu_groupsAndIcons()
 
     // 空白处右键：不出现图标组
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(-1));
+        QScopedPointer<QMenu> menu(DockWindowTestApi::createContextMenu(window, -1));
         QVERIFY2(!menu.isNull(), "blank-area menu could not be built");
         QVERIFY2(findAction(menu.data(), QStringLiteral("添加图标")) != nullptr,
                  "blank area must still offer adding icons");
@@ -1048,7 +1060,7 @@ void DockWindowTest::contextMenu_groupsAndIcons()
 void DockWindowTest::contextMenu_userItemsAreDeletable()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
 
     // 用户添加的普通程序：可删、可编辑图标
     my_dock::core::DockItem appItem;
@@ -1056,9 +1068,9 @@ void DockWindowTest::contextMenu_userItemsAreDeletable()
     appItem.name = QStringLiteral("用户程序");
     appItem.target = QStringLiteral("C:/Windows/System32/notepad.exe");
     appItem.itemClass = my_dock::core::ItemClass::App;
-    window.setItemsForTesting({appItem});
+    DockWindowTestApi::setItems(window, {appItem});
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(0));
+        QScopedPointer<QMenu> menu(DockWindowTestApi::createContextMenu(window, 0));
         QVERIFY2(!menu.isNull(), "context menu could not be built");
         QVERIFY2(findAction(menu.data(), QStringLiteral("删除图标")) != nullptr,
                  "user-added item must expose the delete entry");
@@ -1072,9 +1084,9 @@ void DockWindowTest::contextMenu_userItemsAreDeletable()
     folderItem.id = QStringLiteral("user-folder");
     folderItem.name = QStringLiteral("新菜单");
     folderItem.itemClass = my_dock::core::ItemClass::Folder;
-    window.setItemsForTesting({folderItem});
+    DockWindowTestApi::setItems(window, {folderItem});
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(0));
+        QScopedPointer<QMenu> menu(DockWindowTestApi::createContextMenu(window, 0));
         QVERIFY2(!menu.isNull(), "context menu could not be built");
         QVERIFY2(findAction(menu.data(), QStringLiteral("删除图标")) != nullptr,
                  "empty folder menu must expose the delete entry");
@@ -1087,27 +1099,29 @@ void DockWindowTest::contextMenu_userItemsAreDeletable()
 void DockWindowTest::skinChange_forwardsUserOverridesToHost()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
 
     // 构造期应用皮肤时就会记录一次转发参数（宿主未就绪时只记录、不发命令）
-    QVERIFY2(window.skinPushCountForTesting() >= 1, "skin was not forwarded on construction");
-    const qint32 before = window.skinPushCountForTesting();
-    window.applySkinForTesting();
-    QVERIFY2(window.skinPushCountForTesting() > before, "skin change did not forward anything");
+    QVERIFY2(DockWindowTestApi::skinPushCount(window) >= 1,
+             "skin was not forwarded on construction");
+    const qint32 before = DockWindowTestApi::skinPushCount(window);
+    DockWindowTestApi::applySkin(window);
+    QVERIFY2(DockWindowTestApi::skinPushCount(window) > before,
+             "skin change did not forward anything");
 
     // 转发的是用户覆盖值（-1 表示跟随皮肤），而不是皮肤折算后的最终值
     my_dock::core::DockModel model;
     QString error;
     QVERIFY2(model.load(&error), qPrintable(error));
-    QCOMPARE(window.lastSkinPushIdForTesting(), model.settings().skin);
-    QCOMPARE(window.lastSkinPushCornerRadiusForTesting(), model.settings().cornerRadius);
-    QCOMPARE(window.lastSkinPushOpacityForTesting(), model.settings().opacity);
+    QCOMPARE(DockWindowTestApi::lastSkinPushId(window), model.settings().skin);
+    QCOMPARE(DockWindowTestApi::lastSkinPushCornerRadius(window), model.settings().cornerRadius);
+    QCOMPARE(DockWindowTestApi::lastSkinPushOpacity(window), model.settings().opacity);
 }
 
 void DockWindowTest::settings_iconSizeChangeResizesDock()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem first;
     first.id = QStringLiteral("a1");
     first.name = QStringLiteral("A1");
@@ -1116,14 +1130,14 @@ void DockWindowTest::settings_iconSizeChangeResizesDock()
     my_dock::core::DockItem second = first;
     second.id = QStringLiteral("a2");
     second.name = QStringLiteral("A2");
-    window.setItemsForTesting({first, second});
+    DockWindowTestApi::setItems(window, {first, second});
     // 先注入确定基线：构造函数会读真实 dock.json，持久化的 iconSize 可能已经很大
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.iconSize = 32;
     baseline.edge = Qt::BottomEdge;  // 底边停靠时改图标大小才是横向变宽
     baseline.autoHide = false;
     baseline.reserveWorkArea = false;  // 用例不碰真实工作区
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
@@ -1131,9 +1145,9 @@ void DockWindowTest::settings_iconSizeChangeResizesDock()
     }
 
     const QSize before = window.size();
-    my_dock::core::DockSettings settings = window.settingsForTesting();
+    my_dock::core::DockSettings settings = DockWindowTestApi::settings(window);
     settings.iconSize = 72;
-    window.setSettingsForTesting(settings);
+    DockWindowTestApi::setSettings(window, settings);
     QTRY_VERIFY2(window.size().width() > before.width(),
                  "increasing iconSize must widen the dock window");
 }
@@ -1141,84 +1155,84 @@ void DockWindowTest::settings_iconSizeChangeResizesDock()
 void DockWindowTest::renderFps_tiersAndAutoDowngrade()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     // 构造函数会读真实 dock.json：先注入确定基线，避免用户上次保存的帧率影响断言
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.autoHide = false;
     baseline.renderFps = 120;
-    window.setSettingsForTesting(baseline);
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 120);
-    QCOMPARE(window.dropAnimIntervalForTesting(), 8);
+    DockWindowTestApi::setSettings(window, baseline);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 120);
+    QCOMPARE(DockWindowTestApi::dropAnimationInterval(window), 8);
 
     // 手改配置的越界值吸附到最近档位（100 → 90）
-    baseline = window.settingsForTesting();
+    baseline = DockWindowTestApi::settings(window);
     baseline.renderFps = 100;
-    window.setSettingsForTesting(baseline);
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 90);
+    DockWindowTestApi::setSettings(window, baseline);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 90);
 
-    baseline = window.settingsForTesting();
+    baseline = DockWindowTestApi::settings(window);
     baseline.renderFps = 120;
-    window.setSettingsForTesting(baseline);
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 120);
+    DockWindowTestApi::setSettings(window, baseline);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 120);
 
     // 19 帧慢帧还不降档，第 20 帧才降一档（120 → 90）
     for (qint32 frame = 0; frame < 19; ++frame)
     {
-        window.notePaintCostForTesting(100);
+        DockWindowTestApi::notePaintCost(window, 100);
     }
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 120);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 120);
     // 中间夹一帧快帧就清零：再喂 19 帧慢帧仍然不降
-    window.notePaintCostForTesting(0);
+    DockWindowTestApi::notePaintCost(window, 0);
     for (qint32 frame = 0; frame < 19; ++frame)
     {
-        window.notePaintCostForTesting(100);
+        DockWindowTestApi::notePaintCost(window, 100);
     }
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 120);
-    window.notePaintCostForTesting(100);
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 90);
-    QCOMPARE(window.dropAnimIntervalForTesting(), 11);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 120);
+    DockWindowTestApi::notePaintCost(window, 100);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 90);
+    QCOMPARE(DockWindowTestApi::dropAnimationInterval(window), 11);
 
     // 继续持续慢帧：90 → 60 → 30，最低档不再降
     for (qint32 frame = 0; frame < 20; ++frame)
     {
-        window.notePaintCostForTesting(100);
+        DockWindowTestApi::notePaintCost(window, 100);
     }
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 60);
-    QCOMPARE(window.dropAnimIntervalForTesting(), 16);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 60);
+    QCOMPARE(DockWindowTestApi::dropAnimationInterval(window), 16);
     for (qint32 frame = 0; frame < 20; ++frame)
     {
-        window.notePaintCostForTesting(100);
+        DockWindowTestApi::notePaintCost(window, 100);
     }
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 30);
-    QCOMPARE(window.dropAnimIntervalForTesting(), 33);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 30);
+    QCOMPARE(DockWindowTestApi::dropAnimationInterval(window), 33);
     for (qint32 frame = 0; frame < 60; ++frame)
     {
-        window.notePaintCostForTesting(100);
+        DockWindowTestApi::notePaintCost(window, 100);
     }
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 30);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 30);
 
     // 重新应用设置即把运行期降档复位到用户选择的档位
-    baseline = window.settingsForTesting();
+    baseline = DockWindowTestApi::settings(window);
     baseline.renderFps = 60;
-    window.setSettingsForTesting(baseline);
-    QCOMPARE(window.effectiveRenderFpsForTesting(), 60);
+    DockWindowTestApi::setSettings(window, baseline);
+    QCOMPARE(DockWindowTestApi::effectiveRenderFps(window), 60);
 }
 
 void DockWindowTest::revealZone_hoverDoesNotRevealRepeatedly()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem item;
     item.id = QStringLiteral("a1");
     item.name = QStringLiteral("A1");
     item.target = QStringLiteral("C:/Windows/System32/notepad.exe");
     item.itemClass = my_dock::core::ItemClass::App;
-    window.setItemsForTesting({item});
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    DockWindowTestApi::setItems(window, {item});
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.autoHide = true;
     baseline.reserveWorkArea = false;
     baseline.edge = Qt::BottomEdge;
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
@@ -1234,15 +1248,15 @@ void DockWindowTest::revealZone_hoverDoesNotRevealRepeatedly()
 
     // 先停在屏幕中央把 dock 收起
     QCursor::setPos(screenBounds.center());
-    window.hideDockForTesting();
-    QVERIFY2(window.dockHiddenForTesting(), "auto-hide should hide the dock");
+    DockWindowTestApi::hideDock(window);
+    QVERIFY2(DockWindowTestApi::dockHidden(window), "auto-hide should hide the dock");
 
     // 光标贴住屏幕底边（唤出条带）后不再移动：dock 应当只被唤出一次并一直保持。
     // 回归：唤出后 dock 停在任务栏上方，光标在条带里但不在 dock 上，
     // 旧的 leaveEvent 会排隐藏 → 收起 → 轮询再唤出，动画反复上滑。
     const QPoint bandPoint(screenArea.center().x(), screenArea.bottom());
     QCursor::setPos(bandPoint);
-    QTRY_VERIFY_WITH_TIMEOUT(!window.dockHiddenForTesting(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(!DockWindowTestApi::dockHidden(window), 3000);
 
     // 持续 1.5 秒采样：一旦出现「收起」，就说明唤出动画又在循环
     QElapsedTimer holdClock;
@@ -1250,24 +1264,24 @@ void DockWindowTest::revealZone_hoverDoesNotRevealRepeatedly()
     while (holdClock.elapsed() < 1500)
     {
         QTest::qWait(50);
-        QVERIFY2(!window.dockHiddenForTesting(),
+        QVERIFY2(!DockWindowTestApi::dockHidden(window),
                  "hovering the reveal band must keep the dock shown, not hide/reveal in a loop");
     }
 
     // 离开条带与 dock 后照常收起
     QCursor::setPos(screenBounds.center());
-    QTRY_VERIFY_WITH_TIMEOUT(window.dockHiddenForTesting(), 3000);
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::dockHidden(window), 3000);
 }
 
 void DockWindowTest::placement_reservesTaskbarThickness()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    DockWindowTestApi::setHostAutoStart(window, false);
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.autoHide = true;
     baseline.reserveWorkArea = false;
     baseline.edge = Qt::BottomEdge;
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
@@ -1297,26 +1311,26 @@ void DockWindowTest::placement_reservesTaskbarThickness()
 void DockWindowTest::hideDockViaMenu_entersDoNotDisturb()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem item;
     item.id = QStringLiteral("a1");
     item.name = QStringLiteral("A1");
     item.target = QStringLiteral("C:/Windows/System32/notepad.exe");
     item.itemClass = my_dock::core::ItemClass::App;
-    window.setItemsForTesting({item});
+    DockWindowTestApi::setItems(window, {item});
     // 注入确定的自动隐藏基线：构造函数读的是真实 dock.json，autoHide 可能已被关掉
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.autoHide = true;
     baseline.reserveWorkArea = false;
     baseline.edge = Qt::BottomEdge;
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
         QSKIP("window could not be exposed on this session");
     }
 
-    QScopedPointer<QMenu> menu(window.createContextMenuForTesting(0));
+    QScopedPointer<QMenu> menu(DockWindowTestApi::createContextMenu(window, 0));
     QAction* hideAction = nullptr;
     for (QAction* action : menu->actions())
     {
@@ -1328,7 +1342,8 @@ void DockWindowTest::hideDockViaMenu_entersDoNotDisturb()
     }
     QVERIFY2(hideAction != nullptr, "context menu has no hide entry");
     hideAction->trigger();
-    QVERIFY2(window.dockHiddenForTesting(), "hide entry must put the dock into the hidden state");
+    QVERIFY2(DockWindowTestApi::dockHidden(window),
+             "hide entry must put the dock into the hidden state");
 
     // 把光标放到屏幕下缘的唤出条带：免打扰必须压住唤出轮询。
     // 用 RAII 恢复光标：循环里的断言失败会提前 return，不恢复会把用户的指针留在屏幕边缘
@@ -1344,24 +1359,24 @@ void DockWindowTest::hideDockViaMenu_entersDoNotDisturb()
     {
         QTest::qWait(60);
         QVERIFY2(
-            window.dockHiddenForTesting(),
+            DockWindowTestApi::dockHidden(window),
             "do-not-disturb must keep the dock hidden even with the cursor on the reveal strip");
     }
     // 自动隐藏收起（非用户主动隐藏）后关掉自动隐藏：应重新唤出
-    window.showDockForTesting();
-    my_dock::core::DockSettings autoHideAgain = window.settingsForTesting();
+    DockWindowTestApi::showDock(window);
+    my_dock::core::DockSettings autoHideAgain = DockWindowTestApi::settings(window);
     autoHideAgain.autoHide = true;
-    window.setSettingsForTesting(autoHideAgain);
-    window.hideDockForTesting();
-    QVERIFY2(window.dockHiddenForTesting(), "auto-hide should hide the dock");
-    my_dock::core::DockSettings autoHideOff = window.settingsForTesting();
+    DockWindowTestApi::setSettings(window, autoHideAgain);
+    DockWindowTestApi::hideDock(window);
+    QVERIFY2(DockWindowTestApi::dockHidden(window), "auto-hide should hide the dock");
+    my_dock::core::DockSettings autoHideOff = DockWindowTestApi::settings(window);
     autoHideOff.autoHide = false;
-    window.setSettingsForTesting(autoHideOff);
-    QTRY_VERIFY2(!window.dockHiddenForTesting(),
+    DockWindowTestApi::setSettings(window, autoHideOff);
+    QTRY_VERIFY2(!DockWindowTestApi::dockHidden(window),
                  "disabling auto-hide must reveal an auto-hidden dock");
 
     // 关掉自动隐藏不能把「用户主动隐藏」的 dock 复活：先用菜单再隐藏一次（标记主动隐藏）
-    menu.reset(window.createContextMenuForTesting(0));
+    menu.reset(DockWindowTestApi::createContextMenu(window, 0));
     QAction* hideAgain = nullptr;
     for (QAction* action : menu->actions())
     {
@@ -1373,36 +1388,36 @@ void DockWindowTest::hideDockViaMenu_entersDoNotDisturb()
     }
     QVERIFY2(hideAgain != nullptr, "context menu has no hide entry");
     hideAgain->trigger();
-    QVERIFY2(window.dockHiddenForTesting(), "hide entry must hide the dock again");
+    QVERIFY2(DockWindowTestApi::dockHidden(window), "hide entry must hide the dock again");
 
     // 先切回 true 再切 false：否则「由开切关」的转换根本不会发生，断言等于没测
-    my_dock::core::DockSettings restoreAutoHide = window.settingsForTesting();
+    my_dock::core::DockSettings restoreAutoHide = DockWindowTestApi::settings(window);
     restoreAutoHide.autoHide = true;
-    window.setSettingsForTesting(restoreAutoHide);
-    QVERIFY2(window.dockHiddenForTesting(), "user-hidden dock must stay hidden");
+    DockWindowTestApi::setSettings(window, restoreAutoHide);
+    QVERIFY2(DockWindowTestApi::dockHidden(window), "user-hidden dock must stay hidden");
 
-    my_dock::core::DockSettings after = window.settingsForTesting();
+    my_dock::core::DockSettings after = DockWindowTestApi::settings(window);
     after.autoHide = false;
-    window.setSettingsForTesting(after);
-    QVERIFY2(window.dockHiddenForTesting(),
+    DockWindowTestApi::setSettings(window, after);
+    QVERIFY2(DockWindowTestApi::dockHidden(window),
              "user-hidden dock must stay hidden when auto-hide is off");
 }
 
 void DockWindowTest::hideDock_bottomEdge_movesFullyOffScreen()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem item;
     item.id = QStringLiteral("a1");
     item.name = QStringLiteral("A1");
     item.target = QStringLiteral("C:/Windows/System32/notepad.exe");
     item.itemClass = my_dock::core::ItemClass::App;
-    window.setItemsForTesting({item});
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    DockWindowTestApi::setItems(window, {item});
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.autoHide = true;
     baseline.reserveWorkArea = false;
     baseline.edge = Qt::BottomEdge;
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
@@ -1419,8 +1434,8 @@ void DockWindowTest::hideDock_bottomEdge_movesFullyOffScreen()
     const CursorRestorer restoreCursor;
     QCursor::setPos(screenBounds.center());
 
-    window.hideDockForTesting();
-    QVERIFY2(window.dockHiddenForTesting(), "auto-hide should hide the dock");
+    DockWindowTestApi::hideDock(window);
+    QVERIFY2(DockWindowTestApi::dockHidden(window), "auto-hide should hide the dock");
 
     // 滑出动画结束后窗口最多只留 kPeekPx 在自己这块屏内：
     // 单屏时是整块落到物理屏之外；多屏相邻时（隐藏会落到隔壁屏）退回探出 kPeekPx。
@@ -1433,20 +1448,20 @@ void DockWindowTest::hideDock_bottomEdge_movesFullyOffScreen()
 void DockWindowTest::toggleDock_showsAndStaysVisible()
 {
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem item;
     item.id = QStringLiteral("a1");
     item.name = QStringLiteral("A1");
     item.target = QStringLiteral("C:/Windows/System32/notepad.exe");
     item.itemClass = my_dock::core::ItemClass::App;
-    window.setItemsForTesting({item});
-    my_dock::core::DockSettings baseline = window.settingsForTesting();
+    DockWindowTestApi::setItems(window, {item});
+    my_dock::core::DockSettings baseline = DockWindowTestApi::settings(window);
     baseline.autoHide = true;
     baseline.reserveWorkArea = false;
     baseline.edge = Qt::BottomEdge;
     // 缩短隐藏延迟：用例只需要证明「唤出后确实排过一次隐藏就会失败」
     baseline.hideDelayMs = 120;
-    window.setSettingsForTesting(baseline);
+    DockWindowTestApi::setSettings(window, baseline);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
     {
@@ -1460,15 +1475,16 @@ void DockWindowTest::toggleDock_showsAndStaysVisible()
     QVERIFY(screen != nullptr);
     QCursor::setPos(screen->geometry().center());
 
-    window.hideDockForTesting();
-    QVERIFY2(window.dockHiddenForTesting(), "auto-hide should hide the dock");
+    DockWindowTestApi::hideDock(window);
+    QVERIFY2(DockWindowTestApi::dockHidden(window), "auto-hide should hide the dock");
 
-    window.toggleDockForTesting();
-    QVERIFY2(!window.dockHiddenForTesting(), "toggle must reveal an auto-hidden dock");
+    DockWindowTestApi::toggleDock(window);
+    QVERIFY2(!DockWindowTestApi::dockHidden(window), "toggle must reveal an auto-hidden dock");
 
     // 等三个隐藏延迟：唤出后不得再排自动隐藏，否则 dock 会在这段时间里自己滑下去
     QTest::qWait(baseline.hideDelayMs * 3);
-    QVERIFY2(!window.dockHiddenForTesting(), "hotkey reveal must not schedule another auto-hide");
+    QVERIFY2(!DockWindowTestApi::dockHidden(window),
+             "hotkey reveal must not schedule another auto-hide");
 }
 void DockWindowTest::dropOnFolderIcon_appendsChild()
 {
@@ -1478,28 +1494,30 @@ void DockWindowTest::dropOnFolderIcon_appendsChild()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem folder;
     folder.id = QStringLiteral("menu");
     folder.name = QStringLiteral("菜单");
     folder.itemClass = my_dock::core::ItemClass::Folder;
-    window.setItemsForTesting({folder});
+    DockWindowTestApi::setItems(window, {folder});
     applyDropBaseline(window);
 
-    const QPoint target = window.iconRectForTesting(0).center();
+    const QPoint target = DockWindowTestApi::iconRect(window, 0).center();
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
 
     // DragMove 决定落点：压在 Folder 图标上就是「作为子项加入」，不是插入新图标
     sendDragEnter(window, mime, target);
-    QVERIFY2(window.externalDragActiveForTesting(), "drag enter must switch the drop state on");
+    QVERIFY2(DockWindowTestApi::externalDragActive(window),
+             "drag enter must switch the drop state on");
     sendDragMove(window, mime, target);
-    QCOMPARE(window.externalDropFolderIndexForTesting(), qsizetype(0));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropFolderIndex(window), qsizetype(0));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
     sendDrop(window, mime, target);
 
-    QCOMPARE(window.itemsForTesting().size(), 1);
-    const QList<my_dock::core::DockChildItem> children = window.itemsForTesting().at(0).children;
+    QCOMPARE(DockWindowTestApi::items(window).size(), 1);
+    const QList<my_dock::core::DockChildItem> children =
+        DockWindowTestApi::items(window).at(0).children;
     QCOMPARE(children.size(), 1);
     QCOMPARE(children.at(0).name, QStringLiteral("menu-child"));
     QVERIFY2(children.at(0).itemClass == my_dock::core::ItemClass::App,
@@ -1517,8 +1535,8 @@ void DockWindowTest::dropOnFolderIcon_appendsChild()
     // 同一个文件再拖一次：按归一后的 target 判重（大小写 / 斜杠 / 长路径前缀），不再追加
     sendDragEnter(window, mime, target);
     sendDrop(window, mime, target);
-    QCOMPARE(window.itemsForTesting().at(0).children.size(), 1);
-    QVERIFY2(!window.externalDragActiveForTesting(), "drop must reset the drop state");
+    QCOMPARE(DockWindowTestApi::items(window).at(0).children.size(), 1);
+    QVERIFY2(!DockWindowTestApi::externalDragActive(window), "drop must reset the drop state");
 }
 
 void DockWindowTest::dropOnLaunchpadIcon_addsToLaunchPad()
@@ -1534,31 +1552,32 @@ void DockWindowTest::dropOnLaunchpadIcon_addsToLaunchPad()
     QFile::remove(launchpadPath);
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem launchpadItem;
     launchpadItem.id = QStringLiteral("launchpad");
     launchpadItem.name = QStringLiteral("启动台");
     launchpadItem.itemClass = my_dock::core::ItemClass::Launchpad;
-    window.setItemsForTesting({launchpadItem});
+    DockWindowTestApi::setItems(window, {launchpadItem});
     applyDropBaseline(window);
 
-    const QPoint target = window.iconRectForTesting(0).center();
+    const QPoint target = DockWindowTestApi::iconRect(window, 0).center();
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
 
     // 拖到启动台图标上：容器落点，既不是「在 dock 里插一格」也不是 Folder 子项
     sendDragEnter(window, mime, target);
-    QVERIFY2(window.externalDragActiveForTesting(), "drag enter must switch the drop state on");
+    QVERIFY2(DockWindowTestApi::externalDragActive(window),
+             "drag enter must switch the drop state on");
     sendDragMove(window, mime, target);
-    QCOMPARE(window.externalDropLaunchPadIndexForTesting(), qsizetype(0));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
-    QCOMPARE(window.externalDropFolderIndexForTesting(), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropLaunchPadIndex(window), qsizetype(0));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropFolderIndex(window), qsizetype(-1));
     sendDrop(window, mime, target);
 
     // dock 里没有新增图标：应用进的是启动台
-    QCOMPARE(window.itemsForTesting().size(), 1);
-    QCOMPARE(window.itemsForTesting().at(0).itemClass, my_dock::core::ItemClass::Launchpad);
-    QVERIFY2(!window.externalDragActiveForTesting(), "drop must reset the drop state");
+    QCOMPARE(DockWindowTestApi::items(window).size(), 1);
+    QCOMPARE(DockWindowTestApi::items(window).at(0).itemClass, my_dock::core::ItemClass::Launchpad);
+    QVERIFY2(!DockWindowTestApi::externalDragActive(window), "drop must reset the drop state");
 
     // 控制器已经落盘：启动台条目文件里多了一条，槽位是 0（空启动台的最小空格）
     QVERIFY2(QFileInfo::exists(launchpadPath),
@@ -1582,7 +1601,7 @@ void DockWindowTest::dropOnLaunchpadIcon_addsToLaunchPad()
         QJsonDocument::fromJson(reread.readAll()).object().value(QStringLiteral("items")).toArray();
     reread.close();
     QCOMPARE(after.size(), 1);
-    QCOMPARE(window.itemsForTesting().size(), 1);
+    QCOMPARE(DockWindowTestApi::items(window).size(), 1);
 }
 
 void DockWindowTest::dropOnFolderIcon_multiItemTargetsOnlyFolder()
@@ -1597,7 +1616,7 @@ void DockWindowTest::dropOnFolderIcon_multiItemTargetsOnlyFolder()
     QFile::remove(launchpadPath);
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem startMenu;
     startMenu.id = QStringLiteral("start");
     startMenu.name = QStringLiteral("开始菜单");
@@ -1606,23 +1625,24 @@ void DockWindowTest::dropOnFolderIcon_multiItemTargetsOnlyFolder()
     folder.id = QStringLiteral("menu");
     folder.name = QStringLiteral("菜单");
     folder.itemClass = my_dock::core::ItemClass::Folder;
-    window.setItemsForTesting({startMenu, folder});
+    DockWindowTestApi::setItems(window, {startMenu, folder});
     applyDropBaseline(window);
 
-    const QPoint target = window.iconRectForTesting(1).center();
+    const QPoint target = DockWindowTestApi::iconRect(window, 1).center();
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
     sendDragEnter(window, mime, target);
     sendDragMove(window, mime, target);
 
     // 关键断言：Folder 下标是 1 时，启动台落点必须仍是 -1（回归 qBound 把 -1 夹成 0）
-    QCOMPARE(window.externalDropFolderIndexForTesting(), qsizetype(1));
-    QCOMPARE(window.externalDropLaunchPadIndexForTesting(), qsizetype(-1));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropFolderIndex(window), qsizetype(1));
+    QCOMPARE(DockWindowTestApi::externalDropLaunchPadIndex(window), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
 
     sendDrop(window, mime, target);
-    QCOMPARE(window.itemsForTesting().size(), 2);
-    const QList<my_dock::core::DockChildItem> children = window.itemsForTesting().at(1).children;
+    QCOMPARE(DockWindowTestApi::items(window).size(), 2);
+    const QList<my_dock::core::DockChildItem> children =
+        DockWindowTestApi::items(window).at(1).children;
     QCOMPARE(children.size(), 1);
     QCOMPARE(children.at(0).name, QStringLiteral("folder-only"));
     QVERIFY2(!QFileInfo::exists(launchpadPath),
@@ -1640,7 +1660,7 @@ void DockWindowTest::dropOnLaunchpadIcon_multiItemTargetsOnlyLaunchpad()
     QFile::remove(launchpadPath);
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
+    DockWindowTestApi::setHostAutoStart(window, false);
     my_dock::core::DockItem startMenu;
     startMenu.id = QStringLiteral("start");
     startMenu.name = QStringLiteral("开始菜单");
@@ -1649,22 +1669,22 @@ void DockWindowTest::dropOnLaunchpadIcon_multiItemTargetsOnlyLaunchpad()
     launchpadItem.id = QStringLiteral("launchpad");
     launchpadItem.name = QStringLiteral("启动台");
     launchpadItem.itemClass = my_dock::core::ItemClass::Launchpad;
-    window.setItemsForTesting({startMenu, launchpadItem});
+    DockWindowTestApi::setItems(window, {startMenu, launchpadItem});
     applyDropBaseline(window);
 
-    const QPoint target = window.iconRectForTesting(1).center();
+    const QPoint target = DockWindowTestApi::iconRect(window, 1).center();
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
     sendDragEnter(window, mime, target);
     sendDragMove(window, mime, target);
 
     // 关键断言：启动台下标的 1 时，Folder 落点必须仍是 -1，不能同时落到 0 号条目
-    QCOMPARE(window.externalDropLaunchPadIndexForTesting(), qsizetype(1));
-    QCOMPARE(window.externalDropFolderIndexForTesting(), qsizetype(-1));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropLaunchPadIndex(window), qsizetype(1));
+    QCOMPARE(DockWindowTestApi::externalDropFolderIndex(window), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
 
     sendDrop(window, mime, target);
-    QCOMPARE(window.itemsForTesting().size(), 2);
+    QCOMPARE(DockWindowTestApi::items(window).size(), 2);
     QFile file(launchpadPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QJsonArray items =
@@ -1683,8 +1703,8 @@ void DockWindowTest::dropOnDock_insertsAtIndex()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(3));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(3));
     applyDropBaseline(window);
 
     // 第 0 与第 1 个图标之间 = 插入下标 1
@@ -1693,10 +1713,10 @@ void DockWindowTest::dropOnDock_insertsAtIndex()
     fillLocalFileMime(mime, {filePath});
     sendDragEnter(window, mime, local);
     sendDragMove(window, mime, local);
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(1));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(1));
     sendDrop(window, mime, local);
 
-    const QList<my_dock::core::DockItem> after = window.itemsForTesting();
+    const QList<my_dock::core::DockItem> after = DockWindowTestApi::items(window);
     QCOMPARE(after.size(), 4);
     QCOMPARE(after.at(0).name, QStringLiteral("app-0"));
     QCOMPARE(after.at(1).name, QStringLiteral("dropped-one"));
@@ -1717,7 +1737,7 @@ void DockWindowTest::dropOnDock_insertsAtIndex()
     fillLocalFileMime(duplicate, {filePath});
     sendDragEnter(window, duplicate, local);
     sendDrop(window, duplicate, local);
-    QCOMPARE(window.itemsForTesting().size(), 4);
+    QCOMPARE(DockWindowTestApi::items(window).size(), 4);
 }
 
 void DockWindowTest::dropMultipleFiles_insertsAll()
@@ -1730,8 +1750,8 @@ void DockWindowTest::dropMultipleFiles_insertsAll()
     QVERIFY(!second.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(2));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(2));
     applyDropBaseline(window);
 
     const QPoint local = slotBoundary(window, 0);  // 插到 app-0 与 app-1 之间
@@ -1740,7 +1760,7 @@ void DockWindowTest::dropMultipleFiles_insertsAll()
     sendDragEnter(window, mime, local);
     sendDrop(window, mime, local);
 
-    const QList<my_dock::core::DockItem> after = window.itemsForTesting();
+    const QList<my_dock::core::DockItem> after = DockWindowTestApi::items(window);
     QCOMPARE(after.size(), 4);
     // 一次拖入保持拖拽里的顺序，都落在同一个落点、后面的依次后移
     QCOMPARE(after.at(1).name, QStringLiteral("multi-a"));
@@ -1785,8 +1805,8 @@ void DockWindowTest::dropShortcut_usesTargetNameAndAppClass()
     }
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(1));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(1));
     applyDropBaseline(window);
 
     const QPoint local = slotBoundary(window, 0);  // 追加到末尾
@@ -1795,8 +1815,8 @@ void DockWindowTest::dropShortcut_usesTargetNameAndAppClass()
     sendDragEnter(window, mime, local);
     sendDrop(window, mime, local);
 
-    QCOMPARE(window.itemsForTesting().size(), 2);
-    const my_dock::core::DockItem added = window.itemsForTesting().at(1);
+    QCOMPARE(DockWindowTestApi::items(window).size(), 2);
+    const my_dock::core::DockItem added = DockWindowTestApi::items(window).at(1);
     // target 保留 .lnk 本体：启动时由 shell 套用快捷方式里的参数 / 工作目录
     QCOMPARE(added.target, QFileInfo(shortcut).absoluteFilePath());
     QVERIFY2(added.itemClass == my_dock::core::ItemClass::App, "a .lnk must be an App item");
@@ -1812,8 +1832,8 @@ void DockWindowTest::externalDrag_suppressesAutoHide()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(2));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(2));
     applyDropBaseline(window, 80);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
@@ -1821,7 +1841,7 @@ void DockWindowTest::externalDrag_suppressesAutoHide()
         QSKIP("window could not be exposed on this session");
     }
 
-    const QPoint local = window.iconRectForTesting(0).center();
+    const QPoint local = DockWindowTestApi::iconRect(window, 0).center();
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
 
@@ -1829,23 +1849,25 @@ void DockWindowTest::externalDrag_suppressesAutoHide()
     QEvent leave(QEvent::Leave);
     QApplication::sendEvent(&window, &leave);
     QTest::qWait(20);
-    QVERIFY2(!window.dockHiddenForTesting(), "hide delay must not elapse within 20ms");
+    QVERIFY2(!DockWindowTestApi::dockHidden(window), "hide delay must not elapse within 20ms");
 
     // 拖拽压上来必须撤销已排的隐藏：dock 在拖动中滑走的话用户无处释放
     sendDragEnter(window, mime, local);
-    QVERIFY2(window.externalDragActiveForTesting(), "drag enter must switch the drop state on");
+    QVERIFY2(DockWindowTestApi::externalDragActive(window),
+             "drag enter must switch the drop state on");
     QTest::qWait(240);
-    QVERIFY2(!window.dockHiddenForTesting(),
+    QVERIFY2(!DockWindowTestApi::dockHidden(window),
              "auto-hide must be suppressed while an external drag is over the dock");
 
     // 拖离：状态复位、占位块收回，自动隐藏交还状态机
     sendDragLeave(window);
-    QVERIFY2(!window.externalDragActiveForTesting(), "drag leave must reset the drag state");
-    QVERIFY2(!window.externalDropIndicatorActiveForTesting(),
+    QVERIFY2(!DockWindowTestApi::externalDragActive(window),
+             "drag leave must reset the drag state");
+    QVERIFY2(!DockWindowTestApi::externalDropIndicatorActive(window),
              "the drop indicator must be gone after the drag leaves");
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
-    QCOMPARE(window.externalDropFolderIndexForTesting(), qsizetype(-1));
-    QTRY_VERIFY2(window.externalDropOpenForTesting() < 0.02,
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
+    QCOMPARE(DockWindowTestApi::externalDropFolderIndex(window), qsizetype(-1));
+    QTRY_VERIFY2(DockWindowTestApi::externalDropOpen(window) < 0.02,
                  "the placeholder must retract after the drag leaves");
 }
 
@@ -1857,46 +1879,47 @@ void DockWindowTest::externalDrag_updatesInsertIndexAndOffsets()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(4));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(4));
     applyDropBaseline(window);
 
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
-    sendDragEnter(window, mime, window.iconRectForTesting(0).center());
-    QVERIFY2(window.externalDragActiveForTesting(), "drag enter must switch the drop state on");
+    sendDragEnter(window, mime, DockWindowTestApi::iconRect(window, 0).center());
+    QVERIFY2(DockWindowTestApi::externalDragActive(window),
+             "drag enter must switch the drop state on");
 
     // 落在第 1、2 个图标之间：插入下标 2，其后的条目要让开一格
     sendDragMove(window, mime, slotBoundary(window, 1));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(2));
-    const qreal stride = window.dropSlotStrideForTesting();
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(2));
+    const qreal stride = DockWindowTestApi::dropSlotStride(window);
     QVERIFY2(stride > 0.0, "the slot stride must be positive");
-    QVERIFY2(qAbs(window.externalDropOffsetForTesting(0)) < 0.5,
+    QVERIFY2(qAbs(DockWindowTestApi::externalDropOffset(window, 0)) < 0.5,
              "items before the gap must not move");
-    QTRY_VERIFY2(qAbs(window.externalDropOffsetForTesting(2) - stride) < 1.0,
+    QTRY_VERIFY2(qAbs(DockWindowTestApi::externalDropOffset(window, 2) - stride) < 1.0,
                  "items after the gap must make room for one slot");
-    QTRY_VERIFY2(qAbs(window.externalDropOffsetForTesting(3) - stride) < 1.0,
+    QTRY_VERIFY2(qAbs(DockWindowTestApi::externalDropOffset(window, 3) - stride) < 1.0,
                  "every item after the gap shifts by the same slot");
-    QTRY_VERIFY2(window.externalDropOpenForTesting() > 0.9,
+    QTRY_VERIFY2(DockWindowTestApi::externalDropOpen(window) > 0.9,
                  "the insertion placeholder must open up");
 
     // 落点前移一格：目标重算，新落点之后的条目重新让位
     sendDragMove(window, mime, slotBoundary(window, 0));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(1));
-    QTRY_VERIFY2(qAbs(window.externalDropOffsetForTesting(1) - stride) < 1.0,
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(1));
+    QTRY_VERIFY2(qAbs(DockWindowTestApi::externalDropOffset(window, 1) - stride) < 1.0,
                  "the new gap must open after the first item");
-    QVERIFY2(qAbs(window.externalDropOffsetForTesting(0)) < 0.5,
+    QVERIFY2(qAbs(DockWindowTestApi::externalDropOffset(window, 0)) < 0.5,
              "the first item stays before the gap");
 
     // 拖离：指示器与让位偏移一起收回；落点下标保留到下一轮拖拽（松手落库要用它）
     sendDragLeave(window);
-    QVERIFY(!window.externalDragActiveForTesting());
-    QVERIFY2(!window.externalDropIndicatorActiveForTesting(),
+    QVERIFY(!DockWindowTestApi::externalDragActive(window));
+    QVERIFY2(!DockWindowTestApi::externalDropIndicatorActive(window),
              "the drop indicator must be gone after the drag leaves");
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(1));
-    QTRY_VERIFY2(qAbs(window.externalDropOffsetForTesting(1)) < 0.5,
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(1));
+    QTRY_VERIFY2(qAbs(DockWindowTestApi::externalDropOffset(window, 1)) < 0.5,
                  "the shift must retract after the drag leaves");
-    QTRY_VERIFY2(window.externalDropOpenForTesting() < 0.02,
+    QTRY_VERIFY2(DockWindowTestApi::externalDropOpen(window) < 0.02,
                  "the placeholder must retract after the drag leaves");
 }
 void DockWindowTest::dropAtGapBoundary_landsAtShownIndex()
@@ -1907,8 +1930,8 @@ void DockWindowTest::dropAtGapBoundary_landsAtShownIndex()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(3));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(3));
     applyDropBaseline(window);
 
     // 精确落在第 0 / 1 个图标中心的中点：再往右一点就会被判成下标 2
@@ -1917,12 +1940,12 @@ void DockWindowTest::dropAtGapBoundary_landsAtShownIndex()
     fillLocalFileMime(mime, {filePath});
     sendDragEnter(window, mime, boundary);
     sendDragMove(window, mime, boundary);
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(1));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(1));
 
     sendDrop(window, mime, boundary);
-    QCOMPARE(window.itemsForTesting().size(), 4);
-    QCOMPARE(window.itemsForTesting().at(1).name, QStringLiteral("boundary"));
-    QCOMPARE(window.itemsForTesting().at(2).name, QStringLiteral("app-1"));
+    QCOMPARE(DockWindowTestApi::items(window).size(), 4);
+    QCOMPARE(DockWindowTestApi::items(window).at(1).name, QStringLiteral("boundary"));
+    QCOMPARE(DockWindowTestApi::items(window).at(2).name, QStringLiteral("app-1"));
 }
 
 void DockWindowTest::dropPastBoundary_keepsLastDragFrameIndex()
@@ -1933,8 +1956,8 @@ void DockWindowTest::dropPastBoundary_keepsLastDragFrameIndex()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(3));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(3));
     applyDropBaseline(window);
 
     const QPoint boundary = slotBoundary(window, 0);
@@ -1942,16 +1965,16 @@ void DockWindowTest::dropPastBoundary_keepsLastDragFrameIndex()
     fillLocalFileMime(mime, {filePath});
     sendDragEnter(window, mime, boundary);
     sendDragMove(window, mime, boundary);
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(1));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(1));
 
     // 真实拖放里 release 位置可能与最后一帧差几个像素：越过第 1 个图标中心后按坐标重算
     // 会得到下标 2，但用户看到的是下标 1 的占位块。落点必须以最后一帧为准，
     // 否则「收起额外槽 + 条重新居中」之后重算会差一格
-    const QPoint release = window.iconRectForTesting(1).center() + QPoint(2, 0);
+    const QPoint release = DockWindowTestApi::iconRect(window, 1).center() + QPoint(2, 0);
     sendDrop(window, mime, release);
-    QCOMPARE(window.itemsForTesting().size(), 4);
-    QCOMPARE(window.itemsForTesting().at(1).name, QStringLiteral("past-boundary"));
-    QCOMPARE(window.itemsForTesting().at(2).name, QStringLiteral("app-1"));
+    QCOMPARE(DockWindowTestApi::items(window).size(), 4);
+    QCOMPARE(DockWindowTestApi::items(window).at(1).name, QStringLiteral("past-boundary"));
+    QCOMPARE(DockWindowTestApi::items(window).at(2).name, QStringLiteral("app-1"));
 }
 
 void DockWindowTest::dropWithoutDragMove_fallsBackToReleasePoint()
@@ -1962,8 +1985,8 @@ void DockWindowTest::dropWithoutDragMove_fallsBackToReleasePoint()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(3));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(3));
     applyDropBaseline(window);
 
     // 只有 DragEnter：没有任何拖动帧，窗口也没有为插入位多留格子
@@ -1971,14 +1994,14 @@ void DockWindowTest::dropWithoutDragMove_fallsBackToReleasePoint()
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
     sendDragEnter(window, mime, boundary);
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
-    QVERIFY(!window.externalDropIndicatorActiveForTesting());
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
+    QVERIFY(!DockWindowTestApi::externalDropIndicatorActive(window));
 
     // 兜底路径：按松手坐标算一次，仍然落在 app-0 与 app-1 之间
     sendDrop(window, mime, boundary);
-    QCOMPARE(window.itemsForTesting().size(), 4);
-    QCOMPARE(window.itemsForTesting().at(1).name, QStringLiteral("no-move"));
-    QCOMPARE(window.itemsForTesting().at(2).name, QStringLiteral("app-1"));
+    QCOMPARE(DockWindowTestApi::items(window).size(), 4);
+    QCOMPARE(DockWindowTestApi::items(window).at(1).name, QStringLiteral("no-move"));
+    QCOMPARE(DockWindowTestApi::items(window).at(2).name, QStringLiteral("app-1"));
 }
 void DockWindowTest::extraSlotRearmsOnlyAfterAnimation()
 {
@@ -1988,17 +2011,17 @@ void DockWindowTest::extraSlotRearmsOnlyAfterAnimation()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(3));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(3));
     applyDropBaseline(window);
 
     const qint32 baseWidth = window.width();
-    const qint32 stride = qRound(window.dropSlotStrideForTesting());
+    const qint32 stride = qRound(DockWindowTestApi::dropSlotStride(window));
     QVERIFY2(stride > 0, "the slot stride must be positive");
 
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
-    sendDragEnter(window, mime, window.iconRectForTesting(0).center());
+    sendDragEnter(window, mime, DockWindowTestApi::iconRect(window, 0).center());
     sendDragMove(window, mime, slotBoundary(window, 0));
     const qint32 grownWidth = window.width();
     QVERIFY2(grownWidth >= baseWidth + stride - 1, "insert mode must widen the dock by one slot");
@@ -2033,29 +2056,29 @@ void DockWindowTest::dragAcrossFolder_keepsGeometry()
     items.prepend(folder);
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(items);
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, items);
     applyDropBaseline(window);
 
     const qint32 baseWidth = window.width();
     QMimeData mime;
     fillLocalFileMime(mime, {filePath});
-    sendDragEnter(window, mime, window.iconRectForTesting(0).center());
+    sendDragEnter(window, mime, DockWindowTestApi::iconRect(window, 0).center());
     sendDragMove(window, mime, slotBoundary(window, 1));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(2));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(2));
     const qint32 grownWidth = window.width();
     QVERIFY2(grownWidth > baseWidth, "the first insert-mode frame must widen the dock");
 
     // 扫到 Folder 图标上：进入 Folder 模式，但窗口几何不能跟着变
     // （否则每次扫过带 Folder 的 dock 都会重算几何 + 预热图标 + 预热背景 + AppBar 预留）
-    sendDragMove(window, mime, window.iconRectForTesting(0).center());
-    QCOMPARE(window.externalDropFolderIndexForTesting(), qsizetype(0));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(-1));
+    sendDragMove(window, mime, DockWindowTestApi::iconRect(window, 0).center());
+    QCOMPARE(DockWindowTestApi::externalDropFolderIndex(window), qsizetype(0));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(-1));
     QCOMPARE(window.width(), grownWidth);
 
     // 再扫回插入位：几何仍然不变
     sendDragMove(window, mime, slotBoundary(window, 1));
-    QCOMPARE(window.externalDropInsertIndexForTesting(), qsizetype(2));
+    QCOMPARE(DockWindowTestApi::externalDropInsertIndex(window), qsizetype(2));
     QCOMPARE(window.width(), grownWidth);
 
     sendDragLeave(window);
@@ -2069,8 +2092,8 @@ void DockWindowTest::dropCancelsPendingAutoHide()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting(makeAppItems(2));
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, makeAppItems(2));
     // 80ms 隐藏延迟：落点后只要排上隐藏，200ms 内一定滑走
     applyDropBaseline(window, 80);
     window.show();
@@ -2087,10 +2110,10 @@ void DockWindowTest::dropCancelsPendingAutoHide()
     // UrlDropHandler 先发 dragActiveChanged(false)，再发 pathsDropped；前者在光标不在
     // dock 上时会排隐藏（underMouse 不可靠），落点分支必须把它撤掉
     sendDrop(window, mime, local);
-    QCOMPARE(window.itemsForTesting().size(), 3);
+    QCOMPARE(DockWindowTestApi::items(window).size(), 3);
 
     QTest::qWait(240);
-    QVERIFY2(!window.dockHiddenForTesting(),
+    QVERIFY2(!DockWindowTestApi::dockHidden(window),
              "a successful drop must not leave an auto-hide pending");
 }
 
@@ -2117,8 +2140,8 @@ void DockWindowTest::folderMenuDrop_targetsFolderById()
     folderB.itemClass = my_dock::core::ItemClass::Folder;
 
     my_dock::ui::DockWindow window;
-    window.setHostAutoStartForTesting(false);
-    window.setItemsForTesting({folderA, folderB});
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, {folderA, folderB});
     applyDropBaseline(window);
     window.show();
     if (!QTest::qWaitForWindowExposed(&window))
@@ -2127,7 +2150,7 @@ void DockWindowTest::folderMenuDrop_targetsFolderById()
     }
 
     // 点击 A（带子项的 Folder）弹出菜单
-    const QPointF iconCenter = window.iconRectForTesting(0).center();
+    const QPointF iconCenter = DockWindowTestApi::iconRect(window, 0).center();
     const QPointF iconGlobal = window.mapToGlobal(iconCenter.toPoint());
     QMouseEvent press(QEvent::MouseButtonPress, iconCenter, iconGlobal, Qt::LeftButton,
                       Qt::LeftButton, Qt::NoModifier);
@@ -2144,9 +2167,9 @@ void DockWindowTest::folderMenuDrop_targetsFolderById()
     folderC.id = QStringLiteral("folder-c");
     folderC.name = QStringLiteral("菜单C");
     folderC.itemClass = my_dock::core::ItemClass::Folder;
-    QList<my_dock::core::DockItem> reordered = window.itemsForTesting();
+    QList<my_dock::core::DockItem> reordered = DockWindowTestApi::items(window);
     reordered.prepend(folderC);
-    window.setItemsForTesting(reordered);
+    DockWindowTestApi::setItems(window, reordered);
 
     // 往菜单里拖入一个文件并松手
     const QPoint menuPoint = menu->rect().center();
@@ -2157,7 +2180,7 @@ void DockWindowTest::folderMenuDrop_targetsFolderById()
 
     const auto childCountOf = [&window](const QString& id) -> qsizetype
     {
-        for (const my_dock::core::DockItem& item : window.itemsForTesting())
+        for (const my_dock::core::DockItem& item : DockWindowTestApi::items(window))
         {
             if (item.id == id)
             {
