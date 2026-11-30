@@ -54,8 +54,8 @@ struct LaunchPadControllerTestApi
     static qint32 animationFrameInterval(const LaunchPadController& controller)
     {
         return controller.m_window != nullptr
-               ? LaunchPadWindowTestApi::animationFrameInterval(*controller.m_window)
-               : -1;
+                   ? LaunchPadWindowTestApi::animationFrameInterval(*controller.m_window)
+                   : -1;
     }
 };
 }  // namespace my_dock::ui
