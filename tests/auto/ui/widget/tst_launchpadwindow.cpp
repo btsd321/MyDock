@@ -46,6 +46,9 @@
 #include <QtTest/QtTest>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "launcher/LaunchPadModelTestApi.hpp"
+using my_dock::launcher::LaunchPadModelTestApi;
+
 #include "ui/common/UrlDropHandler.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "ui/launchpad/LaunchPadWindowTestApi.hpp"

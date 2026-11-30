@@ -25,6 +25,8 @@
 #include <QtTest/QtTest>
 
 #include "render/SkinPainter.hpp"
+#include "render/SkinPainterTestApi.hpp"
+using my_dock::render::SkinPainterTestApi;
 
 namespace render = my_dock::render;
 
@@ -415,7 +417,7 @@ void SkinPainterTest::paintBackground_devicePixelRatioIsPreserved()
     render::SkinPainter painter(withBottomSegments(m_leftPng, m_middlePng, m_rightPng));
     // 逻辑 100×64、DPR=2：物理画布 200×128
     const QImage canvas = renderBackground(painter, QRect(0, 0, 100, 64), Qt::BottomEdge, 2.0);
-    const QList<QPixmap> cached = painter.cachedBackgroundsForTesting();
+    const QList<QPixmap> cached = SkinPainterTestApi::cachedBackgrounds(painter);
     QCOMPARE(cached.size(), qsizetype(1));
     QCOMPARE(cached.first().devicePixelRatio(), 2.0);
     QCOMPARE(cached.first().deviceIndependentSize(), QSizeF(100.0, 64.0));
@@ -429,20 +431,20 @@ void SkinPainterTest::paintBackground_cacheHitPrewarmAndFullClear()
     render::SkinPainter painter(withBottomSegments(m_leftPng, m_middlePng, m_rightPng));
     const QRect target(0, 0, 120, 40);
     const QImage first = renderBackground(painter, target, Qt::BottomEdge);
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     // 预热命中缓存：不重新合成，也不碰画笔
     painter.prewarmBackground(target, Qt::BottomEdge, 1.0);
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     // 第二次绘制仍然命中，像素完全一致
     const QImage second = renderBackground(painter, target, Qt::BottomEdge);
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     QVERIFY(second == first);
     // 33 个不同宽度 = 33 个不同缓存键；上限 32，第 33 次写入前整表清空
     for (qint32 index = 0; index < 33; ++index)
     {
         renderBackground(painter, QRect(0, 0, 120 + index, 40), Qt::BottomEdge);
     }
-    QCOMPARE(painter.cachedBackgroundsForTesting().size(), qsizetype(1));
+    QCOMPARE(SkinPainterTestApi::cachedBackgrounds(painter).size(), qsizetype(1));
 }
 
 void SkinPainterTest::paintBackground_setOpacityKeepsCache()
@@ -450,16 +452,16 @@ void SkinPainterTest::paintBackground_setOpacityKeepsCache()
     render::SkinPainter painter(withBottomSegments(m_leftPng, m_middlePng, m_rightPng));
     const QRect target(0, 0, 120, 40);
     renderBackground(painter, target, Qt::BottomEdge);
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     // 只调透明度：缓存不清、不重新合成，下次绘制立刻按新 Alpha 输出
     painter.setOpacity(50);
-    QCOMPARE(painter.cachedBackgroundsForTesting().size(), qsizetype(1));
+    QCOMPARE(SkinPainterTestApi::cachedBackgrounds(painter).size(), qsizetype(1));
     verifySamples(renderBackground(painter, target, Qt::BottomEdge),
                   {{12, 20, QColor(255, 0, 0, 128)}});
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     // 换肤才清缓存；透明度越界按边界截断
     painter.setSkin(makeBaseSkin());
-    QCOMPARE(painter.cachedBackgroundsForTesting().size(), qsizetype(0));
+    QCOMPARE(SkinPainterTestApi::cachedBackgrounds(painter).size(), qsizetype(0));
     painter.setOpacity(250);
     QCOMPARE(painter.skin().opacity, qint32(100));
     painter.setOpacity(-5);
@@ -475,16 +477,16 @@ void SkinPainterTest::paintBackground_missingImageFallsBackToColor()
     verifySamples(renderBackground(painter, QRect(0, 0, 200, 80), Qt::BottomEdge),
                   {{100, 40, QColor(18, 18, 22, 204)}, {0, 0, Qt::transparent}});
     // 缓存里留一条空位图（负缓存），同键第二次不再合成
-    const QList<QPixmap> cached = painter.cachedBackgroundsForTesting();
+    const QList<QPixmap> cached = SkinPainterTestApi::cachedBackgrounds(painter);
     QCOMPARE(cached.size(), qsizetype(1));
     QVERIFY(cached.first().isNull());
-    const qint32 count = painter.composeCountForTesting();
+    const qint32 count = SkinPainterTestApi::composeCount(painter);
     renderBackground(painter, QRect(0, 0, 200, 80), Qt::BottomEdge);
-    QCOMPARE(painter.composeCountForTesting(), count);
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), count);
     // 换尺寸也不合成：坏图已按路径记住，直接短路并按颜色绘制
     verifySamples(renderBackground(painter, QRect(0, 0, 160, 80), Qt::BottomEdge),
                   {{80, 40, QColor(18, 18, 22, 204)}});
-    QCOMPARE(painter.composeCountForTesting(), count);
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), count);
 }
 
 void SkinPainterTest::paintBackground_narrowTargetClampsEndSegments()
@@ -503,7 +505,7 @@ void SkinPainterTest::paintBackground_stretchedReusesQuantizedCache()
     // 逐帧变长的 dock 条：按量化尺寸预热一次（这里量化到 128，本帧窗口 120）
     const QSize cached(128, 32);
     painter.prewarmBackground(QRect(QPoint(0, 0), cached), Qt::BottomEdge, 1.0);
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
 
     const QRect target(0, 0, 120, 32);
     const QImage canvas = renderWith(QSize(120, 32),
@@ -516,7 +518,7 @@ void SkinPainterTest::paintBackground_stretchedReusesQuantizedCache()
                                          QCOMPARE(target_.opacity(), 0.5);
                                      });
     // 命中量化缓存：只拉伸贴图，不重新合成（否则每帧都要读图 + 建全尺寸画布）
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     // 拉伸后整条仍被覆盖：两端色块落在正确的一侧，中间没有留白
     QCOMPARE(alphaBoundingBox(canvas), target);
     verifySamples(canvas, {{4, 16, QColor(255, 0, 0, 128)}, {115, 16, QColor(0, 0, 255, 128)}});
@@ -534,7 +536,7 @@ void SkinPainterTest::paintBackground_stretchedReusesQuantizedCache()
                        painter.paintBackgroundStretched(target_, QRect(0, 0, 96, 32), QSize(96, 32),
                                                         Qt::BottomEdge, 1.0);
                    });
-    QCOMPARE(painter.composeCountForTesting(), qint32(2));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(2));
     verifySamples(missing, {{6, 16, Qt::red}, {91, 16, Qt::blue}});
 }
 
@@ -546,7 +548,7 @@ void SkinPainterTest::paintBackground_stretchedVerticalHighDpr()
     render::SkinPainter painter(withBottomSegments(m_leftPng, m_middlePng, m_rightPng));
     const QSize cached(32, 128);
     painter.prewarmBackground(QRect(QPoint(0, 0), cached), Qt::LeftEdge, 2.0);
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
 
     const QRect target(0, 0, 32, 120);
     const QImage canvas =
@@ -556,7 +558,7 @@ void SkinPainterTest::paintBackground_stretchedVerticalHighDpr()
                        target_.scale(2.0, 2.0);
                        painter.paintBackgroundStretched(target_, target, cached, Qt::LeftEdge, 2.0);
                    });
-    QCOMPARE(painter.composeCountForTesting(), qint32(1));
+    QCOMPARE(SkinPainterTestApi::composeCount(painter), qint32(1));
     // 整条（含两端）都被覆盖，交叉轴没有被拉伸
     QCOMPARE(alphaBoundingBox(canvas), QRect(0, 0, 64, 240));
 

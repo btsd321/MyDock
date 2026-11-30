@@ -4,5 +4,6 @@
 mydock_add_tests_in_dir(
     LIBS       my_dock_render
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/render/SkinPainter.cpp
+    INCLUDES   ${CMAKE_SOURCE_DIR}/tests/support
     LABELS     unit
 )
