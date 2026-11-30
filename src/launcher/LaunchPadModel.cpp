@@ -691,7 +691,7 @@ bool LaunchPadModel::rebuildIndex(QString* error)
     }
     scanPathDirs(pathDirs, m_entries, seenTargets, m_shortcutResolver, m_indexFilteringEnabled);
 
-    sortEntries(m_entries, m_launchCounts);
+    sortEntriesByPopularity();
     qCInfo(lcLauncher) << "launchpad index built, entries" << m_entries.size();
     return true;
 }
@@ -825,27 +825,14 @@ void LaunchPadModel::recordLaunch(const QString& id)
     const qint32 next = current >= kMaxLaunchCount ? kMaxLaunchCount : current + 1;
     m_launchCounts.insert(id, next);
     // 启动次数变化会影响索引顺序，原地重排，让 entries() 也立刻反映新顺序
+    sortEntriesByPopularity();
+}
+
+void LaunchPadModel::sortEntriesByPopularity()
+{
     sortEntries(m_entries, m_launchCounts);
 }
 
-#if defined(MYDOCK_TESTING)
-void LaunchPadModel::setScanRootsForTesting(const QStringList& programRoots,
-                                            const QStringList& desktopRoots,
-                                            const QStringList& pathDirs)
-{
-    m_scanRoots.programs = programRoots;
-    m_scanRoots.desktops = desktopRoots;
-    m_scanRoots.pathDirs = pathDirs;
-    m_scanRoots.injected = true;
-}
-
-void LaunchPadModel::setEntriesForTesting(const QList<LaunchEntry>& entries)
-{
-    m_entries = entries;
-    m_nameKeyCache.clear();
-    sortEntries(m_entries, m_launchCounts);
-}
-#endif  // MYDOCK_TESTING
 LaunchPadModel::NameKeys LaunchPadModel::nameKeysFor(const QString& name) const
 {
     // 以名称为键：缓存内容完全由名称决定，因此不依赖条目 id 的非空与唯一性
@@ -863,10 +850,4 @@ LaunchPadModel::NameKeys LaunchPadModel::nameKeysFor(const QString& name) const
     return keys;
 }
 
-#if defined(MYDOCK_TESTING)
-qint32 LaunchPadModel::launchCount(const QString& id) const
-{
-    return m_launchCounts.value(id, 0);
-}
-#endif  // MYDOCK_TESTING
 }  // namespace my_dock::launcher

@@ -175,17 +175,6 @@ void SkinPainter::clearCache()
     m_failedImages.clear();
 }
 
-#ifdef MYDOCK_TESTING
-QList<QPixmap> SkinPainter::cachedBackgroundsForTesting() const
-{
-    return m_backgroundCache.values();
-}
-qint32 SkinPainter::composeCountForTesting() const
-{
-    return m_composeCount;
-}
-#endif
-
 void SkinPainter::prewarmBackground(const QRect& target, Qt::Edge edge, qreal dpr)
 {
     if (target.isEmpty())

@@ -400,44 +400,4 @@ inline QString hotkeyJsonKey(qsizetype index)
     }
 }
 
-#ifdef MYDOCK_TESTING
-/**
- * @brief 列出全部规范键名（**仅测试目标可见**）。
- * @return 受支持的键名（含具名键、字母、数字与 F1–F24）。
- * @note 用例用它断言「DockModel 落盘的规范键名」都能被 `QKeySequence::fromString()` 解析回来。
- *       生产代码不需要这份清单，所以用 MYDOCK_TESTING 门控，不在生产头文件里导出测试辅助
- *       （与 LaunchPadModel 等测试专用 API 的门控约定一致）。
- */
-inline QList<QString> hotkeyKeyNames()
-{
-    const QString letters = QStringLiteral("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-    const QString digits = QStringLiteral("0123456789");
-
-    QList<QString> names;
-    names.reserve(hotkey_text_detail::kKeyAliases.size() + letters.size() + digits.size() +
-                  hotkey_text_detail::kMaxFunctionKey);
-    for (const hotkey_text_detail::KeyAlias& alias : hotkey_text_detail::kKeyAliases)
-    {
-        const QString name = QString::fromLatin1(alias.canonical);
-        if (!names.contains(name))
-        {
-            names.append(name);
-        }
-    }
-    for (const QChar& letter : letters)
-    {
-        names.append(QString(letter));
-    }
-    for (const QChar& digit : digits)
-    {
-        names.append(QString(digit));
-    }
-    for (qint32 number = hotkey_text_detail::kMinFunctionKey;
-         number <= hotkey_text_detail::kMaxFunctionKey; ++number)
-    {
-        names.append(QStringLiteral("F%1").arg(number));
-    }
-    return names;
-}
-#endif  // MYDOCK_TESTING
 }  // namespace my_dock::core

@@ -27,6 +27,7 @@
 
 namespace my_dock::launcher
 {
+struct LaunchPadModelTestApi;  ///< 用例专用入口（tests/support/launcher/）
 /**
  * @brief 条目来源：索引扫描的三类根目录。
  *
@@ -203,33 +204,9 @@ public:
     const LaunchPadSettings& settings() const override;
     void recordLaunch(const QString& id) override;
 
-#if defined(MYDOCK_TESTING)
-    // ---- 测试专用接口：只在定义了 MYDOCK_TESTING 的测试目标里可见 ----
-
-    /**
-     * @brief 注入索引扫描根目录，替代系统默认位置。
-     * @param programRoots 开始菜单根目录列表（递归扫描）。
-     * @param desktopRoots 桌面根目录列表（只扫当前层）。
-     * @param pathDirs PATH 目录列表（只扫当前层的 *.exe）。
-     * @note 仅供单元测试使用：注入后 rebuildIndex() 不再读取真实开始菜单与 PATH，
-     *       用例因此可以在临时目录里构造可预期的扫描结果。
-     */
-    void setScanRootsForTesting(const QStringList& programRoots, const QStringList& desktopRoots,
-                                const QStringList& pathDirs);
-
-    /**
-     * @brief 直接替换索引条目，跳过文件系统扫描。
-     * @param entries 新条目列表。
-     * @note 仅供单元测试使用：过滤、排序用例不依赖真实扫描。
-     */
-    void setEntriesForTesting(const QList<LaunchEntry>& entries);
-
-    /**
-     * @brief 查询某个条目累计启动次数。
-     * @param id 条目稳定标识。
-     * @return 启动次数；从未记录过时返回 0。
-     */
-    qint32 launchCount(const QString& id) const;
+#ifdef MYDOCK_TESTING
+    // 用例专用接口收在 LaunchPadModelTestApi（tests/support/launcher/）。
+    friend struct LaunchPadModelTestApi;
 #endif  // MYDOCK_TESTING
 
 private:
@@ -249,7 +226,7 @@ private:
      * @brief 索引扫描根目录集合。
      *
      * @details 正常运行时由 defaultProgramRoots() 等函数填充；测试通过
-     *          setScanRootsForTesting() 注入临时目录，此时 injected 为 true，
+     *          `LaunchPadModelTestApi::setScanRoots()` 注入临时目录，此时 injected 为 true，
      *          rebuildIndex() 不再读取系统默认位置。
      */
     struct ScanRoots
@@ -305,11 +282,14 @@ private:
 
     std::function<QString(const QString&)> m_shortcutResolver;  ///< 快捷方式解析器（可空）
     bool m_indexFilteringEnabled{false};                        ///< 是否过滤系统/卸载类入口
-    QList<LaunchEntry> m_entries;                               ///< 索引结果
-    LaunchPadSettings m_settings;                               ///< 外观设置
-    QHash<QString, qint32> m_launchCounts;                      ///< 条目 id → 启动次数
-    ScanRoots m_scanRoots;  ///< 扫描根目录；默认空表示用系统位置
-    /// 名称 → 匹配键缓存；rebuildIndex() / setEntriesForTesting() 时清空
+    /// @brief 按启动次数重排 m_entries（常用优先）；条目或计数变化后调用。
+    void sortEntriesByPopularity();
+
+    QList<LaunchEntry> m_entries;           ///< 索引结果
+    LaunchPadSettings m_settings;           ///< 外观设置
+    QHash<QString, qint32> m_launchCounts;  ///< 条目 id → 启动次数
+    ScanRoots m_scanRoots;                  ///< 扫描根目录；默认空表示用系统位置
+    /// 名称 → 匹配键缓存；rebuildIndex() / 测试注入条目时清空
     mutable QHash<QString, NameKeys> m_nameKeyCache;
 };
 }  // namespace my_dock::launcher

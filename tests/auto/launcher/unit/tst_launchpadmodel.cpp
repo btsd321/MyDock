@@ -17,6 +17,7 @@
 #include <QtTest/QtTest>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "launcher/LaunchPadModelTestApi.hpp"
 #include "launcher/PinyinTable.hpp"
 
 namespace
@@ -24,6 +25,7 @@ namespace
 using my_dock::launcher::EntrySource;
 using my_dock::launcher::LaunchEntry;
 using my_dock::launcher::LaunchPadModel;
+using my_dock::launcher::LaunchPadModelTestApi;
 namespace launcher = my_dock::launcher;
 
 /**
@@ -265,7 +267,7 @@ void LaunchPadModelTest::setSettings_clampsAreaAndOpacity()
 void LaunchPadModelTest::filter_emptyQuery_returnsAll()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(makeNumberedEntries(5));
+    LaunchPadModelTestApi::setEntries(model, makeNumberedEntries(5));
 
     QCOMPARE(model.filter(QString()).size(), static_cast<qsizetype>(5));
     QCOMPARE(model.filter(QStringLiteral("   ")).size(), static_cast<qsizetype>(5));
@@ -277,11 +279,11 @@ void LaunchPadModelTest::filter_emptyQuery_returnsAll()
 void LaunchPadModelTest::filter_substring_isCaseInsensitive()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("npp"), QStringLiteral("Notepad++"),
-                       QStringLiteral("C:/apps/notepad++.exe")),
-         makeTestEntry(QStringLiteral("wt"), QStringLiteral("Windows Terminal"),
-                       QStringLiteral("C:/apps/wt.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("npp"), QStringLiteral("Notepad++"),
+                              QStringLiteral("C:/apps/notepad++.exe")),
+                makeTestEntry(QStringLiteral("wt"), QStringLiteral("Windows Terminal"),
+                              QStringLiteral("C:/apps/wt.exe"))});
 
     const QList<LaunchEntry> lower = model.filter(QStringLiteral("pad"));
     QCOMPARE(lower.size(), static_cast<qsizetype>(1));
@@ -299,11 +301,11 @@ void LaunchPadModelTest::filter_substring_isCaseInsensitive()
 void LaunchPadModelTest::filter_latinInitials_match()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
-                       QStringLiteral("C:/apps/code.exe")),
-         makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
-                       QStringLiteral("C:/apps/calc.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
+                              QStringLiteral("C:/apps/code.exe")),
+                makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
+                              QStringLiteral("C:/apps/calc.exe"))});
 
     // 首字母缩写
     const QList<LaunchEntry> abbrev = model.filter(QStringLiteral("vsc"));
@@ -325,15 +327,15 @@ void LaunchPadModelTest::filter_latinInitials_match()
 void LaunchPadModelTest::filter_ranksExactBeforePrefixBeforeSubstring()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("insiders"), QStringLiteral("Code Insiders"),
-                       QStringLiteral("C:/apps/insiders.exe")),
-         makeTestEntry(QStringLiteral("code"), QStringLiteral("Code"),
-                       QStringLiteral("C:/apps/code.exe")),
-         makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
-                       QStringLiteral("C:/apps/vsc.exe")),
-         makeTestEntry(QStringLiteral("encode"), QStringLiteral("Encode"),
-                       QStringLiteral("C:/apps/encode.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("insiders"), QStringLiteral("Code Insiders"),
+                              QStringLiteral("C:/apps/insiders.exe")),
+                makeTestEntry(QStringLiteral("code"), QStringLiteral("Code"),
+                              QStringLiteral("C:/apps/code.exe")),
+                makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
+                              QStringLiteral("C:/apps/vsc.exe")),
+                makeTestEntry(QStringLiteral("encode"), QStringLiteral("Encode"),
+                              QStringLiteral("C:/apps/encode.exe"))});
 
     const QList<LaunchEntry> result = model.filter(QStringLiteral("code"));
     QVERIFY(result.size() >= 3);
@@ -346,11 +348,11 @@ void LaunchPadModelTest::filter_ranksExactBeforePrefixBeforeSubstring()
 void LaunchPadModelTest::filter_recordLaunchReordersSameRank()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("game-a"), QStringLiteral("Game Alpha"),
-                       QStringLiteral("C:/apps/a.exe")),
-         makeTestEntry(QStringLiteral("game-b"), QStringLiteral("Game Bravo"),
-                       QStringLiteral("C:/apps/b.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("game-a"), QStringLiteral("Game Alpha"),
+                              QStringLiteral("C:/apps/a.exe")),
+                makeTestEntry(QStringLiteral("game-b"), QStringLiteral("Game Bravo"),
+                              QStringLiteral("C:/apps/b.exe"))});
 
     // 同档（都是前缀匹配）时按名称升序
     QList<LaunchEntry> result = model.filter(QStringLiteral("game"));
@@ -368,13 +370,13 @@ void LaunchPadModelTest::filter_recordLaunchReordersSameRank()
 void LaunchPadModelTest::filter_pinyinInitials_match()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信"),
-                       QStringLiteral("C:/apps/wechat.exe")),
-         makeTestEntry(QStringLiteral("netease"), QStringLiteral("网易云音乐"),
-                       QStringLiteral("C:/apps/cloudmusic.exe")),
-         makeTestEntry(QStringLiteral("notepad"), QStringLiteral("记事本"),
-                       QStringLiteral("C:/apps/notepad.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信"),
+                              QStringLiteral("C:/apps/wechat.exe")),
+                makeTestEntry(QStringLiteral("netease"), QStringLiteral("网易云音乐"),
+                              QStringLiteral("C:/apps/cloudmusic.exe")),
+                makeTestEntry(QStringLiteral("notepad"), QStringLiteral("记事本"),
+                              QStringLiteral("C:/apps/notepad.exe"))});
 
     QStringList names;
     for (const LaunchEntry& entry : model.filter(QStringLiteral("wx")))
@@ -398,8 +400,9 @@ void LaunchPadModelTest::filter_pinyinInitials_match()
     QCOMPARE(names, QStringList{QStringLiteral("记事本")});
 
     // 拼音首字母是缩写匹配，中文全名仍是前缀匹配：两者都能命中「微信电脑版」
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("wxpc"), QStringLiteral("微信电脑版"),
-                                              QStringLiteral("C:/apps/wechatpc.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("wxpc"), QStringLiteral("微信电脑版"),
+                              QStringLiteral("C:/apps/wechatpc.exe"))});
     QCOMPARE(model.filter(QStringLiteral("wxd")).size(), static_cast<qsizetype>(1));
     QCOMPARE(model.filter(QStringLiteral("微信")).size(), static_cast<qsizetype>(1));
 }
@@ -407,9 +410,9 @@ void LaunchPadModelTest::filter_pinyinInitials_match()
 void LaunchPadModelTest::filter_pinyinInitials_mixedName()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信 WeChat"),
-                       QStringLiteral("C:/apps/wechat.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信 WeChat"),
+                              QStringLiteral("C:/apps/wechat.exe"))});
 
     // 汉字部分贡献 wx，拉丁部分不参与拼音串
     QCOMPARE(model.filter(QStringLiteral("wx")).size(), static_cast<qsizetype>(1));
@@ -421,8 +424,9 @@ void LaunchPadModelTest::filter_pinyinInitials_mixedName()
 void LaunchPadModelTest::filter_noMatch_returnsEmpty()
 {
     LaunchPadModel model;
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
-                                              QStringLiteral("C:/apps/calc.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
+                              QStringLiteral("C:/apps/calc.exe"))});
     QVERIFY(model.filter(QStringLiteral("zzzz")).isEmpty());
     QVERIFY(model.filter(QStringLiteral("计算")).isEmpty());
 }
@@ -443,7 +447,7 @@ void LaunchPadModelTest::rebuildIndex_programsRecursiveAndFiltered()
     QVERIFY(writeStubFile(QDir(programsRoot).absoluteFilePath(QStringLiteral("sub/picture.png"))));
 
     LaunchPadModel model;
-    model.setScanRootsForTesting({programsRoot}, QStringList(), QStringList());
+    LaunchPadModelTestApi::setScanRoots(model, {programsRoot}, QStringList(), QStringList());
 
     QString error;
     QVERIFY2(model.rebuildIndex(&error), qPrintable(error));
@@ -466,8 +470,8 @@ void LaunchPadModelTest::rebuildIndex_desktopIsNotRecursive()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("desk/nested/Deep.LNK"))));
 
     LaunchPadModel model;
-    model.setScanRootsForTesting(
-        QStringList(), {QDir(root).absoluteFilePath(QStringLiteral("desk"))}, QStringList());
+    LaunchPadModelTestApi::setScanRoots(
+        model, QStringList(), {QDir(root).absoluteFilePath(QStringLiteral("desk"))}, QStringList());
     QVERIFY(model.rebuildIndex(nullptr));
 
     const QList<LaunchEntry> entries = model.entries();
@@ -485,9 +489,9 @@ void LaunchPadModelTest::rebuildIndex_dedupesSameTarget()
 
     LaunchPadModel model;
     // 同一目录既是开始菜单根目录又是桌面根目录：同一 target 只保留首个（programs）
-    model.setScanRootsForTesting({QDir(root).absoluteFilePath(QStringLiteral("shared"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("shared"))},
-                                 QStringList());
+    LaunchPadModelTestApi::setScanRoots(
+        model, {QDir(root).absoluteFilePath(QStringLiteral("shared"))},
+        {QDir(root).absoluteFilePath(QStringLiteral("shared"))}, QStringList());
     QVERIFY(model.rebuildIndex(nullptr));
 
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(1));
@@ -504,9 +508,10 @@ void LaunchPadModelTest::rebuildIndex_marksSource()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("bin/tool.exe"))));
 
     LaunchPadModel model;
-    model.setScanRootsForTesting({QDir(root).absoluteFilePath(QStringLiteral("prog"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("bin"))});
+    LaunchPadModelTestApi::setScanRoots(model,
+                                        {QDir(root).absoluteFilePath(QStringLiteral("prog"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("bin"))});
     QVERIFY(model.rebuildIndex(nullptr));
 
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(3));
@@ -529,9 +534,9 @@ void LaunchPadModelTest::rebuildIndex_pathDedupesByName()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("second/notes.txt"))));
 
     LaunchPadModel model;
-    model.setScanRootsForTesting(QStringList(), QStringList(),
-                                 {QDir(root).absoluteFilePath(QStringLiteral("first")),
-                                  QDir(root).absoluteFilePath(QStringLiteral("second"))});
+    LaunchPadModelTestApi::setScanRoots(model, QStringList(), QStringList(),
+                                        {QDir(root).absoluteFilePath(QStringLiteral("first")),
+                                         QDir(root).absoluteFilePath(QStringLiteral("second"))});
     QVERIFY(model.rebuildIndex(nullptr));
 
     const QStringList names = namesOfSource(model.entries(), EntrySource::Path);
@@ -564,7 +569,7 @@ void LaunchPadModelTest::rebuildIndex_pathCapsEntryCount()
     }
 
     LaunchPadModel model;
-    model.setScanRootsForTesting(QStringList(), QStringList(), {binDir});
+    LaunchPadModelTestApi::setScanRoots(model, QStringList(), QStringList(), {binDir});
     QVERIFY(model.rebuildIndex(nullptr));
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(500));
     for (const LaunchEntry& entry : model.entries())
@@ -582,9 +587,10 @@ void LaunchPadModelTest::rebuildIndex_missingRootStillSucceeds()
 
     LaunchPadModel model;
     // 开始菜单与 PATH 目录都不存在，只剩桌面可用：不算失败
-    model.setScanRootsForTesting({QDir(root).absoluteFilePath(QStringLiteral("nope"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("ghost"))});
+    LaunchPadModelTestApi::setScanRoots(model,
+                                        {QDir(root).absoluteFilePath(QStringLiteral("nope"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("ghost"))});
     QString error;
     QVERIFY2(model.rebuildIndex(&error), qPrintable(error));
     QVERIFY(error.isEmpty());
@@ -601,12 +607,12 @@ void LaunchPadModelTest::rebuildIndex_entryIdIsStable()
 
     const QStringList programRoots{QDir(root).absoluteFilePath(QStringLiteral("prog"))};
     LaunchPadModel first;
-    first.setScanRootsForTesting(programRoots, QStringList(), QStringList());
+    LaunchPadModelTestApi::setScanRoots(first, programRoots, QStringList(), QStringList());
     QVERIFY(first.rebuildIndex(nullptr));
     QCOMPARE(first.entries().size(), static_cast<qsizetype>(1));
 
     LaunchPadModel second;
-    second.setScanRootsForTesting(programRoots, QStringList(), QStringList());
+    LaunchPadModelTestApi::setScanRoots(second, programRoots, QStringList(), QStringList());
     QVERIFY(second.rebuildIndex(nullptr));
 
     // id 由规范化 target 派生：16 位十六进制，重复扫描结果一致
@@ -619,7 +625,7 @@ void LaunchPadModelTest::recordLaunch_ignoresEmptyId()
 {
     LaunchPadModel model;
     model.recordLaunch(QString());
-    QCOMPARE(model.launchCount(QString()), 0);
+    QCOMPARE(LaunchPadModelTestApi::launchCount(model, QString()), 0);
 }
 
 void LaunchPadModelTest::setSettings_clampsOutOfRange()
@@ -647,8 +653,9 @@ void LaunchPadModelTest::filter_pinyinAlternate_readsSecondPronunciation()
 {
     LaunchPadModel model;
     // 「乐」的 Unihan 主读音是 lè(l)，第二读音 yuè(y)；这里只用「音乐」两个字断言
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("music"), QStringLiteral("音乐"),
-                                              QStringLiteral("C:/apps/music.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("music"), QStringLiteral("音乐"),
+                              QStringLiteral("C:/apps/music.exe"))});
 
     // 主读音 yl 与第二读音 yy 都能命中
     const QList<LaunchEntry> primary = model.filter(QStringLiteral("yl"));
@@ -660,14 +667,16 @@ void LaunchPadModelTest::filter_pinyinAlternate_readsSecondPronunciation()
     QCOMPARE(alternate.first().name, QStringLiteral("音乐"));
 
     // 多音字与普通字混排：银行（行 xíng 主读音 x / háng 第二读音 h）
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("bank"), QStringLiteral("银行"),
-                                              QStringLiteral("C:/apps/bank.exe"))});
+    LaunchPadModelTestApi::setEntries(model,
+                                      {makeTestEntry(QStringLiteral("bank"), QStringLiteral("银行"),
+                                                     QStringLiteral("C:/apps/bank.exe"))});
     QCOMPARE(model.filter(QStringLiteral("yx")).size(), static_cast<qsizetype>(1));
     QCOMPARE(model.filter(QStringLiteral("yh")).size(), static_cast<qsizetype>(1));
 
     // 校准：校 xiào 主读音 x / jiào 第二读音 j
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("calib"), QStringLiteral("校准"),
-                                              QStringLiteral("C:/apps/calib.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("calib"), QStringLiteral("校准"),
+                              QStringLiteral("C:/apps/calib.exe"))});
     QCOMPARE(model.filter(QStringLiteral("xz")).size(), static_cast<qsizetype>(1));
     QCOMPARE(model.filter(QStringLiteral("jz")).size(), static_cast<qsizetype>(1));
 }
@@ -728,18 +737,20 @@ void LaunchPadModelTest::setEntriesForTesting_sortsByLaunchCount()
     LaunchPadModel model;
 
     // 先给 b 记一次启动，再注入「顺序相反」的新条目：排序应把 b 排到最前
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
-                                              QStringLiteral("C:/apps/a.exe")),
-                                makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
-                                              QStringLiteral("C:/apps/b.exe"))});
+    LaunchPadModelTestApi::setEntries(model,
+                                      {makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
+                                                     QStringLiteral("C:/apps/a.exe")),
+                                       makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
+                                                     QStringLiteral("C:/apps/b.exe"))});
     model.recordLaunch(QStringLiteral("b"));
 
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
-                                              QStringLiteral("C:/apps/a.exe")),
-                                makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
-                                              QStringLiteral("C:/apps/b.exe")),
-                                makeTestEntry(QStringLiteral("c"), QStringLiteral("Charlie"),
-                                              QStringLiteral("C:/apps/c.exe"))});
+    LaunchPadModelTestApi::setEntries(model,
+                                      {makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
+                                                     QStringLiteral("C:/apps/a.exe")),
+                                       makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
+                                                     QStringLiteral("C:/apps/b.exe")),
+                                       makeTestEntry(QStringLiteral("c"), QStringLiteral("Charlie"),
+                                                     QStringLiteral("C:/apps/c.exe"))});
 
     // 替换的是条目、保留的是计数：b（1 次）在 a / c（0 次）之前，同计数按名称升序
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(3));
@@ -769,7 +780,7 @@ void LaunchPadModelTest::rebuildIndex_filtersSystemEntriesAndDedupesResolvedTarg
     QVERIFY(writeStubFile(QDir(desktop).absoluteFilePath(QStringLiteral("Dup.LNK"))));
 
     LaunchPadModel model;
-    model.setScanRootsForTesting({programs}, {desktop}, QStringList());
+    LaunchPadModelTestApi::setScanRoots(model, {programs}, {desktop}, QStringList());
     model.setShortcutResolver(
         [](const QString& path)
         {

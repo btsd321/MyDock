@@ -46,6 +46,7 @@ class QPainter;
 
 namespace my_dock::render
 {
+struct SkinPainterTestApi;  ///< 用例专用入口（tests/support/render/）
 /**
  * @brief 背景位图缓存的键（POD，绘制路径上不做字符串拼接）。
  */
@@ -237,17 +238,8 @@ public:
     void clearCache();
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 测试专用：返回背景缓存中当前的位图列表。
-     * @return 缓存的位图副本；空位图表示该键的合成失败（缺图）。
-     */
-    QList<QPixmap> cachedBackgroundsForTesting() const;
-
-    /**
-     * @brief 测试专用：返回累计的合成次数（每次进入合成就 +1）。
-     * @return 合成次数，用于证明缓存命中时不再合成。
-     */
-    qint32 composeCountForTesting() const;
+    // 用例专用接口收在 SkinPainterTestApi（tests/support/render/）。
+    friend struct SkinPainterTestApi;
 #endif
 
 private:

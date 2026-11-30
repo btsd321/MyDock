@@ -15,6 +15,7 @@
 
 #include <QtTest/QtTest>
 
+#include "core/HotkeyKeyNames.hpp"
 #include "core/HotkeyText.hpp"
 #include "win/input/GlobalHotkey.hpp"
 
