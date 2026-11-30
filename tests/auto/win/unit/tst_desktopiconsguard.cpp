@@ -102,10 +102,9 @@ bool writeStringValue()
         return false;
     }
     const std::wstring text = L"1";
-    const LSTATUS status =
-        RegSetValueExW(key, testValueName().toStdWString().c_str(), 0, REG_SZ,
-                       reinterpret_cast<const BYTE*>(text.c_str()),
-                       static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
+    const LSTATUS status = RegSetValueExW(key, testValueName().toStdWString().c_str(), 0, REG_SZ,
+                                          reinterpret_cast<const BYTE*>(text.c_str()),
+                                          static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
     RegCloseKey(key);
     return status == ERROR_SUCCESS;
 }
@@ -118,10 +117,9 @@ std::optional<quint32> readTestDword()
 {
     DWORD value = 0;
     DWORD size = static_cast<DWORD>(sizeof(value));
-    const LSTATUS status =
-        RegGetValueW(HKEY_CURRENT_USER, testSubKey().toStdWString().c_str(),
-                     testValueName().toStdWString().c_str(), RRF_RT_REG_DWORD, nullptr, &value,
-                     &size);
+    const LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, testSubKey().toStdWString().c_str(),
+                                        testValueName().toStdWString().c_str(), RRF_RT_REG_DWORD,
+                                        nullptr, &value, &size);
     if (status != ERROR_SUCCESS)
     {
         return std::nullopt;
@@ -134,14 +132,14 @@ std::optional<quint32> readTestDword()
  */
 struct FakeDesktop
 {
-    bool visible{true};                ///< 当前桌面图标是否可见
-    bool marker{false};                ///< 标记是否存在
-    bool failQueryVisible{false};      ///< 为真时 isVisible 返回 nullopt
-    bool failSetVisible{false};        ///< 为真时 setVisible 返回 false
-    bool failQueryMarker{false};       ///< 为真时 queryMarker 返回 nullopt
-    bool failWriteMarker{false};       ///< 为真时 writeMarker 返回 false
-    qint32 setVisibleCalls{0};         ///< setVisible 被调用的次数
-    qint32 writeMarkerCalls{0};        ///< writeMarker 被调用的次数
+    bool visible{true};            ///< 当前桌面图标是否可见
+    bool marker{false};            ///< 标记是否存在
+    bool failQueryVisible{false};  ///< 为真时 isVisible 返回 nullopt
+    bool failSetVisible{false};    ///< 为真时 setVisible 返回 false
+    bool failQueryMarker{false};   ///< 为真时 queryMarker 返回 nullopt
+    bool failWriteMarker{false};   ///< 为真时 writeMarker 返回 false
+    qint32 setVisibleCalls{0};     ///< setVisible 被调用的次数
+    qint32 writeMarkerCalls{0};    ///< writeMarker 被调用的次数
 
     /**
      * @brief 生成指向本对象的操作集。
