@@ -171,7 +171,12 @@ add_custom_target(check
 # ---- 主程序 ----
 # ---- 模块库：每个 src/ 子目录一个 STATIC 库，依赖方向由 target_link_libraries 强制 ----
 # 根文件只做「装配」：新增文件写进各自模块的 CMakeLists.txt，不再改这里
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MyDockModule.cmake)
 add_subdirectory(src/core)
+# ipc：dock 与辅助进程共用的进程间通信层（共享内存帧缓冲布局与读写接口）
+add_subdirectory(src/ipc)
+# wallpaper：启动台背景的格式解析、来源判定、解码与渲染抽象
+add_subdirectory(src/wallpaper)
 add_subdirectory(src/dock)
 add_subdirectory(src/render)
 add_subdirectory(src/launcher)
