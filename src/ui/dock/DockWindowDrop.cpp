@@ -123,7 +123,7 @@ void DockWindow::onExternalDragActiveChanged(bool active)
 
         // 起步时目标偏移全为 0（第一条 dragMoved 进来才决定往哪让）。
         // 偏移值**不清零**：上一次拖拽可能还在收回途中，从这里接着动画才不会跳一下
-        m_drop.animation().beginShift(itemCount(), true);
+        m_drop.animation().beginShift(itemCount());
         m_drop.animation().start();
         update();
         qCDebug(lcDock) << "external drag entered";
@@ -417,7 +417,7 @@ void DockWindow::advanceDropAnimation()
 void DockWindow::beginDragShift()
 {
     // 只清目标：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下
-    m_drop.animation().beginShift(itemCount(), true);
+    m_drop.animation().beginShift(itemCount());
     m_drop.animation().start();
 }
 

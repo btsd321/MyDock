@@ -21,6 +21,10 @@
 .PARAMETER OutFile
     生成输出路径，默认 src/launcher/PinyinTableData.inc。
 
+.PARAMETER UnihanSha256
+Unihan.zip 的 SHA-256（64 位十六进制，大小写均可）。给定后先校验归档再读数据：
+CI 用它把「表格是从哪份归档生成的」变成可验证的事实。省略时不校验（本地随手生成用）。
+
 .PARAMETER Check
     校验模式：重新生成并与仓库里的文件逐项比较，不一致时以退出码 1 结束。
 
@@ -34,7 +38,9 @@ param(
     [string]$UnihanZip = '',
     [string]$Version = 'latest',
     [string]$OutFile = '',
-    # Unihan 归档的 SHA-256（大写十六进制）。给了就校验归档，防止上游悄悄更新让 -Check 误报
+    # Unihan 归档的 SHA-256（64 位十六进制，大小写均可）。给了就校验归档，防止上游悄悄更新让 -Check 误报。
+    # 显式传了空串或长度不对时直接报错：CI 里的锁一旦失效要吵出来，而不是静默跳过校验
+    [ValidateScript({ if ($_ -eq '' -or $_ -match '^[0-9A-Fa-f]{64}$') { $true } else { throw 'UnihanSha256 必须是 64 位十六进制字符串' } })]
     [string]$UnihanSha256 = "",
     [switch]$Check
 )
@@ -89,8 +95,10 @@ if ($UnihanSha256)
     $actual = (Get-FileHash -LiteralPath $UnihanZip -Algorithm SHA256).Hash
     if ($actual -ne $UnihanSha256.ToUpperInvariant())
     {
-        throw "Unihan 归档的 SHA-256 与锁定值不一致：$actual（期望 $($UnihanSha256.ToUpperInvariant())）。" +
-              '上游可能已更新；重新生成表格后用新哈希更新 .github/workflows/pinyin-table.yml 与 scripts/gen-pinyin-table.ps1 的注释'
+        throw ("Unihan 归档的 SHA-256 与锁定值不一致：$actual（期望 $($UnihanSha256.ToUpperInvariant())），归档：$UnihanZip。" +
+               '本地通常是缓存的归档过期：删掉它（或用 -UnihanZip 指向正确的文件）后重试。' +
+               'CI 的锁定值在 .github/workflows/pinyin-table.yml 的 UNIHAN_SHA256；' +
+               '换版本时先更新哈希，若 kMandarin 数据也变了还要重新生成表格（.\\scripts\\gen-pinyin-table.ps1）')
     }
 }
 

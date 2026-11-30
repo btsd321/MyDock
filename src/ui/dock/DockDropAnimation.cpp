@@ -65,18 +65,13 @@ QList<qreal>& DockDropAnimation::targets()
     return m_targets;
 }
 
-void DockDropAnimation::beginShift(qsizetype count, bool keepOffsets)
+void DockDropAnimation::beginShift(qsizetype count)
 {
     // 起拖时必须收起占位块：目标留着 true 的话，下一次落点会以「已经展开」的姿态跳出来
     m_openTarget = false;
     m_targets.fill(0.0, count);
-    if (keepOffsets)
-    {
-        // 外部拖入：保留在途偏移，接着收敛；只在条目数变了时补/截尾部
-        m_offsets.resize(count);
-        return;
-    }
-    m_offsets.fill(0.0, count);
+    // 保留在途偏移，接着收敛；只在条目数变了时补 / 截尾部
+    m_offsets.resize(count);
 }
 
 void DockDropAnimation::clear()

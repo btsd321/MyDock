@@ -4,10 +4,14 @@
 # Unicode Unihan 的 kMandarin 字段生成。这里只校验「仓库里的表能不能由脚本重新生成」，
 # 防止有人手改数据后生成脚本再也复现不出来。
 #
-# Unihan.zip 用「归档 SHA-256」双重锁定：缓存 key 带哈希，脚本再校验哈希。只靠缓存不够——
-# 缓存 7 天不用会被驱逐，冷缓存时脚本会去下 latest，上游一更新 -Check 就会在未改动的仓库上失败。
-# 要升级数据：用新归档执行 scripts/gen-pinyin-table.ps1 重新生成 .inc，把下面的哈希与 key 一起换掉。
+# Unihan 数据用「版本 + 归档 SHA-256」双锁：版本让 URL 指向不可变的 Public/<version>/ucd，
+# 哈希保证拿到的归档就是生成表格的那一份；缓存 key 由哈希派生，换哈希即自动换缓存。
+# 只靠缓存不够——缓存 7 天不用会被驱逐，冷缓存时脚本会去下 latest，上游一更新 -Check 就会在未改动的仓库上失败。
+#
+# 升级步骤：改 UNIHAN_VERSION（同一份 Unihan 才需要改哈希）→ 若 kMandarin 数据有变化，
+# 用新归档重新生成 src/launcher/PinyinTableData.inc → 更新 UNIHAN_SHA256。
 env:
+  UNIHAN_VERSION: 18.0.0
   UNIHAN_SHA256: 4C93EA9C1F636451729A840978F1667A53886AF37BA854FDCCE109721C63D43E
 
 name: pinyin-table
@@ -48,9 +52,16 @@ jobs:
       - name: 缓存 Unihan 数据
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/Unihan-latest.zip
+          path: ${{ runner.temp }}/Unihan-${{ env.UNIHAN_VERSION }}.zip
           key: unihan-${{ env.UNIHAN_SHA256 }}
+
+      - name: 确认锁定值存在
+        shell: pwsh
+        # 锁失效时要吵出来：环境变量被改名 / 删掉时，下面的校验会因为参数为空而静默跳过
+        run: |
+          if (-not $env:UNIHAN_SHA256) { throw 'UNIHAN_SHA256 为空，Unihan 数据校验会失效' }
+          if (-not $env:UNIHAN_VERSION) { throw 'UNIHAN_VERSION 为空，归档 URL 会退回 latest' }
 
       - name: 重新生成并比对拼音表
         shell: pwsh
-        run: ./scripts/gen-pinyin-table.ps1 -Check -UnihanSha256 $env:UNIHAN_SHA256
+        run: ./scripts/gen-pinyin-table.ps1 -Check -Version $env:UNIHAN_VERSION -UnihanSha256 $env:UNIHAN_SHA256

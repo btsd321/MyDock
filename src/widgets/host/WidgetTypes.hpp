@@ -456,19 +456,25 @@ inline constexpr std::array<WidgetTypeTraits, 8> kWidgetTypeTraits{{
 
 /**
  * @brief 描述表是否恰好覆盖每个类型各一次。
- * @return 没有重复项返回 true。
- * @note 只在编译期用：表长对了但漏了某个类型、同时把另一个类型写了两次时，长度断言查不出来。
+ * @return 每个枚举值都恰好出现一次返回 true。
+ * @note 只在编译期用：表长对了但漏了某个类型、同时把另一个类型写了两次（或塞进哨兵值）时，
+ *       只查重复是查不出来的，所以按枚举逐个计数。
  */
 constexpr bool widgetTypeTraitsCoverEachTypeOnce()
 {
-    for (std::size_t left = 0; left < kWidgetTypeTraits.size(); ++left)
+    for (qint32 type = 0; type < static_cast<qint32>(WidgetType::Count); ++type)
     {
-        for (std::size_t right = left + 1; right < kWidgetTypeTraits.size(); ++right)
+        std::size_t hits = 0;
+        for (const WidgetTypeTraits& traits : kWidgetTypeTraits)
         {
-            if (kWidgetTypeTraits[left].type == kWidgetTypeTraits[right].type)
+            if (static_cast<qint32>(traits.type) == type)
             {
-                return false;
+                ++hits;
             }
+        }
+        if (hits != 1)
+        {
+            return false;
         }
     }
     return true;
