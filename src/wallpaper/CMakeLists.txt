@@ -23,16 +23,28 @@ mydock_add_module(
     DEPS    my_dock_core Qt6::Core Qt6::Gui
 )
 
+# lz4（vcpkg 端口）只给格式解析层用：PKG 条目链与 TEXB mip 的 LZ4 块
+find_package(lz4 CONFIG REQUIRED)
+
 mydock_add_module(
     NAME    my_dock_wallpaper_format
     SOURCES format/ByteReader.hpp
+            format/FormatError.hpp
             format/FormatLimits.hpp
+            format/JsonValues.cpp
+            format/JsonValues.hpp
+            format/Lz4Block.cpp
             format/Lz4Block.hpp
+            format/MaterialDocument.cpp
             format/MaterialDocument.hpp
+            format/PkgArchive.cpp
             format/PkgArchive.hpp
+            format/SceneDocument.cpp
             format/SceneDocument.hpp
+            format/TexFile.cpp
             format/TexFile.hpp
     DEPS    Qt6::Core Qt6::Gui
+    PRIVATE_DEPS lz4::lz4
 )
 
 mydock_add_module(
