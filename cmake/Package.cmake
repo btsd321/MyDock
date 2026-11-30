@@ -52,9 +52,9 @@ set(CPACK_WIX_INSTALL_SCOPE "perUser")
 # 上下文安装（ARP 写 HKLM、卸载清不掉文件）。纯 per-user 包不需要这两个属性。
 set(CPACK_WIX_UI_REF "WixUI_InstallDir")
 set(CPACK_WIX_PROGRAM_MENU_FOLDER "my_dock")
-# MSI 产品图标由 scripts/package.ps1 在打包前从 assets/icons/app/app-launcher.png 生成
-# （WiX 的 Icon 只接受 .ico，仓库里不再单独保存一份 .ico）
-set(CPACK_WIX_PRODUCT_ICON "${CMAKE_BINARY_DIR}/package-icon.ico")
+# MSI 产品图标（「设置 → 应用」里的图标）复用 exe 嵌入的同一份多尺寸 ICO：构建时由
+# cmake/AppIcon.cmake 生成，不入库。WiX 的 Icon 只接受 .ico
+set(CPACK_WIX_PRODUCT_ICON "${MYDOCK_APP_ICON}")
 # 安装界面语言：取第一个存在的翻译；zh-CN 不可用时回落到 en-US。
 set(CPACK_WIX_CULTURES "zh-CN;en-US")
 set(CPACK_WIX_PROPERTY_ARPCOMMENTS "Windows 桌面 Dock")

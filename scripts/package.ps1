@@ -63,65 +63,6 @@ $ErrorActionPreference = 'Stop'
 
 <#
 .SYNOPSIS
-    把应用图标 PNG 封装成单条目 PNG 压缩 ICO（WiX 的 Icon 只接受 .ico）。
-.DESCRIPTION
-    ICO 结构：ICONDIR(6 字节) + ICONDIRENTRY(16 字节) + PNG 数据。宽/高字段写 0 表示
-    256，PNG 压缩条目从 Windows Vista 起支持。安装包的产品图标在打包时生成，不单独入库。
-.PARAMETER SourcePng
-    源 PNG 路径，必须是 256x256。
-.PARAMETER DestinationIco
-    输出 ICO 路径。
-#>
-function New-AppIconIco
-{
-    param(
-        [Parameter(Mandatory)][string]$SourcePng,
-        [Parameter(Mandatory)][string]$DestinationIco
-    )
-
-    Add-Type -AssemblyName System.Drawing
-    $image = [System.Drawing.Image]::FromFile($SourcePng)
-    try
-    {
-        if ($image.Width -ne 256 -or $image.Height -ne 256)
-        {
-            throw "应用图标必须是 256x256 PNG：$SourcePng（实际 $($image.Width)x$($image.Height)）"
-        }
-    }
-    finally
-    {
-        $image.Dispose()
-    }
-
-    $pngBytes = [System.IO.File]::ReadAllBytes($SourcePng)
-    $stream = New-Object System.IO.MemoryStream
-    $writer = New-Object System.IO.BinaryWriter($stream)
-    try
-    {
-        $writer.Write([UInt16]0)             # 保留字段
-        $writer.Write([UInt16]1)             # 类型：1 = 图标
-        $writer.Write([UInt16]1)             # 图标数量
-        $writer.Write([Byte]0)               # 宽 256（0 表示 256）
-        $writer.Write([Byte]0)               # 高 256
-        $writer.Write([Byte]0)               # 调色板颜色数：PNG 条目固定 0
-        $writer.Write([Byte]0)               # 保留
-        $writer.Write([UInt16]1)             # 色彩平面数
-        $writer.Write([UInt16]32)            # 位深
-        $writer.Write([UInt32]$pngBytes.Length)
-        $writer.Write([UInt32]22)            # 数据偏移 = ICONDIR + ICONDIRENTRY
-        $writer.Write($pngBytes)
-        $writer.Flush()
-        [System.IO.File]::WriteAllBytes($DestinationIco, $stream.ToArray())
-    }
-    finally
-    {
-        $writer.Dispose()
-        $stream.Dispose()
-    }
-}
-
-<#
-.SYNOPSIS
     断言 MSI 的 Word Count 汇总位（PID 15）带「安装不需要提权」位（0x8）。
 .DESCRIPTION
     WiX 4 的 Package/@Scope="perUser" 会把 Word Count 设为 10（压缩源 2 + 免提权 8），
@@ -276,13 +217,13 @@ Write-Host ("[package] staged {0} file(s), {1:N1} MB: {2}" -f
 # ---- 3. WiX（只有出 MSI 才需要）----
 if ($Format -ne 'zip')
 {
-    # 安装包产品图标：从应用窗口图标生成，仓库里不再保留 .ico
-    $appIcon = Join-Path $repoRoot 'assets/icons/app/app-launcher.png'
+    # 安装包产品图标复用构建时生成、已嵌入 exe 的多尺寸 ICO（cmake/AppIcon.cmake），
+    # 缺它说明 release 没有按当前 CMakeLists 重新构建
+    $appIcon = Join-Path $buildDir 'generated/my_dock/app.ico'
     if (-not (Test-Path -LiteralPath $appIcon))
     {
-        throw "缺少应用图标：$appIcon"
+        throw "缺少构建生成的应用图标：$appIcon。先运行 scripts\build.ps1 -Preset release。"
     }
-    New-AppIconIco -SourcePng $appIcon -DestinationIco (Join-Path $buildDir 'package-icon.ico')
 
     # CPACK_WIX_VERSION 从 CMake 3.27 才有；低于它 CPack 会回落到 WiX 3 的
     # candle/light，而本机装的是 WiX 4 的 wix.exe，cpack 只会报一句看不懂的错

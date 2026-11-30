@@ -1,0 +1,37 @@
+// 由 cmake/AppIcon.cmake 的 mydock_add_app_resources() 生成，不要手改生成结果。
+// 图标资源 ID 固定为 1（Shell 取 exe 图标时用第一个图标组）；版本号取 project(VERSION)。
+#pragma code_page(65001)
+
+#include <winver.h>
+
+1 ICON "@MYDOCK_RC_ICON_PATH@"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // 080404B0：简体中文 + Unicode 代码页
+        BLOCK "080404B0"
+        BEGIN
+            VALUE "CompanyName", "btsd321"
+            VALUE "FileDescription", "@MYDOCK_RC_DESCRIPTION@"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "@MYDOCK_RC_INTERNAL_NAME@"
+            VALUE "LegalCopyright", "Copyright (c) 2026 btsd321, MIT License"
+            VALUE "OriginalFilename", "@MYDOCK_RC_ORIGINAL_FILENAME@"
+            VALUE "ProductName", "my_dock"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END
