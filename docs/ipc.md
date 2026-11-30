@@ -112,3 +112,5 @@ Starting/Ready --shutdown() 后进程退出--> Stopped
 - 单写者（辅助进程）、单读者（dock），用 release / acquire 原子发布，不加锁、不撕裂；
 - 头里的 magic / 版本 / 代号 / 尺寸 / stride 对读者都是不可信输入，任一不符即视为「没有新帧」；
 - 映射名由 dock 生成（含随机令牌），安全描述符只允许当前用户。
+
+壁纸业务的方法表、映射名格式、重建规则与回退规则见 [wallpaper-host.md](wallpaper-host.md)。

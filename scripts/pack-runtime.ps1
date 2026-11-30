@@ -8,9 +8,9 @@
     产物可以拷贝运行时；Debug 产物请在装有 VS 的机器上运行。
     补齐后产物目录可整体复制到未装 VC 运行库的机器：windeployqt 只负责 Qt 部分。
 
-    产物是**两个进程**：dock（my_dock.exe）与它拉起的小部件宿主
-    （my_dock_widgets.exe）。WidgetHostSupervisor 按 dock 可执行文件所在目录拼宿主路径，
-    因此两者必须同级；脚本在拷贝 CRT 前先确认两个 exe 都在产物目录里，
+    产物是**三个进程**：dock（my_dock.exe）与它拉起的小部件宿主（my_dock_widgets.exe）、
+    壁纸辅助进程（my_dock_wallpaper.exe）。两个监督者都按 dock 可执行文件所在目录拼路径，
+    因此三者必须同级；脚本在拷贝 CRT 前先确认三个 exe 都在产物目录里，
     避免打出一个「dock 能起、小部件永远拉不起来」的包。
 
 .PARAMETER Preset
@@ -48,7 +48,7 @@ if (-not (Test-Path -LiteralPath $targetDir))
 # build/<preset>/，所以这里做的是「确认宿主跟 dock 一起被构建出来」，而不是搬家（源与
 # 目标同一路径，自拷贝没有意义）。缺宿主时直接失败：否则打出的包 dock 能起，
 # 小部件却永远拉不起来，而构建日志里只有一行「host 不存在」的告警。
-$executables = @('my_dock.exe', 'my_dock_widgets.exe')
+$executables = @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe')
 foreach ($name in $executables)
 {
     $exePath = Join-Path $targetDir $name

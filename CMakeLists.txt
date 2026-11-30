@@ -341,6 +341,51 @@ mydock_deploy_qt_plugins(my_dock_widgets)
 # 用 add_dependencies 把宿主的链接与部署排到 dock 之后，顺序固定、不再互相覆盖。
 add_dependencies(my_dock_widgets my_dock)
 
+# ---- 壁纸辅助进程（my_dock_wallpaper.exe）----
+# 契约见 docs/wallpaper-host.md：视频与 Wallpaper Engine 场景在这个独立进程里解码 / 渲染，
+# 帧经共享内存交给 dock。FFmpeg / Vulkan / glslang 只链进本目标（经 media / scene 模块的
+# PRIVATE_DEPS），dock 不链接它们；解码器或驱动崩溃只会让本进程退出，由 dock 退避重启。
+# 必须与 my_dock.exe 同目录：WallpaperHostSupervisor 按同目录找可执行文件。
+qt_add_executable(my_dock_wallpaper
+    src/wallpaperhost/main.cpp
+    src/wallpaperhost/EmbeddedVideo.cpp
+    src/wallpaperhost/EmbeddedVideo.hpp
+    src/wallpaperhost/FrameProducer.cpp
+    src/wallpaperhost/FrameProducer.hpp
+    src/wallpaperhost/WallpaperHostSession.cpp
+    src/wallpaperhost/WallpaperHostSession.hpp
+)
+
+target_include_directories(my_dock_wallpaper PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
+)
+
+# 只用 QCoreApplication + QImage：不链接 Widgets，进程里没有窗口
+target_link_libraries(my_dock_wallpaper PRIVATE
+    my_dock_ipc
+    my_dock_wallpaper_client
+    my_dock_wallpaper_source
+    my_dock_wallpaper_media
+    my_dock_wallpaper_scene
+    my_dock_wallpaper_format
+    my_dock_core
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Network
+)
+
+set_target_properties(my_dock_wallpaper PROPERTIES
+    WIN32_EXECUTABLE TRUE
+    OUTPUT_NAME "my_dock_wallpaper"
+)
+mydock_add_app_resources(TARGET my_dock_wallpaper DESCRIPTION "my_dock 壁纸辅助进程")
+
+# QImage 读写 PNG / JPEG 之外不需要插件；platforms 插件让 QGuiApplication 之外的 Qt 调用
+# 行为与另外两个进程一致，部署顺序排在宿主之后，避免并行抢同一批文件
+mydock_deploy_qt_plugins(my_dock_wallpaper)
+add_dependencies(my_dock_wallpaper my_dock_widgets)
+
 # ---- 测试 ----
 enable_testing()
 add_subdirectory(tests)

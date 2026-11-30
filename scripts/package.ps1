@@ -7,7 +7,9 @@
     流程：build → pack-runtime → 整理运行时目录 → cpack（ZIP / WIX）→ 复制到 dist/。
 
     build/<preset>/package/ 里只放发布需要的文件：
-    - my_dock.exe / my_dock_widgets.exe：宿主必须与 dock 同级（见 pack-runtime.ps1）；
+    - my_dock.exe / my_dock_widgets.exe / my_dock_wallpaper.exe：两个辅助进程都必须与 dock 同级
+      （见 pack-runtime.ps1）；
+    - FFmpeg 动态库 avcodec / avformat / avutil / swscale（LGPL-2.1+ 动态链接，只有壁纸辅助进程加载）；
     - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只有测试用的
       Qt6Test.dll；
     - Qt 插件目录 platforms / styles / imageformats / iconengines / tls；
@@ -230,6 +232,7 @@ if (-not $SkipRuntime)
 $required = @(
     'my_dock.exe',
     'my_dock_widgets.exe',
+    'my_dock_wallpaper.exe',
     'Qt6Core.dll',
     'platforms\qwindows.dll',
     'vcruntime140.dll'
@@ -249,7 +252,7 @@ if (Test-Path -LiteralPath $stageDir)
 }
 New-Item -ItemType Directory -Path $stageDir | Out-Null
 
-foreach ($exe in @('my_dock.exe', 'my_dock_widgets.exe'))
+foreach ($exe in @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe'))
 {
     Copy-Item -LiteralPath (Join-Path $buildDir $exe) -Destination $stageDir
 }
@@ -300,10 +303,21 @@ if ($strayAction.Count -gt 0)
 }
 
 $stagedExes = @(Get-ChildItem -LiteralPath $stageDir -Filter '*.exe' -File)
-if ($stagedExes.Count -ne 2)
+if ($stagedExes.Count -ne 3)
 {
     $names = ($stagedExes | ForEach-Object { $_.Name }) -join ', '
-    throw "运行时目录应只有 my_dock.exe 与 my_dock_widgets.exe，实际：$names"
+    throw "运行时目录应只有 my_dock.exe、my_dock_widgets.exe 与 my_dock_wallpaper.exe，实际：$names"
+}
+
+# FFmpeg 动态库（文件名带 ABI 主版本号，按前缀匹配）：缺任何一个，壁纸辅助进程起不来，
+# 启动台的视频 / 场景背景会一直回退到系统壁纸，而 dock 本身看起来一切正常
+$ffmpegDlls = @('avcodec', 'avformat', 'avutil', 'swscale')
+foreach ($prefix in $ffmpegDlls)
+{
+    if (-not (Get-ChildItem -LiteralPath $stageDir -Filter "$prefix-*.dll" -File))
+    {
+        throw "运行时目录缺少 FFmpeg 动态库 $prefix-*.dll（壁纸辅助进程依赖它）"
+    }
 }
 
 $stagedSize = (Get-ChildItem -LiteralPath $stageDir -File -Recurse | Measure-Object -Property Length -Sum).Sum
@@ -463,12 +477,19 @@ if ($zipArtifact)
     try
     {
         $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-        foreach ($needed in @('my_dock.exe', 'my_dock_widgets.exe', 'Qt6Core.dll',
+        foreach ($needed in @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe', 'Qt6Core.dll',
                 'platforms/qwindows.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md'))
         {
             if (-not ($entryNames | Where-Object { $_ -like "*$needed" }))
             {
                 throw "ZIP 缺少 $needed：$($zipArtifact.FullName)"
+            }
+        }
+        foreach ($prefix in @('avcodec', 'avformat', 'avutil', 'swscale'))
+        {
+            if (-not ($entryNames | Where-Object { $_ -match "(^|/)$prefix-\d+\.dll$" }))
+            {
+                throw "ZIP 缺少 FFmpeg 动态库 $prefix-*.dll：$($zipArtifact.FullName)"
             }
         }
         $forbidden = @($entryNames | Where-Object {
