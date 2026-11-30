@@ -1150,6 +1150,8 @@ void DockWindow::closeEvent(QCloseEvent* event)
     // 宿主若真卡住，析构里的有界 waitForFinished() 会兜底结束进程，不会留下孤儿
     m_hotkeys->unregisterAll();
     m_widgetHost.supervisor().shutdownHost();
+    // 壁纸辅助进程同理（只在启动台用过动态背景时才存在；没启动过为空操作）
+    m_launchPad.shutdownWallpaperHost();
     saveItems();
 
     // 正常退出时把 dock 藏起来的桌面图标还回去；资源管理器会持久记住隐藏状态，
