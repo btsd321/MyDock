@@ -24,6 +24,7 @@
 #include <QSize>
 #include <QString>
 #include <QtGlobal>
+#include <QtNumeric>
 #include <array>
 #include <utility>
 
@@ -419,11 +420,13 @@ bool readImage(TexParseState& state, TexFile& tex, TexImage& image)
 }
 
 /**
- * @brief 校验 GIF 纹理末尾的 TEXS 帧表（只核对结构，不交出帧数据）。
+ * @brief 读 GIF 纹理末尾的 TEXS 帧表并写进 `tex.frames`。
  * @param state 解析状态。
- * @return 结构完整返回 true。
+ * @param tex 输出纹理；成功时 `frames` 按文件顺序填好。
+ * @return 结构完整且每帧的图像下标都在 `tex.images` 范围内返回 true。
+ * @note 帧时长在文件里是秒（float），这里换算成毫秒；坐标原样保留（可为负表示翻转）。
  */
-bool readFrameTable(TexParseState& state)
+bool readFrameTable(TexParseState& state, TexFile& tex)
 {
     ByteReader& reader = state.reader;
     const qint32 version = readVersionedMagic(reader, "TEXS");
@@ -443,11 +446,45 @@ bool readFrameTable(TexParseState& state)
         setFormatError(state.error, QStringLiteral("TEXS 帧数非法：%1").arg(frameCount));
         return false;
     }
-    if (!reader.skip(static_cast<qsizetype>(frameCount * kTexsFrameBytes)))
+    if (reader.remaining() < static_cast<qsizetype>(frameCount) * kTexsFrameBytes)
     {
         setFormatError(state.error, QStringLiteral("TEXS 帧表被截断"));
         return false;
     }
+    QList<TexFrame> frames;
+    frames.reserve(frameCount);
+    for (qint32 index = 0; index < frameCount; ++index)
+    {
+        TexFrame frame;
+        frame.imageId = reader.i32();
+        frame.durationMs = static_cast<qreal>(reader.f32()) * 1000.0;
+        frame.x = reader.f32();
+        frame.y = reader.f32();
+        frame.width = reader.f32();
+        frame.widthY = reader.f32();
+        frame.heightX = reader.f32();
+        frame.height = reader.f32();
+        if (!reader.ok())
+        {
+            setFormatError(state.error, QStringLiteral("TEXS 帧表被截断"));
+            return false;
+        }
+        // 帧引用的图像必须存在：否则渲染侧按下标取图会越界
+        if (frame.imageId < 0 || frame.imageId >= tex.images.size())
+        {
+            setFormatError(
+                state.error,
+                QStringLiteral("TEXS 第 %1 帧的图像下标越界：%2").arg(index).arg(frame.imageId));
+            return false;
+        }
+        // 非有限或为负的时长按 0 处理：播放侧会把它钳制到最小帧时长
+        if (!qIsFinite(frame.durationMs) || frame.durationMs < 0.0)
+        {
+            frame.durationMs = 0.0;
+        }
+        frames.append(frame);
+    }
+    tex.frames = std::move(frames);
     return true;
 }
 
@@ -608,7 +645,7 @@ std::optional<TexFile> parseTexFile(const QByteArray& bytes, QString* error)
         }
         tex.images.append(std::move(image));
     }
-    if (tex.isAnimated() && !readFrameTable(state))
+    if (tex.isAnimated() && !readFrameTable(state, tex))
     {
         return std::nullopt;
     }

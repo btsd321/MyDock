@@ -81,7 +81,8 @@ mydock_add_module(
 
 mydock_add_module(
     NAME    my_dock_wallpaper_scene
-    SOURCES scene/rhi/RenderDevice.hpp
+    SOURCES scene/SceneRenderer.hpp
+            scene/rhi/RenderDevice.hpp
             scene/rhi/RenderDeviceFactory.hpp
             scene/rhi/RenderTypes.hpp
     DEPS    my_dock_wallpaper_client my_dock_wallpaper_format Qt6::Core Qt6::Gui

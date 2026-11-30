@@ -191,6 +191,7 @@ QList<SceneEffect> parseEffects(const QJsonValue& value)
         effect.id = toInt32(object.value(QStringLiteral("id")), 0);
         effect.visible = toBool(object.value(QStringLiteral("visible")), true);
         effect.passes = passesByIndex(object.value(QStringLiteral("passes")));
+        effect.passesList = object.value(QStringLiteral("passes")).toArray();
         effects.append(effect);
     }
     return effects;

@@ -295,6 +295,12 @@ void TexFileTest::parse_gif_requiresFrameTable()
     const std::optional<TexFile> tex = parseTexFile(body + frames.bytes(), &error);
     QVERIFY2(tex.has_value(), qPrintable(error));
     QVERIFY(tex->isAnimated());
+    // 帧表逐帧交出：秒换算成毫秒，坐标原样保留
+    QCOMPARE(tex->frames.size(), qsizetype{2});
+    QCOMPARE(tex->frames.at(0).imageId, 0);
+    QVERIFY(qAbs(tex->frames.at(0).durationMs - 100.0) < 0.01);
+    QCOMPARE(tex->frames.at(1).width, 1.0);
+    QCOMPARE(tex->frames.at(1).height, 1.0);
 
     // 没有帧表、帧表截断、帧数非法
     QVERIFY(!parseTexFile(body, nullptr).has_value());
