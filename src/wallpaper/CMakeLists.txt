@@ -24,8 +24,18 @@ mydock_add_module(
             WallpaperTypes.hpp
             client/WallpaperIpc.cpp
             client/WallpaperIpc.hpp
+            client/WallpaperHostSupervisor.cpp
+            client/WallpaperHostSupervisor.hpp
+            client/StaticImagePlayer.cpp
+            client/StaticImagePlayer.hpp
+            client/RemoteBackdropPlayer.cpp
+            client/RemoteBackdropPlayer.hpp
+            client/BackdropPlayerFactory.cpp
+            client/BackdropPlayerFactory.hpp
+            client/WallpaperHostLink.hpp
     # my_dock_ipc：方法方向表与编解码参数（WallpaperIpc.hpp）用到 ipc::FrameCodec 的参数类型
-    DEPS    my_dock_core my_dock_ipc my_dock_wallpaper_source Qt6::Core Qt6::Gui
+    # Qt6::Concurrent：StaticImagePlayer 在线程池里解码图片
+    DEPS    my_dock_core my_dock_ipc my_dock_wallpaper_source Qt6::Core Qt6::Gui Qt6::Concurrent
 )
 
 # lz4（vcpkg 端口）只给格式解析层用：PKG 条目链与 TEXB mip 的 LZ4 块

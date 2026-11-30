@@ -1,0 +1,197 @@
+/**
+ * @file   WallpaperHostSupervisor.cpp
+ * @brief  dock 侧壁纸辅助进程监督者的实现：通用监督参数映射、命令转发与事件解码。
+ *
+ * @details
+ * 进程、管道、握手、心跳与重启全部由 `ipc::ProcessSupervisor` 处理；本文件只做三件事：
+ * - 把壁纸方法表、令牌变量与用户可见文本填进通用参数；
+ * - 把命令入口转成线上请求；
+ * - 把通用监督者的信号翻译成壁纸信号（就绪、首帧、错误、放弃、命令失败）。
+ * 宿主事件的参数是不可信输入：字段类型不符的事件只记日志、不转发。
+ */
+#include <QJsonValue>
+#include <QLoggingCategory>
+#include <QtGlobal>
+
+#include "ipc/ProcessSupervisor.hpp"
+#include "wallpaper/client/WallpaperHostSupervisor.hpp"
+#include "wallpaper/client/WallpaperIpc.hpp"
+
+namespace my_dock::wallpaper
+{
+namespace
+{
+Q_STATIC_LOGGING_CATEGORY(lcHostSupervisor, "mydock.wallpaper.client")
+
+/// 事件里字符串字段的最大字符数：超出截断，防止对端用超长文本撑大日志与信号参数。
+constexpr qint32 kMaxEventTextChars = 512;
+}  // namespace
+
+WallpaperHostSupervisor::WallpaperHostSupervisor(QObject* parent)
+    : WallpaperHostSupervisor(Options{}, parent)
+{
+}
+
+WallpaperHostSupervisor::WallpaperHostSupervisor(const Options& options, QObject* parent)
+    : WallpaperHostLink(parent), m_options(options)
+{
+    m_supervisor = new ipc::ProcessSupervisor(supervisorOptions(), this);
+    connect(m_supervisor, &ipc::ProcessSupervisor::stateChanged, this,
+            [this](ipc::ProcessSupervisor::State state)
+            {
+                if (state == ipc::ProcessSupervisor::State::GaveUp)
+                {
+                    // processError 先于状态切换发出，此时 m_lastError 已是放弃的原因
+                    emit gaveUp(m_lastError);
+                }
+            });
+    connect(m_supervisor, &ipc::ProcessSupervisor::ready, this,
+            [this](qint32 peerPid, const QJsonObject& helloParams)
+            {
+                Q_UNUSED(helloParams)
+                qCInfo(lcHostSupervisor) << "wallpaper host ready, pid" << peerPid;
+                emit ready();
+            });
+    connect(m_supervisor, &ipc::ProcessSupervisor::processError, this,
+            [this](const QString& message)
+            {
+                m_lastError = message;
+                qCWarning(lcHostSupervisor).noquote() << message;
+            });
+    connect(m_supervisor, &ipc::ProcessSupervisor::requestFailed, this,
+            &WallpaperHostLink::requestFailed);
+    connect(m_supervisor, &ipc::ProcessSupervisor::eventReceived, this,
+            &WallpaperHostSupervisor::onEvent);
+}
+
+WallpaperHostSupervisor::~WallpaperHostSupervisor()
+{
+    // 先销毁通用监督者：它析构时强制结束仍在运行的辅助进程
+    delete m_supervisor;
+    m_supervisor = nullptr;
+}
+
+ipc::ProcessSupervisor::Options WallpaperHostSupervisor::supervisorOptions() const
+{
+    ipc::ProcessSupervisor::Options options;
+    options.executablePath =
+        m_options.executablePath.isEmpty()
+            ? ipc::ProcessSupervisor::siblingExecutablePath(wallpaperHostExecutableBaseName())
+            : m_options.executablePath;
+    options.pipeName = m_options.pipeName.isEmpty() ? wallpaperHostPipeName() : m_options.pipeName;
+    options.tokenEnvironmentVariable = wallpaperTokenEnvironmentVariable();
+    options.handshakeTimeoutMs = m_options.handshakeTimeoutMs;
+    options.shutdownTimeoutMs = m_options.shutdownTimeoutMs;
+    options.backoffBaseMs = m_options.backoffBaseMs;
+    options.backoffMaxMs = m_options.backoffMaxMs;
+    options.crashBudgetWindowMs = m_options.crashBudgetWindowMs;
+    options.crashBudgetCount = m_options.crashBudgetCount;
+
+    ipc::ProtocolChannel::Options& channel = options.channel;
+    channel.codec = wallpaperCodecOptions();
+    channel.helloMethod = wallpaperHelloMethod();
+    channel.pingMethod = wallpaperPingMethod();
+    channel.shutdownMethod = wallpaperShutdownMethod();
+    channel.inboundEvents = wallpaperHostEventNames();
+    channel.outboundMethods = wallpaperDockToHostMethodNames();
+    channel.notReadyMessage = QStringLiteral("壁纸辅助进程未运行");
+    channel.timeoutMessage = QStringLiteral("壁纸辅助进程没有响应（超时）");
+    channel.peerLabel = QStringLiteral("辅助进程");
+    channel.selfLabel = QStringLiteral("dock");
+    channel.requestTimeoutMs = m_options.requestTimeoutMs;
+
+    ipc::ProcessSupervisor::Texts& texts = options.texts;
+    texts.listenFailed = QStringLiteral("无法监听壁纸管道：%1");
+    texts.executableMissing = QStringLiteral("找不到壁纸辅助进程程序：%1");
+    texts.heartbeatLost = QStringLiteral("壁纸辅助进程无响应，正在重启");
+    texts.gaveUp = QStringLiteral("%1，已停止重启");
+    texts.startFailed = QStringLiteral("壁纸辅助进程启动失败");
+    texts.crashed = QStringLiteral("壁纸辅助进程反复崩溃");
+    texts.disconnected = QStringLiteral("壁纸辅助进程连接断开");
+    texts.closed = QStringLiteral("壁纸辅助进程已关闭");
+    texts.exited = QStringLiteral("壁纸辅助进程已退出");
+    texts.handshakeTimeout = QStringLiteral("辅助进程 %1 ms 内没有完成握手");
+    texts.heartbeatTimeouts = QStringLiteral("辅助进程连续 %1 次心跳超时");
+    return options;
+}
+
+void WallpaperHostSupervisor::ensureStarted()
+{
+    // 只在 Stopped 时拉起：Starting / Ready / Restarting 已在处理，GaveUp 是终态
+    if (m_supervisor->state() == ipc::ProcessSupervisor::State::Stopped)
+    {
+        m_supervisor->start();
+    }
+}
+
+void WallpaperHostSupervisor::shutdown()
+{
+    m_supervisor->shutdown();
+}
+
+bool WallpaperHostSupervisor::isReady() const
+{
+    return m_supervisor->state() == ipc::ProcessSupervisor::State::Ready;
+}
+
+bool WallpaperHostSupervisor::hasGivenUp() const
+{
+    return m_supervisor->state() == ipc::ProcessSupervisor::State::GaveUp;
+}
+
+QString WallpaperHostSupervisor::lastError() const
+{
+    return m_lastError;
+}
+
+ipc::ProcessSupervisor::State WallpaperHostSupervisor::state() const
+{
+    return m_supervisor->state();
+}
+
+void WallpaperHostSupervisor::sendRequest(WallpaperMethod method, const QJsonObject& params)
+{
+    m_supervisor->sendRequest(wallpaperMethodName(method), params);
+}
+
+void WallpaperHostSupervisor::onEvent(const QString& method, const QJsonObject& params)
+{
+    WallpaperMethod parsed = WallpaperMethod::Close;
+    if (!wallpaperMethodFromName(method, &parsed))
+    {
+        qCDebug(lcHostSupervisor) << "unknown event ignored:" << method;
+        return;
+    }
+    if (parsed == WallpaperMethod::FirstFrame)
+    {
+        const QJsonValue animated = params.value(kParamAnimated);
+        if (!animated.isBool())
+        {
+            qCWarning(lcHostSupervisor) << "firstFrame ignored: animated is not a bool";
+            return;
+        }
+        const QJsonValue backend = params.value(kParamBackend);
+        emit firstFrame(animated.toBool(), backend.isString()
+                                               ? backend.toString().left(kMaxEventTextChars)
+                                               : QString());
+        return;
+    }
+    if (parsed == WallpaperMethod::Error)
+    {
+        const QJsonValue code = params.value(kParamCode);
+        if (!code.isString())
+        {
+            qCWarning(lcHostSupervisor) << "error event ignored: code is not a string";
+            return;
+        }
+        const QJsonValue message = params.value(kParamMessage);
+        // 缺省按不可恢复处理：宁可回退到下一级来源，也不让背景停在没有帧的状态
+        const QJsonValue fatal = params.value(kParamFatal);
+        emit hostError(code.toString().left(kMaxEventTextChars),
+                       message.isString() ? message.toString().left(kMaxEventTextChars) : QString(),
+                       fatal.isBool() ? fatal.toBool() : true);
+        return;
+    }
+    qCDebug(lcHostSupervisor) << "unexpected event direction:" << method;
+}
+}  // namespace my_dock::wallpaper

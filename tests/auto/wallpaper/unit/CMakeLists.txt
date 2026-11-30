@@ -72,3 +72,13 @@ mydock_add_test(
     LABELS  unit
     TESTLIB OFF
 )
+
+# 背景播放器：工厂分派、静态图片播放器、远程播放器（进程内假链路，不拉起辅助进程）。
+# QTEST_GUILESS_MAIN：只用 QImage 做像素缓冲，PNG 解码在 QtGui 内置，不需要平台插件。
+mydock_add_test(
+    NAME    backdropplayer
+    SOURCES tst_backdropplayer.cpp
+    LIBS    my_dock_wallpaper_client
+    LABELS  unit
+    TESTLIB OFF
+)
