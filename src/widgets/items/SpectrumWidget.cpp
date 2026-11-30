@@ -146,48 +146,6 @@ WidgetWindow* SpectrumWidget::create(WidgetContext* context)
     return new SpectrumWidget(context);
 }
 
-#ifdef MYDOCK_TESTING
-QList<QRect> SpectrumWidget::barsForTesting() const
-{
-    return m_barRects;
-}
-
-bool SpectrumWidget::frameTimerActiveForTesting() const
-{
-    return m_frameTimerId != 0;
-}
-
-QList<qreal> SpectrumWidget::levelsForTesting() const
-{
-    return m_levels;
-}
-
-void SpectrumWidget::feedFramesForTesting(const float* samples, qsizetype count)
-{
-    appendFrames(samples, count);
-}
-
-void SpectrumWidget::frameTickForTesting()
-{
-    onFrameTick();
-}
-
-void SpectrumWidget::maintenanceTickForTesting()
-{
-    onMaintenanceTick();
-}
-
-void SpectrumWidget::stopFrameTimerForTesting()
-{
-    stopFrameTimer();
-}
-
-void SpectrumWidget::stopCaptureForTesting()
-{
-    m_loopback.stop();
-}
-#endif
-
 void SpectrumWidget::applySettings(const QJsonObject& settings)
 {
     m_settings = SpectrumSettings::fromJson(settings);

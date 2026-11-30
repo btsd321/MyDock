@@ -34,6 +34,9 @@
 
 #include "fakes/FakeHttpServer.hpp"
 #include "widgets/host/WeatherClient.hpp"
+#include "widgets/host/WeatherClientTestApi.hpp"
+
+using my_dock::widgets::WeatherClientTestApi;
 #include "win/system/LocationCache.hpp"
 
 using my_dock::widgets::WeatherClient;
@@ -786,7 +789,7 @@ void WeatherClientTest::coordinates_expireAfterValidity()
 
     WeatherClient client(endpointsFor(server));
     // 测试专用：把有效期压到 1 秒，否则要等 24 小时才过期。
-    client.setLocationValiditySecondsForTesting(1);
+    WeatherClientTestApi::setLocationValiditySeconds(client, 1);
     client.setCoordinates(31.86, 117.28, QStringLiteral("合肥"));
     QVERIFY(client.hasCoordinates());
 

@@ -25,6 +25,9 @@
 #include "widgets/host/WidgetContextImpl.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/items/BatteryWidget.hpp"
+#include "widgets/items/BatteryWidgetTestApi.hpp"
+
+using my_dock::widgets::BatteryWidgetTestApi;
 #include "win/system/PowerStatus.hpp"
 
 using my_dock::render::SkinLoader;
@@ -387,7 +390,8 @@ void BatteryWidgetTest::widget_registersTimerAndWatchesPower()
     // 契约 §7：30 秒兜底定时器（周期定时器，存活句柄恒为 1）
     QCOMPARE(context->activeTimerCount(), qsizetype(1));
     // 电源广播监听已安装（无 QCoreApplication 时才会失败，用例里一定有）
-    QVERIFY2(widget.isWatchingPower(), "battery must listen to WM_POWERBROADCAST");
+    QVERIFY2(BatteryWidgetTestApi::isWatchingPower(widget),
+             "battery must listen to WM_POWERBROADCAST");
     QVERIFY(WidgetFactory::instance().contains(WidgetType::Battery));
 }
 
@@ -412,7 +416,7 @@ void BatteryWidgetTest::applySettings_restartsTimerWithoutLeak()
     context->setSettings(settings);
     QCOMPARE(context->activeTimerCount(), qsizetype(1));
     // 重复应用设置不应重复安装监听器
-    QVERIFY(widget.isWatchingPower());
+    QVERIFY(BatteryWidgetTestApi::isWatchingPower(widget));
 }
 
 void BatteryWidgetTest::paint_rendersDisplayOffscreen()
@@ -465,8 +469,8 @@ void BatteryWidgetTest::paint_rendersBatteryLayoutWhenSampleInjected()
     QVERIFY(!noBattery.isNull());
 
     // 放电中 42%、剩余 1:30：百分比、状态、剩余时间、电量条四条信息同时出现
-    widget.applySampleForTesting(
-        mapSystemPowerStatus(makeRawStatus(kAcOffline, kFlagHigh, 42, 5400)));
+    BatteryWidgetTestApi::applySample(
+        widget, mapSystemPowerStatus(makeRawStatus(kAcOffline, kFlagHigh, 42, 5400)));
     const QImage discharging = widget.grab().toImage();
     QVERIFY(!discharging.isNull());
     QVERIFY2(discharging != noBattery, "injected sample must change the painted layout");
@@ -474,14 +478,15 @@ void BatteryWidgetTest::paint_rendersBatteryLayoutWhenSampleInjected()
                                widget.backgroundColor()) > 0);
 
     // 低电量 8%：既换状态文案也换电量条颜色
-    widget.applySampleForTesting(
-        mapSystemPowerStatus(makeRawStatus(kAcOffline, kFlagHigh, 8, 1200)));
+    BatteryWidgetTestApi::applySample(
+        widget, mapSystemPowerStatus(makeRawStatus(kAcOffline, kFlagHigh, 8, 1200)));
     const QImage lowBattery = widget.grab().toImage();
     QVERIFY2(lowBattery != discharging, "low battery must change text and bar color");
 
     // 充电中：状态变「充电中」，剩余时间变成 `--`
-    widget.applySampleForTesting(mapSystemPowerStatus(
-        makeRawStatus(kAcOnline, static_cast<quint8>(kFlagHigh | kFlagCharging), 55, 3600)));
+    BatteryWidgetTestApi::applySample(
+        widget, mapSystemPowerStatus(makeRawStatus(
+                    kAcOnline, static_cast<quint8>(kFlagHigh | kFlagCharging), 55, 3600)));
     QVERIFY(widget.grab().toImage() != lowBattery);
 }
 
@@ -496,25 +501,25 @@ void BatteryWidgetTest::applySettings_keepsLatestSample()
     BatteryWidget widget(context.get());
 
     // 注入一条「放电中、42%、剩余 1:30」的采样（本机可能根本没电池）
-    widget.applySampleForTesting(
-        mapSystemPowerStatus(makeRawStatus(kAcOffline, kFlagHigh, 42, 5400)));
-    QCOMPARE(widget.displayForTesting().percentText, QStringLiteral("42%"));
-    QCOMPARE(widget.displayForTesting().timeText, QStringLiteral("1:30"));
+    BatteryWidgetTestApi::applySample(
+        widget, mapSystemPowerStatus(makeRawStatus(kAcOffline, kFlagHigh, 42, 5400)));
+    QCOMPARE(BatteryWidgetTestApi::display(widget).percentText, QStringLiteral("42%"));
+    QCOMPARE(BatteryWidgetTestApi::display(widget).timeText, QStringLiteral("1:30"));
 
     // 改设置：必须沿用刚注入的采样，而不是被监听器里那份旧缓存（start() 那一刻 / 上一条广播）覆盖
     QJsonObject settings = BatterySettings{}.toJson();
     settings.insert(QStringLiteral("showTime"), false);
     context->setSettings(settings);
-    QCOMPARE(widget.displayForTesting().percentText, QStringLiteral("42%"));
-    QCOMPARE(widget.displayForTesting().stateText,
+    QCOMPARE(BatteryWidgetTestApi::display(widget).percentText, QStringLiteral("42%"));
+    QCOMPARE(BatteryWidgetTestApi::display(widget).stateText,
              QCoreApplication::translate("my_dock::widgets", "使用电池"));
-    QVERIFY(widget.displayForTesting().timeText.isEmpty());
+    QVERIFY(BatteryWidgetTestApi::display(widget).timeText.isEmpty());
 
     // 再打开剩余时间：仍然按同一份采样算出 `1:30`
     settings.insert(QStringLiteral("showTime"), true);
     context->setSettings(settings);
-    QCOMPARE(widget.displayForTesting().percentText, QStringLiteral("42%"));
-    QCOMPARE(widget.displayForTesting().timeText, QStringLiteral("1:30"));
+    QCOMPARE(BatteryWidgetTestApi::display(widget).percentText, QStringLiteral("42%"));
+    QCOMPARE(BatteryWidgetTestApi::display(widget).timeText, QStringLiteral("1:30"));
 }
 
 void BatteryWidgetTest::dispose_ignoresLaterSettings()
@@ -527,19 +532,20 @@ void BatteryWidgetTest::dispose_ignoresLaterSettings()
     auto context = makeContext(WidgetType::Battery, BatterySettings{}.toJson());
     BatteryWidget widget(context.get());
     QCOMPARE(context->activeTimerCount(), qsizetype(1));
-    QVERIFY(widget.isWatchingPower());
+    QVERIFY(BatteryWidgetTestApi::isWatchingPower(widget));
 
     widget.dispose();
     QVERIFY(widget.isDisposed());
     QCOMPARE(context->activeTimerCount(), qsizetype(0));
-    QVERIFY(!widget.isWatchingPower());
+    QVERIFY(!BatteryWidgetTestApi::isWatchingPower(widget));
 
     // dispose() 到 teardown() 之间宿主仍可能推送设置：不得把监听器与定时器重新装上
     QJsonObject settings = BatterySettings{}.toJson();
     settings.insert(QStringLiteral("showTime"), false);
     context->setSettings(settings);
     QCOMPARE(context->activeTimerCount(), qsizetype(0));
-    QVERIFY2(!widget.isWatchingPower(), "a disposed widget must not reinstall the power watcher");
+    QVERIFY2(!BatteryWidgetTestApi::isWatchingPower(widget),
+             "a disposed widget must not reinstall the power watcher");
 }
 
 void BatteryWidgetTest::dispose_stopsWatcherAndTimer()
@@ -551,13 +557,13 @@ void BatteryWidgetTest::dispose_stopsWatcherAndTimer()
 
     auto context = makeContext(WidgetType::Battery, BatterySettings{}.toJson());
     BatteryWidget widget(context.get());
-    QVERIFY(widget.isWatchingPower());
+    QVERIFY(BatteryWidgetTestApi::isWatchingPower(widget));
     QCOMPARE(context->activeTimerCount(), qsizetype(1));
 
     widget.dispose();
     QVERIFY(widget.isDisposed());
     // 卸载后既不该再收到电源广播，也不该残留定时器
-    QVERIFY(!widget.isWatchingPower());
+    QVERIFY(!BatteryWidgetTestApi::isWatchingPower(widget));
     QCOMPARE(context->activeTimerCount(), qsizetype(0));
     QVERIFY(context->teardown());
     QCOMPARE(context->activeTimerCount(), qsizetype(0));

@@ -36,6 +36,9 @@
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/host/WidgetWindow.hpp"
 #include "widgets/items/SysMonWidget.hpp"
+#include "widgets/items/SysMonWidgetTestApi.hpp"
+
+using my_dock::widgets::SysMonWidgetTestApi;
 
 using my_dock::widgets::SysMonLine;
 using my_dock::widgets::SysMonRow;
@@ -433,9 +436,9 @@ void SysMonWidgetTest::create_registersWidgetAndStartsTimer()
 
     auto* sysMon = dynamic_cast<SysMonWidget*>(window.get());
     QVERIFY(sysMon != nullptr);
-    QVERIFY2(sysMon->timerActiveForTesting(), "1 Hz sampling timer must be registered");
+    QVERIFY2(SysMonWidgetTestApi::timerActive(*sysMon), "1 Hz sampling timer must be registered");
     QCOMPARE(context.activeTimerCount(), 1);
-    QCOMPARE(sysMon->linesForTesting().size(), 4);
+    QCOMPARE(SysMonWidgetTestApi::lines(*sysMon).size(), 4);
 }
 
 void SysMonWidgetTest::hidingRows_rebuildsLines()
@@ -453,14 +456,14 @@ void SysMonWidgetTest::hidingRows_rebuildsLines()
 
     auto* widget = new SysMonWidget(&context);
     std::unique_ptr<WidgetWindow> window(widget);
-    QCOMPARE(widget->linesForTesting().size(), 4);
+    QCOMPARE(SysMonWidgetTestApi::lines(*widget).size(), 4);
 
     // 宿主推送「只显示内存与网络」：行数立刻跟着变
     SysMonSettings onlyTwo;
     onlyTwo.showCpu = false;
     onlyTwo.showDisk = false;
     context.setSettings(onlyTwo.toJson());
-    const QList<SysMonLine> lines = widget->linesForTesting();
+    const QList<SysMonLine> lines = SysMonWidgetTestApi::lines(*widget);
     QCOMPARE(lines.size(), 2);
     QCOMPARE(lines.at(0).row, SysMonRow::Memory);
     QCOMPARE(lines.at(1).row, SysMonRow::Network);
@@ -472,7 +475,7 @@ void SysMonWidgetTest::hidingRows_rebuildsLines()
     none.showDisk = false;
     none.showNetwork = false;
     context.setSettings(none.toJson());
-    QVERIFY(widget->linesForTesting().isEmpty());
+    QVERIFY(SysMonWidgetTestApi::lines(*widget).isEmpty());
     QVERIFY(!widget->grab().isNull());
 }
 
@@ -494,8 +497,9 @@ void SysMonWidgetTest::emptyDisk_showsUnknown()
 
     auto* widget = new SysMonWidget(&context);
     std::unique_ptr<WidgetWindow> window(widget);
-    widget->refreshForTesting();
-    QCOMPARE(textOfRow(widget->linesForTesting(), SysMonRow::Disk), QStringLiteral("未知"));
+    SysMonWidgetTestApi::refresh(*widget);
+    QCOMPARE(textOfRow(SysMonWidgetTestApi::lines(*widget), SysMonRow::Disk),
+             QStringLiteral("未知"));
 }
 
 void SysMonWidgetTest::sameRowCountDifferentSet_rebuildsLayout()
@@ -516,17 +520,17 @@ void SysMonWidgetTest::sameRowCountDifferentSet_rebuildsLayout()
 
     auto* widget = new SysMonWidget(&context);
     std::unique_ptr<WidgetWindow> window(widget);
-    QVERIFY(widget->layoutReadyForTesting(SysMonRow::Cpu));
-    QVERIFY(!widget->layoutReadyForTesting(SysMonRow::Network));
+    QVERIFY(SysMonWidgetTestApi::layoutReady(*widget, SysMonRow::Cpu));
+    QVERIFY(!SysMonWidgetTestApi::layoutReady(*widget, SysMonRow::Network));
 
     // 行数不变（还是 3 行）但组合变了：网络顶替磁盘。
     // 只看行数的实现不会重建几何，网络行就会用空的文本矩形画（等于不显示）。
     SysMonSettings second;
     second.showDisk = false;
     context.setSettings(second.toJson());
-    QCOMPARE(widget->linesForTesting().size(), 3);
-    QCOMPARE(widget->linesForTesting().at(2).row, SysMonRow::Network);
-    QVERIFY2(widget->layoutReadyForTesting(SysMonRow::Network),
+    QCOMPARE(SysMonWidgetTestApi::lines(*widget).size(), 3);
+    QCOMPARE(SysMonWidgetTestApi::lines(*widget).at(2).row, SysMonRow::Network);
+    QVERIFY2(SysMonWidgetTestApi::layoutReady(*widget, SysMonRow::Network),
              "a row that becomes visible must get its layout rebuilt even if the row count is "
              "unchanged");
 }
@@ -550,13 +554,14 @@ void SysMonWidgetTest::scalePercent_repaintsWithCachedIcons()
     // 100% 时离屏绘制一次：内容区里必须有非透明像素（文字 + 图标）
     const QImage normal = widget->grab().toImage();
     QVERIFY(!normal.isNull());
-    QVERIFY2(widget->iconCountForTesting() > 0, "icons must be cached as pixmaps before painting");
+    QVERIFY2(SysMonWidgetTestApi::iconCount(*widget) > 0,
+             "icons must be cached as pixmaps before painting");
 
     widget->setScalePercent(150);
     QCOMPARE(widget->size(), my_dock::widgets::widgetWindowSize(WidgetType::SysMon, 150));
     const QImage scaled = widget->grab().toImage();
     QVERIFY(!scaled.isNull());
-    QVERIFY2(widget->iconCountForTesting() > 0, "icons must be rebuilt at the new size");
+    QVERIFY2(SysMonWidgetTestApi::iconCount(*widget) > 0, "icons must be rebuilt at the new size");
 
     // 50% 也不能把几何算成负值或崩溃
     widget->setScalePercent(50);
@@ -582,7 +587,7 @@ void SysMonWidgetTest::dispose_releasesTimer()
     QCOMPARE(context.activeTimerCount(), 1);
 
     widget->dispose();
-    QVERIFY(!widget->timerActiveForTesting());
+    QVERIFY(!SysMonWidgetTestApi::timerActive(*widget));
     QCOMPARE(context.activeTimerCount(), 0);
 
     // 重复 dispose 无副作用（基类保证 onDispose 只执行一次）

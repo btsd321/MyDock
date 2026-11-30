@@ -45,6 +45,7 @@ class QResizeEvent;
 
 namespace my_dock::widgets
 {
+struct ClockWidgetTestApi;  ///< 用例专用入口（tests/support/widgets/items/）
 /**
  * @brief 计算到下一个刷新边界的毫秒数。
  * @param now 当前本地时间。
@@ -120,26 +121,8 @@ public:
     static WidgetWindow* create(WidgetContext* context);
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 缓存宽度与「按当前字体重新测量」的结果，供用例断言缩放后已重测。
-     */
-    struct CacheWidthsForTesting
-    {
-        qreal timeLineCached{0.0};    ///< 缓存的时间行总宽度（含 AM/PM 与间距）
-        qreal timeLineMeasured{0.0};  ///< 用当前字体重新测量的时间行总宽度
-        qreal dateLineCached{0.0};    ///< 缓存的日期行宽度
-        qreal dateLineMeasured{0.0};  ///< 用当前字体重新测量的日期行宽度
-        qint32 timePixelSize{0};      ///< 时间字体像素字号（诊断用）
-        qint32 datePixelSize{0};      ///< 日期字体像素字号（诊断用）
-        bool dateLineDrawn{false};    ///< 日期行是否真的会画（放不下时降级不画）
-    };
-
-    /**
-     * @brief 取宽度缓存与重新测量的结果。
-     * @return 四个宽度；缩放后 `*Cached` 必须等于 `*Measured`（否则说明缓存没跟着字号更新）。
-     * @note 仅测试目标可见。
-     */
-    CacheWidthsForTesting cacheWidthsForTesting() const;
+    // 用例专用接口收在 ClockWidgetTestApi（用例专用入口（tests/support/widgets/items/））。
+    friend struct ClockWidgetTestApi;
 #endif
 
 protected:

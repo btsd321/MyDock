@@ -174,22 +174,6 @@ WidgetWindow* ClockWidget::create(WidgetContext* context)
     return new ClockWidget(context);
 }
 
-#ifdef MYDOCK_TESTING
-ClockWidget::CacheWidthsForTesting ClockWidget::cacheWidthsForTesting() const
-{
-    CacheWidthsForTesting widths;
-    widths.timeLineCached = m_timeLineWidth;
-    widths.timeLineMeasured = computeTimeLineWidth();
-    widths.dateLineCached = m_dateTextWidth;
-    widths.dateLineMeasured =
-        m_dateText.isEmpty() ? 0.0 : QFontMetricsF(m_dateFit.font).horizontalAdvance(m_dateText);
-    widths.timePixelSize = m_timeFit.font.pixelSize();
-    widths.datePixelSize = m_dateFit.font.pixelSize();
-    widths.dateLineDrawn = m_dateFits && !m_dateText.isEmpty();
-    return widths;
-}
-#endif
-
 void ClockWidget::applySettings(const QJsonObject& settings)
 {
     m_settings = ClockSettings::fromJson(settings);
