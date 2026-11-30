@@ -41,8 +41,9 @@
 
 namespace my_dock::win
 {
+struct FolderMenuTestApi;  ///< 用例专用入口（tests/support/ui/common/）
 class IconLoader;
-}
+}  // namespace my_dock::win
 
 namespace my_dock::ui
 {
@@ -242,26 +243,8 @@ private:
 
 public:
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 测试用：注入光标位置并立即执行一次自动关闭判定。
-     * @param globalPosition 屏幕坐标。
-     */
-    void setPointerForTesting(const QPoint& globalPosition);
-
-    /// 测试用：设置自动关闭延迟（毫秒），0 表示下一次轮询立即关闭。
-    void setAutoCloseDelayForTesting(qint32 delayMs);
-
-    /// 测试用：当前第一个可见条目下标。
-    qsizetype firstVisibleForTesting() const;
-
-    /// 测试用：当前可见条目数。
-    qsizetype visibleCountForTesting() const;
-
-    /// 测试用：当前生效的「一次最多显示」设置值（已夹到 1–20）。
-    qint32 maxVisibleItemsForTesting() const;
-
-    /// 测试用：指定绝对下标的条目矩形（不可见时为空）。
-    QRect entryRectForTesting(qsizetype index) const;
+    // 用例专用接口收在 FolderMenuTestApi（tests/support/ui/common/）。
+    friend struct FolderMenuTestApi;
 #endif
 };
 }  // namespace my_dock::ui
