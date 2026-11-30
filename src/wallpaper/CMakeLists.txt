@@ -79,11 +79,46 @@ mydock_add_module(
     PRIVATE_DEPS my_dock_ffmpeg
 )
 
+# Vulkan 后端：volk 运行时加载 vulkan-1.dll（不链接 vulkan-1.lib，没有驱动时创建设备返回空）；
+# VMA 头依赖 Vulkan-Headers；glslang 把规范化 GLSL 450 编成 SPIR-V。四者都只在 PRIVATE_DEPS 里，
+# 头文件只出现在 scene/vulkan/ 的 .cpp 与内部头里。
+find_package(VulkanHeaders CONFIG REQUIRED)
+find_package(volk CONFIG REQUIRED)
+find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+find_package(glslang CONFIG REQUIRED)
+
 mydock_add_module(
     NAME    my_dock_wallpaper_scene
-    SOURCES scene/SceneRenderer.hpp
+    SOURCES scene/SceneGraph.cpp
+            scene/SceneGraph.hpp
+            scene/SceneRenderer.cpp
+            scene/SceneRenderer.hpp
+            scene/ShaderSource.cpp
+            scene/ShaderSource.hpp
+            scene/opengl/GlRenderDevice.cpp
+            scene/opengl/GlRenderDevice.hpp
             scene/rhi/RenderDevice.hpp
+            scene/rhi/RenderDeviceFactory.cpp
             scene/rhi/RenderDeviceFactory.hpp
             scene/rhi/RenderTypes.hpp
+            scene/rhi/RenderValidation.cpp
+            scene/rhi/RenderValidation.hpp
+            scene/vulkan/VkCommon.cpp
+            scene/vulkan/VkCommon.hpp
+            scene/vulkan/VkContext.cpp
+            scene/vulkan/VkContext.hpp
+            scene/vulkan/VkHandles.hpp
+            scene/vulkan/VkPipelineBuilder.cpp
+            scene/vulkan/VkPipelineBuilder.hpp
+            scene/vulkan/VkRenderDevice.cpp
+            scene/vulkan/VkRenderDevice.hpp
+            scene/vulkan/VkResources.cpp
+            scene/vulkan/VkResources.hpp
+            scene/vulkan/VkShaderCompiler.cpp
+            scene/vulkan/VkShaderCompiler.hpp
+            scene/vulkan/VmaUsage.cpp
+            scene/vulkan/VulkanRenderDevice.hpp
     DEPS    my_dock_wallpaper_client my_dock_wallpaper_format Qt6::Core Qt6::Gui
+    PRIVATE_DEPS volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator
+                 glslang::glslang glslang::glslang-default-resource-limits glslang::SPIRV
 )

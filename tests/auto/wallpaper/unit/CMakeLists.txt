@@ -46,3 +46,29 @@ foreach(_format_test IN ITEMS scenedocument materialdocument wesample)
         TESTLIB OFF
     )
 endforeach()
+
+# 场景渲染：rhi 设备（按后端参数化，无设备时 QSKIP）、场景图组装（纯 CPU）、场景渲染器。
+# 渲染器用例的场景 pkg 与 TEX 由 FormatTestBytes.hpp 合成，需要 lz4。
+mydock_add_test(
+    NAME    renderdevice
+    SOURCES tst_renderdevice.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    scenegraph
+    SOURCES tst_scenegraph.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    scenerenderer
+    SOURCES tst_scenerenderer.cpp FormatTestBytes.hpp
+    LIBS    my_dock_wallpaper_scene lz4::lz4
+    LABELS  unit
+    TESTLIB OFF
+)
