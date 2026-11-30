@@ -16,11 +16,13 @@
 mydock_add_module(
     NAME    my_dock_wallpaper_client
     SOURCES BackdropPlayer.hpp
+            BackdropResolver.cpp
             BackdropResolver.hpp
             RenderBackend.hpp
+            WallpaperProtocol.cpp
             WallpaperProtocol.hpp
             WallpaperTypes.hpp
-    DEPS    my_dock_core Qt6::Core Qt6::Gui
+    DEPS    my_dock_core my_dock_wallpaper_source Qt6::Core Qt6::Gui
 )
 
 mydock_add_module(
@@ -37,7 +39,9 @@ mydock_add_module(
 
 mydock_add_module(
     NAME    my_dock_wallpaper_source
-    SOURCES source/WallpaperEngineConfig.hpp
+    SOURCES source/WallpaperEngineConfig.cpp
+            source/WallpaperEngineConfig.hpp
+            source/WallpaperProject.cpp
             source/WallpaperProject.hpp
     DEPS    Qt6::Core
 )
