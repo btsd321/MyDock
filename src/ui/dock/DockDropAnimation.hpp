@@ -65,10 +65,10 @@ public:
     /**
      * @brief 进入一次拖拽：清空让位目标并收起占位块。
      * @param count 条目总数。
-     * @param keepOffsets true 保留当前偏移（外部拖入：上一次可能还在收回途中，接着动画才不会跳），
-     *                    false 立即清零（内部换位：起拖瞬间不该带着上一轮的反位移）。
+     * @note 在途偏移**不清零**：上一次拖拽或落位的残余偏移交给定时器继续收敛，起拖瞬间不会跳一下。
+     *       条目数变了只按新长度补 / 截尾部。
      */
-    void beginShift(qsizetype count, bool keepOffsets);
+    void beginShift(qsizetype count);
 
     /// @brief 立即清零（松手 / 取消后）。
     void clear();
