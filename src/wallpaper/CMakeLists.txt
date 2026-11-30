@@ -89,7 +89,10 @@ find_package(glslang CONFIG REQUIRED)
 
 mydock_add_module(
     NAME    my_dock_wallpaper_scene
-    SOURCES scene/SceneRenderer.hpp
+    SOURCES scene/SceneGraph.cpp
+            scene/SceneGraph.hpp
+            scene/SceneRenderer.cpp
+            scene/SceneRenderer.hpp
             scene/ShaderSource.cpp
             scene/ShaderSource.hpp
             scene/opengl/GlRenderDevice.cpp
