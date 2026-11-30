@@ -131,6 +131,10 @@ GUI 用例内部仍按 `MYDOCK_GUI_TESTS=1` 门控；`widget` 层的目标由 `m
 - 沙盒同一时间只能有一个会话。首次弹出「无法初始化」时脚本会清理残留并自动重试第 2 次，不要手动再开一个。
 - 宿主上快速自查用 `ctest --test-dir build/debug -L unit` 与 `-L widget`（widget 层由 helper 自动设 `QT_QPA_PLATFORM=minimal`）。`desktop` 层（AppBar 改工作区、全局热键、dock 主窗口）只能在沙盒里跑。
 - 纯逻辑模块（core / dock）的改动必须带单元测试；修 bug 先补能复现的用例。
+- **测试入口用 friend TestApi 结构**：新增测试观察 / 驱动接口时，不要往生产类里加成员函数，
+  而是在 `tests/support/<模块>/<层>/<类名>TestApi.hpp` 写一个 `friend struct`（静态方法 + 接收者参数、
+  名字不带 `ForTesting`），生产头只留前置声明与 `friend`；该头必须 header-only（混链不带
+  `MYDOCK_TESTING` 的静态库会 ODR 冲突）。示例：`tests/support/ui/dock/DockWindowTestApi.hpp`。
 - **测试专用接口用编译开关门控**：LaunchPadModel::setScanRootsForTesting/setEntriesForTesting/launchCount、LaunchPadWindow::selectedIndex/setSettingsForTesting/backgroundReloadCountForTesting 等测试观察接口只在定义了 MYDOCK_TESTING 的目标里可见（	ests/CMakeLists.txt 末尾统一给测试目标加这个宏）。新增测试专用 API 时同步加门控与宏，不要在 src/ 生产代码里调用它们——生产目标没有该宏，误用会直接编译失败。
 - 改动绘制路径（`paintEvent` / `drawItem` / 图标加载）后，在**宿主真实桌面**跑帧计时，沙盒与无头平台测不出原生绘制速度。执行前退出已运行的 my_dock，期间脚本会移动光标约 10 秒（不点击）：
 
