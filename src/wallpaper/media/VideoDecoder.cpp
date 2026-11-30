@@ -1,0 +1,728 @@
+/**
+ * @file   VideoDecoder.cpp
+ * @brief  VideoDecoder 的 FFmpeg 实现：打开与校验、解码状态机、硬解回退与循环。
+ *
+ * @details
+ * 解码按「先排空解码器、再读包喂入」的顺序循环：`avcodec_receive_frame` 返回 EAGAIN 才读下一个包，
+ * 文件读完后送入空包冲刷，解码器报 EOF 即一遍播完；循环模式下 seek 回开头并清空解码缓冲。
+ * 输入来自创意工坊，视为不可信：只允许本地 file 协议、限制探测量、流数与帧像素数、拒绝非视频流。
+ * 裁切与缩放由 FrameScaler 完成。
+ *
+ * @note
+ * - 本文件与 media/ 下的内部头、FrameScaler.cpp 是仅有的包含 libav* 头文件的位置。
+ * - 实例不是线程安全的，调用方保证同一时刻只有一个线程使用。
+ * - 首次打开时把 FFmpeg 的全局日志级别降到 error，影响整个进程（只在壁纸辅助进程里使用）。
+ */
+#include <QByteArray>
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <algorithm>
+
+#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/media/FfmpegHandles.hpp"
+#include "wallpaper/media/FfmpegUtils.hpp"
+#include "wallpaper/media/FrameScaler.hpp"
+#include "wallpaper/media/VideoDecoder.hpp"
+
+extern "C"
+{
+#include <libavutil/dict.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/log.h>
+#include <libavutil/mathematics.h>
+}
+
+namespace my_dock::wallpaper::media
+{
+namespace
+{
+Q_STATIC_LOGGING_CATEGORY(lcVideoDecoder, "mydock.wallpaper.media")
+
+using detail::avErrorString;
+using detail::isFrameSizeValid;
+using detail::setError;
+
+/// 软解线程数：壁纸解码不该占满 CPU，少量线程即可。
+constexpr qint32 kDecoderThreads = 2;
+
+/// 打开时的探测字节上限：防止恶意文件让 avformat 无限读取。
+constexpr qint64 kProbeSizeBytes = qint64{8} * 1024 * 1024;
+
+/// 打开时的流分析时长上限（微秒）。
+constexpr qint64 kAnalyzeDurationUs = 3000000;
+
+/// 封装里允许的最大流数：壁纸视频通常只有一路视频加一路音频。
+constexpr qint32 kMaxStreams = 32;
+
+/// 取一帧期间最多读取的数据包数：防止只有无关流的文件让 nextFrame 长时间不返回。
+constexpr qint32 kMaxPacketsPerFrame = 8192;
+
+/// 取一帧期间允许出现的解码错误次数，超过即判定码流损坏。
+constexpr qint32 kMaxDecodeErrorsPerFrame = 64;
+
+/// 单帧显示时长上限（毫秒）：恶意时间戳不能让播放线程睡死。
+constexpr qint64 kMaxFrameDurationMs = 1000;
+
+/// 时间戳缺失、无法推导时长时的兜底（约 30 fps）。
+constexpr qint64 kFallbackFrameDurationMs = 33;
+
+/// 毫秒时间基。
+constexpr AVRational kMillisecondTimeBase{1, 1000};
+
+/**
+ * @brief 判断封装格式是不是静态图片（image2 / *_pipe），它们带「视频流」但不是视频。
+ * @param name 解复用器名，可为 nullptr。
+ * @return 是静态图片格式返回 true。
+ */
+bool isStillImageFormat(const char* name)
+{
+    const QByteArray format(name != nullptr ? name : "");
+    return format.startsWith("image2") || format.endsWith("_pipe");
+}
+
+/**
+ * @brief 判断解码器是否支持以设备上下文方式使用 D3D11VA。
+ * @param decoder 解码器。
+ * @return 支持返回 true。
+ */
+bool supportsD3d11(const AVCodec& decoder)
+{
+    for (qint32 index = 0;; ++index)
+    {
+        const AVCodecHWConfig* config = avcodec_get_hw_config(&decoder, index);
+        if (config == nullptr)
+        {
+            return false;
+        }
+        if (config->device_type == AV_HWDEVICE_TYPE_D3D11VA &&
+            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0)
+        {
+            return true;
+        }
+    }
+}
+
+/**
+ * @brief get_format 回调：优先选 D3D11 硬解像素格式，没有则交给 FFmpeg 默认的软件格式。
+ * @param context 解码器上下文。
+ * @param formats 解码器给出的候选格式，以 AV_PIX_FMT_NONE 结尾。
+ * @return 选定的像素格式。
+ * @note 硬解初始化失败时 FFmpeg 会去掉 D3D11 再次回调，于是自动落到软件格式。
+ */
+AVPixelFormat selectPixelFormat(AVCodecContext* context, const AVPixelFormat* formats)
+{
+    for (const AVPixelFormat* candidate = formats; *candidate != AV_PIX_FMT_NONE; ++candidate)
+    {
+        if (*candidate == AV_PIX_FMT_D3D11)
+        {
+            return *candidate;
+        }
+    }
+    return avcodec_default_get_format(context, formats);
+}
+
+/// @brief 把 FFmpeg 的全局日志降到错误级别，进程内只生效一次，避免信息级日志刷屏。
+void configureFfmpegLogging()
+{
+    static const bool configured = []
+    {
+        av_log_set_level(AV_LOG_ERROR);
+        return true;
+    }();
+    Q_UNUSED(configured);
+}
+}  // namespace
+
+/**
+ * @brief FFmpeg 状态：句柄、解码状态机与缩放器。
+ */
+struct VideoDecoder::Impl
+{
+    /// @brief 取帧结果。
+    enum class Fetch : qint32
+    {
+        Frame,  ///< `decoded` 里有一帧
+        End,    ///< 不循环且已到结尾
+        Failed  ///< 出错，原因已写入 error
+    };
+
+    Options options;                      ///< 打开参数（targetSize 随 setTargetSize 更新）
+    QString path;                         ///< 当前文件路径，硬解回传失败改用软解时重新打开
+    detail::FormatContextPtr format;      ///< 封装上下文
+    detail::CodecContextPtr codec;        ///< 解码器上下文
+    detail::BufferRefPtr hardwareDevice;  ///< D3D11VA 设备上下文（软解时为空）
+    detail::PacketPtr packet;             ///< 复用的数据包
+    detail::FramePtr decoded;             ///< 解码输出，硬解时是 GPU 帧
+    detail::FramePtr systemFrame;         ///< 硬解帧回传系统内存后的帧
+    detail::FrameScaler scaler;           ///< cover 裁切与缩放
+    qint32 streamIndex{-1};               ///< 视频流下标
+    AVRational timeBase{0, 1};            ///< 视频流时间基
+    qint64 startTimestamp{0};             ///< 视频流起点时间戳（流时间基单位）
+    QSize sourceSize;                     ///< 源视频像素尺寸
+    qint64 averageFrameMs{kFallbackFrameDurationMs};  ///< 按平均帧率推导的帧间隔
+    bool hardwareActive{false};                       ///< 解码器是否挂了 D3D11VA 设备
+    bool inputDrained{false};                         ///< 已向解码器送入冲刷空包
+    bool finished{false};                             ///< 不循环模式已播完
+    bool restartPending{false};                       ///< 下一帧是回到开头后的第一帧
+    qint64 framesThisPass{0};                         ///< 当前这一遍取出的帧数
+    qint64 lastTimestampMs{-1};                       ///< 当前这一遍上一帧的时间戳（毫秒）
+
+    bool openFile(const QString& filePath, bool useHardware, QString* error);
+    bool openInput(const QString& filePath, QString* error);
+    bool selectStream(QString* error);
+    bool openCodec(const AVStream& stream, bool useHardware, QString* error);
+    bool createCodec(const AVStream& stream, const AVCodec& decoder, bool hardware, QString* error);
+    void release();
+    Fetch fetchFrame(QString* error);
+    bool feedPacket(qint32* decodeErrors, QString* error);
+    bool restartStream(QString* error);
+    AVFrame* toSystemMemory(QString* error);
+    void stampFrame(const AVFrame& frame, DecodedFrame* out);
+    std::optional<DecodedFrame> pull(QString* error);
+};
+
+/**
+ * @brief 打开文件：校验、建封装与解码器、分配复用的包与帧。
+ * @param filePath 文件路径。
+ * @param useHardware 是否尝试 D3D11VA。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true；失败时全部资源已释放。
+ */
+bool VideoDecoder::Impl::openFile(const QString& filePath, bool useHardware, QString* error)
+{
+    release();
+    configureFfmpegLogging();
+    const QFileInfo info(filePath);
+    if (!info.isFile())
+    {
+        setError(error, QStringLiteral("视频文件不存在：%1").arg(info.fileName()));
+        return false;
+    }
+    if (info.size() <= 0)
+    {
+        setError(error, QStringLiteral("视频文件为空：%1").arg(info.fileName()));
+        return false;
+    }
+    if (!openInput(info.absoluteFilePath(), error) || !selectStream(error))
+    {
+        release();
+        return false;
+    }
+    const AVStream& stream = *format->streams[streamIndex];
+    if (!openCodec(stream, useHardware, error))
+    {
+        release();
+        return false;
+    }
+    packet.reset(av_packet_alloc());
+    decoded.reset(av_frame_alloc());
+    systemFrame.reset(av_frame_alloc());
+    if (!packet || !decoded || !systemFrame)
+    {
+        setError(error, QStringLiteral("分配解码缓冲失败"));
+        release();
+        return false;
+    }
+    path = filePath;
+    qCInfo(lcVideoDecoder) << "opened" << info.fileName() << sourceSize
+                           << (hardwareActive ? "d3d11va" : "software");
+    return true;
+}
+
+/**
+ * @brief 打开封装：只允许本地 file 协议，并限制探测量与流数。
+ * @param filePath 绝对路径。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool VideoDecoder::Impl::openInput(const QString& filePath, QString* error)
+{
+    AVFormatContext* raw = avformat_alloc_context();
+    if (raw == nullptr)
+    {
+        setError(error, QStringLiteral("分配封装上下文失败"));
+        return false;
+    }
+    raw->probesize = kProbeSizeBytes;
+    raw->max_analyze_duration = kAnalyzeDurationUs;
+    raw->max_streams = kMaxStreams;
+    // 显式 file: 前缀 + 协议白名单：路径不会被当成 URL，嵌套打开（如 concat）也只能读本地文件；
+    // Windows 上 FFmpeg 的文件路径按 UTF-8 解释，中文路径用 toUtf8
+    const QByteArray url = QByteArrayLiteral("file:") + filePath.toUtf8();
+    AVDictionary* openOptions = nullptr;
+    av_dict_set(&openOptions, "protocol_whitelist", "file", 0);
+    // 失败时 avformat_open_input 会释放 raw 并置空
+    const qint32 rc = avformat_open_input(&raw, url.constData(), nullptr, &openOptions);
+    av_dict_free(&openOptions);
+    if (rc < 0)
+    {
+        setError(error, QStringLiteral("无法打开视频：%1").arg(avErrorString(rc)));
+        return false;
+    }
+    format.reset(raw);
+    if (isStillImageFormat(format->iformat != nullptr ? format->iformat->name : nullptr))
+    {
+        setError(error, QStringLiteral("文件是静态图片，不是视频"));
+        return false;
+    }
+    const qint32 infoRc = avformat_find_stream_info(format.get(), nullptr);
+    if (infoRc < 0)
+    {
+        setError(error, QStringLiteral("无法读取流信息：%1").arg(avErrorString(infoRc)));
+        return false;
+    }
+    return true;
+}
+
+/**
+ * @brief 选最佳视频流并校验源尺寸，其余流全部丢弃不读。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool VideoDecoder::Impl::selectStream(QString* error)
+{
+    const qint32 index = av_find_best_stream(format.get(), AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    if (index < 0)
+    {
+        setError(error, QStringLiteral("文件里没有视频流"));
+        return false;
+    }
+    const AVStream& stream = *format->streams[index];
+    if ((stream.disposition & AV_DISPOSITION_ATTACHED_PIC) != 0)
+    {
+        setError(error, QStringLiteral("文件里只有封面图，没有视频流"));
+        return false;
+    }
+    const QSize size(stream.codecpar->width, stream.codecpar->height);
+    if (!isFrameSizeValid(size))
+    {
+        setError(
+            error,
+            QStringLiteral("视频尺寸超出允许范围：%1x%2").arg(size.width()).arg(size.height()));
+        return false;
+    }
+    for (quint32 i = 0; i < format->nb_streams; ++i)
+    {
+        format->streams[i]->discard =
+            static_cast<qint32>(i) == index ? AVDISCARD_DEFAULT : AVDISCARD_ALL;
+    }
+    streamIndex = index;
+    sourceSize = size;
+    timeBase = stream.time_base;
+    startTimestamp = stream.start_time != AV_NOPTS_VALUE ? stream.start_time : 0;
+    const AVRational rate =
+        stream.avg_frame_rate.num > 0 ? stream.avg_frame_rate : stream.r_frame_rate;
+    if (rate.num > 0 && rate.den > 0)
+    {
+        averageFrameMs =
+            std::clamp<qint64>(av_rescale(1000, rate.den, rate.num), 1, kMaxFrameDurationMs);
+    }
+    return true;
+}
+
+/**
+ * @brief 打开解码器：可用时先试 D3D11VA，失败静默回退软解。
+ * @param stream 视频流。
+ * @param useHardware 是否尝试硬解。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool VideoDecoder::Impl::openCodec(const AVStream& stream, bool useHardware, QString* error)
+{
+    const AVCodec* decoder = avcodec_find_decoder(stream.codecpar->codec_id);
+    if (decoder == nullptr)
+    {
+        setError(error, QStringLiteral("没有可用的视频解码器"));
+        return false;
+    }
+    if (useHardware && supportsD3d11(*decoder))
+    {
+        QString hardwareError;
+        if (createCodec(stream, *decoder, true, &hardwareError))
+        {
+            return true;
+        }
+        qCInfo(lcVideoDecoder) << "d3d11va unavailable, using software:" << hardwareError;
+    }
+    return createCodec(stream, *decoder, false, error);
+}
+
+/**
+ * @brief 建并打开一个解码器上下文。
+ * @param stream 视频流。
+ * @param decoder 解码器。
+ * @param hardware 是否挂 D3D11VA 设备。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true，结果存进 codec / hardwareDevice。
+ */
+bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& decoder, bool hardware,
+                                     QString* error)
+{
+    codec.reset();
+    hardwareDevice.reset();
+    hardwareActive = false;
+    detail::CodecContextPtr context(avcodec_alloc_context3(&decoder));
+    if (!context)
+    {
+        setError(error, QStringLiteral("分配解码器上下文失败"));
+        return false;
+    }
+    qint32 rc = avcodec_parameters_to_context(context.get(), stream.codecpar);
+    if (rc < 0)
+    {
+        setError(error, QStringLiteral("解码参数无效：%1").arg(avErrorString(rc)));
+        return false;
+    }
+    context->pkt_timebase = stream.time_base;
+    context->thread_count = kDecoderThreads;
+    context->max_pixels = kMaxBackdropFramePixels;
+    detail::BufferRefPtr device;
+    if (hardware)
+    {
+        AVBufferRef* rawDevice = nullptr;
+        rc = av_hwdevice_ctx_create(&rawDevice, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
+        device.reset(rawDevice);
+        if (rc < 0)
+        {
+            setError(error, QStringLiteral("创建 D3D11VA 设备失败：%1").arg(avErrorString(rc)));
+            return false;
+        }
+        context->hw_device_ctx = av_buffer_ref(device.get());
+        if (context->hw_device_ctx == nullptr)
+        {
+            setError(error, QStringLiteral("引用 D3D11VA 设备失败"));
+            return false;
+        }
+        context->get_format = &selectPixelFormat;
+    }
+    rc = avcodec_open2(context.get(), &decoder, nullptr);
+    if (rc < 0)
+    {
+        setError(error, QStringLiteral("打开解码器失败：%1").arg(avErrorString(rc)));
+        return false;
+    }
+    codec = std::move(context);
+    hardwareDevice = std::move(device);
+    hardwareActive = hardware;
+    return true;
+}
+
+/// @brief 释放全部 FFmpeg 资源并复位状态；解码器先于设备上下文与封装释放。
+void VideoDecoder::Impl::release()
+{
+    scaler.reset();
+    codec.reset();
+    hardwareDevice.reset();
+    format.reset();
+    packet.reset();
+    decoded.reset();
+    systemFrame.reset();
+    path.clear();
+    streamIndex = -1;
+    timeBase = AVRational{0, 1};
+    startTimestamp = 0;
+    sourceSize = QSize();
+    averageFrameMs = kFallbackFrameDurationMs;
+    hardwareActive = false;
+    inputDrained = false;
+    finished = false;
+    restartPending = false;
+    framesThisPass = 0;
+    lastTimestampMs = -1;
+}
+
+/**
+ * @brief 解码状态机：取出下一帧到 `decoded`，必要时读包、冲刷或回到开头。
+ * @param error 失败原因，可为 nullptr。
+ * @return 取帧结果。
+ */
+VideoDecoder::Impl::Fetch VideoDecoder::Impl::fetchFrame(QString* error)
+{
+    qint32 decodeErrors = 0;
+    for (;;)
+    {
+        const qint32 rc = avcodec_receive_frame(codec.get(), decoded.get());
+        if (rc >= 0)
+        {
+            ++framesThisPass;
+            return Fetch::Frame;
+        }
+        if (rc == AVERROR_EOF)
+        {
+            if (!options.loop)
+            {
+                finished = true;
+                return Fetch::End;
+            }
+            // 一遍里一帧都没解出来时不能无限回卷
+            if (framesThisPass == 0)
+            {
+                setError(error, QStringLiteral("视频里没有可解码的帧"));
+                return Fetch::Failed;
+            }
+            if (!restartStream(error))
+            {
+                return Fetch::Failed;
+            }
+            continue;
+        }
+        if (rc != AVERROR(EAGAIN) && ++decodeErrors > kMaxDecodeErrorsPerFrame)
+        {
+            setError(error, QStringLiteral("视频码流损坏：%1").arg(avErrorString(rc)));
+            return Fetch::Failed;
+        }
+        if (!feedPacket(&decodeErrors, error))
+        {
+            return Fetch::Failed;
+        }
+    }
+}
+
+/**
+ * @brief 读入一个视频包送进解码器；读完文件时送冲刷空包。
+ * @param decodeErrors 本次取帧累计的解码错误数，送包出错时加一。
+ * @param error 失败原因，可为 nullptr。
+ * @return 可以继续取帧返回 true。
+ * @note 读包出错（含截断）一律按文件结束处理，让已解出的部分仍能播放与循环。
+ */
+bool VideoDecoder::Impl::feedPacket(qint32* decodeErrors, QString* error)
+{
+    if (inputDrained)
+    {
+        // 已冲刷却仍要输入：再送一次空包，让解码器进入 EOF，交给 EOF 分支处理
+        avcodec_send_packet(codec.get(), nullptr);
+        return true;
+    }
+    for (qint32 packets = 0; packets < kMaxPacketsPerFrame; ++packets)
+    {
+        const qint32 readRc = av_read_frame(format.get(), packet.get());
+        if (readRc < 0)
+        {
+            avcodec_send_packet(codec.get(), nullptr);
+            inputDrained = true;
+            return true;
+        }
+        if (packet->stream_index != streamIndex)
+        {
+            av_packet_unref(packet.get());
+            continue;
+        }
+        const qint32 sendRc = avcodec_send_packet(codec.get(), packet.get());
+        av_packet_unref(packet.get());
+        if (sendRc < 0 && sendRc != AVERROR(EAGAIN) && sendRc != AVERROR_EOF &&
+            ++(*decodeErrors) > kMaxDecodeErrorsPerFrame)
+        {
+            setError(error, QStringLiteral("视频码流损坏：%1").arg(avErrorString(sendRc)));
+            return false;
+        }
+        return true;
+    }
+    setError(error, QStringLiteral("读取了过多无关数据包仍没有视频帧"));
+    return false;
+}
+
+/**
+ * @brief 回到视频开头：seek 到起点并清空解码器缓冲。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool VideoDecoder::Impl::restartStream(QString* error)
+{
+    qint32 rc =
+        avformat_seek_file(format.get(), streamIndex, INT64_MIN, startTimestamp, startTimestamp, 0);
+    if (rc < 0)
+    {
+        // 部分封装不支持按时间戳回退，退而按字节回到文件开头
+        rc = av_seek_frame(format.get(), -1, 0, AVSEEK_FLAG_BYTE);
+    }
+    if (rc < 0)
+    {
+        setError(error, QStringLiteral("回到视频开头失败：%1").arg(avErrorString(rc)));
+        return false;
+    }
+    avcodec_flush_buffers(codec.get());
+    inputDrained = false;
+    framesThisPass = 0;
+    lastTimestampMs = -1;
+    restartPending = true;
+    return true;
+}
+
+/**
+ * @brief 取得可读的系统内存帧：硬解帧回传到 systemFrame，软解帧原样返回。
+ * @param error 失败原因，可为 nullptr。
+ * @return 系统内存帧；回传失败返回 nullptr。
+ */
+AVFrame* VideoDecoder::Impl::toSystemMemory(QString* error)
+{
+    if (decoded->hw_frames_ctx == nullptr)
+    {
+        return decoded.get();
+    }
+    av_frame_unref(systemFrame.get());
+    qint32 rc = av_hwframe_transfer_data(systemFrame.get(), decoded.get(), 0);
+    if (rc >= 0)
+    {
+        rc = av_frame_copy_props(systemFrame.get(), decoded.get());
+    }
+    if (rc < 0)
+    {
+        setError(error, QStringLiteral("硬解帧回传失败：%1").arg(avErrorString(rc)));
+        return nullptr;
+    }
+    return systemFrame.get();
+}
+
+/**
+ * @brief 按帧时间戳填写时间戳、显示时长与循环标记。
+ * @param frame 解码帧（带时间戳与时长）。
+ * @param out 输出帧。
+ * @note 时长优先取帧自带的 duration，其次取与上一帧的时间戳差，最后按平均帧率；钳制到
+ *       1..kMaxFrameDurationMs。
+ */
+void VideoDecoder::Impl::stampFrame(const AVFrame& frame, DecodedFrame* out)
+{
+    const qint64 pts =
+        frame.best_effort_timestamp != AV_NOPTS_VALUE ? frame.best_effort_timestamp : frame.pts;
+    qint64 timestampMs = 0;
+    if (pts != AV_NOPTS_VALUE)
+    {
+        timestampMs =
+            std::max<qint64>(0, av_rescale_q(pts - startTimestamp, timeBase, kMillisecondTimeBase));
+    }
+    else if (lastTimestampMs >= 0)
+    {
+        timestampMs = lastTimestampMs + averageFrameMs;
+    }
+    qint64 durationMs = averageFrameMs;
+    if (frame.duration > 0)
+    {
+        durationMs = av_rescale_q(frame.duration, timeBase, kMillisecondTimeBase);
+    }
+    else if (lastTimestampMs >= 0 && timestampMs > lastTimestampMs)
+    {
+        durationMs = timestampMs - lastTimestampMs;
+    }
+    out->durationMs = std::clamp<qint64>(durationMs, 1, kMaxFrameDurationMs);
+    out->timestampMs = timestampMs;
+    out->loopRestarted = restartPending;
+    restartPending = false;
+    lastTimestampMs = timestampMs;
+}
+
+/**
+ * @brief 取一帧并转换成输出；硬解回传失败时改用软解重新打开再取。
+ * @param error 失败原因，可为 nullptr。
+ * @return 输出帧；播完（不循环）或出错时返回 nullopt。
+ */
+std::optional<DecodedFrame> VideoDecoder::Impl::pull(QString* error)
+{
+    if (!format || !codec)
+    {
+        setError(error, QStringLiteral("视频未打开"));
+        return std::nullopt;
+    }
+    if (finished)
+    {
+        return std::nullopt;
+    }
+    for (qint32 attempt = 0; attempt < 2; ++attempt)
+    {
+        if (fetchFrame(error) != Fetch::Frame)
+        {
+            return std::nullopt;
+        }
+        QString transferError;
+        AVFrame* frame = toSystemMemory(&transferError);
+        if (frame == nullptr)
+        {
+            if (!hardwareActive || attempt > 0)
+            {
+                setError(error, transferError);
+                return std::nullopt;
+            }
+            qCWarning(lcVideoDecoder)
+                << "hardware frame transfer failed, reopening in software:" << transferError;
+            const QString reopenPath = path;
+            if (!openFile(reopenPath, false, error))
+            {
+                return std::nullopt;
+            }
+            continue;
+        }
+        DecodedFrame out;
+        if (!scaler.convert(frame, options.targetSize, &out.image, error))
+        {
+            return std::nullopt;
+        }
+        stampFrame(*frame, &out);
+        return out;
+    }
+    return std::nullopt;
+}
+
+VideoDecoder::VideoDecoder() : m_impl(std::make_unique<Impl>())
+{
+}
+
+VideoDecoder::~VideoDecoder() = default;
+
+VideoDecoder::VideoDecoder(VideoDecoder&&) noexcept = default;
+
+VideoDecoder& VideoDecoder::operator=(VideoDecoder&&) noexcept = default;
+
+bool VideoDecoder::open(const QString& path, const Options& options, QString* error)
+{
+    // 被移动走的实例重新建状态，仍可再次 open
+    if (!m_impl)
+    {
+        m_impl = std::make_unique<Impl>();
+    }
+    m_impl->release();
+    if (!isFrameSizeValid(options.targetSize))
+    {
+        setError(error, QStringLiteral("输出尺寸无效：%1x%2")
+                            .arg(options.targetSize.width())
+                            .arg(options.targetSize.height()));
+        return false;
+    }
+    m_impl->options = options;
+    return m_impl->openFile(path, options.preferHardware, error);
+}
+
+void VideoDecoder::close()
+{
+    if (m_impl)
+    {
+        m_impl->release();
+    }
+}
+
+bool VideoDecoder::isOpen() const
+{
+    return m_impl && m_impl->format && m_impl->codec;
+}
+
+QSize VideoDecoder::sourceSize() const
+{
+    return m_impl ? m_impl->sourceSize : QSize();
+}
+
+void VideoDecoder::setTargetSize(const QSize& targetSize)
+{
+    if (m_impl && isFrameSizeValid(targetSize))
+    {
+        m_impl->options.targetSize = targetSize;
+    }
+}
+
+std::optional<DecodedFrame> VideoDecoder::nextFrame(QString* error)
+{
+    if (!m_impl)
+    {
+        setError(error, QStringLiteral("视频未打开"));
+        return std::nullopt;
+    }
+    return m_impl->pull(error);
+}
+}  // namespace my_dock::wallpaper::media

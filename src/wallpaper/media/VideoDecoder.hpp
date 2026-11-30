@@ -32,6 +32,7 @@ struct DecodedFrame
     QImage image;            ///< 已缩放到目标尺寸的帧（ARGB32 预乘）
     qint64 durationMs{33};   ///< 本帧应显示的时长（毫秒），由时间戳差推导，至少 1
     bool loopRestarted{false};///< 本帧是否是回到开头后的第一帧
+    qint64 timestampMs{0};    ///< 本帧时间戳（毫秒，相对视频起点；每遍从 0 起，同一遍内递增）
 };
 
 /**

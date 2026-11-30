@@ -42,10 +42,25 @@ mydock_add_module(
     DEPS    Qt6::Core
 )
 
+# FFmpeg（vcpkg 端口，LGPL 动态链接）：vcpkg 的 FindFFMPEG 只给出变量，这里封装成一个
+# INTERFACE 目标，调用方只写 my_dock_ffmpeg，不再各自拼 include / 库目录 / 库列表。
+# 只在 PRIVATE_DEPS 里使用，libav* 头文件不会通过 include 路径传给使用方。
+find_package(FFMPEG REQUIRED)
+add_library(my_dock_ffmpeg INTERFACE)
+target_include_directories(my_dock_ffmpeg SYSTEM INTERFACE ${FFMPEG_INCLUDE_DIRS})
+target_link_directories(my_dock_ffmpeg INTERFACE ${FFMPEG_LIBRARY_DIRS})
+target_link_libraries(my_dock_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
+
 mydock_add_module(
     NAME    my_dock_wallpaper_media
-    SOURCES media/VideoDecoder.hpp
+    SOURCES media/FfmpegHandles.hpp
+            media/FfmpegUtils.hpp
+            media/FrameScaler.cpp
+            media/FrameScaler.hpp
+            media/VideoDecoder.cpp
+            media/VideoDecoder.hpp
     DEPS    Qt6::Core Qt6::Gui
+    PRIVATE_DEPS my_dock_ffmpeg
 )
 
 mydock_add_module(
