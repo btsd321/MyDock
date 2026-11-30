@@ -32,7 +32,10 @@
 #include <QtTest/QtTest>
 
 #include "ui/common/FolderMenu.hpp"
+#include "ui/common/FolderMenuTestApi.hpp"
 #include "win/shell/IconLoader.hpp"
+
+using my_dock::ui::FolderMenuTestApi;
 
 /**
  * @brief FolderMenu 用例。
@@ -174,10 +177,10 @@ void FolderMenuTest::openAt_showsChildrenOnlyWithoutBack()
     QVERIFY2(menu.isVisible(), "openAt must show a non-empty menu");
 
     // 只有两个 children：可见数就是 2，没有额外的「返回上级」占位
-    QCOMPARE(menu.visibleCountForTesting(), qsizetype(2));
-    QVERIFY2(!menu.entryRectForTesting(0).isEmpty(), "the first child must be visible");
-    QVERIFY2(!menu.entryRectForTesting(1).isEmpty(), "the second child must be visible");
-    QVERIFY2(menu.entryRectForTesting(2).isEmpty(), "there must be no extra Back entry");
+    QCOMPARE(FolderMenuTestApi::visibleCount(menu), qsizetype(2));
+    QVERIFY2(!FolderMenuTestApi::entryRect(menu, 0).isEmpty(), "the first child must be visible");
+    QVERIFY2(!FolderMenuTestApi::entryRect(menu, 1).isEmpty(), "the second child must be visible");
+    QVERIFY2(FolderMenuTestApi::entryRect(menu, 2).isEmpty(), "there must be no extra Back entry");
 
     // 竖排：宽只有一个图标格 + 内边距；高 = 2 格 + 内边距
     QCOMPARE(menu.width(), qint32(44 + 6 * 2));
@@ -214,42 +217,42 @@ void FolderMenuTest::maxVisible_capsAndScrolls()
     menu.openAt(makeChildren(8), QRect(400, 900, 40, 40), Qt::BottomEdge);
     QVERIFY(menu.isVisible());
 
-    QCOMPARE(menu.visibleCountForTesting(), qsizetype(5));
+    QCOMPARE(FolderMenuTestApi::visibleCount(menu), qsizetype(5));
     QCOMPARE(menu.height(), qint32(44 * 5 + 6 * 2));
-    QVERIFY2(!menu.entryRectForTesting(4).isEmpty(), "the 5th child must be visible");
-    QVERIFY2(menu.entryRectForTesting(5).isEmpty(), "the 6th child must be scrolled out");
+    QVERIFY2(!FolderMenuTestApi::entryRect(menu, 4).isEmpty(), "the 5th child must be visible");
+    QVERIFY2(FolderMenuTestApi::entryRect(menu, 5).isEmpty(), "the 6th child must be scrolled out");
 
     // 滚轮向下：第一个可见条目变成 1，命中矩形整体上移一格
-    const QRect firstRect = menu.entryRectForTesting(0);
+    const QRect firstRect = FolderMenuTestApi::entryRect(menu, 0);
     sendWheel(menu, -120);
-    QCOMPARE(menu.firstVisibleForTesting(), qsizetype(1));
-    QVERIFY(menu.entryRectForTesting(0).isEmpty());
-    QVERIFY(!menu.entryRectForTesting(5).isEmpty());
-    QCOMPARE(menu.entryRectForTesting(1).top(), firstRect.top());
-    QCOMPARE(menu.visibleCountForTesting(), qsizetype(5));
+    QCOMPARE(FolderMenuTestApi::firstVisible(menu), qsizetype(1));
+    QVERIFY(FolderMenuTestApi::entryRect(menu, 0).isEmpty());
+    QVERIFY(!FolderMenuTestApi::entryRect(menu, 5).isEmpty());
+    QCOMPARE(FolderMenuTestApi::entryRect(menu, 1).top(), firstRect.top());
+    QCOMPARE(FolderMenuTestApi::visibleCount(menu), qsizetype(5));
 
     // 滚回顶部后把可见数改成 3：高度变矮
     sendWheel(menu, 120);
-    QCOMPARE(menu.firstVisibleForTesting(), qsizetype(0));
+    QCOMPARE(FolderMenuTestApi::firstVisible(menu), qsizetype(0));
     menu.setMaxVisibleItems(3);
-    QCOMPARE(menu.visibleCountForTesting(), qsizetype(3));
+    QCOMPARE(FolderMenuTestApi::visibleCount(menu), qsizetype(3));
     QCOMPARE(menu.height(), qint32(44 * 3 + 6 * 2));
 
     // 滚到非 0 位置后缩短条目集合：firstVisible 必须被夹到新的 maxFirst
     sendWheel(menu, -120);
     sendWheel(menu, -120);
     sendWheel(menu, -120);
-    QCOMPARE(menu.firstVisibleForTesting(), qsizetype(3));
+    QCOMPARE(FolderMenuTestApi::firstVisible(menu), qsizetype(3));
     menu.refresh(makeChildren(4));
-    QCOMPARE(menu.firstVisibleForTesting(), qsizetype(1));
-    QVERIFY2(menu.entryRectForTesting(0).isEmpty(),
+    QCOMPARE(FolderMenuTestApi::firstVisible(menu), qsizetype(1));
+    QVERIFY2(FolderMenuTestApi::entryRect(menu, 0).isEmpty(),
              "after clamping the first visible item, out-of-window entries must be empty");
 
     // 设置值越界时只改设置本身，由 getter 断言夹取结果
     menu.setMaxVisibleItems(0);
-    QCOMPARE(menu.maxVisibleItemsForTesting(), 1);
+    QCOMPARE(FolderMenuTestApi::maxVisibleItems(menu), 1);
     menu.setMaxVisibleItems(99);
-    QCOMPARE(menu.maxVisibleItemsForTesting(), 20);
+    QCOMPARE(FolderMenuTestApi::maxVisibleItems(menu), 20);
 }
 
 void FolderMenuTest::autoClose_afterLeavingKeepAlive()
@@ -259,21 +262,21 @@ void FolderMenuTest::autoClose_afterLeavingKeepAlive()
     const QRect anchor(120, 260, 40, 40);
     menu.openAt(makeChildren(2), anchor, Qt::BottomEdge);
     QVERIFY(menu.isVisible());
-    menu.setAutoCloseDelayForTesting(120);
+    FolderMenuTestApi::setAutoCloseDelay(menu, 120);
     QSignalSpy spy(&menu, &my_dock::ui::FolderMenu::closeRequested);
 
     // 在锚点图标上（菜单刚弹出时光标仍在这里）：不关闭
-    menu.setPointerForTesting(anchor.center());
+    FolderMenuTestApi::setPointer(menu, anchor.center());
     QTest::qWait(80);
     QCOMPARE(spy.count(), 0);
 
     // 进入菜单：不关闭
-    menu.setPointerForTesting(menu.mapToGlobal(menu.rect().center()));
+    FolderMenuTestApi::setPointer(menu, menu.mapToGlobal(menu.rect().center()));
     QTest::qWait(80);
     QCOMPARE(spy.count(), 0);
 
     // 离开到远处：持续超过延迟后关闭
-    menu.setPointerForTesting(QPoint(5, 5));
+    FolderMenuTestApi::setPointer(menu, QPoint(5, 5));
     QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 2000);
 }
 
@@ -283,18 +286,18 @@ void FolderMenuTest::autoClose_reenterCancelsPendingClose()
     my_dock::ui::FolderMenu menu(loader, nullptr);
     const QRect anchor(120, 260, 40, 40);
     menu.openAt(makeChildren(2), anchor, Qt::BottomEdge);
-    menu.setAutoCloseDelayForTesting(300);
+    FolderMenuTestApi::setAutoCloseDelay(menu, 300);
     QSignalSpy spy(&menu, &my_dock::ui::FolderMenu::closeRequested);
 
     // 离开一小段时间（不足延迟）后回到锚点：待关闭状态必须被取消
-    menu.setPointerForTesting(QPoint(5, 5));
+    FolderMenuTestApi::setPointer(menu, QPoint(5, 5));
     QTest::qWait(80);
-    menu.setPointerForTesting(anchor.center());
+    FolderMenuTestApi::setPointer(menu, anchor.center());
     QTest::qWait(350);
     QCOMPARE(spy.count(), 0);
 
     // 再离开并保持超过延迟：这次才关闭
-    menu.setPointerForTesting(QPoint(5, 5));
+    FolderMenuTestApi::setPointer(menu, QPoint(5, 5));
     QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 2000);
 }
 
@@ -312,7 +315,7 @@ void FolderMenuTest::autoClose_pausedDuringDrop()
     my_dock::ui::FolderMenu menu(loader, nullptr);
     const QRect anchor(120, 260, 40, 40);
     menu.openAt(makeChildren(2), anchor, Qt::BottomEdge);
-    menu.setAutoCloseDelayForTesting(80);
+    FolderMenuTestApi::setAutoCloseDelay(menu, 80);
     QSignalSpy spy(&menu, &my_dock::ui::FolderMenu::closeRequested);
 
     QMimeData mime;
@@ -322,7 +325,7 @@ void FolderMenuTest::autoClose_pausedDuringDrop()
     QVERIFY2(enter.isAccepted(), "the menu must accept the local-file drag used by this case");
 
     // 拖入期间光标即使离开保活区域也不能关闭
-    menu.setPointerForTesting(QPoint(5, 5));
+    FolderMenuTestApi::setPointer(menu, QPoint(5, 5));
     QTest::qWait(200);
     QCOMPARE(spy.count(), 0);
 

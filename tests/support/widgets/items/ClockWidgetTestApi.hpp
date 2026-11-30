@@ -50,10 +50,10 @@ struct ClockWidgetTestApi
         widths.timeLineCached = widget.m_timeLineWidth;
         widths.timeLineMeasured = widget.computeTimeLineWidth();
         widths.dateLineCached = widget.m_dateTextWidth;
-        widths.dateLineMeasured = widget.m_dateText.isEmpty()
-                                      ? 0.0
-                                      : QFontMetricsF(widget.m_dateFit.font)
-                                            .horizontalAdvance(widget.m_dateText);
+        widths.dateLineMeasured =
+            widget.m_dateText.isEmpty()
+                ? 0.0
+                : QFontMetricsF(widget.m_dateFit.font).horizontalAdvance(widget.m_dateText);
         widths.timePixelSize = widget.m_timeFit.font.pixelSize();
         widths.datePixelSize = widget.m_dateFit.font.pixelSize();
         widths.dateLineDrawn = widget.m_dateFits && !widget.m_dateText.isEmpty();

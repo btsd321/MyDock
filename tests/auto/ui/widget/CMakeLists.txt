@@ -79,7 +79,8 @@ mydock_add_test(
     LIBS    my_dock_ui
             Qt6::Widgets
     LABELS  widget
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 # 不需要真实桌面的界面用例：动作表、外观记账、条目操作、可见性状态机、宿主缓存。
 # 这些用例用 QTEST_MAIN（要 QGuiApplication 才能建 QPixmap），但不开真窗口，

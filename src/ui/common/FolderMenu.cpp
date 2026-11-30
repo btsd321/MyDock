@@ -696,37 +696,4 @@ void FolderMenu::activate(qsizetype index)
         Qt::QueuedConnection);
 }
 
-#ifdef MYDOCK_TESTING
-void FolderMenu::setPointerForTesting(const QPoint& globalPosition)
-{
-    m_pointerForTesting = globalPosition;
-    m_hasPointerForTesting = true;
-    pollPointer();
-}
-
-void FolderMenu::setAutoCloseDelayForTesting(qint32 delayMs)
-{
-    m_autoCloseDelayMs = std::max<qint32>(0, delayMs);
-}
-
-qsizetype FolderMenu::firstVisibleForTesting() const
-{
-    return m_firstVisible;
-}
-
-qsizetype FolderMenu::visibleCountForTesting() const
-{
-    return visibleCount();
-}
-
-qint32 FolderMenu::maxVisibleItemsForTesting() const
-{
-    return m_maxVisibleItems;
-}
-
-QRect FolderMenu::entryRectForTesting(qsizetype index) const
-{
-    return entryRect(index);
-}
-#endif
 }  // namespace my_dock::ui
