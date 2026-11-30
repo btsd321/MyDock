@@ -1,0 +1,245 @@
+/**
+ * @file   VkRenderDevice.hpp
+ * @brief  `rhi::RenderDevice` 的 Vulkan 实现：资源表、管线缓存、帧命令录制与回读。
+ *
+ * @details
+ * - 资源以 id → `QSharedPointer` 对象表管理；本帧录制里引用到的对象另存一份强引用，
+ *   帧内 `destroy()` 只把对象移出资源表，真正的释放推迟到提交完成之后；
+ * - 一帧的全部 pass 录进同一个命令缓冲，`readback()` 时一次提交并等待；
+ * - uniform 数据写进主机可见的分块缓冲，每次绘制分配一个描述符集；两者在提交完成后整体复位；
+ * - 管线按「cacheKey + 源码哈希 + 混合模式 + 目标格式」缓存，重复创建共享同一份底层管线；
+ * - 裁剪空间按 Vulkan 约定（y 向下、深度 0..1），与 rhi 契约一致，本后端不做翻转；
+ *   帧缓冲第 0 行即图像顶行，回读直接得到自上而下的图像。
+ *
+ * @note 内部头：只允许 `scene/vulkan/` 下的 .cpp 包含。只在创建它的线程上使用。
+ */
+#pragma once
+
+#include <QHash>
+#include <QImage>
+#include <QList>
+#include <QSharedPointer>
+#include <QString>
+#include <QWeakPointer>
+#include <QtGlobal>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "wallpaper/scene/rhi/RenderDevice.hpp"
+#include "wallpaper/scene/vulkan/VkContext.hpp"
+#include "wallpaper/scene/vulkan/VkHandles.hpp"
+#include "wallpaper/scene/vulkan/VkPipelineBuilder.hpp"
+#include "wallpaper/scene/vulkan/VkResources.hpp"
+
+namespace my_dock::wallpaper::vulkan
+{
+/**
+ * @brief 一块 uniform 数据缓冲及其已用字节数。
+ */
+struct UniformChunk
+{
+    AllocatedBuffer buffer;  ///< 主机可见、持久映射的 uniform 缓冲
+    VkDeviceSize used{0};    ///< 本帧已用字节数
+};
+
+/**
+ * @brief Vulkan 渲染设备。
+ */
+class VkRenderDevice final : public rhi::RenderDevice
+{
+public:
+    /**
+     * @brief 创建设备。
+     * @param error 失败原因，可为 nullptr。
+     * @return 设备；上下文或基础资源创建失败返回空指针。
+     */
+    static std::unique_ptr<VkRenderDevice> create(QString* error);
+
+    ~VkRenderDevice() override;
+
+    VkRenderDevice(const VkRenderDevice&) = delete;
+    VkRenderDevice& operator=(const VkRenderDevice&) = delete;
+
+    /// @brief 后端种类，恒为 Vulkan。
+    RenderBackendKind kind() const override;
+
+    /// @brief 后端与适配器描述。
+    QString description() const override;
+
+    /**
+     * @brief 判断格式能否直接上传并采样。
+     * @param format 像素格式。
+     * @return Rgba8 恒为 true；BC 格式需要设备启用 textureCompressionBC 且格式可采样。
+     */
+    bool supportsFormat(rhi::PixelFormat format) const override;
+
+    /**
+     * @brief 创建纹理并上传数据（同步完成）。
+     * @param desc 纹理描述。
+     * @param data mip 数据。
+     * @param error 失败原因，可为 nullptr。
+     * @return 句柄；参数非法、格式不支持或分配失败返回无效句柄。
+     */
+    rhi::TextureHandle createTexture(const rhi::TextureDesc& desc, const rhi::TextureData& data,
+                                     QString* error) override;
+
+    /**
+     * @brief 创建离屏渲染目标（初始内容全零）。
+     * @param size 像素尺寸。
+     * @param format 像素格式（只支持 Rgba8）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 句柄；失败返回无效句柄。
+     */
+    rhi::TargetHandle createRenderTarget(QSize size, rhi::PixelFormat format,
+                                         QString* error) override;
+
+    /**
+     * @brief 取渲染目标的可采样纹理。
+     * @param target 渲染目标。
+     * @return 纹理句柄；目标无效返回无效句柄。
+     */
+    rhi::TextureHandle targetTexture(rhi::TargetHandle target) const override;
+
+    /**
+     * @brief 编译并创建管线（带缓存）。
+     * @param desc 固定功能状态。
+     * @param program 着色器程序。
+     * @param error 失败原因，可为 nullptr。
+     * @return 句柄；校验或编译失败返回无效句柄。
+     */
+    rhi::PipelineHandle createPipeline(const rhi::PipelineDesc& desc,
+                                       const rhi::ShaderProgram& program, QString* error) override;
+
+    /// @brief 释放纹理；渲染目标的采样纹理随目标释放，这里忽略。
+    void destroy(rhi::TextureHandle handle) override;
+
+    /// @brief 释放渲染目标与其采样纹理。
+    void destroy(rhi::TargetHandle handle) override;
+
+    /// @brief 释放管线句柄；底层管线在最后一个句柄释放后销毁。
+    void destroy(rhi::PipelineHandle handle) override;
+
+    /**
+     * @brief 开始向目标绘制。
+     * @param target 渲染目标。
+     * @param clear 有值时先清屏。
+     * @return 成功返回 true。
+     */
+    bool beginPass(rhi::TargetHandle target, std::optional<QColor> clear) override;
+
+    /**
+     * @brief 录制一次绘制；非法参数跳过并记日志。
+     * @param call 绘制参数。
+     */
+    void draw(const rhi::DrawCall& call) override;
+
+    /// @brief 结束当前 pass。
+    void endPass() override;
+
+    /**
+     * @brief 提交本帧并回读目标。
+     * @param target 渲染目标。
+     * @param out 输出图像（RGBA8888 预乘，自上而下）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；设备丢失返回 false。
+     */
+    bool readback(rhi::TargetHandle target, QImage* out, QString* error) override;
+
+private:
+    /**
+     * @brief 接管上下文。
+     * @param context 已创建的上下文。
+     */
+    explicit VkRenderDevice(std::unique_ptr<VkContext> context);
+
+    /**
+     * @brief 创建 render pass、默认纹理与帧命令缓冲。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool initialize(QString* error);
+
+    /**
+     * @brief 取（必要时创建）采样器。
+     * @param address 寻址方式。
+     * @param linear 是否线性过滤。
+     * @param error 失败原因，可为 nullptr。
+     * @return 采样器；失败返回 VK_NULL_HANDLE。
+     */
+    VkSampler samplerFor(rhi::AddressMode address, bool linear, QString* error);
+
+    /// @brief 分配下一个资源 id（跳过 0）。
+    quint32 nextId();
+
+    /**
+     * @brief 确保本帧命令缓冲处于录制状态。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool ensureRecording(QString* error);
+
+    /**
+     * @brief 在本帧 uniform 缓冲里分配一段空间并写入数据。
+     * @param bytes 数据。
+     * @param buffer 输出缓冲。
+     * @param offset 输出偏移。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool allocateUniform(const QByteArray& bytes, VkBuffer* buffer, VkDeviceSize* offset,
+                         QString* error);
+
+    /**
+     * @brief 从本帧描述符池分配一个描述符集。
+     * @param layout 描述符集布局。
+     * @param error 失败原因，可为 nullptr。
+     * @return 描述符集；失败返回 VK_NULL_HANDLE。
+     */
+    VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout, QString* error);
+
+    /**
+     * @brief 创建一个描述符池并加入本设备的池列表。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool addDescriptorPool(QString* error);
+
+    /**
+     * @brief 解析绘制要绑定的纹理槽。
+     * @param call 绘制参数。
+     * @param slotCount 管线的纹理槽数。
+     * @param textures 输出：每个槽的纹理对象（无效句柄用默认纹理）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 全部槽合法返回 true；句柄不存在或采样当前目标返回 false。
+     */
+    bool resolveTextures(const rhi::DrawCall& call, qint32 slotCount,
+                         QList<QSharedPointer<TextureObject>>* textures, QString* error) const;
+
+    /// @brief 提交完成或放弃本帧后复位 uniform、描述符池与本帧强引用。
+    void resetFrame();
+
+    std::unique_ptr<VkContext> m_context;    ///< 上下文（最后析构）
+    DeviceObject<VkRenderPass> m_clearPass;  ///< loadOp = CLEAR 的 render pass
+    DeviceObject<VkRenderPass> m_loadPass;   ///< loadOp = LOAD 的 render pass
+    QHash<qint32, QSharedPointer<DeviceObject<VkSampler>>> m_samplers;  ///< 采样器缓存
+    QSharedPointer<TextureObject> m_defaultTexture;            ///< 未绑定槽使用的 1×1 不透明白纹理
+    QHash<quint32, QSharedPointer<TextureObject>> m_textures;  ///< 纹理表
+    QHash<quint32, QSharedPointer<TargetObject>> m_targets;    ///< 渲染目标表
+    QHash<quint32, QSharedPointer<PipelineObject>> m_pipelines;    ///< 管线句柄表
+    QHash<QString, QWeakPointer<PipelineObject>> m_pipelineCache;  ///< 管线缓存
+    quint32 m_lastId{0};                                           ///< 上一个分配的资源 id
+
+    VkCommandBuffer m_frameCmd{VK_NULL_HANDLE};  ///< 本帧命令缓冲（常驻）
+    bool m_recording{false};                     ///< 本帧命令缓冲是否在录制
+    QSharedPointer<TargetObject> m_passTarget;   ///< 当前 pass 的目标；无 pass 为空
+    quint32 m_passTargetId{0};                   ///< 当前 pass 的目标 id
+    // 元素只能移动不能拷贝（持有 Vulkan 对象），QList 的隐式共享要求可拷贝，这里用 std::vector
+    std::vector<UniformChunk> m_uniformChunks;                      ///< uniform 分块缓冲
+    std::vector<DeviceObject<VkDescriptorPool>> m_descriptorPools;  ///< 描述符池
+    qsizetype m_currentPool{0};                                     ///< 本帧正在使用的池下标
+    QList<QSharedPointer<TextureObject>> m_frameTextures;           ///< 本帧引用的纹理
+    QList<QSharedPointer<TargetObject>> m_frameTargets;             ///< 本帧引用的目标
+    QList<QSharedPointer<PipelineObject>> m_framePipelines;         ///< 本帧引用的管线
+};
+}  // namespace my_dock::wallpaper::vulkan

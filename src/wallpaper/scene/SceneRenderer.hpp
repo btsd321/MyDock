@@ -8,7 +8,7 @@
  *   上传纹理、编译着色器，并按偏好创建渲染设备（`rhi::createPreferredRenderDevice()`）；
  * - `render()`：按目标尺寸与场景时间出一帧，输出与 `VideoDecoder` 相同的口径
  *   （`Format_ARGB32_Premultiplied`，等比铺满 + 居中裁切到目标尺寸）；
- * - `isAnimated()`：场景是否含随时间变化的效果；false 时调用方只需渲染一帧。
+ * - `isAnimated()`：渲染器实际输出的帧是否随时间变化；false 时调用方只需渲染一帧。
  * 渲染器不支持的对象类型（粒子、文字、光源、音频等）跳过，其余图层照常渲染。
  *
  * @note
@@ -67,8 +67,10 @@ public:
     std::optional<RenderBackendKind> backend() const;
 
     /**
-     * @brief 场景是否随时间变化。
-     * @return 含时间相关效果时返回 true；纯静态构图返回 false。未打开时返回 false。
+     * @brief 渲染器输出的帧是否随时间变化。
+     * @return 有图层使用 GIF 动画纹理（按帧表时长循环）时返回 true；否则返回 false。
+     *         判据只看渲染器会执行的内容：effect 链不执行，场景对象挂了 effect 不使返回值为 true。
+     *         未打开时返回 false。
      */
     bool isAnimated() const;
 

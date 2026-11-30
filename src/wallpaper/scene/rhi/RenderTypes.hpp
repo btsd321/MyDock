@@ -36,6 +36,9 @@ inline constexpr qint32 kMaxTextureSlots = 8;
 /// 单个 uniform 块的最大字节数。
 inline constexpr qsizetype kMaxUniformBytes = 16 * 1024;
 
+/// 单个纹理最多 mip 级数（16384 边长对应 15 级，留一级余量）。
+inline constexpr qint32 kMaxMipLevels = 16;
+
 /**
  * @brief 纹理与渲染目标的像素格式。
  */
@@ -45,7 +48,8 @@ enum class PixelFormat : qint32
     Bc1 = 1,    ///< BC1（DXT1）块压缩，4×4 块 8 字节
     Bc3 = 2,    ///< BC3（DXT5）块压缩，4×4 块 16 字节
     R8 = 3,     ///< 单通道 8 位（遮罩）
-    Rg8 = 4     ///< 双通道 8 位
+    Rg8 = 4,    ///< 双通道 8 位
+    Bc2 = 5     ///< BC2（DXT3）块压缩，4×4 块 16 字节
 };
 
 /**
@@ -114,6 +118,8 @@ struct TextureDesc
     qint32 mipLevels{1};                      ///< mip 级数（至少 1）
     AddressMode address{AddressMode::Clamp};  ///< 寻址方式
     bool linearFilter{true};                  ///< true 线性过滤，false 最近邻
+    /// true 时 data 只给第 0 级，其余 mipLevels-1 级由后端生成（仅 Rgba8）
+    bool generateMipmaps{false};
 };
 
 /**
