@@ -37,6 +37,9 @@
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/host/WidgetWindow.hpp"
 #include "widgets/items/SpectrumWidget.hpp"
+#include "widgets/items/SpectrumWidgetTestApi.hpp"
+
+using my_dock::widgets::SpectrumWidgetTestApi;
 
 using my_dock::render::SkinLoader;
 using my_dock::widgets::computeSpectrumBars;
@@ -414,7 +417,7 @@ void SpectrumWidgetTest::create_registersWidgetAndStartsTimers()
     QCOMPARE(context.activeTimerCount(), 2);
     auto* spectrum = dynamic_cast<SpectrumWidget*>(window.get());
     QVERIFY(spectrum != nullptr);
-    QVERIFY(spectrum->frameTimerActiveForTesting());
+    QVERIFY(SpectrumWidgetTestApi::frameTimerActive(*spectrum));
 
     window->dispose();
     QCOMPARE(context.activeTimerCount(), 0);
@@ -430,17 +433,17 @@ void SpectrumWidgetTest::fedFrames_produceBars()
     // 不引入真实音频设备，结果确定
     auto* widget = new SpectrumWidget(nullptr);
     std::unique_ptr<WidgetWindow> window(widget);
-    QCOMPARE(widget->barsForTesting().size(), 32);
-    QCOMPARE(tallestBar(widget->barsForTesting()), 0);
+    QCOMPARE(SpectrumWidgetTestApi::bars(*widget).size(), 32);
+    QCOMPARE(tallestBar(SpectrumWidgetTestApi::bars(*widget)), 0);
 
     const QList<float> sine = makeSine(440.0, 48000.0, 1024, 0.8F);
-    widget->feedFramesForTesting(sine.constData(), sine.size());
-    widget->frameTickForTesting();
+    SpectrumWidgetTestApi::feedFrames(*widget, sine.constData(), sine.size());
+    SpectrumWidgetTestApi::frameTick(*widget);
 
-    const QList<QRect> bars = widget->barsForTesting();
+    const QList<QRect> bars = SpectrumWidgetTestApi::bars(*widget);
     QCOMPARE(bars.size(), 32);
     QVERIFY2(tallestBar(bars) > 0, "a 440 Hz sine must raise at least one bar");
-    QVERIFY2(!isSpectrumSilent(widget->levelsForTesting(), kSpectrumSilenceLevel),
+    QVERIFY2(!isSpectrumSilent(SpectrumWidgetTestApi::levels(*widget), kSpectrumSilenceLevel),
              "fed audio must not be treated as silence");
 
     // 再喂一段静音：柱高必须降下来（指数平滑会让它逐帧衰减）
@@ -451,10 +454,10 @@ void SpectrumWidgetTest::fedFrames_produceBars()
     }
     for (qint32 frame = 0; frame < 8; ++frame)
     {
-        widget->feedFramesForTesting(silence.constData(), silence.size());
-        widget->frameTickForTesting();
+        SpectrumWidgetTestApi::feedFrames(*widget, silence.constData(), silence.size());
+        SpectrumWidgetTestApi::frameTick(*widget);
     }
-    QVERIFY2(tallestBar(widget->barsForTesting()) < tallestBar(bars),
+    QVERIFY2(tallestBar(SpectrumWidgetTestApi::bars(*widget)) < tallestBar(bars),
              "bars must decay after the audio stops");
 }
 
@@ -475,16 +478,16 @@ void SpectrumWidgetTest::bandsChange_resizesBars()
 
     auto* widget = new SpectrumWidget(&context);
     std::unique_ptr<WidgetWindow> window(widget);
-    QCOMPARE(widget->barsForTesting().size(), 16);
+    QCOMPARE(SpectrumWidgetTestApi::bars(*widget).size(), 16);
 
     context.setSettings(SpectrumSettings{}.toJson());  // 默认 32 段
-    QCOMPARE(widget->barsForTesting().size(), 32);
+    QCOMPARE(SpectrumWidgetTestApi::bars(*widget).size(), 32);
 
     // 越界值由设置归一化 / 分析器夹到 16–64，不会抛异常
     SpectrumSettings huge;
     huge.bands = 4096;
     context.setSettings(huge.toJson());
-    QCOMPARE(widget->barsForTesting().size(), 64);
+    QCOMPARE(SpectrumWidgetTestApi::bars(*widget).size(), 64);
 }
 
 void SpectrumWidgetTest::resumeGate_usesBandLevels()
@@ -503,9 +506,9 @@ void SpectrumWidgetTest::resumeGate_usesBandLevels()
     auto* widget = new SpectrumWidget(&context);
     std::unique_ptr<WidgetWindow> window(widget);
     // 断开真实采集：这条用例只验证「停刷后怎么恢复」，需要输入完全确定
-    widget->stopCaptureForTesting();
-    widget->stopFrameTimerForTesting();
-    QVERIFY(!widget->frameTimerActiveForTesting());
+    SpectrumWidgetTestApi::stopCapture(*widget);
+    SpectrumWidgetTestApi::stopFrameTimer(*widget);
+    QVERIFY(!SpectrumWidgetTestApi::frameTimerActive(*widget));
 
     // 一块够放满一窗的合成采样（大于 1024，保证环形缓冲里最新的一窗全是它）
     const qsizetype blockSize = 2048;
@@ -513,21 +516,22 @@ void SpectrumWidgetTest::resumeGate_usesBandLevels()
     // -50 dBFS（幅度 0.0032）：旧实现用块峰值 1/1024 ≈ -60 dBFS 判「有声」，
     // 会在「停刷」与「两秒窗口」之间来回闪；现在恢复与停刷同一判据，必须保持停刷
     const QList<float> quiet = makeSine(440.0, 48000.0, blockSize, 0.0032F);
-    widget->feedFramesForTesting(quiet.constData(), quiet.size());
-    widget->maintenanceTickForTesting();
-    QVERIFY2(!widget->frameTimerActiveForTesting(),
+    SpectrumWidgetTestApi::feedFrames(*widget, quiet.constData(), quiet.size());
+    SpectrumWidgetTestApi::maintenanceTick(*widget);
+    QVERIFY2(!SpectrumWidgetTestApi::frameTimerActive(*widget),
              "a -50 dBFS signal must not wake the 33 ms timer");
-    QVERIFY(isSpectrumSilent(widget->levelsForTesting(), kSpectrumSilenceLevel));
+    QVERIFY(isSpectrumSilent(SpectrumWidgetTestApi::levels(*widget), kSpectrumSilenceLevel));
 
     // 真有声（幅度 0.5）时，维护定时器必须把 33 ms 定时器拉回来
     const QList<float> loud = makeSine(440.0, 48000.0, blockSize, 0.5F);
-    widget->feedFramesForTesting(loud.constData(), loud.size());
-    widget->maintenanceTickForTesting();
-    QVERIFY2(widget->frameTimerActiveForTesting(), "audible content must resume the refresh timer");
-    QVERIFY(!isSpectrumSilent(widget->levelsForTesting(), kSpectrumSilenceLevel));
+    SpectrumWidgetTestApi::feedFrames(*widget, loud.constData(), loud.size());
+    SpectrumWidgetTestApi::maintenanceTick(*widget);
+    QVERIFY2(SpectrumWidgetTestApi::frameTimerActive(*widget),
+             "audible content must resume the refresh timer");
+    QVERIFY(!isSpectrumSilent(SpectrumWidgetTestApi::levels(*widget), kSpectrumSilenceLevel));
 
     // 恢复后柱状几何也刷新过（不会停在空态）
-    QVERIFY(tallestBar(widget->barsForTesting()) > 0);
+    QVERIFY(tallestBar(SpectrumWidgetTestApi::bars(*widget)) > 0);
 }
 
 void SpectrumWidgetTest::paint_emptyStateDoesNotCrash()
@@ -556,7 +560,7 @@ void SpectrumWidgetTest::paint_emptyStateDoesNotCrash()
 
     widget->setScalePercent(200);
     QVERIFY(!widget->grab().isNull());
-    QCOMPARE(widget->barsForTesting().size(), 32);
+    QCOMPARE(SpectrumWidgetTestApi::bars(*widget).size(), 32);
 }
 
 void SpectrumWidgetTest::dispose_releasesTimersAndCapture()
@@ -577,10 +581,10 @@ void SpectrumWidgetTest::dispose_releasesTimersAndCapture()
     QCOMPARE(context.activeTimerCount(), 2);
 
     widget->dispose();
-    QVERIFY(!widget->frameTimerActiveForTesting());
+    QVERIFY(!SpectrumWidgetTestApi::frameTimerActive(*widget));
     QCOMPARE(context.activeTimerCount(), 0);
     // 卸载后柱状几何清空（不残留最后一帧）
-    QCOMPARE(tallestBar(widget->barsForTesting()), 0);
+    QCOMPARE(tallestBar(SpectrumWidgetTestApi::bars(*widget)), 0);
 
     // 重复 dispose 无副作用
     widget->dispose();

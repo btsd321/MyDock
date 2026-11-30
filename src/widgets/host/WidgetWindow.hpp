@@ -55,6 +55,7 @@ class QShowEvent;
 
 namespace my_dock::widgets
 {
+struct WidgetWindowTestApi;  ///< 用例专用入口（tests/support/widgets/host/）
 class WidgetContext;
 class WidgetWindow;
 
@@ -344,33 +345,10 @@ protected:
      */
     QMenu* createContextMenu();
 
-#if defined(MYDOCK_TESTING)
-public:
-    /**
-     * @brief 用例专用：构建右键菜单，供用例检查菜单项而不 exec()。
-     * @return 新建的菜单（无父对象），调用方负责 delete。
-     */
-    QMenu* createContextMenuForTesting()
-    {
-        return createContextMenu();
-    }
-
-    /**
-     * @brief 用例专用：菜单里是否已经选了「删除」但还没真正请求宿主。
-     */
-    bool removePendingForTesting() const
-    {
-        return m_removeRequested;
-    }
-
-    /**
-     * @brief 用例专用：执行 exec() 返回后那段「把删除请求交给宿主」的逻辑。
-     */
-    void completePendingRemoveForTesting()
-    {
-        consumeRemoveRequest();
-    }
-#endif  // MYDOCK_TESTING
+#ifdef MYDOCK_TESTING
+    // 用例专用接口收在 WidgetWindowTestApi（用例专用入口（tests/support/widgets/host/））。
+    friend struct WidgetWindowTestApi;
+#endif
 
 private:
     /**

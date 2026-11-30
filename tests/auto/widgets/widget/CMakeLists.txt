@@ -19,6 +19,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -32,6 +33,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -45,6 +47,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -57,6 +60,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -75,6 +79,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -100,6 +105,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -112,6 +118,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -134,6 +141,7 @@ mydock_add_test(
     LABELS     widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 mydock_add_test(
@@ -145,4 +153,5 @@ mydock_add_test(
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB OFF
+    INCLUDES  ${CMAKE_SOURCE_DIR}/tests/support
 )

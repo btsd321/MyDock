@@ -234,13 +234,6 @@ bool WeatherClient::hasCoordinates() const
     return QDateTime::currentSecsSinceEpoch() < m_coordinatesExpireAtSecs;
 }
 
-#ifdef MYDOCK_TESTING
-void WeatherClient::setLocationValiditySecondsForTesting(qint32 seconds)
-{
-    m_locationValidityOverrideSecs = seconds;
-}
-#endif
-
 void WeatherClient::refresh()
 {
     if (!m_enabled)

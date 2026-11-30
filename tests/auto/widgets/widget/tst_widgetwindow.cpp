@@ -38,6 +38,9 @@
 #include "widgets/host/WidgetStore.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/host/WidgetWindow.hpp"
+#include "widgets/host/WidgetWindowTestApi.hpp"
+
+using my_dock::widgets::WidgetWindowTestApi;
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -784,13 +787,13 @@ void WidgetWindowTest::contextMenu_hasRemoveAction()
     // 触发菜单项只登记「待删除」：真正请求宿主发生在菜单关闭之后，
     // 否则会在 QMenu::exec() 的嵌套事件循环里销毁本窗口
     actions.first()->trigger();
-    QVERIFY(window.removePendingForTesting());
+    QVERIFY(WidgetWindowTestApi::removePending(window));
     QCOMPARE(context.removeRequests, 0);
 
     // 模拟 exec() 返回：此时才把请求交给宿主（假上下文只记次数）
-    window.completePendingRemoveForTesting();
+    WidgetWindowTestApi::completePendingRemove(window);
     QCOMPARE(context.removeRequests, 1);
-    QVERIFY(!window.removePendingForTesting());
+    QVERIFY(!WidgetWindowTestApi::removePending(window));
 }
 void WidgetWindowTest::revealTemporarily_raisesThenFallsBack()
 {

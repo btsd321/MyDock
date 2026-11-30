@@ -60,6 +60,7 @@ class QShowEvent;
 
 namespace my_dock::widgets
 {
+struct SpectrumWidgetTestApi;  ///< 用例专用入口（tests/support/widgets/items/）
 /// 有声音时的重绘周期（毫秒）：33 ms ≈ 30 fps（契约 §7）。
 inline constexpr qint32 kSpectrumFrameIntervalMs = 33;
 
@@ -157,34 +158,8 @@ public:
     static WidgetWindow* create(WidgetContext* context);
 
 #ifdef MYDOCK_TESTING
-    /// @brief 当前缓存的柱状几何（测试用）。
-    QList<QRect> barsForTesting() const;
-
-    /// @brief 33 ms 刷新定时器是否在跑（测试用）。
-    bool frameTimerActiveForTesting() const;
-
-    /// @brief 当前频段幅度（测试用）。
-    QList<qreal> levelsForTesting() const;
-
-    /**
-     * @brief 模拟采集线程送来一帧（测试用）。
-     * @param samples 单声道采样。
-     * @param count 采样点数。
-     * @note 走的是与真实回调完全相同的路径（同一把锁、同一份环形缓冲）。
-     */
-    void feedFramesForTesting(const float* samples, qsizetype count);
-
-    /// @brief 手动走一次 33 ms 定时器的逻辑（测试用）。
-    void frameTickForTesting();
-
-    /// @brief 手动走一次 250 ms 维护定时器的逻辑（测试用）。
-    void maintenanceTickForTesting();
-
-    /// @brief 手动停掉 33 ms 定时器（测试用：模拟「已因静音停刷」的状态）。
-    void stopFrameTimerForTesting();
-
-    /// @brief 停掉真实采集（测试用：让用例的输入完全确定，不受桌面正在播的声音影响）。
-    void stopCaptureForTesting();
+    // 用例专用接口收在 SpectrumWidgetTestApi（用例专用入口（tests/support/widgets/items/））。
+    friend struct SpectrumWidgetTestApi;
 #endif
 
 protected:

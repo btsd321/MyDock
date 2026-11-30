@@ -57,6 +57,7 @@ class QTimer;
 
 namespace my_dock::widgets
 {
+struct WeatherClientTestApi;  ///< 用例专用入口（tests/support/widgets/host/）
 /// 天气请求的默认超时（毫秒），契约 §8：单次请求 10 秒。
 inline constexpr qint32 kDefaultWeatherTimeoutMs = 10000;
 
@@ -203,12 +204,8 @@ public:
     qint32 consecutiveFailures() const;
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 测试专用：把定位缓存与坐标有效期改成秒级，便于验证过期逻辑。
-     * @param seconds 有效期（秒）；负数恢复用 `locationCacheHours`。
-     * @note 只在定义 `MYDOCK_TESTING` 的目标里可见，生产代码没有这个函数，误用直接编不过。
-     */
-    void setLocationValiditySecondsForTesting(qint32 seconds);
+    // 用例专用接口收在 WeatherClientTestApi（用例专用入口（tests/support/widgets/host/））。
+    friend struct WeatherClientTestApi;
 #endif
 
 signals:
