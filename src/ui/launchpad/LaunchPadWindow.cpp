@@ -177,33 +177,6 @@ void LaunchPadWindow::setSkin(const render::SkinSpec& skin)
     update();
 }
 
-#if defined(MYDOCK_TESTING)
-qsizetype LaunchPadWindow::selectedIndex() const
-{
-    return m_selected;
-}
-
-qint32 LaunchPadWindow::backgroundReloadCountForTesting() const
-{
-    return m_backgroundReloadCount;
-}
-
-QString LaunchPadWindow::backgroundKeyForTesting() const
-{
-    return m_backdrop.key();
-}
-
-qint32 LaunchPadWindow::lastPaintedBackgroundOpacityForTesting() const
-{
-    return m_lastPaintedBackgroundOpacity;
-}
-
-QRect LaunchPadWindow::scrollBarRectForTesting() const
-{
-    return m_scrollBarRect;
-}
-#endif  // MYDOCK_TESTING
-
 void LaunchPadWindow::showOnCursorScreen()
 {
     // 退场动画中再次打开：取消待关闭，重新播入场，而不是让窗口继续滑走
@@ -475,33 +448,6 @@ QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
     }
 }
 
-#ifdef MYDOCK_TESTING
-void LaunchPadWindow::setSlideAnimationEnabledForTesting(bool enabled)
-{
-    m_slideAnimationEnabledForTesting = enabled;
-}
-
-bool LaunchPadWindow::slideAnimationActiveForTesting() const
-{
-    return m_slidePhase != SlidePhase::Idle;
-}
-
-qreal LaunchPadWindow::cellSlideVisibilityForTesting(qsizetype index) const
-{
-    return cellSlideVisibility(index);
-}
-
-void LaunchPadWindow::setSlideElapsedForTesting(qint64 ms)
-{
-    m_slideElapsedMs = ms;
-    update();
-}
-
-QPoint LaunchPadWindow::cellSlideOffsetForTesting(qsizetype index) const
-{
-    return cellSlideOffset(index);
-}
-#endif  // MYDOCK_TESTING
 void LaunchPadWindow::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -1114,75 +1060,6 @@ void LaunchPadWindow::scheduleIconWarm()
     m_warmScheduled = true;
     QTimer::singleShot(0, this, &LaunchPadWindow::warmIconBatch);
 }
-
-#if defined(MYDOCK_TESTING)
-qint32 LaunchPadWindow::scrollOffsetForTesting() const
-{
-    return m_scrollOffset;
-}
-
-qint32 LaunchPadWindow::maxScrollForTesting() const
-{
-    return m_maxScroll;
-}
-
-void LaunchPadWindow::setScrollOffsetForTesting(qint32 offset)
-{
-    setScrollOffset(offset);
-}
-
-void LaunchPadWindow::setBatchEditingForTesting(bool enabled)
-{
-    setBatchEditing(enabled);
-}
-
-qsizetype LaunchPadWindow::gridColumnsForTesting() const
-{
-    return m_flowColumns;
-}
-
-QRect LaunchPadWindow::gridAreaForTesting() const
-{
-    return m_gridArea;
-}
-
-void LaunchPadWindow::suppressBlankClickForTesting(qint64 milliseconds)
-{
-    m_blankClickSuppressMs = milliseconds;
-    m_blankClickGuard.restart();
-}
-
-qint32 LaunchPadWindow::dropInsertionIndexForTesting() const
-{
-    return m_dropInsertion;
-}
-
-qreal LaunchPadWindow::dropAnimationProgressForTesting() const
-{
-    return m_dropProgress;
-}
-
-qint32 LaunchPadWindow::animationFrameIntervalForTesting() const
-{
-    // 两个定时器由 setRenderFps() 一起改；返回入场定时器的值即可
-    return m_slideTimer.interval();
-}
-
-QRect LaunchPadWindow::dropPreviewCellRectForTesting() const
-{
-    return m_dropInsertion >= 0 ? dropPreviewCellRect(m_dropInsertion) : QRect();
-}
-
-QRect LaunchPadWindow::drawnCellRectForTesting(qsizetype index) const
-{
-    return drawnCellRect(index);
-}
-
-QRect LaunchPadWindow::dropPaintAreaForTesting() const
-{
-    return paintClipRect();
-}
-#endif  // MYDOCK_TESTING
 
 QRect LaunchPadWindow::drawnCellRect(qsizetype index) const
 {

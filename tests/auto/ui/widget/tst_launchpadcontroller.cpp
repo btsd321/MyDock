@@ -22,6 +22,11 @@
 
 #include "core/DockItem.hpp"
 #include "ui/launchpad/LaunchPadController.hpp"
+#include "ui/launchpad/LaunchPadControllerTestApi.hpp"
+#include "ui/launchpad/LaunchPadWindowTestApi.hpp"
+
+using my_dock::ui::LaunchPadControllerTestApi;
+using my_dock::ui::LaunchPadWindowTestApi;
 #include "ui/launchpad/LaunchPadWindow.hpp"
 
 namespace
@@ -204,7 +209,7 @@ void LaunchPadControllerTest::addFromDockItem_persistsAndNotifies()
     const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad-items.json"));
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     QSignalSpy spy(&controller, &my_dock::ui::LaunchPadController::entriesChanged);
 
     controller.addFromDockItem(makeDockItem(QStringLiteral("记事本")));
@@ -231,7 +236,7 @@ void LaunchPadControllerTest::save_skipsWhenLoadFailed()
 
     {
         my_dock::ui::LaunchPadController controller;
-        controller.setItemsFilePathForTesting(path);
+        LaunchPadControllerTestApi::setItemsFilePath(controller, path);
         // 触发一次「读失败 → 尝试写」的路径：读失败时必须跳过写
         controller.addFromDockItem(makeDockItem(QStringLiteral("记事本")));
         controller.save();
@@ -252,7 +257,7 @@ void LaunchPadControllerTest::open_showsWindowWithItems()
     const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad-items.json"));
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     controller.addFromDockItem(makeDockItem(QStringLiteral("记事本")));
 
     controller.open();
@@ -271,7 +276,7 @@ void LaunchPadControllerTest::close_hidesWindow()
     const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad-items.json"));
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     controller.open();
     QTRY_VERIFY(controller.isActive());
 
@@ -292,18 +297,18 @@ void LaunchPadControllerTest::renderFps_reachesWindowBeforeAndAfterCreate()
     const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad-items.json"));
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     // 窗口还没建：帧率先存在控制器里，建窗时必须补下发（否则启动台永远停 60 帧）
     controller.setRenderFps(120);
-    QCOMPARE(controller.animationFrameIntervalForTesting(), qint32{-1});
+    QCOMPARE(LaunchPadControllerTestApi::animationFrameInterval(controller), qint32{-1});
 
     controller.open();
     QTRY_VERIFY(controller.isActive());
-    QCOMPARE(controller.animationFrameIntervalForTesting(), qint32{8});
+    QCOMPARE(LaunchPadControllerTestApi::animationFrameInterval(controller), qint32{8});
 
     // 窗口已存在：立即生效，不需要重开启动台
     controller.setRenderFps(30);
-    QCOMPARE(controller.animationFrameIntervalForTesting(), qint32{33});
+    QCOMPARE(LaunchPadControllerTestApi::animationFrameInterval(controller), qint32{33});
     controller.close();
 }
 
@@ -319,7 +324,7 @@ void LaunchPadControllerTest::draggingToAnotherCellReordersAndPersists()
     const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad-items.json"));
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     for (const QString& name : {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C")})
     {
         // 复用文件里的 makeDockItem()：目标路径只在一处维护
@@ -347,8 +352,8 @@ void LaunchPadControllerTest::draggingToAnotherCellReordersAndPersists()
     QTest::qWait(40);
     // 把第一个图标拖到第三个格子上
     QTest::qWait(30);
-    const QPoint from = window->cellCenterForTesting(0);
-    const QPoint to = window->cellCenterForTesting(2);
+    const QPoint from = LaunchPadWindowTestApi::cellCenter(*window, 0);
+    const QPoint to = LaunchPadWindowTestApi::cellCenter(*window, 2);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
     QTest::mouseMove(window, from + QPoint(30, 0));
     QTest::mouseMove(window, to);
@@ -379,7 +384,7 @@ void LaunchPadControllerTest::addFromPaths_appendsAndPersists()
     QVERIFY(!second.isEmpty());
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     QSignalSpy spy(&controller, &my_dock::ui::LaunchPadController::entriesChanged);
 
     QVERIFY(controller.addFromPaths({first, second}));
@@ -403,7 +408,7 @@ void LaunchPadControllerTest::addFromPaths_insertsAtRequestedIndex()
             !epsilon.isEmpty());
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     QVERIFY(controller.addFromPaths({alpha}));
     QVERIFY(controller.addFromPaths({beta}));
     QVERIFY(controller.addFromPaths({gamma}));
@@ -463,7 +468,7 @@ void LaunchPadControllerTest::addFromPathsAtFirstFreeSlot_fillsSmallestGap()
     seed.close();
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(itemsPath);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, itemsPath);
     QVERIFY(controller.addFromPathsAtFirstFreeSlot({delta}));
 
     // 落进槽位 1（不是接在最大槽位 3 之后）：文件按槽位升序，所以夹在 alpha 与 gamma 之间
@@ -494,7 +499,7 @@ void LaunchPadControllerTest::addFromPaths_skipsDuplicates()
     QVERIFY(!beta.isEmpty());
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     QVERIFY(controller.addFromPaths({alpha}));
     QSignalSpy spy(&controller, &my_dock::ui::LaunchPadController::entriesChanged);
 
@@ -520,7 +525,7 @@ void LaunchPadControllerTest::addFromPaths_skipsUnusablePaths()
     QVERIFY(!QFileInfo::exists(missing));
 
     my_dock::ui::LaunchPadController controller;
-    controller.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(controller, path);
     QSignalSpy spy(&controller, &my_dock::ui::LaunchPadController::entriesChanged);
 
     // 全部不可用：不建条目、不落盘（否则会用空集合覆盖用户的文件）、不发信号
@@ -548,7 +553,7 @@ void LaunchPadControllerTest::addFromPaths_survivesReload()
 
     {
         my_dock::ui::LaunchPadController controller;
-        controller.setItemsFilePathForTesting(path);
+        LaunchPadControllerTestApi::setItemsFilePath(controller, path);
         QVERIFY(controller.addFromPaths({alpha}));
         QVERIFY(controller.addFromPaths({beta}));
         // 插到第 2 格：落盘顺序 alpha、gamma、beta
@@ -556,7 +561,7 @@ void LaunchPadControllerTest::addFromPaths_survivesReload()
     }
 
     my_dock::ui::LaunchPadController reloaded;
-    reloaded.setItemsFilePathForTesting(path);
+    LaunchPadControllerTestApi::setItemsFilePath(reloaded, path);
     // 空列表不会新增条目，但会确保模型已从磁盘加载
     QVERIFY(!reloaded.addFromPaths(QStringList()));
     QCOMPARE(reloaded.itemCount(), static_cast<qsizetype>(3));

@@ -48,6 +48,9 @@
 #include "launcher/LaunchPadModel.hpp"
 #include "ui/common/UrlDropHandler.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindowTestApi.hpp"
+
+using my_dock::ui::LaunchPadWindowTestApi;
 
 namespace
 {
@@ -407,7 +410,7 @@ void LaunchPadWindowTest::setSourceNull_showsEmptyState()
     QTest::qWait(20);
 
     QCOMPARE(window.itemCount(), static_cast<qsizetype>(0));
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(-1));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(-1));
 
     // 强制走一遍绘制：空数据源下不能访问悬垂指针
     const QImage rendered = window.grab().toImage();
@@ -437,7 +440,7 @@ void LaunchPadWindowTest::setSource_buildsPages()
     // 作用域外只断言「已解绑」的契约，不再访问已销毁的数据源
     QVERIFY(window.source() == nullptr);
     QCOMPARE(window.itemCount(), static_cast<qsizetype>(0));
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(-1));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(-1));
 
     // 可选：把画面渲染成 PNG，便于在沙盒或真实桌面里人工核对布局（不影响断言）。
     // 用法：MYDOCK_LAUNCHPAD_SNAPSHOT=<png 路径>，固定按 1280x800 渲染。
@@ -466,23 +469,24 @@ void LaunchPadWindowTest::scrolling_clampedAtEdges()
     window.show();
     QTest::qWait(30);
 
-    QVERIFY2(window.maxScrollForTesting() > 0, "200 items should overflow one screen");
-    QCOMPARE(window.scrollOffsetForTesting(), static_cast<qint32>(0));
+    QVERIFY2(LaunchPadWindowTestApi::maxScroll(window) > 0, "200 items should overflow one screen");
+    QCOMPARE(LaunchPadWindowTestApi::scrollOffset(window), static_cast<qint32>(0));
 
     // 往下滚过头：停在最大值
-    window.setScrollOffsetForTesting(999999);
-    QCOMPARE(window.scrollOffsetForTesting(), window.maxScrollForTesting());
+    LaunchPadWindowTestApi::setScrollOffset(window, 999999);
+    QCOMPARE(LaunchPadWindowTestApi::scrollOffset(window),
+             LaunchPadWindowTestApi::maxScroll(window));
     // 往上滚过头：停在 0
-    window.setScrollOffsetForTesting(-999999);
-    QCOMPARE(window.scrollOffsetForTesting(), static_cast<qint32>(0));
+    LaunchPadWindowTestApi::setScrollOffset(window, -999999);
+    QCOMPARE(LaunchPadWindowTestApi::scrollOffset(window), static_cast<qint32>(0));
 
     // 滚轮向下滚一格：偏移增加，格子整体上移
-    const QPoint before = window.cellCenterForTesting(0);
+    const QPoint before = LaunchPadWindowTestApi::cellCenter(window, 0);
     QWheelEvent wheel(QPointF(100, 100), QPointF(100, 100), QPoint(0, 0), QPoint(0, -120),
                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(&window, &wheel);
-    QVERIFY(window.scrollOffsetForTesting() > 0);
-    QVERIFY(window.cellCenterForTesting(0).y() < before.y());
+    QVERIFY(LaunchPadWindowTestApi::scrollOffset(window) > 0);
+    QVERIFY(LaunchPadWindowTestApi::cellCenter(window, 0).y() < before.y());
 }
 
 void LaunchPadWindowTest::arrowKeys_moveSelectionInGrid()
@@ -497,19 +501,19 @@ void LaunchPadWindowTest::arrowKeys_moveSelectionInGrid()
     QTest::qWait(20);
 
     QTest::keyClick(&window, Qt::Key_Right);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
 
     QTest::keyClick(&window, Qt::Key_Right);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(1));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(1));
     QTest::keyClick(&window, Qt::Key_Left);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
 
     // 下移一行：目标落在下一行的同一列；只有一列时就是 +1
     QTest::keyClick(&window, Qt::Key_Down);
-    const qsizetype afterDown = window.selectedIndex();
+    const qsizetype afterDown = LaunchPadWindowTestApi::selectedIndex(window);
     QVERIFY2(afterDown > 0 && afterDown < window.itemCount(), "down should move to a later item");
     QTest::keyClick(&window, Qt::Key_Up);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
 }
 
 void LaunchPadWindowTest::selection_staysInRange()
@@ -524,7 +528,7 @@ void LaunchPadWindowTest::selection_staysInRange()
     for (qsizetype step = 0; step < 40; ++step)
     {
         QTest::keyClick(&window, keys[static_cast<std::size_t>(step % 4)]);
-        const qsizetype selected = window.selectedIndex();
+        const qsizetype selected = LaunchPadWindowTestApi::selectedIndex(window);
         QVERIFY(selected >= 0);
         QVERIFY(selected < window.itemCount());
     }
@@ -541,22 +545,22 @@ void LaunchPadWindowTest::arrowKeys_stayPutAtEdges()
     QTest::qWait(20);
 
     QTest::keyClick(&window, Qt::Key_Right);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
 
     // 首格按左 / 上：不动
     QTest::keyClick(&window, Qt::Key_Left);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
     QTest::keyClick(&window, Qt::Key_Up);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
 
     // 一直往右按到最后一个条目，再按仍停住
     for (qsizetype i = 0; i < 20; ++i)
     {
         QTest::keyClick(&window, Qt::Key_Right);
     }
-    QCOMPARE(window.selectedIndex(), window.itemCount() - 1);
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), window.itemCount() - 1);
     QTest::keyClick(&window, Qt::Key_Down);
-    QCOMPARE(window.selectedIndex(), window.itemCount() - 1);
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), window.itemCount() - 1);
 }
 
 void LaunchPadWindowTest::escape_closesWindow()
@@ -587,7 +591,7 @@ void LaunchPadWindowTest::applyFilter_thenReturn_startsFirstResult()
     // 而不是「按了没反应」。假数据源的 target 都不存在，openUrl 只会失败返回
     window.refresh();
     QCOMPARE(window.itemCount(), static_cast<qsizetype>(3));
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(-1));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(-1));
 
     QTest::keyClick(&window, Qt::Key_Return);
     QCOMPARE(source.launchedIds().size(), 1);
@@ -629,7 +633,7 @@ void LaunchPadWindowTest::emptyEntries_drawsNoGrid()
 {
     my_dock::ui::LaunchPadWindow window;
     // 空条目注入：窗口进入「还没添加图标」的空态
-    window.setEntriesForTesting(QList<my_dock::launcher::LaunchEntry>());
+    LaunchPadWindowTestApi::setEntries(window, QList<my_dock::launcher::LaunchEntry>());
     window.show();
     QTest::qWait(20);
 
@@ -638,14 +642,16 @@ void LaunchPadWindowTest::emptyEntries_drawsNoGrid()
     // 网格不存在：按格子中心与整屏采样两条路径断言「命中任何格子都返回 -1」
     for (qsizetype local = 0; local < 8; ++local)
     {
-        QCOMPARE(window.hitTestForTesting(window.cellCenterForTesting(local)),
+        QCOMPARE(LaunchPadWindowTestApi::hitTest(window,
+                                                 LaunchPadWindowTestApi::cellCenter(window, local)),
                  static_cast<qsizetype>(-1));
     }
     for (qint32 y = 0; y < window.height(); y += 40)
     {
         for (qint32 x = 0; x < window.width(); x += 40)
         {
-            QCOMPARE(window.hitTestForTesting(QPoint(x, y)), static_cast<qsizetype>(-1));
+            QCOMPARE(LaunchPadWindowTestApi::hitTest(window, QPoint(x, y)),
+                     static_cast<qsizetype>(-1));
         }
     }
 
@@ -658,14 +664,14 @@ void LaunchPadWindowTest::emptyEntries_drawsNoGrid()
 void LaunchPadWindowTest::blankMenu_hasThreeActionsAndTogglesBatchEditing()
 {
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     window.show();
     QTest::qWait(30);
     // 几何相关用例：show() 之后再放大（showEvent 会按光标屏幕重设几何，之前 resize 会被覆盖）
     window.resize(1280, 800);
     QTest::qWait(40);
 
-    QScopedPointer<QMenu> menu(window.createContextMenuForTesting(-1));
+    QScopedPointer<QMenu> menu(LaunchPadWindowTestApi::createContextMenu(window, -1));
     QVERIFY(!menu.isNull());
 
     // 三项动作齐全；「使用帮助」不在本次范围内，不做断言
@@ -682,17 +688,17 @@ void LaunchPadWindowTest::blankMenu_hasThreeActionsAndTogglesBatchEditing()
     QCOMPARE(addSpy.count(), 1);
 
     // 「批量编辑」是切换项：点一次进、再点一次出
-    QVERIFY(!window.isBatchEditing());
+    QVERIFY(!LaunchPadWindowTestApi::isBatchEditing(window));
     actionByText(menu.data(), QStringLiteral("批量编辑"))->trigger();
-    QVERIFY(window.isBatchEditing());
+    QVERIFY(LaunchPadWindowTestApi::isBatchEditing(window));
     actionByText(menu.data(), QStringLiteral("批量编辑"))->trigger();
-    QVERIFY(!window.isBatchEditing());
+    QVERIFY(!LaunchPadWindowTestApi::isBatchEditing(window));
 }
 
 void LaunchPadWindowTest::blankArea_exitsBatchEditing()
 {
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     window.show();
     QTest::qWait(30);
     // 几何相关用例：show() 之后再放大（showEvent 会按光标屏幕重设几何，之前 resize 会被覆盖）
@@ -701,27 +707,28 @@ void LaunchPadWindowTest::blankArea_exitsBatchEditing()
 
     // 进入批量编辑：走菜单项（与用户操作同一条路径）
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(-1));
+        QScopedPointer<QMenu> menu(LaunchPadWindowTestApi::createContextMenu(window, -1));
         QVERIFY(actionByText(menu.data(), QStringLiteral("批量编辑")) != nullptr);
         actionByText(menu.data(), QStringLiteral("批量编辑"))->trigger();
     }
-    QVERIFY(window.isBatchEditing());
+    QVERIFY(LaunchPadWindowTestApi::isBatchEditing(window));
 
     // 空白处左键退出
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, window.blankPointForTesting());
-    QVERIFY(!window.isBatchEditing());
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                      LaunchPadWindowTestApi::blankAreaPoint(window));
+    QVERIFY(!LaunchPadWindowTestApi::isBatchEditing(window));
     // 点空白处不应启动任何条目：窗口还在（启动会 close()）
     QVERIFY(window.isVisible());
 
     // 空白处右键退出：构建空白菜单本身就代表「空白处右键」
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(-1));
+        QScopedPointer<QMenu> menu(LaunchPadWindowTestApi::createContextMenu(window, -1));
         actionByText(menu.data(), QStringLiteral("批量编辑"))->trigger();
     }
-    QVERIFY(window.isBatchEditing());
-    QScopedPointer<QMenu> blankMenu(window.createContextMenuForTesting(-1));
+    QVERIFY(LaunchPadWindowTestApi::isBatchEditing(window));
+    QScopedPointer<QMenu> blankMenu(LaunchPadWindowTestApi::createContextMenu(window, -1));
     QVERIFY(!blankMenu.isNull());
-    QVERIFY(!window.isBatchEditing());
+    QVERIFY(!LaunchPadWindowTestApi::isBatchEditing(window));
 }
 
 void LaunchPadWindowTest::entryMenu_hasEntryActionsAndRevealDisabledForUri()
@@ -731,11 +738,11 @@ void LaunchPadWindowTest::entryMenu_hasEntryActionsAndRevealDisabledForUri()
     entries.append(makeEntry(1, QStringLiteral("https://example.com/")));
 
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(entries);
+    LaunchPadWindowTestApi::setEntries(window, entries);
     window.show();
     QTest::qWait(20);
 
-    QScopedPointer<QMenu> localMenu(window.createContextMenuForTesting(0));
+    QScopedPointer<QMenu> localMenu(LaunchPadWindowTestApi::createContextMenu(window, 0));
     QVERIFY(!localMenu.isNull());
     QVERIFY(actionByText(localMenu.data(), QStringLiteral("打开")) != nullptr);
     QVERIFY(actionByText(localMenu.data(), QStringLiteral("打开文件位置")) != nullptr);
@@ -745,7 +752,7 @@ void LaunchPadWindowTest::entryMenu_hasEntryActionsAndRevealDisabledForUri()
     QVERIFY(actionByText(localMenu.data(), QStringLiteral("打开文件位置"))->isEnabled());
 
     // 非本地目标（URI）：置灰而不是隐藏，用户能看出「这一项存在但用不了」
-    QScopedPointer<QMenu> uriMenu(window.createContextMenuForTesting(1));
+    QScopedPointer<QMenu> uriMenu(LaunchPadWindowTestApi::createContextMenu(window, 1));
     QVERIFY(!uriMenu.isNull());
     QAction* uriReveal = actionByText(uriMenu.data(), QStringLiteral("打开文件位置"));
     QVERIFY(uriReveal != nullptr);
@@ -776,7 +783,7 @@ void LaunchPadWindowTest::entryMenu_hasEntryActionsAndRevealDisabledForUri()
 void LaunchPadWindowTest::batchBadges_emitOnlyBadgeSignals()
 {
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     window.show();
     QTest::qWait(30);
     // 几何相关用例：show() 之后再放大（showEvent 会按光标屏幕重设几何，之前 resize 会被覆盖）
@@ -784,10 +791,10 @@ void LaunchPadWindowTest::batchBadges_emitOnlyBadgeSignals()
     QTest::qWait(40);
 
     {
-        QScopedPointer<QMenu> menu(window.createContextMenuForTesting(-1));
+        QScopedPointer<QMenu> menu(LaunchPadWindowTestApi::createContextMenu(window, -1));
         actionByText(menu.data(), QStringLiteral("批量编辑"))->trigger();
     }
-    QVERIFY(window.isBatchEditing());
+    QVERIFY(LaunchPadWindowTestApi::isBatchEditing(window));
 
     // 可选：把批量编辑态渲染成 PNG，便于人工核对角标位置与配色（不影响断言）。
     // 用法：MYDOCK_LAUNCHPAD_BATCH_SNAPSHOT=<png 路径>；按 1280x800 渲染，图标尺寸与
@@ -819,8 +826,8 @@ void LaunchPadWindowTest::batchBadges_emitOnlyBadgeSignals()
             });
 
     // 角标落在图标内部：命中测试仍指向同一条目，但点击优先走角标
-    const QPoint deleteCenter = window.badgeCenterForTesting(0, false);
-    QCOMPARE(window.hitTestForTesting(deleteCenter), static_cast<qsizetype>(0));
+    const QPoint deleteCenter = LaunchPadWindowTestApi::badgeCenter(window, 0, false);
+    QCOMPARE(LaunchPadWindowTestApi::hitTest(window, deleteCenter), static_cast<qsizetype>(0));
 
     // 点 ✕：只发删除，不启动、不关窗口
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, deleteCenter);
@@ -831,7 +838,7 @@ void LaunchPadWindowTest::batchBadges_emitOnlyBadgeSignals()
 
     // 点 ✎：只发图标设置，同样不启动
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
-                      window.badgeCenterForTesting(1, true));
+                      LaunchPadWindowTestApi::badgeCenter(window, 1, true));
     QCOMPARE(editedIds, QStringList{QStringLiteral("id-1")});
     QCOMPARE(deletedIds, QStringList{QStringLiteral("id-0")});
     QCOMPARE(launchedIds, QStringList());
@@ -840,8 +847,8 @@ void LaunchPadWindowTest::batchBadges_emitOnlyBadgeSignals()
     // 角标之外仍是正常启动：批量编辑只接管角标区域。
     // 用命中测试找一个「属于条目 2、且不在两个角标矩形内」的点，
     // 避免把断言绑死在具体像素布局（图标尺寸会随屏幕大小与 DPI 变化）
-    const QRect deleteBadgeRect = window.badgeRectForTesting(2, false);
-    const QRect editBadgeRect = window.badgeRectForTesting(2, true);
+    const QRect deleteBadgeRect = LaunchPadWindowTestApi::badgeRect(window, 2, false);
+    const QRect editBadgeRect = LaunchPadWindowTestApi::badgeRect(window, 2, true);
     QVERIFY(!deleteBadgeRect.isEmpty());
     QVERIFY(!editBadgeRect.isEmpty());
 
@@ -851,7 +858,7 @@ void LaunchPadWindowTest::batchBadges_emitOnlyBadgeSignals()
         for (qint32 x = 0; x < window.width(); x += 4)
         {
             const QPoint candidate(x, y);
-            if (window.hitTestForTesting(candidate) != 2)
+            if (LaunchPadWindowTestApi::hitTest(window, candidate) != 2)
             {
                 continue;
             }
@@ -879,8 +886,8 @@ void LaunchPadWindowTest::dragging_emitsMoveRequested()
     QTest::qWait(30);
 
     QSignalSpy moveSpy(&window, &my_dock::ui::LaunchPadWindow::entryMoveRequested);
-    const QPoint from = window.cellCenterForTesting(0);
-    const QPoint to = window.cellCenterForTesting(2);
+    const QPoint from = LaunchPadWindowTestApi::cellCenter(window, 0);
+    const QPoint to = LaunchPadWindowTestApi::cellCenter(window, 2);
 
     // 超过系统拖动阈值才算拖动：先按下，再分两步移动，最后松开
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, from);
@@ -906,11 +913,11 @@ void LaunchPadWindowTest::dragging_outsideAreaCancelsMove()
     QTest::qWait(40);
 
     QSignalSpy moveSpy(&window, &my_dock::ui::LaunchPadWindow::entryMoveRequested);
-    const QPoint from = window.cellCenterForTesting(0);
+    const QPoint from = LaunchPadWindowTestApi::cellCenter(window, 0);
     // 注意：网格块左右留白算「排到开头/末尾」的有效落点，所以这里必须真的落到
     // 放置区域之外（区域上下各有 10% 边距，取窗口左下角附近）
     const QPoint outside(6, window.height() - 6);
-    QVERIFY(!window.gridAreaForTesting().contains(outside));
+    QVERIFY(!LaunchPadWindowTestApi::gridArea(window).contains(outside));
 
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, from);
     QTest::mouseMove(&window, from + QPoint(30, 0));
@@ -930,7 +937,7 @@ void LaunchPadWindowTest::blankClick_closesOrExitsBatchEditing()
     window.show();
     QTest::qWait(30);
 
-    const QPoint blank = window.blankPointForTesting();
+    const QPoint blank = LaunchPadWindowTestApi::blankAreaPoint(window);
 
     // 普通态：点空白直接关闭启动台
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, blank);
@@ -939,10 +946,10 @@ void LaunchPadWindowTest::blankClick_closesOrExitsBatchEditing()
     // 编辑态：点空白只退出编辑，窗口仍然开着
     window.show();
     QTest::qWait(30);
-    window.setBatchEditingForTesting(true);
-    QVERIFY(window.isBatchEditing());
+    LaunchPadWindowTestApi::setBatchEditing(window, true);
+    QVERIFY(LaunchPadWindowTestApi::isBatchEditing(window));
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, blank);
-    QVERIFY(!window.isBatchEditing());
+    QVERIFY(!LaunchPadWindowTestApi::isBatchEditing(window));
     QVERIFY(window.isVisible());
 }
 
@@ -958,25 +965,29 @@ void LaunchPadWindowTest::dragging_intoEmptyGridMovesToEnd()
     window.resize(1280, 800);
     QTest::qWait(40);
 
-    const qsizetype columns = window.gridColumnsForTesting();
+    const qsizetype columns = LaunchPadWindowTestApi::gridColumns(window);
     QVERIFY2(columns >= 2, "test needs at least two columns");
-    const qint32 cellWidth =
-        window.cellCenterForTesting(0).x() - window.cellCenterForTesting(1).x() > 0
-            ? window.cellCenterForTesting(0).x() - window.cellCenterForTesting(1).x()
-            : window.cellCenterForTesting(1).x() - window.cellCenterForTesting(0).x();
+    const qint32 cellWidth = LaunchPadWindowTestApi::cellCenter(window, 0).x() -
+                                         LaunchPadWindowTestApi::cellCenter(window, 1).x() >
+                                     0
+                                 ? LaunchPadWindowTestApi::cellCenter(window, 0).x() -
+                                       LaunchPadWindowTestApi::cellCenter(window, 1).x()
+                                 : LaunchPadWindowTestApi::cellCenter(window, 1).x() -
+                                       LaunchPadWindowTestApi::cellCenter(window, 0).x();
     // 网格块左右留白 = (区域宽 - 列数 × 格宽) / 2；用几何算，不假设具体某格存在图标
-    const QRect area = window.gridAreaForTesting();
+    const QRect area = LaunchPadWindowTestApi::gridArea(window);
     // 第 0 行里最后一个已占用条目的右边缘（不是"最后一条"——它可能在下一行）
     const qsizetype lastInFirstRow = qMin(window.itemCount(), columns) - 1;
-    const qint32 blockRightEdge = window.cellCenterForTesting(lastInFirstRow).x() + cellWidth / 2;
+    const qint32 blockRightEdge =
+        LaunchPadWindowTestApi::cellCenter(window, lastInFirstRow).x() + cellWidth / 2;
     const qint32 padding = area.right() - blockRightEdge;
     if (padding < 2)
     {
         QSKIP("放置区域宽度是格宽的整数倍，没有右侧留白可测");
     }
     const QPoint paddingPoint((blockRightEdge + area.right()) / 2,
-                              window.cellCenterForTesting(0).y());
-    const QPoint from = window.cellCenterForTesting(0);
+                              LaunchPadWindowTestApi::cellCenter(window, 0).y());
+    const QPoint from = LaunchPadWindowTestApi::cellCenter(window, 0);
 
     QSignalSpy moveSpy(&window, &my_dock::ui::LaunchPadWindow::entryMoveRequested);
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, from);
@@ -1010,16 +1021,17 @@ void LaunchPadWindowTest::flowGrid_isHorizontallyCentered()
     largeWindow.show();
     QTest::qWait(30);
 
-    const qsizetype fewColumns = smallWindow.gridColumnsForTesting();
+    const qsizetype fewColumns = LaunchPadWindowTestApi::gridColumns(smallWindow);
     QVERIFY2(fewColumns >= 1, "grid must have at least one column");
-    QCOMPARE(largeWindow.gridColumnsForTesting(), fewColumns);
+    QCOMPARE(LaunchPadWindowTestApi::gridColumns(largeWindow), fewColumns);
 
     // 整块水平居中：首格左边界 = (窗口宽 - 列数 × 格宽) / 2
     if (fewColumns >= 2)
     {
-        const qint32 cellWidth =
-            smallWindow.cellCenterForTesting(1).x() - smallWindow.cellCenterForTesting(0).x();
-        const qint32 firstLeft = smallWindow.cellCenterForTesting(0).x() - cellWidth / 2;
+        const qint32 cellWidth = LaunchPadWindowTestApi::cellCenter(smallWindow, 1).x() -
+                                 LaunchPadWindowTestApi::cellCenter(smallWindow, 0).x();
+        const qint32 firstLeft =
+            LaunchPadWindowTestApi::cellCenter(smallWindow, 0).x() - cellWidth / 2;
         const qint32 expectedLeft =
             (smallWindow.width() - static_cast<qint32>(fewColumns) * cellWidth) / 2;
         QVERIFY2(std::abs(firstLeft - expectedLeft) <= 2,
@@ -1039,14 +1051,14 @@ void LaunchPadWindowTest::dragging_acrossRowsLandsOnTargetCell()
     QTest::qWait(30);
 
     // 目标 = 下一行第二列（列数由网格决定，不用写死）
-    const qsizetype columns = window.gridColumnsForTesting();
+    const qsizetype columns = LaunchPadWindowTestApi::gridColumns(window);
     QVERIFY2(columns >= 2, "test needs at least two columns");
     const qsizetype targetIndex = columns + 1;
     QVERIFY(targetIndex < window.itemCount());
 
     QSignalSpy moveSpy(&window, &my_dock::ui::LaunchPadWindow::entryMoveRequested);
-    const QPoint from = window.cellCenterForTesting(0);
-    const QPoint target = window.cellCenterForTesting(targetIndex);
+    const QPoint from = LaunchPadWindowTestApi::cellCenter(window, 0);
+    const QPoint target = LaunchPadWindowTestApi::cellCenter(window, targetIndex);
 
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, from);
     QTest::mouseMove(&window, from + QPoint(30, 0));
@@ -1070,18 +1082,18 @@ void LaunchPadWindowTest::dragging_judgesDropByIconCenter()
     // 造一个够宽的窗口：至少 4 列才能构造「光标与图标中心分属不同格」的场景
     window.resize(1280, 800);
     QTest::qWait(40);
-    const qsizetype columns = window.gridColumnsForTesting();
+    const qsizetype columns = LaunchPadWindowTestApi::gridColumns(window);
     QVERIFY2(columns >= 4, "需要至少 4 列才能构造该场景");
-    const qint32 cellWidth =
-        window.cellCenterForTesting(1).x() - window.cellCenterForTesting(0).x();
+    const qint32 cellWidth = LaunchPadWindowTestApi::cellCenter(window, 1).x() -
+                             LaunchPadWindowTestApi::cellCenter(window, 0).x();
     QVERIFY(cellWidth > 8);
 
     // 抓在图标左侧（偏移约 -48% 格宽），把图标中心挪到第 4 格靠左的位置：
     // 此时光标已经落到第 3 格，按光标判定会得到 2，按图标中心判定应得到 3
     const QPoint grabOffset(-(cellWidth * 48 / 100), 0);
-    const QPoint press = window.cellCenterForTesting(0) + grabOffset;
+    const QPoint press = LaunchPadWindowTestApi::cellCenter(window, 0) + grabOffset;
     const QPoint iconCenterTarget =
-        window.cellCenterForTesting(3) - QPoint(cellWidth * 45 / 100, 0);
+        LaunchPadWindowTestApi::cellCenter(window, 3) - QPoint(cellWidth * 45 / 100, 0);
     const QPoint release = iconCenterTarget + grabOffset;
 
     QSignalSpy moveSpy(&window, &my_dock::ui::LaunchPadWindow::entryMoveRequested);
@@ -1105,13 +1117,15 @@ void LaunchPadWindowTest::blankClickRightAfterMenu_isIgnored()
     QTest::qWait(30);
 
     // 模拟「刚点完菜单项」：这一次空白单击必须被吞掉，窗口保持打开
-    window.suppressBlankClickForTesting(500);
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, window.blankPointForTesting());
+    LaunchPadWindowTestApi::suppressBlankClick(window, 500);
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                      LaunchPadWindowTestApi::blankAreaPoint(window));
     QVERIFY(window.isVisible());
 
     // 屏蔽窗口过期后，空白单击恢复「关闭启动台」的行为
-    window.suppressBlankClickForTesting(0);
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, window.blankPointForTesting());
+    LaunchPadWindowTestApi::suppressBlankClick(window, 0);
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                      LaunchPadWindowTestApi::blankAreaPoint(window));
     QTRY_VERIFY(!window.isVisible());
 }
 
@@ -1119,25 +1133,25 @@ void LaunchPadWindowTest::areaPercent_changesPlacementArea()
 {
     // 放置区域只由 areaPercent 决定：先量默认 80% 的几何，再把区域压到 30% 看它真的变小
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(12));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(12));
     window.show();
     QTest::qWait(40);
     window.resize(1280, 800);
     QTest::qWait(40);
 
-    const QRect wideArea = window.gridAreaForTesting();
-    const qsizetype wideColumns = window.gridColumnsForTesting();
+    const QRect wideArea = LaunchPadWindowTestApi::gridArea(window);
+    const qsizetype wideColumns = LaunchPadWindowTestApi::gridColumns(window);
     QVERIFY(!wideArea.isEmpty());
     QVERIFY2(wideColumns >= 2, "默认 80% 放置区域应能放进多列");
     QCOMPARE(wideArea.center(), window.rect().center());
 
     my_dock::launcher::LaunchPadSettings settings;
     settings.areaPercent = 30;
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.refresh();
     QTest::qWait(40);
 
-    const QRect narrowArea = window.gridAreaForTesting();
+    const QRect narrowArea = LaunchPadWindowTestApi::gridArea(window);
     // 区域宽高按百分比缩小（与 updateLayout() 用同一套 qRound 口径）
     QCOMPARE(narrowArea.width(), qRound(static_cast<qreal>(window.width()) * 30.0 / 100.0));
     QCOMPARE(narrowArea.height(), qRound(static_cast<qreal>(window.height()) * 30.0 / 100.0));
@@ -1146,8 +1160,9 @@ void LaunchPadWindowTest::areaPercent_changesPlacementArea()
     // 整体仍然居中
     QCOMPARE(narrowArea.center(), window.rect().center());
     // 区域变窄后每行列数跟着变少（列数由「区域宽 ÷ 槽位宽」自动算）
-    QVERIFY2(window.gridColumnsForTesting() < wideColumns, "areaPercent 变小后每行列数必须减少");
-    QVERIFY(window.gridColumnsForTesting() >= 1);
+    QVERIFY2(LaunchPadWindowTestApi::gridColumns(window) < wideColumns,
+             "areaPercent 变小后每行列数必须减少");
+    QVERIFY(LaunchPadWindowTestApi::gridColumns(window) >= 1);
 }
 
 void LaunchPadWindowTest::areaPercentFullWidth_keepsScrollBarInside()
@@ -1155,7 +1170,7 @@ void LaunchPadWindowTest::areaPercentFullWidth_keepsScrollBarInside()
     // 放置区域拉满（areaPercent = 100）时，滚动条若仍按「区域右边缘 + 间距」定位就会
     // 整个跑到窗口外被裁掉：单页布局唯一的滚动提示随之消失
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(200));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(200));
     window.show();
     QTest::qWait(30);
     window.resize(1280, 800);
@@ -1164,14 +1179,14 @@ void LaunchPadWindowTest::areaPercentFullWidth_keepsScrollBarInside()
     my_dock::launcher::LaunchPadSettings settings;
     settings.areaPercent = my_dock::launcher::kMaxAreaPercent;
     settings.iconSize = 96;  // 放大格子，保证 200 条一定超出一屏
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.refresh();
     QTest::qWait(40);
 
-    QCOMPARE(window.gridAreaForTesting(), window.rect());
-    QVERIFY2(window.maxScrollForTesting() > 0, "200 条在满宽放置区下仍然超出一屏");
+    QCOMPARE(LaunchPadWindowTestApi::gridArea(window), window.rect());
+    QVERIFY2(LaunchPadWindowTestApi::maxScroll(window) > 0, "200 条在满宽放置区下仍然超出一屏");
 
-    const QRect bar = window.scrollBarRectForTesting();
+    const QRect bar = LaunchPadWindowTestApi::scrollBarRect(window);
     QVERIFY2(!bar.isEmpty(), "内容溢出时必须画出滚动条");
     QVERIFY2(window.rect().contains(bar),
              qPrintable(QStringLiteral("scroll bar %1,%2 %3x%4 must stay inside window %5x%6")
@@ -1196,37 +1211,38 @@ void LaunchPadWindowTest::refresh_reloadsBackgroundAfterBlurChange()
     QVERIFY(image.save(imagePath));
 
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
     settings.backgroundPath = imagePath;
     settings.backgroundBlur = 0;
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.resize(640, 480);
     window.show();
     // 背景解码由去抖定时器（约 120ms）触发：事件驱动等待，不用固定 sleep
-    QTRY_VERIFY_WITH_TIMEOUT(window.backgroundReloadCountForTesting() >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(LaunchPadWindowTestApi::backgroundReloadCount(window) >= 1, 5000);
 
-    const qint32 baseCount = window.backgroundReloadCountForTesting();
-    const QString baseKey = window.backgroundKeyForTesting();
+    const qint32 baseCount = LaunchPadWindowTestApi::backgroundReloadCount(window);
+    const QString baseKey = LaunchPadWindowTestApi::backgroundKey(window);
     QVERIFY2(!baseKey.isEmpty(), "背景生成成功后必须留下缓存键");
     QVERIFY2(baseKey.contains(QStringLiteral("blur=0")), qPrintable(baseKey));
 
     // 运行中只改模糊强度：refresh() 必须让背景按新参数重绘（这正是用户报的缺陷）
     settings.backgroundBlur = 60;
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.refresh();
-    QTRY_VERIFY_WITH_TIMEOUT(window.backgroundReloadCountForTesting() > baseCount, 5000);
-    QCOMPARE(window.backgroundReloadCountForTesting(), baseCount + 1);
-    const QString blurredKey = window.backgroundKeyForTesting();
+    QTRY_VERIFY_WITH_TIMEOUT(LaunchPadWindowTestApi::backgroundReloadCount(window) > baseCount,
+                             5000);
+    QCOMPARE(LaunchPadWindowTestApi::backgroundReloadCount(window), baseCount + 1);
+    const QString blurredKey = LaunchPadWindowTestApi::backgroundKey(window);
     QVERIFY2(blurredKey != baseKey, "改模糊后缓存键必须变化");
     QVERIFY2(blurredKey.contains(QStringLiteral("blur=60")), qPrintable(blurredKey));
 
     // 参数没变时再刷新：命中的是 key 缓存，不该再解一次图。
     // 否定断言必须真的等过一轮去抖窗口（120ms）才有意义，所以这里用有界等待。
-    const qint32 afterBlur = window.backgroundReloadCountForTesting();
+    const qint32 afterBlur = LaunchPadWindowTestApi::backgroundReloadCount(window);
     window.refresh();
     QTest::qWait(300);
-    QCOMPARE(window.backgroundReloadCountForTesting(), afterBlur);
+    QCOMPARE(LaunchPadWindowTestApi::backgroundReloadCount(window), afterBlur);
 }
 
 void LaunchPadWindowTest::opacityChange_repaintsWithoutReload()
@@ -1240,38 +1256,38 @@ void LaunchPadWindowTest::opacityChange_repaintsWithoutReload()
     QVERIFY(image.save(imagePath));
 
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
     settings.backgroundPath = imagePath;
     settings.backgroundOpacity = my_dock::launcher::kDefaultBackgroundOpacity;
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.resize(640, 480);
     window.show();
-    QTRY_VERIFY_WITH_TIMEOUT(window.backgroundReloadCountForTesting() >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(LaunchPadWindowTestApi::backgroundReloadCount(window) >= 1, 5000);
 
-    const qint32 baseCount = window.backgroundReloadCountForTesting();
-    const QString baseKey = window.backgroundKeyForTesting();
+    const qint32 baseCount = LaunchPadWindowTestApi::backgroundReloadCount(window);
+    const QString baseKey = LaunchPadWindowTestApi::backgroundKey(window);
     QVERIFY2(!baseKey.isEmpty(), "背景生成成功后必须留下缓存键");
     // 缓存键只保留「影响生成结果」的参数，不透明度不在其中
     QVERIFY2(!baseKey.contains(QStringLiteral("opacity")), qPrintable(baseKey));
 
     // 基线绘制：grab() 强制走一次 paintEvent，记录用的就是设置值
     QVERIFY(!window.grab().isNull());
-    QCOMPARE(window.lastPaintedBackgroundOpacityForTesting(),
+    QCOMPARE(LaunchPadWindowTestApi::lastPaintedBackgroundOpacity(window),
              my_dock::launcher::kDefaultBackgroundOpacity);
 
     settings.backgroundOpacity = 40;
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.refresh();
     QVERIFY(!window.grab().isNull());
-    QCOMPARE(window.lastPaintedBackgroundOpacityForTesting(), 40);
+    QCOMPARE(LaunchPadWindowTestApi::lastPaintedBackgroundOpacity(window), 40);
 
     // 位图字节没变：不重新解码、不换键；给去抖定时器跑完后再确认一次
     QTest::qWait(300);
-    QCOMPARE(window.backgroundReloadCountForTesting(), baseCount);
-    QCOMPARE(window.backgroundKeyForTesting(), baseKey);
+    QCOMPARE(LaunchPadWindowTestApi::backgroundReloadCount(window), baseCount);
+    QCOMPARE(LaunchPadWindowTestApi::backgroundKey(window), baseKey);
     QVERIFY(!window.grab().isNull());
-    QCOMPARE(window.lastPaintedBackgroundOpacityForTesting(), 40);
+    QCOMPARE(LaunchPadWindowTestApi::lastPaintedBackgroundOpacity(window), 40);
 }
 
 void LaunchPadWindowTest::fullTransparency_stillBlocksInput()
@@ -1288,19 +1304,19 @@ void LaunchPadWindowTest::fullTransparency_stillBlocksInput()
     QVERIFY(image.save(imagePath));
 
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
     settings.backgroundPath = imagePath;
     settings.backgroundOpacity = 0;  // 完全透明
-    window.setSettingsForTesting(settings);
+    LaunchPadWindowTestApi::setSettings(window, settings);
     window.resize(640, 480);
     window.show();
-    QTRY_VERIFY_WITH_TIMEOUT(window.backgroundReloadCountForTesting() >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(LaunchPadWindowTestApi::backgroundReloadCount(window) >= 1, 5000);
 
     const QImage painted = window.grab().toImage();
     QVERIFY(!painted.isNull());
     // 确认这一帧真的按 0 不透明度画了壁纸（否则下面的断言只是碰巧成立）
-    QCOMPARE(window.lastPaintedBackgroundOpacityForTesting(), 0);
+    QCOMPARE(LaunchPadWindowTestApi::lastPaintedBackgroundOpacity(window), 0);
 
     // 四角 + 中心 + 网格空白处：没有任何像素是完全透明的
     const QList<QPoint> samples{QPoint(1, 1),
@@ -1308,7 +1324,7 @@ void LaunchPadWindowTest::fullTransparency_stillBlocksInput()
                                 QPoint(1, painted.height() - 2),
                                 QPoint(painted.width() - 2, painted.height() - 2),
                                 QPoint(painted.width() / 2, painted.height() / 2),
-                                window.blankPointForTesting()};
+                                LaunchPadWindowTestApi::blankAreaPoint(window)};
     for (const QPoint& point : samples)
     {
         QVERIFY2(painted.rect().contains(point), "sample point must be inside the window");
@@ -1320,7 +1336,7 @@ void LaunchPadWindowTest::fullTransparency_stillBlocksInput()
     // 把输入不透明底换成不透明填色会让这条失败
     if (painted.hasAlphaChannel())
     {
-        const QPoint blank = window.blankPointForTesting();
+        const QPoint blank = LaunchPadWindowTestApi::blankAreaPoint(window);
         QVERIFY2(qAlpha(painted.pixel(blank)) <= 2,
                  "opacity 0 must still look transparent on blank areas");
     }
@@ -1334,7 +1350,7 @@ void LaunchPadWindowTest::externalDrop_previewsInsertionAndSuppressesDecorations
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     window.show();
     QTest::qWait(30);
     // 几何相关用例：show() 之后再放大（showEvent 会按光标屏幕重设几何，之前 resize 会被覆盖）
@@ -1342,47 +1358,50 @@ void LaunchPadWindowTest::externalDrop_previewsInsertionAndSuppressesDecorations
     QTest::qWait(40);
 
     // 先摆一个「选中 + 批量编辑」的状态：外部拖入必须把它们压下去
-    window.setBatchEditingForTesting(true);
-    QVERIFY(window.isBatchEditing());
+    LaunchPadWindowTestApi::setBatchEditing(window, true);
+    QVERIFY(LaunchPadWindowTestApi::isBatchEditing(window));
     QTest::keyClick(&window, Qt::Key_Right);
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(0));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(0));
 
     QMimeData mime;
     mime.setUrls({QUrl::fromLocalFile(filePath)});
-    const QPoint hover = window.cellCenterForTesting(1);
+    const QPoint hover = LaunchPadWindowTestApi::cellCenter(window, 1);
     QDragEnterEvent enter(hover, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
                           Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &enter);
     QVERIFY(enter.isAccepted());
     // 拖入期间不画角标 / 选中 / 悬停：状态本身也要清掉
-    QVERIFY(!window.isBatchEditing());
-    QCOMPARE(window.selectedIndex(), static_cast<qsizetype>(-1));
+    QVERIFY(!LaunchPadWindowTestApi::isBatchEditing(window));
+    QCOMPARE(LaunchPadWindowTestApi::selectedIndex(window), static_cast<qsizetype>(-1));
 
     // 光标停在第 2 格（下标 1）：插入下标 = 1，占位从这一格开始
     QDragMoveEvent move(hover, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
                         Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &move);
     QVERIFY(move.isAccepted());
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(1));
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(1));
     // 占位格就是第 2 个条目的格子；它前面的条目不动，它及其后的条目各后移一格
-    QCOMPARE(window.dropPreviewCellRectForTesting().center(), window.cellCenterForTesting(1));
+    QCOMPARE(LaunchPadWindowTestApi::dropPreviewCellRect(window).center(),
+             LaunchPadWindowTestApi::cellCenter(window, 1));
     // 让位动画由 16ms 定时器推进：进度会从 0 长到 1
-    QTRY_VERIFY_WITH_TIMEOUT(window.dropAnimationProgressForTesting() > 0.0, 1000);
-    QTRY_COMPARE_WITH_TIMEOUT(window.dropAnimationProgressForTesting(), 1.0, 1000);
+    QTRY_VERIFY_WITH_TIMEOUT(LaunchPadWindowTestApi::dropAnimationProgress(window) > 0.0, 1000);
+    QTRY_COMPARE_WITH_TIMEOUT(LaunchPadWindowTestApi::dropAnimationProgress(window), 1.0, 1000);
     // 绘制矩形：下标 0 在原位；下标 1 已经走到第 3 个格子上（一格后移），两者不重叠
-    QCOMPARE(window.drawnCellRectForTesting(0).center(), window.cellCenterForTesting(0));
-    QCOMPARE(window.drawnCellRectForTesting(1).center(), window.cellCenterForTesting(2));
+    QCOMPARE(LaunchPadWindowTestApi::drawnCellRect(window, 0).center(),
+             LaunchPadWindowTestApi::cellCenter(window, 0));
+    QCOMPARE(LaunchPadWindowTestApi::drawnCellRect(window, 1).center(),
+             LaunchPadWindowTestApi::cellCenter(window, 2));
     // 插入下标与条目顺序 1:1：拖到第 k 个条目的格子上，下标就是 k（占位格也跟着走）
     for (qsizetype index = 0; index < window.itemCount(); ++index)
     {
-        QDragMoveEvent moveToCell(window.cellCenterForTesting(index),
+        QDragMoveEvent moveToCell(LaunchPadWindowTestApi::cellCenter(window, index),
                                   Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
                                   Qt::NoModifier);
         QCoreApplication::sendEvent(&window, &moveToCell);
         QVERIFY(moveToCell.isAccepted());
-        QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(index));
-        QCOMPARE(window.dropPreviewCellRectForTesting().center(),
-                 window.cellCenterForTesting(index));
+        QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(index));
+        QCOMPARE(LaunchPadWindowTestApi::dropPreviewCellRect(window).center(),
+                 LaunchPadWindowTestApi::cellCenter(window, index));
     }
     // 占位格与让位后的条目都在绘制路径里：强制走一次 paintEvent，确认几何不越界、不崩
     QVERIFY(!window.grab().isNull());
@@ -1390,9 +1409,10 @@ void LaunchPadWindowTest::externalDrop_previewsInsertionAndSuppressesDecorations
     // 拖离：占位与动画都要收回（下标回到 -1，进度精确回到 0，占位矩形消失）
     QDragLeaveEvent leave;
     QCoreApplication::sendEvent(&window, &leave);
-    QTRY_COMPARE_WITH_TIMEOUT(window.dropInsertionIndexForTesting(), static_cast<qint32>(-1), 1000);
-    QCOMPARE(window.dropAnimationProgressForTesting(), 0.0);
-    QVERIFY(window.dropPreviewCellRectForTesting().isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(LaunchPadWindowTestApi::dropInsertionIndex(window),
+                              static_cast<qint32>(-1), 1000);
+    QCOMPARE(LaunchPadWindowTestApi::dropAnimationProgress(window), 0.0);
+    QVERIFY(LaunchPadWindowTestApi::dropPreviewCellRect(window).isEmpty());
 }
 
 void LaunchPadWindowTest::externalDrop_emitsEntriesDroppedWithIndex()
@@ -1403,7 +1423,7 @@ void LaunchPadWindowTest::externalDrop_emitsEntriesDroppedWithIndex()
     QVERIFY(!filePath.isEmpty());
 
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     window.show();
     QTest::qWait(30);
     window.resize(1280, 800);
@@ -1413,7 +1433,7 @@ void LaunchPadWindowTest::externalDrop_emitsEntriesDroppedWithIndex()
     mime.setUrls({QUrl::fromLocalFile(filePath)});
     QSignalSpy dropSpy(&window, &my_dock::ui::LaunchPadWindow::entriesDropped);
 
-    const QPoint target = window.cellCenterForTesting(2);
+    const QPoint target = LaunchPadWindowTestApi::cellCenter(window, 2);
     QDragEnterEvent enter(target, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
                           Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &enter);
@@ -1422,7 +1442,7 @@ void LaunchPadWindowTest::externalDrop_emitsEntriesDroppedWithIndex()
                         Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &move);
     QVERIFY(move.isAccepted());
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(2));
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(2));
 
     // Shift 拖拽时源提议 Move：窗口必须按 Copy 接受松手（否则资源管理器会移走原文件）
     QDropEvent drop(QPointF(target), Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
@@ -1440,14 +1460,14 @@ void LaunchPadWindowTest::externalDrop_emitsEntriesDroppedWithIndex()
     QCOMPARE(args.at(1).value<qint32>(), static_cast<qint32>(2));
 
     // 松手后占位立刻收回：窗口不保留旧插入下标
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(-1));
-    QCOMPARE(window.dropAnimationProgressForTesting(), 0.0);
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(-1));
+    QCOMPARE(LaunchPadWindowTestApi::dropAnimationProgress(window), 0.0);
 }
 
 void LaunchPadWindowTest::externalDrop_ignoresNonLocalUrls()
 {
     my_dock::ui::LaunchPadWindow window;
-    window.setEntriesForTesting(makeEntries(4));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     window.show();
     QTest::qWait(30);
     window.resize(1280, 800);
@@ -1457,18 +1477,18 @@ void LaunchPadWindowTest::externalDrop_ignoresNonLocalUrls()
     mime.setUrls({QUrl(QStringLiteral("https://example.com/app"))});
     QSignalSpy dropSpy(&window, &my_dock::ui::LaunchPadWindow::entriesDropped);
 
-    const QPoint hover = window.cellCenterForTesting(1);
+    const QPoint hover = LaunchPadWindowTestApi::cellCenter(window, 1);
     QDragEnterEvent enter(hover, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &enter);
     // 非本地文件：公共处理器直接 ignore，窗口不进拖动态、不出现占位
     QVERIFY(!enter.isAccepted());
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(-1));
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(-1));
 
     QDropEvent drop(QPointF(hover), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &drop);
     QVERIFY(!drop.isAccepted());
     QCOMPARE(dropSpy.count(), 0);
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(-1));
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(-1));
 }
 
 void LaunchPadWindowTest::externalDrop_previewKeepsBottomRowVisible()
@@ -1480,33 +1500,33 @@ void LaunchPadWindowTest::externalDrop_previewKeepsBottomRowVisible()
 
     my_dock::ui::LaunchPadWindow window;
     // 先放足够多的条目把网格撑到多行，才能从格心间距反推出格子高度
-    window.setEntriesForTesting(makeEntries(200));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(200));
     window.show();
     QTest::qWait(30);
     window.resize(1280, 1200);
     QTest::qWait(60);
 
-    const qsizetype columns = window.gridColumnsForTesting();
+    const qsizetype columns = LaunchPadWindowTestApi::gridColumns(window);
     QVERIFY2(columns >= 2, "test needs at least two columns");
     QVERIFY(window.itemCount() > columns);
-    const qint32 cellHeight =
-        window.cellCenterForTesting(columns).y() - window.cellCenterForTesting(0).y();
+    const qint32 cellHeight = LaunchPadWindowTestApi::cellCenter(window, columns).y() -
+                              LaunchPadWindowTestApi::cellCenter(window, 0).y();
     QVERIFY2(cellHeight > 0, "cell height must be measurable from neighbouring rows");
-    const QRect area = window.gridAreaForTesting();
+    const QRect area = LaunchPadWindowTestApi::gridArea(window);
     const qsizetype rowsFit = area.height() / cellHeight;
     QVERIFY2(rowsFit >= 2, "placement area must fit at least two rows");
 
     // 造「刚好滚到底」的状态：内容比一屏多一行，滚到最大偏移时最后一行的底边贴住放置区底边，
     // 此时再让位一格 / 追加一格，多出来的那一行必然落在放置区之外（正是要修的边界）
     const qsizetype count = columns * (rowsFit + 1);
-    window.setEntriesForTesting(makeEntries(count));
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(count));
     QTest::qWait(40);
     QCOMPARE(window.itemCount(), count);
-    const qint32 baseMaxScroll = window.maxScrollForTesting();
+    const qint32 baseMaxScroll = LaunchPadWindowTestApi::maxScroll(window);
     QVERIFY2(baseMaxScroll > 0, "content must overflow one screen for this test");
-    window.setScrollOffsetForTesting(baseMaxScroll);
+    LaunchPadWindowTestApi::setScrollOffset(window, baseMaxScroll);
     QTest::qWait(20);
-    QCOMPARE(window.scrollOffsetForTesting(), baseMaxScroll);
+    QCOMPARE(LaunchPadWindowTestApi::scrollOffset(window), baseMaxScroll);
 
     QMimeData mime;
     mime.setUrls({QUrl::fromLocalFile(filePath)});
@@ -1522,15 +1542,15 @@ void LaunchPadWindowTest::externalDrop_previewKeepsBottomRowVisible()
                         Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &move);
     QVERIFY(move.isAccepted());
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(count));
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(count));
     // 预览要比真实条目多算一格：滚动范围随内容高度长高一行（修 bug 之前这里恒等于基准值）
-    QCOMPARE(window.maxScrollForTesting(), baseMaxScroll + cellHeight);
+    QCOMPARE(LaunchPadWindowTestApi::maxScroll(window), baseMaxScroll + cellHeight);
     // 末尾追加位的占位格在放置区之外，但必须在「向下多一格」的绘制范围与窗口内，用户才看得见
-    const QRect appendCell = window.dropPreviewCellRectForTesting();
+    const QRect appendCell = LaunchPadWindowTestApi::dropPreviewCellRect(window);
     QVERIFY(!appendCell.isEmpty());
-    QVERIFY2(!window.gridAreaForTesting().contains(appendCell.center()),
+    QVERIFY2(!LaunchPadWindowTestApi::gridArea(window).contains(appendCell.center()),
              "append slot must sit below the placement area");
-    QVERIFY2(window.dropPaintAreaForTesting().contains(appendCell.center()),
+    QVERIFY2(LaunchPadWindowTestApi::dropPaintArea(window).contains(appendCell.center()),
              "preview paint area must be tall enough to show the append slot");
     QVERIFY2(window.rect().contains(appendCell.center()),
              "append slot must stay inside the window");
@@ -1538,22 +1558,23 @@ void LaunchPadWindowTest::externalDrop_previewKeepsBottomRowVisible()
     QVERIFY(!window.grab().isNull());
 
     // 改拖到第 1 格：插入下标 0，最后一行被整体挤到放置区下方一格
-    const QPoint firstCell = window.cellCenterForTesting(0);
+    const QPoint firstCell = LaunchPadWindowTestApi::cellCenter(window, 0);
     QDragMoveEvent moveToFirst(firstCell, Qt::CopyAction | Qt::MoveAction, &mime, Qt::LeftButton,
                                Qt::NoModifier);
     QCoreApplication::sendEvent(&window, &moveToFirst);
     QVERIFY(moveToFirst.isAccepted());
-    QCOMPARE(window.dropInsertionIndexForTesting(), static_cast<qint32>(0));
-    QCOMPARE(window.dropPreviewCellRectForTesting().center(), firstCell);
-    QTRY_COMPARE_WITH_TIMEOUT(window.dropAnimationProgressForTesting(), 1.0, 1000);
+    QCOMPARE(LaunchPadWindowTestApi::dropInsertionIndex(window), static_cast<qint32>(0));
+    QCOMPARE(LaunchPadWindowTestApi::dropPreviewCellRect(window).center(), firstCell);
+    QTRY_COMPARE_WITH_TIMEOUT(LaunchPadWindowTestApi::dropAnimationProgress(window), 1.0, 1000);
 
     // 插入位是第 0 格：所有条目都后移一格，第 0 个条目从第 0 格走到第 1 格；
     // 最后一个条目被挤到放置区之外，但仍在绘制范围内（不会被整行裁掉）
-    QCOMPARE(window.drawnCellRectForTesting(0).center(), window.cellCenterForTesting(1));
-    const QRect shiftedLast = window.drawnCellRectForTesting(count - 1);
-    QVERIFY2(!window.gridAreaForTesting().contains(shiftedLast.center()),
+    QCOMPARE(LaunchPadWindowTestApi::drawnCellRect(window, 0).center(),
+             LaunchPadWindowTestApi::cellCenter(window, 1));
+    const QRect shiftedLast = LaunchPadWindowTestApi::drawnCellRect(window, count - 1);
+    QVERIFY2(!LaunchPadWindowTestApi::gridArea(window).contains(shiftedLast.center()),
              "shifted last row must leave the placement area");
-    QVERIFY2(window.dropPaintAreaForTesting().contains(shiftedLast.center()),
+    QVERIFY2(LaunchPadWindowTestApi::dropPaintArea(window).contains(shiftedLast.center()),
              "shifted last row must still be painted (clip extends one cell)");
     QVERIFY2(window.rect().contains(shiftedLast.center()),
              "shifted last row must stay inside the window");
@@ -1561,9 +1582,10 @@ void LaunchPadWindowTest::externalDrop_previewKeepsBottomRowVisible()
     // 拖离：预览多占的一行要还回去，滚动范围与占位一起恢复
     QDragLeaveEvent leave;
     QCoreApplication::sendEvent(&window, &leave);
-    QTRY_COMPARE_WITH_TIMEOUT(window.dropInsertionIndexForTesting(), static_cast<qint32>(-1), 1000);
-    QCOMPARE(window.maxScrollForTesting(), baseMaxScroll);
-    QVERIFY(window.dropPreviewCellRectForTesting().isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(LaunchPadWindowTestApi::dropInsertionIndex(window),
+                              static_cast<qint32>(-1), 1000);
+    QCOMPARE(LaunchPadWindowTestApi::maxScroll(window), baseMaxScroll);
+    QVERIFY(LaunchPadWindowTestApi::dropPreviewCellRect(window).isEmpty());
 }
 
 void LaunchPadWindowTest::slideAnimation_directionFollowsDockEdge()
@@ -1571,7 +1593,7 @@ void LaunchPadWindowTest::slideAnimation_directionFollowsDockEdge()
     FakeSource source(6);
     my_dock::ui::LaunchPadWindow window;
     window.setSource(&source);
-    window.setSlideAnimationEnabledForTesting(true);
+    LaunchPadWindowTestApi::setSlideAnimationEnabled(window, true);
 
     const struct
     {
@@ -1586,8 +1608,8 @@ void LaunchPadWindowTest::slideAnimation_directionFollowsDockEdge()
     {
         window.setDockEdge(item.edge);
         window.show();
-        window.setSlideElapsedForTesting(0);
-        const QPoint offset = window.cellSlideOffsetForTesting(0);
+        LaunchPadWindowTestApi::setSlideElapsed(window, 0);
+        const QPoint offset = LaunchPadWindowTestApi::cellSlideOffset(window, 0);
         QCOMPARE(offset.x() != 0, item.horizontal);
         QCOMPARE(offset.y() != 0, !item.horizontal);
         QCOMPARE((item.horizontal ? offset.x() : offset.y()) > 0, item.positive);
@@ -1600,17 +1622,17 @@ void LaunchPadWindowTest::slideAnimation_waveStaggersCells()
     FakeSource source(6);
     my_dock::ui::LaunchPadWindow window;
     window.setSource(&source);
-    window.setSlideAnimationEnabledForTesting(true);
+    LaunchPadWindowTestApi::setSlideAnimationEnabled(window, true);
     window.show();
     // 100ms：第 0 格已走一段，第 5 格还没起步
-    window.setSlideElapsedForTesting(100);
-    const qreal first = window.cellSlideVisibilityForTesting(0);
-    const qreal fifth = window.cellSlideVisibilityForTesting(5);
+    LaunchPadWindowTestApi::setSlideElapsed(window, 100);
+    const qreal first = LaunchPadWindowTestApi::cellSlideVisibility(window, 0);
+    const qreal fifth = LaunchPadWindowTestApi::cellSlideVisibility(window, 5);
     QVERIFY2(first > fifth, "前面的格子必须先起步");
     QVERIFY(first > 0.0 && first < 1.0);
     // 总时长（350 + 5×25）之后全部到位
-    window.setSlideElapsedForTesting(475);
-    QCOMPARE(window.cellSlideVisibilityForTesting(5), qreal(1));
+    LaunchPadWindowTestApi::setSlideElapsed(window, 475);
+    QCOMPARE(LaunchPadWindowTestApi::cellSlideVisibility(window, 5), qreal(1));
     window.hide();
 }
 
@@ -1621,21 +1643,21 @@ void LaunchPadWindowTest::renderFps_updatesAnimationTimerInterval()
 
     // 30/60/90/120 → 1000/fps 取整；构造默认 60（16ms，不会把定时器设成 0ms）
     window.setRenderFps(30);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{33});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{33});
     window.setRenderFps(60);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{16});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{16});
     window.setRenderFps(90);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{11});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{11});
     window.setRenderFps(120);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{8});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{8});
 
     // 手改配置的越界值按最近档位收敛：100 → 90；5 → 30；500 → 120
     window.setRenderFps(100);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{11});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{11});
     window.setRenderFps(5);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{33});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{33});
     window.setRenderFps(500);
-    QCOMPARE(window.animationFrameIntervalForTesting(), qint32{8});
+    QCOMPARE(LaunchPadWindowTestApi::animationFrameInterval(window), qint32{8});
 }
 
 void LaunchPadWindowTest::slideAnimation_closeWaitsForExitWave()
@@ -1643,10 +1665,10 @@ void LaunchPadWindowTest::slideAnimation_closeWaitsForExitWave()
     FakeSource source(4);
     my_dock::ui::LaunchPadWindow window;
     window.setSource(&source);
-    window.setSlideAnimationEnabledForTesting(true);
+    LaunchPadWindowTestApi::setSlideAnimationEnabled(window, true);
     QSignalSpy closedSpy(&window, &my_dock::ui::LaunchPadWindow::closed);
     window.show();
-    QVERIFY(window.slideAnimationActiveForTesting());
+    QVERIFY(LaunchPadWindowTestApi::slideAnimationActive(window));
 
     window.close();
     // 退场期间窗口仍可见、信号未发；播完后才真正隐藏
