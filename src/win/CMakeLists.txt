@@ -29,6 +29,8 @@ add_library(my_dock_win STATIC
     shell/Taskbar.cpp
     shell/Taskbar.hpp
     input/StartMenu.cpp
+    system/WallpaperEngineProbe.cpp
+    system/WallpaperEngineProbe.hpp
     system/WindowBackdrop.cpp
     system/WindowBackdrop.hpp
     # 宿主进程用的系统数据源：电池、系统统计、定位、音频回环。
@@ -57,6 +59,8 @@ target_include_directories(my_dock_win PUBLIC
 target_link_libraries(my_dock_win PUBLIC
     my_dock_core
     my_dock_render
+    # WallpaperEngineProbe 组装 wallpaper::BackdropProbes（client 只依赖 QtCore / QtGui，无环）
+    my_dock_wallpaper_client
     Qt6::Gui
     Qt6::Widgets
     # DesktopIcons 用 COM（IShellWindows / IFolderView）切换桌面图标显隐
