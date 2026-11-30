@@ -308,7 +308,8 @@ mydock_add_test(
     LIBS    my_dock_ui
             Qt6::Widgets
     LABELS  widget
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 mydock_add_test(
@@ -339,7 +340,8 @@ mydock_add_test(
             Qt6::Widgets
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 mydock_add_test(

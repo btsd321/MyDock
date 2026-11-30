@@ -131,7 +131,6 @@ QSize ThumbnailView::basePanelSize() const
 QRect ThumbnailView::screenAreaFor(const QRect& anchorRect) const
 {
 #ifdef MYDOCK_TESTING
-    // 无头平台的虚拟屏幕放不下预览条，用例可以指定一块可预测的可用区
     if (!m_screenAreaForTesting.isEmpty())
     {
         return m_screenAreaForTesting;
@@ -612,35 +611,4 @@ void ThumbnailView::scheduleCommit()
     m_commitTimer.start(static_cast<qint32>(std::max<qint64>(1, remaining)));
 }
 
-#ifdef MYDOCK_TESTING
-QList<QRect> ThumbnailView::slotRectsForTesting() const
-{
-    return m_slotRects;
-}
-
-qsizetype ThumbnailView::hoverSlotForTesting() const
-{
-    return m_hoverSlot;
-}
-
-void ThumbnailView::setScreenAreaForTesting(const QRect& area)
-{
-    m_screenAreaForTesting = area;
-}
-
-MagnifyAnimator* ThumbnailView::animatorForTesting()
-{
-    return &m_animator;
-}
-
-qsizetype ThumbnailView::commitCountForTesting() const
-{
-    return m_commitCount;
-}
-
-void ThumbnailView::setCommitIntervalForTesting(qint32 intervalMs)
-{
-    m_commitIntervalMs = std::max<qint32>(0, intervalMs);
-}
-#endif
 }  // namespace my_dock::ui
