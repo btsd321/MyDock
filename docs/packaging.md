@@ -46,16 +46,22 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
 
 `build/<preset>/package/` 只放发布需要的文件，白名单：
 
-- `my_dock.exe`、`my_dock_widgets.exe`（宿主必须与 dock 同级，否则小部件无法拉起）；
+- `my_dock.exe`、`my_dock_widgets.exe`、`my_dock_wallpaper.exe`（两个辅助进程都必须与 dock
+  同级，否则小部件 / 动态壁纸无法拉起）；
 - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只在测试里用的 `Qt6Test.dll`；
+  其中 FFmpeg 的 `avcodec-*.dll` / `avformat-*.dll` / `avutil-*.dll` / `swscale-*.dll`
+  （LGPL-2.1+ 动态链接）与 `lz4.dll` 只被壁纸辅助进程加载，脚本按前缀断言四个 FFmpeg DLL 都在；
+  Vulkan 走 volk 运行时加载系统的 `vulkan-1.dll`，volk / VMA / glslang 静态链接进
+  `my_dock_wallpaper.exe`，不产生额外 DLL；
 - Qt 插件目录 `platforms` / `styles` / `imageformats` / `iconengines` / `tls`；
 - `LICENSE` 与 `THIRD_PARTY_NOTICES.md`（MIT 许可要求随分发保留声明）。
 
 测试可执行文件（`tst_*.exe`、`FakeWidgetHost.exe`）一律不进包，脚本会断言。卸载自定义动作
 `my_dock_uninstall.dll` 输出在 `build/<preset>/installer/`，只嵌进 MSI 的 Binary 表，不进安装
-目录与 ZIP；运行时目录里出现它同样直接失败，运行时目录里的 exe 必须恰好是上面两个。
+目录与 ZIP；运行时目录里出现它同样直接失败，运行时目录里的 exe 必须恰好是上面三个。
+ZIP 校验同样检查三个 exe 与四个 FFmpeg DLL。
 
-两个 exe 都嵌入了应用图标与版本信息：构建时 `scripts/make-app-icon.ps1` 从
+三个 exe 都嵌入了应用图标与版本信息：构建时 `scripts/make-app-icon.ps1` 从
 `assets/icons/app/app-launcher.png` 生成 16/24/32/48/64/256 六个条目的 ICO
 （`build/<preset>/generated/my_dock/app.ico`，不入库），经 `cmake/AppResource.rc.in` 编进 exe；
 MSI 的产品图标复用同一份 ICO。构建需要 PowerShell 7（`pwsh`），CMake 配置时找不到会直接报错。
