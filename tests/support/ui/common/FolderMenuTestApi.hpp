@@ -31,8 +31,8 @@ struct FolderMenuTestApi
      */
     static void setPointer(FolderMenu& menu, const QPoint& globalPosition)
     {
-        menu.m_pointerForTesting = globalPosition;
-        menu.m_hasPointerForTesting = true;
+        menu.m_testPointer = globalPosition;
+        menu.m_testHasPointer = true;
         menu.pollPointer();
     }
 

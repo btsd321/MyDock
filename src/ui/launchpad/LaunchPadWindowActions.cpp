@@ -176,8 +176,9 @@ void LaunchPadWindow::contextMenuEvent(QContextMenuEvent* event)
 QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
 {
     // 空白处弹菜单视为「结束批量编辑」：用户点了空白处就是要收工，角标随之消失。
-    // 放在这里而不是 contextMenuEvent 里，测试就可以直接用 createContextMenuForTesting(-1)
-    // 覆盖这条规则，不必真的 exec() 一个会阻塞事件循环的菜单
+    // 放在这里而不是 contextMenuEvent 里，用例就可以直接用
+    // LaunchPadWindowTestApi::createContextMenu(window, -1) 覆盖这条规则，不必真的 exec()
+    // 一个会阻塞事件循环的菜单
     const bool blankArea = globalIndex < 0 || globalIndex >= m_filtered.size();
     if (blankArea)
     {

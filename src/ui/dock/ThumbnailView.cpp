@@ -131,9 +131,9 @@ QSize ThumbnailView::basePanelSize() const
 QRect ThumbnailView::screenAreaFor(const QRect& anchorRect) const
 {
 #ifdef MYDOCK_TESTING
-    if (!m_screenAreaForTesting.isEmpty())
+    if (!m_testScreenArea.isEmpty())
     {
-        return m_screenAreaForTesting;
+        return m_testScreenArea;
     }
 #endif
     const QScreen* screen = QGuiApplication::screenAt(anchorRect.center());

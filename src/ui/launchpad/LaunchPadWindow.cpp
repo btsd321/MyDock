@@ -333,7 +333,7 @@ void LaunchPadWindow::setRenderFps(qint32 fps)
 bool LaunchPadWindow::slideAnimationEnabled() const
 {
 #ifdef MYDOCK_TESTING
-    return m_slideAnimationEnabledForTesting;
+    return m_testSlideAnimationEnabled;
 #else
     return true;
 #endif

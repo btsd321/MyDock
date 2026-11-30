@@ -625,7 +625,7 @@ void FolderMenu::pollPointer()
         m_outsideTracking = false;
         return;
     }
-    const QPoint global = m_hasPointerForTesting ? m_pointerForTesting : QCursor::pos();
+    const QPoint global = m_testHasPointer ? m_testPointer : QCursor::pos();
     if (pointerInsideKeepAlive(global))
     {
         m_outsideTracking = false;

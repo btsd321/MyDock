@@ -41,12 +41,12 @@
 
 namespace my_dock::win
 {
-struct FolderMenuTestApi;  ///< 用例专用入口（tests/support/ui/common/）
 class IconLoader;
 }  // namespace my_dock::win
 
 namespace my_dock::ui
 {
+struct FolderMenuTestApi;  ///< 用例专用入口（tests/support/ui/common/）
 class UrlDropHandler;
 /**
  * @brief 文件夹子 dock，显示 dock.json 中用户整理的子列表。
@@ -226,8 +226,8 @@ private:
     QElapsedTimer m_outsideClock;
     bool m_outsideTracking{false};
     /// 测试注入的光标位置（真实运行时用 QCursor::pos()）
-    QPoint m_pointerForTesting;
-    bool m_hasPointerForTesting{false};
+    QPoint m_testPointer;
+    bool m_testHasPointer{false};
     qint32 m_autoCloseDelayMs{kAutoCloseDelayMs};
 
     static constexpr qint32 kCellSize = 44;           ///< 单个图标格子的边长

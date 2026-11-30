@@ -812,7 +812,7 @@ private:
     bool m_slidePending{false};
     Qt::Edge m_dockEdge{Qt::BottomEdge};  ///< dock 停靠边，决定滑动方向
 #ifdef MYDOCK_TESTING
-    bool m_slideAnimationEnabledForTesting{false};  ///< 测试里显式打开波浪动画
+    bool m_testSlideAnimationEnabled{false};  ///< 测试里显式打开波浪动画
 #endif
 
     /// 按下时是否落在空白处：只有空白按下、空白松开才算「点空白」

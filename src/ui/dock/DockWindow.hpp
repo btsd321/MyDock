@@ -787,7 +787,8 @@ private:
 
     /**
      * @brief 首次显示时拉起宿主并注册全局热键。
-     * @note 只做一次（`m_hostStarted` 守卫）；测试可用 `setHostAutoStartForTesting()` 关掉拉起。
+     * @note 只做一次（`m_widgetHost.isStarted()` / `markStarted()` 守卫）；用例可用
+     * `DockWindowTestApi::setHostAutoStart()` 关掉拉起。
      */
     void startHostAndHotkeys();
 
