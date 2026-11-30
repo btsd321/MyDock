@@ -4,8 +4,11 @@
 # Unicode Unihan 的 kMandarin 字段生成。这里只校验「仓库里的表能不能由脚本重新生成」，
 # 防止有人手改数据后生成脚本再也复现不出来。
 #
-# Unihan.zip 用固定 key 缓存：数据集有意「冻结」在第一次缓存到的版本上，-Check 因此是
-# 可复现的；要升级数据就换 key 并重新生成 .inc（见 scripts/gen-pinyin-table.ps1 的说明）。
+# Unihan.zip 用「归档 SHA-256」双重锁定：缓存 key 带哈希，脚本再校验哈希。只靠缓存不够——
+# 缓存 7 天不用会被驱逐，冷缓存时脚本会去下 latest，上游一更新 -Check 就会在未改动的仓库上失败。
+# 要升级数据：用新归档执行 scripts/gen-pinyin-table.ps1 重新生成 .inc，把下面的哈希与 key 一起换掉。
+env:
+  UNIHAN_SHA256: 4C93EA9C1F636451729A840978F1667A53886AF37BA854FDCCE109721C63D43E
 
 name: pinyin-table
 
@@ -46,8 +49,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/Unihan-latest.zip
-          key: unihan-latest-v1
+          key: unihan-${{ env.UNIHAN_SHA256 }}
 
       - name: 重新生成并比对拼音表
         shell: pwsh
-        run: ./scripts/gen-pinyin-table.ps1 -Check
+        run: ./scripts/gen-pinyin-table.ps1 -Check -UnihanSha256 $env:UNIHAN_SHA256

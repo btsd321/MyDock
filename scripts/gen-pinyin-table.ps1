@@ -34,6 +34,8 @@ param(
     [string]$UnihanZip = '',
     [string]$Version = 'latest',
     [string]$OutFile = '',
+    # Unihan 归档的 SHA-256（大写十六进制）。给了就校验归档，防止上游悄悄更新让 -Check 误报
+    [string]$UnihanSha256 = "",
     [switch]$Check
 )
 
@@ -79,6 +81,17 @@ if (-not $UnihanZip)
 if (-not (Test-Path -LiteralPath $UnihanZip))
 {
     throw "Unihan.zip not found: $UnihanZip"
+}
+if ($UnihanSha256)
+{
+    # 锁定的哈希是「这份数据是从哪个归档生成的」的一部分：上游更新后哈希会变，
+    # 这时要么用新归档重新生成表格，要么把新哈希写进 CI 的调用参数
+    $actual = (Get-FileHash -LiteralPath $UnihanZip -Algorithm SHA256).Hash
+    if ($actual -ne $UnihanSha256.ToUpperInvariant())
+    {
+        throw "Unihan 归档的 SHA-256 与锁定值不一致：$actual（期望 $($UnihanSha256.ToUpperInvariant())）。" +
+              '上游可能已更新；重新生成表格后用新哈希更新 .github/workflows/pinyin-table.yml 与 scripts/gen-pinyin-table.ps1 的注释'
+    }
 }
 
 $zip = [System.IO.Compression.ZipFile]::OpenRead($UnihanZip)
