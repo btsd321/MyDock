@@ -127,4 +127,7 @@ inline constexpr quint64 sharedFrameMappingBytes(quint32 width, quint32 height)
                      static_cast<quint64>(kSharedFrameSlotCount) * static_cast<quint64>(width) *
                          static_cast<quint64>(height) * kSharedFrameBytesPerPixel;
 }
+
+/// 单帧允许的最大像素数（8K）：两端创建 / 打开映射前都按它拒绝，业务层的上限必须与它相等。
+inline constexpr qint64 kSharedFrameMaxPixels = qint64{7680} * qint64{4320};
 }  // namespace my_dock::ipc
