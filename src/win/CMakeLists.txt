@@ -8,6 +8,8 @@ add_library(my_dock_win STATIC
     system/AppBar.hpp
     system/AutoStart.cpp
     system/AutoStart.hpp
+    system/InstallerOptions.cpp
+    system/InstallerOptions.hpp
     shell/DesktopIcons.cpp
     shell/DesktopIcons.hpp
     system/DesktopWallpaper.cpp

@@ -148,6 +148,17 @@ public:
      */
     bool syncAutoStart(QString* error = nullptr);
 
+    /**
+     * @brief 采纳 MSI 安装向导写入的一次性自启动选项（`InstallerAutoStart`）。
+     * @param error 可选错误输出，采纳失败时的中文原因。
+     * @return 没有该值、采纳成功或丢弃了无效值时返回 true；配置未加载成功或读值 /
+     *         落盘 / 删值失败返回 false。
+     * @note 启动时必须在 `syncAutoStart()` 之前调用：否则对账会按配置里的旧值删掉安装器
+     *       刚写的 Run 值。配置读失败时既不采纳也不删除注册表值。与 `syncAutoStart()`
+     *       一样**不能放进构造函数**，用例构造 DockWindow 时不能读写当前用户的真实注册表。
+     */
+    bool adoptInstallerOptions(QString* error = nullptr);
+
 public slots:
     /**
      * @brief 响应第二次启动：若处于自动隐藏态则唤出，并重新计算几何。
