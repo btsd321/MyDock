@@ -41,12 +41,12 @@
 
 namespace my_dock::win
 {
-struct FolderMenuTestApi;  ///< 用例专用入口（tests/support/ui/common/）
 class IconLoader;
 }  // namespace my_dock::win
 
 namespace my_dock::ui
 {
+struct FolderMenuTestApi;  ///< 用例专用入口（tests/support/ui/common/）
 class UrlDropHandler;
 /**
  * @brief 文件夹子 dock，显示 dock.json 中用户整理的子列表。
