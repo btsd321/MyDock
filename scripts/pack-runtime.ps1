@@ -9,7 +9,7 @@
     补齐后产物目录可整体复制到未装 VC 运行库的机器：windeployqt 只负责 Qt 部分。
 
     产物是**两个进程**：dock（my_dock.exe）与它拉起的小部件宿主
-    （my_dock_widgets.exe）。HostSupervisor 按 dock 可执行文件所在目录拼宿主路径，
+    （my_dock_widgets.exe）。WidgetHostSupervisor 按 dock 可执行文件所在目录拼宿主路径，
     因此两者必须同级；脚本在拷贝 CRT 前先确认两个 exe 都在产物目录里，
     避免打出一个「dock 能起、小部件永远拉不起来」的包。
 
@@ -43,7 +43,7 @@ if (-not (Test-Path -LiteralPath $targetDir))
 }
 
 # ---- 两个可执行文件必须同级 ----
-# HostSupervisor 用 QCoreApplication::applicationDirPath() 拼 my_dock_widgets.exe，
+# WidgetHostSupervisor 用 QCoreApplication::applicationDirPath() 拼 my_dock_widgets.exe，
 # 宿主不能落在别的目录。根 CMakeLists.txt 已把 my_dock 与 my_dock_widgets 输出到同一个
 # build/<preset>/，所以这里做的是「确认宿主跟 dock 一起被构建出来」，而不是搬家（源与
 # 目标同一路径，自拷贝没有意义）。缺宿主时直接失败：否则打出的包 dock 能起，
