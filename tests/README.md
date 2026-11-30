@@ -94,5 +94,12 @@ mydock_add_test(
 - 路径一律用 `${CMAKE_SOURCE_DIR}` / `${CMAKE_BINARY_DIR}` 绝对拼接；
 - 同一份 `.cpp` 不要在一个目标里被编译两次（模块库 + 手工源文件同时出现时，确认它们不是同一实现）；
 - 需要测试专用接口时在目标上加 `MYDOCK_TESTING`；生产目标没有该宏，生产代码误用测试接口会直接编译失败；
+- **测试入口集中放在 `tests/support/<模块>/<层>/<类名>TestApi.hpp`**（例如
+  `tests/support/ui/dock/DockWindowTestApi.hpp`），与 `src/` 路径同构。形态是一个 friend 结构体：
+  方法全为 `static`，接收者作第一个参数（观察用 `const&`、驱动用 `&`），名字不带 `ForTesting` 后缀，
+  调用形如 `DockWindowTestApi::iconRect(window, 0)`。生产头里只留前置声明与
+  `friend struct XxxTestApi;`（在 `MYDOCK_TESTING` 内），不写任何测试逻辑；
+- 这类头文件**只能是 header-only**：测试目标用 `MYDOCK_TESTING` 重编 `src/` 实现，再链一个不带
+  该宏的静态库会拿到两套类布局（ODR 冲突，启动即崩），所以不要把它们做成静态库；
 - 用例用 `QTemporaryDir` 注入路径，不读写真实的 `AppConfigLocation`；
 - 拉起外部进程或占用命名管道的用例（例如 `tst_hostsupervisor`）要标 `RUN_SERIAL`，否则 `ctest -j` 并行时会互相干扰。
