@@ -1,0 +1,338 @@
+/**
+ * @file   FrameProducer.cpp
+ * @brief  出帧器的实现：来源打开、墙钟节拍的视频取帧、场景渲染与共享内存发布。
+ *
+ * @details
+ * - 视频：`m_videoPositionMs` 是已解码帧的累计时长（跨循环累加）。每拍把解码推进到
+ *   `playedMs()`，只发布最后一帧；落后超过 `kMaxVideoLagMs` 时把位置对齐到当前时间，
+ *   机器卡顿后不会连续追帧；
+ * - 场景：每拍按 `playedMs()` 渲染一帧；静态场景只渲染第一帧；
+ * - 共享内存写端在 `openSource()` / `applySpec()` 时按 `SurfaceInfo` 打开，尺寸与代号
+ *   由写端逐项核对，任何一项不符都上报 `surface_invalid`。
+ */
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <QTimer>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+#include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaperhost/EmbeddedVideo.hpp"
+#include "wallpaperhost/FrameProducer.hpp"
+
+namespace my_dock::wallpaperhost
+{
+namespace
+{
+Q_STATIC_LOGGING_CATEGORY(lcFrameProducer, "mydock.wallpaper.host")
+
+/**
+ * @brief 帧率上限对应的定时器间隔。
+ * @param maxFps 帧率上限。
+ * @return 毫秒，至少 1。
+ */
+qint32 intervalForFps(qint32 maxFps)
+{
+    return qMax<qint32>(1, 1000 / wallpaper::clampBackdropFps(maxFps));
+}
+}  // namespace
+
+FrameProducer::FrameProducer(QString cacheDir, QObject* parent)
+    : QObject(parent), m_cacheDir(std::move(cacheDir))
+{
+    // 定时器以本对象为父：moveToThread 时一起进入工作线程
+    m_timer = new QTimer(this);
+    m_timer->setTimerType(Qt::PreciseTimer);
+    connect(m_timer, &QTimer::timeout, this,
+            [this]()
+            {
+                produce(false);
+            });
+}
+
+FrameProducer::~FrameProducer() = default;
+
+void FrameProducer::openSource(const wallpaper::WallpaperDescriptor& descriptor,
+                               const wallpaper::PlaybackSpec& spec,
+                               const wallpaper::SurfaceInfo& surface)
+{
+    closeSource();
+    m_spec = spec;
+    m_frameSize = surface.frameSize;
+    m_paused = false;
+
+    QString error;
+    if (!openWriter(surface, &error))
+    {
+        fail(wallpaper::WallpaperErrorCode::SurfaceInvalid, error);
+        return;
+    }
+
+    wallpaper::WallpaperErrorCode code = wallpaper::WallpaperErrorCode::SourceUnavailable;
+    const bool opened = std::visit(
+        [&](const auto& source) -> bool
+        {
+            using Source = std::decay_t<decltype(source)>;
+            if constexpr (std::is_same_v<Source, wallpaper::VideoSource>)
+            {
+                code = wallpaper::WallpaperErrorCode::DecodeFailed;
+                if (!QFileInfo(source.path).isFile())
+                {
+                    code = wallpaper::WallpaperErrorCode::SourceUnavailable;
+                    error = QStringLiteral("视频文件不存在");
+                    return false;
+                }
+                return openVideo(source.path, &error);
+            }
+            else if constexpr (std::is_same_v<Source, wallpaper::SceneSource>)
+            {
+                return openScene(source, &code, &error);
+            }
+            else
+            {
+                // 静态图片留在 dock 进程里解码，不该发到辅助进程
+                code = wallpaper::WallpaperErrorCode::Unsupported;
+                error = QStringLiteral("辅助进程不处理静态图片来源");
+                return false;
+            }
+        },
+        descriptor.source);
+    if (!opened)
+    {
+        fail(code, error);
+        return;
+    }
+
+    m_playedBeforeMs = 0;
+    m_videoPositionMs = 0;
+    m_clock.start();
+    if (produce(true))
+    {
+        updateTimer();
+    }
+}
+
+bool FrameProducer::openVideo(const QString& path, QString* error)
+{
+    wallpaper::media::VideoDecoder::Options options;
+    options.targetSize = m_frameSize;
+    options.loop = true;
+    if (!m_decoder.open(path, options, error))
+    {
+        return false;
+    }
+    m_mode = Mode::Video;
+    m_animated = true;
+    m_backend = wallpaper::videoBackendKey();
+    qCInfo(lcFrameProducer) << "video opened, source" << m_decoder.sourceSize() << "frame"
+                            << m_frameSize;
+    return true;
+}
+
+bool FrameProducer::openScene(const wallpaper::SceneSource& source,
+                              wallpaper::WallpaperErrorCode* code, QString* error)
+{
+    if (!QFileInfo(source.projectDir).isDir())
+    {
+        *code = wallpaper::WallpaperErrorCode::SourceUnavailable;
+        *error = QStringLiteral("场景项目目录不存在");
+        return false;
+    }
+    // 作者内嵌的 MP4 优先：它就是作者想展示的完整画面，解码代价也比实时渲染低
+    QString diagnostics;
+    const std::optional<QString> embedded = extractEmbeddedVideo(source, m_cacheDir, &diagnostics);
+    if (!diagnostics.isEmpty())
+    {
+        qCDebug(lcFrameProducer).noquote() << diagnostics;
+    }
+    if (embedded.has_value())
+    {
+        if (openVideo(*embedded, error))
+        {
+            return true;
+        }
+        qCWarning(lcFrameProducer).noquote() << "embedded video failed:" << *error;
+    }
+    if (!m_renderer.open(source, m_spec.backend, error))
+    {
+        *code = wallpaper::WallpaperErrorCode::BackendUnavailable;
+        return false;
+    }
+    m_mode = Mode::Scene;
+    m_animated = m_renderer.isAnimated();
+    const std::optional<wallpaper::RenderBackendKind> kind = m_renderer.backend();
+    m_backend = kind.has_value() ? wallpaper::renderBackendKindKey(*kind) : QString();
+    return true;
+}
+
+bool FrameProducer::openWriter(const wallpaper::SurfaceInfo& surface, QString* error)
+{
+    m_writer.reset();
+    if (surface.frameSize != wallpaper::backdropFrameSize(m_spec))
+    {
+        *error = QStringLiteral("共享内存尺寸与播放参数不符");
+        return false;
+    }
+    m_writer = ipc::SharedFrameWriter::open(surface.mappingName, surface.frameSize,
+                                            surface.generation, error);
+    return m_writer.has_value();
+}
+
+void FrameProducer::applySpec(const wallpaper::PlaybackSpec& spec,
+                              const wallpaper::SurfaceInfo& surface)
+{
+    m_spec = spec;
+    if (m_mode == Mode::None)
+    {
+        return;
+    }
+    QString error;
+    if (!openWriter(surface, &error))
+    {
+        fail(wallpaper::WallpaperErrorCode::SurfaceInvalid, error);
+        return;
+    }
+    if (surface.frameSize != m_frameSize)
+    {
+        m_frameSize = surface.frameSize;
+        if (m_mode == Mode::Video)
+        {
+            m_decoder.setTargetSize(m_frameSize);
+        }
+    }
+    // 新映射是空的：补一帧，暂停中或静态场景也能拿到新尺寸的画面
+    if (produce(true))
+    {
+        updateTimer();
+    }
+}
+
+void FrameProducer::setPaused(bool paused)
+{
+    if (m_paused == paused)
+    {
+        return;
+    }
+    m_paused = paused;
+    if (paused)
+    {
+        m_playedBeforeMs += m_clock.isValid() ? m_clock.elapsed() : 0;
+        m_clock.invalidate();
+    }
+    else
+    {
+        m_clock.start();
+    }
+    updateTimer();
+}
+
+void FrameProducer::closeSource()
+{
+    m_timer->stop();
+    m_decoder.close();
+    m_renderer.close();
+    m_writer.reset();
+    m_mode = Mode::None;
+    m_animated = false;
+    m_firstFrameSent = false;
+    m_backend.clear();
+}
+
+qint64 FrameProducer::playedMs() const
+{
+    return m_playedBeforeMs + (m_clock.isValid() ? m_clock.elapsed() : 0);
+}
+
+void FrameProducer::updateTimer()
+{
+    const bool run = m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
+    if (!run)
+    {
+        m_timer->stop();
+        return;
+    }
+    m_timer->setInterval(intervalForFps(m_spec.maxFps));
+    if (!m_timer->isActive())
+    {
+        m_timer->start();
+    }
+}
+
+std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
+{
+    const qint64 target = playedMs();
+    std::optional<QImage> latest;
+    qint32 decoded = 0;
+    while ((force && decoded == 0) ||
+           (m_videoPositionMs <= target && decoded < kMaxDecodeFramesPerTick))
+    {
+        std::optional<wallpaper::media::DecodedFrame> frame = m_decoder.nextFrame(error);
+        if (!frame.has_value())
+        {
+            return std::nullopt;
+        }
+        m_videoPositionMs += qMax<qint64>(1, frame->durationMs);
+        latest = std::move(frame->image);
+        ++decoded;
+    }
+    if (m_videoPositionMs + kMaxVideoLagMs < target)
+    {
+        // 解码跟不上（机器卡顿或休眠唤醒）：对齐到当前时间，不连续追帧
+        m_videoPositionMs = target;
+    }
+    return latest;
+}
+
+bool FrameProducer::produce(bool force)
+{
+    if (m_mode == Mode::None || !m_writer.has_value())
+    {
+        return false;
+    }
+    QString error;
+    std::optional<QImage> frame;
+    if (m_mode == Mode::Video)
+    {
+        frame = nextVideoFrame(force, &error);
+        if (!frame.has_value())
+        {
+            if (error.isEmpty())
+            {
+                return true;  // 本拍还没到下一帧的显示时间
+            }
+            fail(wallpaper::WallpaperErrorCode::DecodeFailed, error);
+            return false;
+        }
+    }
+    else
+    {
+        frame = m_renderer.render(m_frameSize, playedMs(), &error);
+        if (!frame.has_value())
+        {
+            fail(wallpaper::WallpaperErrorCode::BackendUnavailable, error);
+            return false;
+        }
+    }
+
+    if (frame->size() != m_frameSize || !m_writer->publish(*frame))
+    {
+        // 尺寸刚变化时解码器可能还在出旧尺寸的帧：丢掉这一帧，等下一拍
+        qCDebug(lcFrameProducer) << "frame dropped" << frame->size() << "expected" << m_frameSize;
+        return true;
+    }
+    if (!m_firstFrameSent)
+    {
+        m_firstFrameSent = true;
+        emit firstFrame(m_animated, m_backend);
+    }
+    return true;
+}
+
+void FrameProducer::fail(wallpaper::WallpaperErrorCode code, const QString& message)
+{
+    qCWarning(lcFrameProducer).noquote() << "wallpaper failed:" << message;
+    closeSource();
+    emit failed(wallpaper::wallpaperErrorCodeKey(code), message, true);
+}
+}  // namespace my_dock::wallpaperhost

@@ -22,7 +22,10 @@ mydock_add_module(
             WallpaperProtocol.cpp
             WallpaperProtocol.hpp
             WallpaperTypes.hpp
-    DEPS    my_dock_core my_dock_wallpaper_source Qt6::Core Qt6::Gui
+            client/WallpaperIpc.cpp
+            client/WallpaperIpc.hpp
+    # my_dock_ipc：方法方向表与编解码参数（WallpaperIpc.hpp）用到 ipc::FrameCodec 的参数类型
+    DEPS    my_dock_core my_dock_ipc my_dock_wallpaper_source Qt6::Core Qt6::Gui
 )
 
 # lz4（vcpkg 端口）只给格式解析层用：PKG 条目链与 TEXB mip 的 LZ4 块
@@ -81,7 +84,8 @@ mydock_add_module(
 
 mydock_add_module(
     NAME    my_dock_wallpaper_scene
-    SOURCES scene/SceneRenderer.hpp
+    SOURCES scene/SceneRenderer.cpp
+            scene/SceneRenderer.hpp
             scene/rhi/RenderDevice.hpp
             scene/rhi/RenderDeviceFactory.hpp
             scene/rhi/RenderTypes.hpp
