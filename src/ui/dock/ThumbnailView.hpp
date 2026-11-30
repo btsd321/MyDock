@@ -282,8 +282,8 @@ private:
     QElapsedTimer m_commitClock;                   ///< 距上次提交几何 / DWM 的时间
     qint32 m_commitIntervalMs{kCommitIntervalMs};  ///< 提交间隔（毫秒）；测试可覆盖为 0 逐帧提交
     qsizetype m_commitCount{0};                    ///< 已提交帧数（测试观察节流是否生效）
-    /// 测试用屏幕可用区覆盖；只有定义了 MYDOCK_TESTING 的构建会读它（见 setScreenAreaForTesting）
-    QRect m_screenAreaForTesting;
+    /// 测试用屏幕可用区覆盖；只有定义了 MYDOCK_TESTING 的构建会读它（见 ThumbnailViewTestApi）
+    QRect m_testScreenArea;
     /// 当前皮肤（只用面板配色）；默认取内置 Default，避免默认构造的颜色无效导致什么都不画
     render::SkinSpec m_skin;
 

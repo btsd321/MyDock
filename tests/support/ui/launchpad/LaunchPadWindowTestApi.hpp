@@ -323,7 +323,7 @@ struct LaunchPadWindowTestApi
      */
     static void setSlideAnimationEnabled(LaunchPadWindow& window, bool enabled)
     {
-        window.m_slideAnimationEnabledForTesting = enabled;
+        window.m_testSlideAnimationEnabled = enabled;
     }
 
     /// @brief 当前是否在播放入场 / 退场动画。

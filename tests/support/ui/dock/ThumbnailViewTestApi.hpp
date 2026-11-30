@@ -46,7 +46,7 @@ struct ThumbnailViewTestApi
      */
     static void setScreenArea(ThumbnailView& view, const QRect& area)
     {
-        view.m_screenAreaForTesting = area;
+        view.m_testScreenArea = area;
     }
 
     /**
