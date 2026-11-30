@@ -13,10 +13,10 @@ namespace my_dock::ui
 DockWidgetHost::DockWidgetHost(QObject* parent) : QObject(parent)
 {
     // 不传 parent：所有权只归 m_supervisor，避免子对象树与智能指针重复删除
-    m_supervisor.reset(new widgets::HostSupervisor());
+    m_supervisor.reset(new widgets::WidgetHostSupervisor());
 }
 
-widgets::HostSupervisor& DockWidgetHost::supervisor()
+widgets::WidgetHostSupervisor& DockWidgetHost::supervisor()
 {
     return *m_supervisor;
 }

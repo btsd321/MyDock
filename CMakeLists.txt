@@ -191,8 +191,8 @@ qt_add_executable(my_dock
     # render：皮肤数据契约与数据层（JSON 校验 / 皮肤加载 / 当前皮肤与热加载）
     # render：皮肤绘制层（三段式背景 / 悬停 / 间隔符 / 运行点，位图缓存）
     # ---- dock 侧的宿主监督、快捷键与桌面图标 ----
-    # 这些文件是 dock 进程与宿主之间的「控制面」：HostSupervisor 用 QProcess 拉起并监督
-    # my_dock_widgets.exe，HostProtocolChannel / WidgetCodec 走命名管道，WidgetStore 只用来
+    # 这些文件是 dock 进程与宿主之间的「控制面」：WidgetHostSupervisor 用 QProcess 拉起并监督
+    # my_dock_widgets.exe，ipc::ProtocolChannel / ipc::FrameCodec 走命名管道，WidgetStore 只用来
     # 读屏幕信息。宿主端的会话与窗口框架在下面的 my_dock_widgets 目标里，两边不复用实现。
     # 启动台条目自己的图标设置：预览 / 改目标 / 修正图标 / 内置图标库（通用选择器复用）
     # 启动台外观设置面板：网格 / 图标 / 背景 / 翻页，改动即时交给调用方（不落盘）
@@ -261,7 +261,7 @@ mydock_deploy_qt_plugins(my_dock)
 
 # ---- 小部件宿主（my_dock_widgets.exe）----
 # 契约见 docs/widget-host.md §1：全部小部件跑在这一个宿主进程里，由 dock 用 QProcess
-# 拉起并监督；它必须与 my_dock.exe 同目录（HostSupervisor 按同目录找可执行文件）。
+# 拉起并监督；它必须与 my_dock.exe 同目录（WidgetHostSupervisor 按同目录找可执行文件）。
 # 为什么单开目标而不并进 my_dock：宿主是独立进程，崩溃隔离、心跳与重启预算都依赖进程边界；
 # 它也是全仓库唯一做互联网请求的目标（天气，见 scripts/offline-check.ps1 的白名单）。
 # 源文件列表里不能缺内置小部件：它们靠各 .cpp 里的静态 WidgetRegistrar 注册，
@@ -309,7 +309,7 @@ target_link_libraries(my_dock_widgets PRIVATE
     windowsapp
 )
 
-# 与 my_dock 同目录同名规则：HostSupervisor 用 QCoreApplication::applicationDirPath()
+# 与 my_dock 同目录同名规则：WidgetHostSupervisor 用 QCoreApplication::applicationDirPath()
 # 拼 my_dock_widgets.exe，因此 OUTPUT_NAME 必须固定，不能随构建配置变。
 set_target_properties(my_dock_widgets PROPERTIES
     WIN32_EXECUTABLE TRUE

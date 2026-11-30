@@ -3,8 +3,9 @@
  * @brief  测试用假宿主的实现：用一个 `QLocalSocket` 扮演客户端并按模式应答。
  *
  * @details
- * 组帧一律走 `WidgetCodec`，因此假宿主与真实宿主在协议层完全等价；差别只在业务：
- * 假宿主不读 `widgets.json`、不建窗口，只回固定数据。这样 `HostSupervisor` 的用例
+ * 组帧一律走
+ * `ipc::FrameCodec`（小部件协议参数），因此假宿主与真实宿主在协议层完全等价；差别只在业务：
+ * 假宿主不读 `widgets.json`、不建窗口，只回固定数据。这样 `WidgetHostSupervisor` 的用例
  * 覆盖的是真正的进程边界（崩溃、心跳、握手），不是被 mock 掉的假连接。
  *
  * @note
@@ -26,14 +27,16 @@
 #include <utility>
 
 #include "fakes/FakeWidgetHost.hpp"
-#include "widgets/host/HostConnection.hpp"
-#include "widgets/host/WidgetCodec.hpp"
+#include "ipc/FrameCodec.hpp"
+#include "ipc/SessionPipeName.hpp"
+#include "widgets/host/WidgetProtocol.hpp"
 
 Q_LOGGING_CATEGORY(lcFakeHost, "mydock.test.fakehost")
 
 namespace my_dock::test
 {
 namespace widgets = my_dock::widgets;
+namespace ipc = my_dock::ipc;
 
 namespace
 {
@@ -160,14 +163,16 @@ QString fakeHostModeName(FakeHostMode mode)
 }
 
 FakeWidgetHost::FakeWidgetHost(Options options)
-    : m_options(std::move(options)), m_socket(std::make_unique<QLocalSocket>())
+    : m_options(std::move(options)),
+      m_codec(widgets::widgetCodecOptions()),
+      m_socket(std::make_unique<QLocalSocket>())
 {
     // 令牌由 dock 经环境变量传入（与真实宿主一致）
     const QByteArray tokenName = widgets::tokenEnvironmentVariable().toUtf8();
     m_token = qEnvironmentVariable(tokenName.constData());
     if (m_options.pipeName.isEmpty())
     {
-        m_options.pipeName = widgets::widgetHostPipeName();
+        m_options.pipeName = ipc::sessionScopedPipeName(widgets::widgetHostPipePrefix());
     }
 
     QObject::connect(m_socket.get(), &QLocalSocket::connected,
@@ -244,8 +249,8 @@ void FakeWidgetHost::sendHello()
     params.insert(QStringLiteral("widgetTypes"), types);
 
     m_helloId = 1;
-    if (!writeMessage(
-            widgets::WidgetCodec::request(widgets::WidgetMethod::HostHello, m_helloId, params)))
+    if (!writeMessage(ipc::FrameCodec::request(
+            widgets::methodName(widgets::WidgetMethod::HostHello), m_helloId, params)))
     {
         log(QStringLiteral("hello:write-failed"));
         exitWith(1);
@@ -262,14 +267,13 @@ void FakeWidgetHost::onReadyRead()
     m_receiveBuffer.append(m_socket->readAll());
     while (!m_receiveBuffer.isEmpty())
     {
-        widgets::Message message;
-        const widgets::WidgetCodec::Result result =
-            widgets::WidgetCodec::decode(m_receiveBuffer, &message);
-        if (result == widgets::WidgetCodec::Result::NeedMoreData)
+        ipc::Message message;
+        const ipc::FrameCodec::Result result = m_codec.decode(m_receiveBuffer, &message);
+        if (result == ipc::FrameCodec::Result::NeedMoreData)
         {
             return;
         }
-        if (result != widgets::WidgetCodec::Result::Ok)
+        if (result != ipc::FrameCodec::Result::Ok)
         {
             log(QStringLiteral("frame:invalid"));
             exitWith(1);
@@ -283,9 +287,9 @@ void FakeWidgetHost::onReadyRead()
     }
 }
 
-void FakeWidgetHost::dispatch(const widgets::Message& message)
+void FakeWidgetHost::dispatch(const ipc::Message& message)
 {
-    if (message.type == widgets::MessageType::Response)
+    if (message.type == ipc::MessageType::Response)
     {
         if (message.id != m_helloId)
         {
@@ -311,12 +315,13 @@ void FakeWidgetHost::dispatch(const widgets::Message& message)
         {
             // 把 dock→宿主方向的方法当请求发过去：监督者必须断开并结束宿主
             log(QStringLiteral("send:reverse-request"));
-            writeMessage(widgets::WidgetCodec::request(widgets::WidgetMethod::WidgetList, 42));
+            writeMessage(ipc::FrameCodec::request(
+                widgets::methodName(widgets::WidgetMethod::WidgetList), 42));
         }
         return;
     }
 
-    if (message.type == widgets::MessageType::Request)
+    if (message.type == ipc::MessageType::Request)
     {
         log(QStringLiteral("recv:%1").arg(message.method));
         answerRequest(message);
@@ -325,13 +330,14 @@ void FakeWidgetHost::dispatch(const widgets::Message& message)
     log(QStringLiteral("event:unexpected"));
 }
 
-void FakeWidgetHost::answerRequest(const widgets::Message& message)
+void FakeWidgetHost::answerRequest(const ipc::Message& message)
 {
     widgets::WidgetMethod method = widgets::WidgetMethod::HostPing;
     if (!widgets::parseMethod(message.method, &method))
     {
-        writeMessage(widgets::WidgetCodec::errorResponse(
-            message.id, widgets::ErrorCode::UnknownMethod, QStringLiteral("fake host")));
+        writeMessage(ipc::FrameCodec::errorResponse(
+            message.id, widgets::errorCodeName(widgets::ErrorCode::UnknownMethod),
+            QStringLiteral("fake host")));
         return;
     }
 
@@ -344,22 +350,22 @@ void FakeWidgetHost::answerRequest(const widgets::Message& message)
                 log(QStringLiteral("ping:ignored"));
                 return;
             }
-            writeMessage(widgets::WidgetCodec::response(message.id));
+            writeMessage(ipc::FrameCodec::response(message.id));
             return;
         case widgets::WidgetMethod::HostShutdown:
             // 契约：先落盘再回响应。假宿主没有数据，只记一条日志
             log(QStringLiteral("shutdown:flushed"));
-            writeMessage(widgets::WidgetCodec::response(message.id));
+            writeMessage(ipc::FrameCodec::response(message.id));
             exitWith(0);
             return;
         case widgets::WidgetMethod::WidgetList:
-            writeMessage(widgets::WidgetCodec::response(message.id, fakeInstancesResult()));
+            writeMessage(ipc::FrameCodec::response(message.id, fakeInstancesResult()));
             return;
         case widgets::WidgetMethod::WidgetAdd:
         {
             QJsonObject result;
             result.insert(QStringLiteral("instanceId"), QStringLiteral("w-added"));
-            writeMessage(widgets::WidgetCodec::response(message.id, result));
+            writeMessage(ipc::FrameCodec::response(message.id, result));
             return;
         }
         case widgets::WidgetMethod::WidgetConfigure:
@@ -369,33 +375,34 @@ void FakeWidgetHost::answerRequest(const widgets::Message& message)
             QJsonObject result;
             result.insert(QStringLiteral("settings"),
                           message.params.value(QStringLiteral("settings")).toObject());
-            writeMessage(widgets::WidgetCodec::response(message.id, result));
+            writeMessage(ipc::FrameCodec::response(message.id, result));
             return;
         }
         case widgets::WidgetMethod::WidgetSetVisible:
             // 参数原样记日志：用例靠它断言 `"*"` 的全量语义
             log(QStringLiteral("param:instanceId:%1")
                     .arg(message.params.value(QStringLiteral("instanceId")).toString()));
-            writeMessage(widgets::WidgetCodec::response(message.id));
+            writeMessage(ipc::FrameCodec::response(message.id));
             return;
         case widgets::WidgetMethod::WidgetRemove:
         case widgets::WidgetMethod::HostSetSkin:
-            writeMessage(widgets::WidgetCodec::response(message.id));
+            writeMessage(ipc::FrameCodec::response(message.id));
             return;
         default:
-            writeMessage(widgets::WidgetCodec::errorResponse(
-                message.id, widgets::ErrorCode::UnknownMethod, QStringLiteral("fake host")));
+            writeMessage(ipc::FrameCodec::errorResponse(
+                message.id, widgets::errorCodeName(widgets::ErrorCode::UnknownMethod),
+                QStringLiteral("fake host")));
             return;
     }
 }
 
-bool FakeWidgetHost::writeMessage(const widgets::Message& message)
+bool FakeWidgetHost::writeMessage(const ipc::Message& message)
 {
     if (m_socket == nullptr || m_socket->state() != QLocalSocket::ConnectedState)
     {
         return false;
     }
-    const QByteArray frame = widgets::WidgetCodec::encode(message);
+    const QByteArray frame = m_codec.encode(message);
     return m_socket->write(frame) == frame.size();
 }
 

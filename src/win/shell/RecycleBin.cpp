@@ -20,6 +20,8 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "core/ErrorReport.hpp"
+#include "win/common/ComApartment.hpp"
+#include "win/common/Win32ErrorText.hpp"
 #include "win/shell/RecycleBin.hpp"
 
 // clang-format off
@@ -110,16 +112,13 @@ bool ensureWindowClass()
 
 RecycleBinState queryRecycleBin()
 {
-    // 线程池线程没有初始化 COM；外壳内部可能用到，按 MTA 初始化并成对释放
-    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-
     SHQUERYRBINFO info{};
     info.cbSize = sizeof(SHQUERYRBINFO);
-    const HRESULT result = SHQueryRecycleBinW(nullptr, &info);
-
-    if (SUCCEEDED(comResult))
+    HRESULT result = E_FAIL;
     {
-        CoUninitialize();
+        // 线程池线程没有初始化 COM；外壳内部可能用到，按 MTA 初始化并成对释放
+        const ComApartment apartment(ComApartment::Model::MultiThreaded);
+        result = SHQueryRecycleBinW(nullptr, &info);
     }
 
     RecycleBinState state;
@@ -146,8 +145,8 @@ bool emptyRecycleBin(WId owner, bool confirm, QString* error)
     if (FAILED(result))
     {
         // 用户在确认框点「否」也会返回失败码，调用方据此不提示错误
-        setError(error, QStringLiteral("清空回收站未完成（HRESULT 0x%1）")
-                            .arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0')));
+        setError(error, QStringLiteral("清空回收站未完成（HRESULT %1）")
+                            .arg(hresultHex(static_cast<qint32>(result))));
         return false;
     }
     return true;

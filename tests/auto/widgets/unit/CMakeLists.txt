@@ -5,8 +5,7 @@
 mydock_add_test(
     NAME       widgetcodec
     SOURCES    tst_widgetcodec.cpp
-    MODULE_SRC ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetCodec.cpp
-    LIBS       Qt6::Core
+    LIBS       my_dock_ipc
     LABELS     unit
     TESTLIB    OFF
 )
@@ -14,7 +13,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    widgetcontract
     SOURCES tst_widgetcontract.cpp
-    LIBS    Qt6::Gui
+    LIBS    my_dock_ipc Qt6::Gui
     LABELS  unit
     TESTLIB OFF
 )
@@ -69,10 +68,10 @@ mydock_add_test(
     TESTLIB    OFF
 )
 
-# 小部件宿主监督者（dock 侧 HostSupervisor）与宿主入口（widgethost/main.cpp）的测试与编译门禁。
+# 小部件宿主监督者（dock 侧 WidgetHostSupervisor）与宿主入口（widgethost/main.cpp）的测试与编译门禁。
 #
 # 三个目标：
-# - FakeWidgetHost  假宿主进程：HostSupervisor 的用例需要一个真实进程当宿主，
+# - FakeWidgetHost  假宿主进程：WidgetHostSupervisor 的用例需要一个真实进程当宿主，
 #                           崩溃、心跳与握手都依赖进程边界（定义 MYDOCK_FAKE_HOST_MAIN 出 main）
 # - tst_hostsupervisor  进程级用例（QTEST_GUILESS_MAIN，无 GUI，进普通 ctest）
 # - WidgetHostSmoke 宿主入口 main.cpp 的**链接**门禁：只编译不跑，保证入口能落链接
@@ -87,8 +86,7 @@ mydock_add_test(
 # ---- 假宿主：独立可执行文件 ----
 qt_add_executable(FakeWidgetHost
     ${CMAKE_CURRENT_SOURCE_DIR}/fakes/FakeWidgetHost.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetCodec.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/HostConnection.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostConnection.cpp
 )
 
 target_include_directories(FakeWidgetHost PRIVATE
@@ -98,6 +96,7 @@ target_include_directories(FakeWidgetHost PRIVATE
 )
 
 target_link_libraries(FakeWidgetHost PRIVATE
+    my_dock_ipc
     Qt6::Core
     # QLocalSocket 在 Qt Network 模块里（契约 §2 用的是 qtbase 已有的 network 特性）
     Qt6::Network
@@ -110,10 +109,8 @@ target_compile_definitions(FakeWidgetHost PRIVATE MYDOCK_FAKE_HOST_MAIN)
 qt_add_executable(tst_hostsupervisor
     ${CMAKE_CURRENT_SOURCE_DIR}/tst_hostsupervisor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/fakes/FakeWidgetHost.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/HostSupervisor.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/HostProtocolChannel.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/HostConnection.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetCodec.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostSupervisor.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostConnection.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
 )
@@ -127,12 +124,13 @@ target_include_directories(tst_hostsupervisor PRIVATE
 # WidgetStore.cpp 用 QGuiApplication / QScreen 采集屏幕信息（本用例不调用，只为链接）；
 # QLocalServer / QLocalSocket 来自 Qt Network 模块
 target_link_libraries(tst_hostsupervisor PRIVATE
+    my_dock_ipc
     Qt6::Test
     Qt6::Gui
     Qt6::Network
 )
 
-# 用例里注入的生产不可见构造函数（HostSupervisor::Options）只在定义 MYDOCK_TESTING 时可见；
+# 用例里注入的生产不可见构造函数（WidgetHostSupervisor::Options）只在定义 MYDOCK_TESTING 时可见；
 # 假宿主的可执行文件路径经编译宏传进来，用例不猜构建目录
 target_compile_definitions(tst_hostsupervisor PRIVATE
     MYDOCK_TESTING
@@ -148,9 +146,8 @@ add_test(NAME tst_hostsupervisor COMMAND tst_hostsupervisor)
 # 显式标 EXCLUDE_FROM_ALL 会连 build 都不做，因此这里保持默认（随 all 构建）。
 qt_add_executable(WidgetHostSmoke
     ${CMAKE_SOURCE_DIR}/src/widgethost/main.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/HostConnection.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostConnection.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/HostSession.cpp
-    ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetCodec.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetContextImpl.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetFactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
@@ -166,6 +163,7 @@ target_include_directories(WidgetHostSmoke PRIVATE
 )
 
 target_link_libraries(WidgetHostSmoke PRIVATE
+    my_dock_ipc
     Qt6::Widgets
     Qt6::Gui
     Qt6::Network

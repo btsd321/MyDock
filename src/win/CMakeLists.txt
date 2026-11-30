@@ -4,6 +4,11 @@
 # 谁要用这一层，链接 my_dock_win 即可。
 
 add_library(my_dock_win STATIC
+    # 公共小工具：COM 套间守卫、Win32 错误码与 HRESULT 文本
+    common/ComApartment.cpp
+    common/ComApartment.hpp
+    common/Win32ErrorText.cpp
+    common/Win32ErrorText.hpp
     system/AppBar.cpp
     system/AppBar.hpp
     system/AutoStart.cpp

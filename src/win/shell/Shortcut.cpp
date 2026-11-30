@@ -14,6 +14,7 @@
 #include <array>
 
 #include "core/DroppedPath.hpp"
+#include "win/common/ComApartment.hpp"
 #include "win/shell/Shortcut.hpp"
 
 // clang-format off
@@ -35,38 +36,14 @@ namespace my_dock::win
 namespace
 {
 /**
- * @brief 成对管理当前线程 COM 初始化的 RAII 守卫。
- */
-class ComScope
-{
-public:
-    ComScope() : m_result(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))
-    {
-    }
-
-    ~ComScope()
-    {
-        if (SUCCEEDED(m_result))
-        {
-            CoUninitialize();
-        }
-    }
-
-    ComScope(const ComScope&) = delete;
-    ComScope& operator=(const ComScope&) = delete;
-
-private:
-    HRESULT m_result;  ///< CoInitializeEx 的返回值，决定是否需要释放
-};
-
-/**
  * @brief 读取 .lnk 指向的文件路径（不做 Resolve）。
  * @param path 快捷方式路径。
  * @return 目标路径；失败返回空串。
  */
 QString readShortcutPath(const QString& path)
 {
-    const ComScope com;
+    // 线程已是 MTA 时不归本对象释放，ShellLink 在两种套间下都能用，因此不检查 usable()
+    const ComApartment com(ComApartment::Model::SingleThreaded);
 
     IShellLinkW* link = nullptr;
     if (FAILED(

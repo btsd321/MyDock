@@ -3,7 +3,7 @@
  * @brief  宿主侧的实例管理：`widgets.json` + 小部件窗口 + `widget.*` 的方法语义。
  *
  * @details
- * 契约 [docs/widget-host.md] §4、§5、§10.4 在宿主侧的落地。`HostConnection` 只负责协议，
+ * 契约 [docs/widget-host.md] §4、§5、§10.4 在宿主侧的落地。`WidgetHostConnection` 只负责协议，
  * 本类负责「命令到底做什么」：按 `widgets.json` 建实例、增删改、显示隐藏、换皮肤、
  * 拖动后回写位置、退出时落盘。两者用 `std::function` 连接，互不知道对方实现。
  *
@@ -33,7 +33,7 @@
 #include <vector>
 
 #include "render/Skin.hpp"
-#include "widgets/host/HostConnection.hpp"
+#include "widgets/host/WidgetHostConnection.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 #include "widgets/host/WidgetStore.hpp"
 #include "widgets/host/WidgetTypes.hpp"
@@ -76,7 +76,7 @@ public:
      * @brief 绑定连接：装上请求处理器与退出前落盘回调。
      * @param connection 宿主连接；生命周期必须长于本对象。
      */
-    void attach(HostConnection* connection);
+    void attach(WidgetHostConnection* connection);
 
     /// @brief 建立 store、加载实例并创建窗口（握手成功后调用一次，幂等）。
     void start();
@@ -195,7 +195,7 @@ private:
      */
     QPoint defaultPositionForNewInstance(WidgetType type) const;
 
-    HostConnection* m_connection{nullptr};                  ///< 宿主连接；不持有所有权
+    WidgetHostConnection* m_connection{nullptr};            ///< 宿主连接；不持有所有权
     std::unique_ptr<WidgetStore> m_store;                   ///< `widgets.json` 的唯一读写者
     render::SkinSpec m_skin;                                ///< 当前皮肤
     std::vector<std::unique_ptr<HostLiveInstance>> m_live;  ///< 存活实例（≤ 8 个）
