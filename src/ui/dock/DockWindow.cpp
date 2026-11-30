@@ -1152,6 +1152,10 @@ void DockWindow::closeEvent(QCloseEvent* event)
     m_widgetHost.supervisor().shutdownHost();
     saveItems();
 
+    // 正常退出时把 dock 藏起来的桌面图标还回去；资源管理器会持久记住隐藏状态，
+    // 不在这里恢复的话桌面会一直是空的。失败时标记保留，下次启动再试
+    restoreHiddenDesktopIcons(u"close");
+
     QWidget::closeEvent(event);
     // dock 是 Qt::Tool 窗口，Qt 的「最后一个窗口关闭即退出」不统计 Tool 窗口：
     // 只 close() 会让窗口隐藏而进程常驻，单实例保护随后会把新启动转给这个隐藏进程。
@@ -1164,9 +1168,24 @@ bool DockWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
 {
     Q_UNUSED(eventType)
     Q_UNUSED(result)
+    const auto* msg = static_cast<const MSG*>(message);
+
+    // 注销 / 关机：本程序的 Qt 未启用会话管理（QT_NO_SESSIONMANAGER），commitDataRequest 不可用，
+    // 只能在这里接会话结束消息。QUERYENDSESSION 时资源管理器一定还活着，先恢复；
+    // 会话若被其他程序否决，桌面图标只是提前显示，代价可以接受。
+    // ENDSESSION（wParam 非 0 才是真的结束）再补一次，恢复是幂等的，重复触发不会再切换桌面。
+    // 不拦截消息：返回值仍交给 Qt 与系统处理
+    if (msg->message == WM_QUERYENDSESSION)
+    {
+        restoreHiddenDesktopIcons(u"queryEndSession");
+    }
+    else if (msg->message == WM_ENDSESSION && msg->wParam != 0)
+    {
+        restoreHiddenDesktopIcons(u"endSession");
+    }
+
     if (m_appBar.isAttached() && m_appBar.callbackMessage() != 0)
     {
-        const auto* msg = static_cast<const MSG*>(message);
         if (msg->message == m_appBar.callbackMessage())
         {
             // ABN_POSCHANGED: 任务栏移动或屏幕工作区变化，重新申请 AppBar 位置

@@ -25,8 +25,9 @@
  * @note COM 以单线程套间（STA）初始化：Qt 的 Windows 平台插件通常已经初始化过，
  *       此时 `CoInitializeEx` 返回 `S_FALSE`，按文档仍需配对 `CoUninitialize`。
  *
- * @warning 本文件只切换显隐，不持久化任何状态：用户重启资源管理器后桌面图标会回到
- *          资源管理器自己记住的状态，这正是契约要求的行为。
+ * @warning 资源管理器会持久保存 `FWF_NOICONS`：这里隐藏后，重启资源管理器、重新登录或
+ *          my_dock 退出后桌面图标仍是隐藏的。本文件只读写这个标志，不记录是谁改的；
+ *          「由 dock 隐藏」的注册表标记与退出 / 启动时的恢复在 `DesktopIconsGuard.cpp`。
  */
 #include <QLoggingCategory>
 #include <QString>

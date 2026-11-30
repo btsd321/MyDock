@@ -88,6 +88,15 @@ int main(int argc, char* argv[])
     {
         qCWarning(lcApp).noquote() << "sync autostart failed:" << autoStartError;
     }
+    // 残留的「由 dock 隐藏」标记说明上次没有正常退出（崩溃或被结束进程）：先把桌面图标还回去。
+    // 失败只记日志并保留标记，退出时还会再试
+    dock.restoreHiddenDesktopIcons(u"startup");
+    // 事件循环不经 closeEvent 结束时的兜底；恢复是幂等的，重复触发不会再切换桌面
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &dock,
+                     [&dock]()
+                     {
+                         dock.restoreHiddenDesktopIcons(u"aboutToQuit");
+                     });
     QObject::connect(&single, &KDSingleApplication::messageReceived, &dock,
                      [&dock](const QByteArray& message)
                      {

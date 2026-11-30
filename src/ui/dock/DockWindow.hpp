@@ -94,6 +94,7 @@
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/GlobalHotkey.hpp"
 #include "win/input/RunningApps.hpp"
+#include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/IconLoader.hpp"
 #include "win/shell/RecycleBin.hpp"
 #include "win/system/AppBar.hpp"
@@ -147,6 +148,19 @@ public:
      *       打开设置窗口来间接触发它（`openDockSettings()` 也会对账）。
      */
     bool syncAutoStart(QString* error = nullptr);
+
+    /**
+     * @brief 桌面图标若是 dock 隐藏的（注册表标记还在），把它恢复显示。
+     * @param trigger 触发时机（`startup` / `close` / `aboutToQuit` / `endSession`
+     * 等），只用于日志。
+     * @return 无需恢复、已恢复或图标本来可见时返回 true；恢复失败返回 false（标记保留，
+     *         下一个时机再试，原因已写日志）。
+     * @note 幂等：成功一次后标记被删除，后续时机只读一次注册表就返回，不再切换桌面。
+     *       启动时由 main.cpp 调用（残留标记说明上次没有正常退出）；关闭窗口、`aboutToQuit`
+     *       与注销 / 关机（`WM_QUERYENDSESSION` / `WM_ENDSESSION`）由本窗口自己调用。
+     *       **不放进构造函数**：桌面用例构造 DockWindow 时不应去碰真实桌面。
+     */
+    bool restoreHiddenDesktopIcons(QStringView trigger);
 
 public slots:
     /**
@@ -215,7 +229,7 @@ protected:
     void showEvent(QShowEvent* event) override;
 
     /**
-     * @brief 关闭前注销 AppBar，恢复系统工作区。
+     * @brief 关闭前注销 AppBar、恢复系统工作区，并恢复由 dock 隐藏的桌面图标。
      * @param event 关闭事件。
      */
     void closeEvent(QCloseEvent* event) override;
@@ -863,9 +877,10 @@ private:
 
     /**
      * @brief 读取桌面图标当前状态并取反（Alt+I）。
-     * @note `DesktopIcons::isVisible()` 返回 `std::optional<bool>`：`nullopt` 表示**查询失败**
+     * @note `isVisible()` 返回 `std::optional<bool>`：`nullopt` 表示**查询失败**
      *       （资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事。失败时只记 warning
      *       并给一条非模态提示，绝不 `value_or(true)` 之后盲目翻转。
+     *       切换经 `m_desktopIcons`：隐藏成功写「由 dock 隐藏」标记，显示成功删标记。
      */
     void toggleDesktopIcons();
 
@@ -931,6 +946,15 @@ private:
     bool intersectsOtherScreen(const QRect& rect) const;
 
 protected:
+    /**
+     * @brief 处理原生 Windows 消息：AppBar 回调与会话结束。
+     * @param eventType 事件类型（Windows 下固定为 MSG）。
+     * @param message 指向 `MSG` 的指针。
+     * @param result 保留，本函数不写。
+     * @return 消息被 AppBar 回调消费返回 true，其余交给基类。
+     * @note `WM_QUERYENDSESSION` / `WM_ENDSESSION` 只触发桌面图标恢复，不拦截，
+     *       系统关机流程不受影响。
+     */
     bool nativeEvent(const QByteArray& eventType, void* message, qintptr* result) override;
 
     /**
@@ -1004,7 +1028,9 @@ protected:
     win::IconLoader m_iconLoader;       ///< shell 图标解析
     /// 图标位图预热缓存（与启动台共用同一实现）：键规则、DPR 失效与负缓存都收在里
     IconWarmCache m_iconCache;
-    win::AppBar m_appBar;                   ///< 工作区预留（仅在关闭自动隐藏时启用）
+    win::AppBar m_appBar;  ///< 工作区预留（仅在关闭自动隐藏时启用）
+    /// 桌面图标显隐与「由 dock 隐藏」标记：Alt+I 切换与退出 / 启动时的恢复都经过它
+    win::DesktopIconsGuard m_desktopIcons;
     win::RecycleBinMonitor m_recycleBin;    ///< 回收站空 / 满监听，只在配置含回收站条目时启动
     win::RunningAppsMonitor m_runningApps;  ///< 可切换窗口监听，驱动运行指示
     ThumbnailView m_thumbnail;              ///< 悬停时显示的 DWM 窗口预览条
