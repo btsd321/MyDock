@@ -30,9 +30,9 @@ namespace my_dock::wallpaper::format
  */
 struct PkgEntry
 {
-    QString path;        ///< 包内路径（原样大小写，`/` 分隔）
-    qint64 offset{0};    ///< 数据在文件内的绝对偏移
-    qint64 length{0};    ///< 存储长度（压缩时为压缩后长度）
+    QString path;      ///< 包内路径（原样大小写，`/` 分隔）
+    qint64 offset{0};  ///< 数据在文件内的绝对偏移
+    qint64 length{0};  ///< 存储长度（压缩时为压缩后长度）
 };
 
 /**

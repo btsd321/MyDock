@@ -28,11 +28,11 @@ namespace my_dock::wallpaper::format
  */
 struct ModelDocument
 {
-    QString material;      ///< 材质 json 路径
-    bool fullscreen{false};///< 是否全屏四边形
-    bool passthrough{false};///< 是否直通（不参与合成）
-    qint32 width{0};       ///< 宽（像素），0 表示跟随纹理
-    qint32 height{0};      ///< 高（像素）
+    QString material;         ///< 材质 json 路径
+    bool fullscreen{false};   ///< 是否全屏四边形
+    bool passthrough{false};  ///< 是否直通（不参与合成）
+    qint32 width{0};          ///< 宽（像素），0 表示跟随纹理
+    qint32 height{0};         ///< 高（像素）
 };
 
 /**
@@ -40,16 +40,16 @@ struct ModelDocument
  */
 struct MaterialPass
 {
-    QString shader;                         ///< shader 名（不含扩展名）
+    QString shader;                                   ///< shader 名（不含扩展名）
     QString blending{QStringLiteral("translucent")};  ///< 混合模式原文
     QString cullMode{QStringLiteral("nocull")};       ///< 剔除模式原文
     QString depthTest{QStringLiteral("disabled")};    ///< 深度测试原文
     QString depthWrite{QStringLiteral("disabled")};   ///< 深度写入原文
-    QStringList textures;                   ///< 纹理槽（下标即槽号，空串表示该槽由上游 FBO 填）
-    QHash<QString, qint32> combos;          ///< combo 宏
-    QHash<QString, QJsonValue> constants;   ///< 常量 uniform（`constantshadervalues`）原值
-    QString target;                         ///< effect pass 的输出 FBO 名；空表示默认链
-    QHash<qint32, QString> binds;           ///< effect pass 的纹理槽 → FBO 名绑定
+    QStringList textures;                  ///< 纹理槽（下标即槽号，空串表示该槽由上游 FBO 填）
+    QHash<QString, qint32> combos;         ///< combo 宏
+    QHash<QString, QJsonValue> constants;  ///< 常量 uniform（`constantshadervalues`）原值
+    QString target;                        ///< effect pass 的输出 FBO 名；空表示默认链
+    QHash<qint32, QString> binds;          ///< effect pass 的纹理槽 → FBO 名绑定
 };
 
 /**
@@ -65,8 +65,8 @@ struct MaterialDocument
  */
 struct EffectFbo
 {
-    QString name;       ///< FBO 名
-    qint32 scale{1};    ///< 相对分辨率的缩小倍数
+    QString name;                                ///< FBO 名
+    qint32 scale{1};                             ///< 相对分辨率的缩小倍数
     QString format{QStringLiteral("rgba8888")};  ///< 格式原文
 };
 
@@ -75,10 +75,10 @@ struct EffectFbo
  */
 struct EffectDocument
 {
-    QString name;                 ///< effect 名
-    QList<QString> passMaterials; ///< 每个 pass 引用的材质 json
-    QList<MaterialPass> passOverrides; ///< 每个 pass 在 effect 层的覆盖（target / bind 等）
-    QList<EffectFbo> fbos;        ///< 声明的中间 FBO
+    QString name;                       ///< effect 名
+    QList<QString> passMaterials;       ///< 每个 pass 引用的材质 json
+    QList<MaterialPass> passOverrides;  ///< 每个 pass 在 effect 层的覆盖（target / bind 等）
+    QList<EffectFbo> fbos;              ///< 声明的中间 FBO
 };
 
 /**

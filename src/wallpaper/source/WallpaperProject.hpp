@@ -18,10 +18,10 @@ namespace my_dock::wallpaper::source
  */
 enum class ProjectType : qint32
 {
-    Scene = 0,        ///< 场景（scene.pkg 或松散 scene.json）
-    Video = 1,        ///< 视频
-    Web = 2,          ///< 网页（不支持渲染，回退系统壁纸）
-    Application = 3   ///< 外部程序（不支持，回退系统壁纸）
+    Scene = 0,       ///< 场景（scene.pkg 或松散 scene.json）
+    Video = 1,       ///< 视频
+    Web = 2,         ///< 网页（不支持渲染，回退系统壁纸）
+    Application = 3  ///< 外部程序（不支持，回退系统壁纸）
 };
 
 /**

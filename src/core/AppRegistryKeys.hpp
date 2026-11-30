@@ -5,11 +5,13 @@
  * @details
  * 所有键都挂在 `HKCU\Software\btsd321\my_dock` 之下（厂商名与 `cmake/Package.cmake` 的
  * `CPACK_PACKAGE_VENDOR` 一致），卸载时由自定义动作整棵删除：
- * | 值名 | 类型 | 写入方 | 读取方 | 语义 |
- * |---|---|---|---|---|
- * | `InstallLocation` | REG_SZ | MSI（`cmake/wix-install-location.wxs`） | MSI 卸载 / 修复、卸载自定义动作 | 实际安装目录 |
- * | `InstallerAutoStart` | REG_DWORD | MSI（安装选项页勾选结果） | dock 首次启动 | 一次性：dock 读到后写进 `settings.autoStart` 并删除该值 |
- * | `DesktopIconsHiddenByDock` | REG_DWORD | dock（隐藏桌面图标时写 1） | dock 退出 / 启动、卸载自定义动作 | 只有这个标记在时才由 my_dock 恢复桌面图标 |
+ * - `InstallLocation`（REG_SZ）：MSI 写入（`cmake/wix-install-location.wxs`），
+ *   MSI 卸载 / 修复与卸载自定义动作读取，表示实际安装目录；
+ * - `InstallerAutoStart`（REG_DWORD）：MSI 按安装选项页的勾选结果写入，dock 首次启动读取；
+ *   一次性值，dock 读到后写进 `settings.autoStart` 并删除；
+ * - `DesktopIconsHiddenByDock`（REG_DWORD）：dock 隐藏桌面图标时写 1，dock 退出 / 启动与
+ *   卸载自定义动作读取；只有这个标记在时才由 my_dock 恢复桌面图标。
+ *
  * 子键 `Components` 由 CPack 生成的组件 keypath 使用，不属于本契约。
  *
  * @note

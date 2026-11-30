@@ -29,9 +29,9 @@ namespace my_dock::wallpaper::media
  */
 struct DecodedFrame
 {
-    QImage image;            ///< 已缩放到目标尺寸的帧（ARGB32 预乘）
-    qint64 durationMs{33};   ///< 本帧应显示的时长（毫秒），由时间戳差推导，至少 1
-    bool loopRestarted{false};///< 本帧是否是回到开头后的第一帧
+    QImage image;               ///< 已缩放到目标尺寸的帧（ARGB32 预乘）
+    qint64 durationMs{33};      ///< 本帧应显示的时长（毫秒），由时间戳差推导，至少 1
+    bool loopRestarted{false};  ///< 本帧是否是回到开头后的第一帧
 };
 
 /**
@@ -45,9 +45,9 @@ public:
      */
     struct Options
     {
-        QSize targetSize;          ///< 输出尺寸（像素），必须非空
-        bool preferHardware{true}; ///< 是否尝试 d3d11va 硬解
-        bool loop{true};           ///< 播到结尾是否回到开头
+        QSize targetSize;           ///< 输出尺寸（像素），必须非空
+        bool preferHardware{true};  ///< 是否尝试 d3d11va 硬解
+        bool loop{true};            ///< 播到结尾是否回到开头
     };
 
     VideoDecoder();

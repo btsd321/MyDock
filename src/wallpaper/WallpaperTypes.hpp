@@ -87,7 +87,7 @@ enum class WallpaperOrigin : qint32
  */
 struct WallpaperDescriptor
 {
-    WallpaperSource source{ImageSource{}};             ///< 来源
+    WallpaperSource source{ImageSource{}};            ///< 来源
     WallpaperOrigin origin{WallpaperOrigin::System};  ///< 出处
     QString monitorKey;  ///< WE 的显示器键（`Monitor0` 等）；非 WE 来源为空
 };
@@ -97,9 +97,9 @@ struct WallpaperDescriptor
  */
 struct PlaybackSpec
 {
-    QSize logicalSize;             ///< 目标逻辑尺寸（启动台窗口客户区）
-    qreal devicePixelRatio{1.0};   ///< 目标屏幕像素比
-    qint32 blur{0};                ///< 模糊强度 0..100，越界钳制
+    QSize logicalSize;                      ///< 目标逻辑尺寸（启动台窗口客户区）
+    qreal devicePixelRatio{1.0};            ///< 目标屏幕像素比
+    qint32 blur{0};                         ///< 模糊强度 0..100，越界钳制
     qint32 maxFps{kDefaultBackdropMaxFps};  ///< 帧率上限，钳制到 1..kMaxBackdropFps
     RenderBackendPreference backend{RenderBackendPreference::Auto};  ///< 场景渲染后端偏好
 };
@@ -127,7 +127,8 @@ inline QSize backdropFrameSize(const PlaybackSpec& spec)
     {
         return {};
     }
-    const qreal physicalWidth = static_cast<qreal>(spec.logicalSize.width()) * spec.devicePixelRatio;
+    const qreal physicalWidth =
+        static_cast<qreal>(spec.logicalSize.width()) * spec.devicePixelRatio;
     const qreal physicalHeight =
         static_cast<qreal>(spec.logicalSize.height()) * spec.devicePixelRatio;
     const qint32 blur = qBound<qint32>(0, spec.blur, kMaxBackdropBlur);

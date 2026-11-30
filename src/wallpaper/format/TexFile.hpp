@@ -46,8 +46,8 @@ enum class TexPixelFormat : qint32
  */
 struct TexMip
 {
-    QSize size;          ///< 像素尺寸
-    QByteArray pixels;   ///< 已解压的像素数据（块压缩格式按块行排列）
+    QSize size;         ///< 像素尺寸
+    QByteArray pixels;  ///< 已解压的像素数据（块压缩格式按块行排列）
 };
 
 /**
@@ -55,8 +55,8 @@ struct TexMip
  */
 struct TexImage
 {
-    QList<TexMip> mips;      ///< 下标即 mip 级别
-    QByteArray encodedImage; ///< FreeImage 封装的 PNG / JPEG 原始字节；非空时 `mips` 为空
+    QList<TexMip> mips;       ///< 下标即 mip 级别
+    QByteArray encodedImage;  ///< FreeImage 封装的 PNG / JPEG 原始字节；非空时 `mips` 为空
 };
 
 /**
@@ -64,15 +64,15 @@ struct TexImage
  */
 struct TexFile
 {
-    QString containerVersion;                  ///< TEXV 版本（如 `TEXV0005`）
-    QString imageContainerVersion;             ///< TEXB 版本（如 `TEXB0003`）
+    QString containerVersion;                        ///< TEXV 版本（如 `TEXV0005`）
+    QString imageContainerVersion;                   ///< TEXB 版本（如 `TEXB0003`）
     TexPixelFormat format{TexPixelFormat::Unknown};  ///< 像素格式
-    quint32 flags{0};                          ///< TEXI 标志位原值
-    QSize textureSize;                         ///< 纹理尺寸（可能补齐到 2 的幂）
-    QSize imageSize;                           ///< 图像实际尺寸（采样时用它裁 UV）
-    QList<TexImage> images;                    ///< 图像列表
-    bool isVideoMp4{false};                    ///< TEXB0004 标出的内嵌 MP4
-    QByteArray embeddedVideo;                  ///< `isVideoMp4` 时的 MP4 原始字节
+    quint32 flags{0};                                ///< TEXI 标志位原值
+    QSize textureSize;                               ///< 纹理尺寸（可能补齐到 2 的幂）
+    QSize imageSize;                                 ///< 图像实际尺寸（采样时用它裁 UV）
+    QList<TexImage> images;                          ///< 图像列表
+    bool isVideoMp4{false};                          ///< TEXB0004 标出的内嵌 MP4
+    QByteArray embeddedVideo;                        ///< `isVideoMp4` 时的 MP4 原始字节
 
     /// @brief 是否是 GIF 动画纹理。
     bool isAnimated() const

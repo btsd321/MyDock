@@ -28,9 +28,9 @@ namespace my_dock::wallpaper::source
  */
 struct SelectedWallpaper
 {
-    QString monitorKey;   ///< 显示器键，如 `Monitor0`
-    QString file;         ///< 主文件绝对路径（正斜杠原样保留）
-    QString playlistName; ///< 正在使用的播放列表名；没有为空
+    QString monitorKey;    ///< 显示器键，如 `Monitor0`
+    QString file;          ///< 主文件绝对路径（正斜杠原样保留）
+    QString playlistName;  ///< 正在使用的播放列表名；没有为空
 };
 
 /**
@@ -40,8 +40,8 @@ struct SelectedWallpaper
  * @param error 失败原因，可为 nullptr。
  * @return 各显示器的选中项（按显示器键的数字序）；没有任何选中项时返回空列表。
  */
-QList<SelectedWallpaper> parseSelectedWallpapers(const QByteArray& json, const QString& preferredUser,
-                                                 QString* error);
+QList<SelectedWallpaper> parseSelectedWallpapers(const QByteArray& json,
+                                                 const QString& preferredUser, QString* error);
 
 /**
  * @brief 按显示器序号取选中项（拿不准时回退到 Monitor0）。

@@ -109,11 +109,11 @@ using PipelineHandle = ResourceHandle<PipelineTag>;  ///< 管线句柄
  */
 struct TextureDesc
 {
-    QSize size;                                ///< 第 0 级 mip 的像素尺寸
-    PixelFormat format{PixelFormat::Rgba8};    ///< 像素格式
-    qint32 mipLevels{1};                       ///< mip 级数（至少 1）
-    AddressMode address{AddressMode::Clamp};   ///< 寻址方式
-    bool linearFilter{true};                   ///< true 线性过滤，false 最近邻
+    QSize size;                               ///< 第 0 级 mip 的像素尺寸
+    PixelFormat format{PixelFormat::Rgba8};   ///< 像素格式
+    qint32 mipLevels{1};                      ///< mip 级数（至少 1）
+    AddressMode address{AddressMode::Clamp};  ///< 寻址方式
+    bool linearFilter{true};                  ///< true 线性过滤，false 最近邻
 };
 
 /**
@@ -129,9 +129,9 @@ struct TextureData
  */
 struct UniformMember
 {
-    QString name;       ///< 成员名（如 `g_Time`、`g_ModelViewProjectionMatrix`）
-    qint32 offset{0};   ///< 在 uniform 块内的字节偏移
-    qint32 size{0};     ///< 字节数
+    QString name;      ///< 成员名（如 `g_Time`、`g_ModelViewProjectionMatrix`）
+    qint32 offset{0};  ///< 在 uniform 块内的字节偏移
+    qint32 size{0};    ///< 字节数
 };
 
 /**
@@ -141,12 +141,12 @@ struct UniformMember
  */
 struct ShaderProgram
 {
-    QString cacheKey;                 ///< 缓存键（着色器名 + combo 组合），后端据此复用编译结果
-    QByteArray vertexGlsl;            ///< 顶点着色器 GLSL 450
-    QByteArray fragmentGlsl;          ///< 片元着色器 GLSL 450
-    QList<UniformMember> uniforms;    ///< uniform 块成员
-    qint32 uniformBlockBytes{0};      ///< uniform 块总字节数（std140 对齐后）
-    qint32 textureSlotCount{0};       ///< 用到的纹理槽数
+    QString cacheKey;               ///< 缓存键（着色器名 + combo 组合），后端据此复用编译结果
+    QByteArray vertexGlsl;          ///< 顶点着色器 GLSL 450
+    QByteArray fragmentGlsl;        ///< 片元着色器 GLSL 450
+    QList<UniformMember> uniforms;  ///< uniform 块成员
+    qint32 uniformBlockBytes{0};    ///< uniform 块总字节数（std140 对齐后）
+    qint32 textureSlotCount{0};     ///< 用到的纹理槽数
 };
 
 /**
@@ -154,7 +154,7 @@ struct ShaderProgram
  */
 struct PipelineDesc
 {
-    BlendMode blend{BlendMode::Normal};          ///< 混合模式
+    BlendMode blend{BlendMode::Normal};            ///< 混合模式
     PixelFormat targetFormat{PixelFormat::Rgba8};  ///< 目标格式
 };
 
@@ -163,9 +163,9 @@ struct PipelineDesc
  */
 struct DrawCall
 {
-    PipelineHandle pipeline;                                ///< 管线
+    PipelineHandle pipeline;                                 ///< 管线
     std::array<TextureHandle, kMaxTextureSlots> textures{};  ///< 纹理槽；无效句柄表示不绑定
-    QByteArray uniformData;                                  ///< uniform 块内容，长度等于管线的 `uniformBlockBytes`
-    qint32 vertexCount{6};                                   ///< 顶点数（四边形固定 6）
+    QByteArray uniformData;  ///< uniform 块内容，长度等于管线的 `uniformBlockBytes`
+    qint32 vertexCount{6};   ///< 顶点数（四边形固定 6）
 };
 }  // namespace my_dock::wallpaper::rhi

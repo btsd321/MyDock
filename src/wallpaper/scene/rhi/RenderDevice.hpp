@@ -150,7 +150,8 @@ public:
 
     /// @brief 移动构造：源对象变为空。
     ScopedHandle(ScopedHandle&& other) noexcept
-        : m_device(std::exchange(other.m_device, nullptr)), m_handle(std::exchange(other.m_handle, {}))
+        : m_device(std::exchange(other.m_device, nullptr)),
+          m_handle(std::exchange(other.m_handle, {}))
     {
     }
 

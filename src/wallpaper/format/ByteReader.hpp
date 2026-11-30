@@ -239,7 +239,8 @@ private:
         quint64 value = 0;
         for (qsizetype index = 0; index < width; ++index)
         {
-            value |= static_cast<quint64>(static_cast<quint8>(m_data[m_pos + index])) << (8 * index);
+            value |= static_cast<quint64>(static_cast<quint8>(m_data[m_pos + index]))
+                     << (8 * index);
         }
         m_pos += width;
         return value;

@@ -63,18 +63,18 @@ enum class SharedFramePixelFormat : quint32
  */
 struct SharedFrameHeader
 {
-    quint32 magic;        ///< 固定 `kSharedFrameMagic`，由创建方写入
-    quint32 version;      ///< 固定 `kSharedFrameLayoutVersion`
-    quint32 generation;   ///< 代号：与 `wallpaper.open` / `updateSpec` 下发的值一致
-    quint32 pixelFormat;  ///< `SharedFramePixelFormat`
-    quint32 width;        ///< 帧宽（像素）
-    quint32 height;       ///< 帧高（像素）
-    quint32 stride;       ///< 每行字节数（= width × 4，不做行对齐）
-    quint32 flags;        ///< 保留，必须为 0
-    quint64 slotBytes;    ///< 单个帧槽字节数（= stride × height）
-    std::atomic<quint64> published;   ///< `(sequence << 2) | slot`；0 表示尚无帧
-    std::atomic<quint32> readerSlot;  ///< 读者当前持有的槽，`kSharedFrameNoSlot` 表示没有
-    std::atomic<quint32> writerAlive; ///< 写者心跳计数：每发布一帧加一，便于诊断（读者不依赖它）
+    quint32 magic;                     ///< 固定 `kSharedFrameMagic`，由创建方写入
+    quint32 version;                   ///< 固定 `kSharedFrameLayoutVersion`
+    quint32 generation;                ///< 代号：与 `wallpaper.open` / `updateSpec` 下发的值一致
+    quint32 pixelFormat;               ///< `SharedFramePixelFormat`
+    quint32 width;                     ///< 帧宽（像素）
+    quint32 height;                    ///< 帧高（像素）
+    quint32 stride;                    ///< 每行字节数（= width × 4，不做行对齐）
+    quint32 flags;                     ///< 保留，必须为 0
+    quint64 slotBytes;                 ///< 单个帧槽字节数（= stride × height）
+    std::atomic<quint64> published;    ///< `(sequence << 2) | slot`；0 表示尚无帧
+    std::atomic<quint32> readerSlot;   ///< 读者当前持有的槽，`kSharedFrameNoSlot` 表示没有
+    std::atomic<quint32> writerAlive;  ///< 写者心跳计数：每发布一帧加一，便于诊断（读者不依赖它）
 };
 
 static_assert(std::atomic<quint64>::is_always_lock_free, "共享内存里的 64 位原子量必须无锁");

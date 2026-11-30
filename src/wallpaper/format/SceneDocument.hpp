@@ -22,10 +22,11 @@
 #include <QList>
 #include <QSize>
 #include <QString>
-#include <QVector2D>
-#include <QVector3D>
 #include <QtGlobal>
 #include <optional>
+
+#include <QVector2D>
+#include <QVector3D>
 
 namespace my_dock::wallpaper::format
 {
@@ -69,10 +70,10 @@ enum class SceneObjectKind : qint32
  */
 struct SceneEffect
 {
-    QString file;          ///< effect json 路径（包内或 WE assets 下）
-    qint32 id{0};          ///< 效果 id
-    bool visible{true};    ///< 是否启用
-    QJsonObject passes;    ///< 每个 pass 的覆盖参数（combos / constantshadervalues / textures）原文
+    QString file;        ///< effect json 路径（包内或 WE assets 下）
+    qint32 id{0};        ///< 效果 id
+    bool visible{true};  ///< 是否启用
+    QJsonObject passes;  ///< 每个 pass 的覆盖参数（combos / constantshadervalues / textures）原文
 };
 
 /**
@@ -80,20 +81,20 @@ struct SceneEffect
  */
 struct SceneObject
 {
-    qint32 id{0};                                  ///< 对象 id
-    QString name;                                  ///< 名称
+    qint32 id{0};                                    ///< 对象 id
+    QString name;                                    ///< 名称
     SceneObjectKind kind{SceneObjectKind::Unknown};  ///< 类型
-    QString image;                                 ///< image 对象引用的模型 json（`models/xxx.json`）
-    QVector3D origin;                              ///< 位置
-    QVector3D angles;                              ///< 欧拉角（度）
-    QVector3D scale{1.0F, 1.0F, 1.0F};             ///< 缩放
-    QVector2D size;                                ///< 尺寸（像素），未给出为 0
-    QColor color{Qt::white};                       ///< 颜色乘子
-    qreal alpha{1.0};                              ///< 透明度
-    bool visible{true};                            ///< 是否可见
-    qint32 parent{-1};                             ///< 父对象 id，-1 表示根
-    QList<SceneEffect> effects;                    ///< 效果链（按文档顺序）
-    QJsonObject extra;                             ///< 其余未建模字段
+    QString image;                      ///< image 对象引用的模型 json（`models/xxx.json`）
+    QVector3D origin;                   ///< 位置
+    QVector3D angles;                   ///< 欧拉角（度）
+    QVector3D scale{1.0F, 1.0F, 1.0F};  ///< 缩放
+    QVector2D size;                     ///< 尺寸（像素），未给出为 0
+    QColor color{Qt::white};            ///< 颜色乘子
+    qreal alpha{1.0};                   ///< 透明度
+    bool visible{true};                 ///< 是否可见
+    qint32 parent{-1};                  ///< 父对象 id，-1 表示根
+    QList<SceneEffect> effects;         ///< 效果链（按文档顺序）
+    QJsonObject extra;                  ///< 其余未建模字段
 };
 
 /**
@@ -101,9 +102,9 @@ struct SceneObject
  */
 struct SceneDocument
 {
-    SceneCamera camera;           ///< 相机
-    SceneGeneral general;         ///< 全局参数
-    QList<SceneObject> objects;   ///< 对象（文档顺序即绘制顺序）
+    SceneCamera camera;          ///< 相机
+    SceneGeneral general;        ///< 全局参数
+    QList<SceneObject> objects;  ///< 对象（文档顺序即绘制顺序）
 };
 
 /**

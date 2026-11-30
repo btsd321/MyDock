@@ -129,7 +129,7 @@ QString wallpaperErrorCodeKey(WallpaperErrorCode code);
  */
 struct SurfaceInfo
 {
-    QString mappingName;  ///< 文件映射名（由 dock 生成，含随机令牌）
+    QString mappingName;    ///< 文件映射名（由 dock 生成，含随机令牌）
     quint32 generation{0};  ///< 代号：每次重建加一，宿主写帧前必须核对头部的同一字段
     QSize frameSize;        ///< 帧像素尺寸，等于 `backdropFrameSize(spec)`
 };

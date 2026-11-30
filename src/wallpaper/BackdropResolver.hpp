@@ -12,7 +12,7 @@
  * 3. 系统壁纸路径存在 → `ImageSource`（`origin = System`）；
  * 4. 全都没有 → `nullopt`，启动台用深色渐变兜底。
  *
- * @note 生产用的探测函数由 `win::makeWallpaperEngineProbes()` 等组装（见
+ * @note 生产用的探测函数由 `win::makeBackdropProbes()` 等组装（见
  *       `win/system/WallpaperEngineProbe.hpp`），本头不依赖 Win32。
  */
 #pragma once
