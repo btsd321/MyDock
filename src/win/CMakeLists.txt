@@ -10,6 +10,8 @@ add_library(my_dock_win STATIC
     system/AutoStart.hpp
     shell/DesktopIcons.cpp
     shell/DesktopIcons.hpp
+    shell/DesktopIconsGuard.cpp
+    shell/DesktopIconsGuard.hpp
     system/DesktopWallpaper.cpp
     system/DesktopWallpaper.hpp
     input/GlobalHotkey.cpp

@@ -72,6 +72,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/AppBar.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/DesktopIcons.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/shell/DesktopIconsGuard.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/DesktopWallpaper.cpp
                ${CMAKE_SOURCE_DIR}/src/win/input/GlobalHotkey.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/IconLoader.cpp
