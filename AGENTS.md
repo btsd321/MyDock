@@ -102,6 +102,9 @@ assets/    图标与内置皮肤（skins/<id>/skin.json + 背景 PNG，PNG 由 s
 - 产物落在 `dist/`（`SHA256SUMS.txt` 一并生成）。发布前在本机验证：ZIP 解压可直接运行；
   MSI 分别装到默认目录与自定义目录各一次，确认开始菜单快捷方式、卸载后程序文件清空、
   `%LOCALAPPDATA%\my_dock\my_dock\` 下的用户配置保留。
+- 代码签名：在 `.env` 设置 `MYDOCK_SIGN_THUMBPRINT` 后，`build.ps1 -Preset release` 与
+  `package.ps1` 会自动签三个 exe 与 MSI（package 先签 exe 再压 ZIP，MSI 单独签）；
+  `-NoSign` 可跳过。`scripts/sign.ps1` 可单独签；私钥/PFX 密码不入库，`.env` 只放指纹。
 - CI：`.github/workflows/release.yml` 在推送 `v*` 标签（或手动触发）时构建并创建
   GitHub Release；首次构建 Qt 较慢，缓存 `build/release/vcpkg_installed` 后是分钟级。
 
