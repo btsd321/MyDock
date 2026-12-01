@@ -73,6 +73,31 @@ mydock_add_test(
     TESTLIB OFF
 )
 
+# effect 链的纯 CPU 部分：条件编译求值、WE 着色器方言改写、effect 规划。三者都不需要渲染设备。
+mydock_add_test(
+    NAME    shaderpreprocessor
+    SOURCES tst_shaderpreprocessor.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    we_shadertranslator
+    SOURCES tst_we_shadertranslator.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    effectchain
+    SOURCES tst_effectchain.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
 # 背景播放器：工厂分派、静态图片播放器、远程播放器（进程内假链路，不拉起辅助进程）。
 # QTEST_GUILESS_MAIN：只用 QImage 做像素缓冲，PNG 解码在 QtGui 内置，不需要平台插件。
 mydock_add_test(

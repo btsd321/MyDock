@@ -258,6 +258,9 @@ private slots:
     /// @brief GIF 纹理：isAnimated 为 true，按时间切帧。
     void gif_switchesFrames();
 
+    /// @brief effect 无法规划时只跳过该 effect：图层仍按基础纹理绘制，动态判据不变。
+    void effect_failure_isSkipped();
+
     /// @brief 渲染非法尺寸返回空；改变输出尺寸后照常渲染。
     void render_sizeHandling();
 
@@ -570,6 +573,34 @@ void SceneRendererTest::gif_switchesFrames()
     const std::optional<QImage> looped = renderer.render(QSize(4, 4), 250, &error);
     QVERIFY2(looped.has_value(), qPrintable(error));
     QVERIFY2(isNearColor(looped->pixel(1, 1), Qt::red), qPrintable(describe(looped->pixel(1, 1))));
+}
+
+void SceneRendererTest::effect_failure_isSkipped()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 图层挂着引用不存在 effect.json 的 effect：只跳过该 effect，图层照常按基础纹理绘制
+    const QStringList objects{imageObject(
+        1, QStringLiteral("fx"), "2 2 0", "4 4",
+        QStringLiteral(R"(,"effects":[{"id":3,"file":"effects/missing/effect.json"}])"))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(4, 4, objects)},
+         {"models/fx.json", modelJson(QStringLiteral("fx"))},
+         {"materials/fx.json", materialJson(QStringLiteral("fx"), QStringLiteral("normal"))},
+         {"materials/fx.tex", rgbaTex(solidRgba(1, 1, Qt::white), {1, 1}, {1, 1})}},
+        &renderer));
+    QVERIFY(renderer.isOpen());
+    // effect 没有执行，场景不算动态
+    QVERIFY(!renderer.isAnimated());
+
+    QString error;
+    const std::optional<QImage> frame = renderer.render(QSize(8, 8), 0, &error);
+    QVERIFY2(frame.has_value(), qPrintable(error));
+    QVERIFY2(isNearColor(frame->pixel(3, 3), Qt::white), qPrintable(describe(frame->pixel(3, 3))));
+    QVERIFY2(isNearColor(frame->pixel(0, 0), Qt::white), qPrintable(describe(frame->pixel(0, 0))));
 }
 
 void SceneRendererTest::render_sizeHandling()
