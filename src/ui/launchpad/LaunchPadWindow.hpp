@@ -869,6 +869,8 @@ private:
     qreal cellSlideVisibility(qsizetype index) const;
     /// 某一格当前的滑入/滑出位移
     QPoint cellSlideOffset(qsizetype index) const;
+    /// 某一格所在的列号（0 起，按实时布局列数由槽位算）：波浪按它推进，同列的格子同时起步
+    qint32 columnOf(qsizetype index) const;
     /// 波浪动画是否可用（测试构建默认关闭，避免干扰鼠标用例）
     bool slideAnimationEnabled() const;
     /// 动画期间忽略输入：命中测试仍按静止网格，放行会点到已经滑走的格子
@@ -879,7 +881,12 @@ private:
     QElapsedTimer m_slideClock;     ///< 波浪动画的单调时钟
     qint64 m_slideElapsedMs{0};     ///< 当前动画已推进的毫秒数
     QList<qreal> m_slideStartOpen;  ///< 退场开始时每格的可见度快照
-    bool m_allowClose{false};       ///< 退场完成后的第二次 close 才真正接受
+    /// 本次波浪覆盖的首列（绝对列号）与跨度：起播时按实际用到的列拍快照。
+    /// 动画期间窗口被 resize / DPI 变化改掉列数时，逐列延迟与总时长仍按同一份快照，
+    /// 否则总时长会先到头（退场提前 close、入场提前放行输入）
+    qint32 m_slideFirstColumn{0};
+    qint32 m_slideColumns{1};
+    bool m_allowClose{false};  ///< 退场完成后的第二次 close 才真正接受
     /// 入场等待首帧：窗口还没画出来时不推进动画时钟（退场 / 停表时必须清掉）
     bool m_slidePending{false};
     Qt::Edge m_dockEdge{Qt::BottomEdge};  ///< dock 停靠边，决定滑动方向
@@ -936,7 +943,7 @@ private:
     static constexpr qint32 kDropShiftDurationMs = 140;
     /// 让位动画帧间隔（毫秒）：约 60fps，和现有拖动重绘同一量级。
     static constexpr qint32 kDropAnimationFrameMs = 16;
-    /// 波浪动画帧间隔（毫秒）。单格时长 / 逐格延迟 / 延迟上限见 launcher/LaunchPadSlide.hpp
+    /// 波浪动画帧间隔（毫秒）。单列时长 / 逐列延迟 / 延迟预算见 launcher/LaunchPadSlide.hpp
     static constexpr qint32 kSlideFrameMs = 16;
     /// 外部拖入预览比真实条目多占的格子数：让位要整体后移一格，末尾还要留一格放占位。
     static constexpr qsizetype kPreviewExtraCells = 1;
