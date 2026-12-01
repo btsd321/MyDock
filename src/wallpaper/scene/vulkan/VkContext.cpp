@@ -5,10 +5,10 @@
  * @note volk 的实例级函数指针是进程全局量；创建与销毁过程用一把进程级递归锁串行化，
  *       创建失败时析构在同一把锁内发生，因此用递归锁。
  */
-#include <QByteArray>
 #include <QList>
 #include <QLoggingCategory>
 #include <QRecursiveMutex>
+#include <utility>
 
 #include "wallpaper/scene/vulkan/VkContext.hpp"
 
@@ -23,6 +23,9 @@ constexpr quint64 kSubmitTimeoutNs = quint64{10} * 1000 * 1000 * 1000;
 
 /// 要求的最低 Vulkan 版本。
 constexpr quint32 kRequiredApiVersion = VK_API_VERSION_1_1;
+
+/// 枚举物理设备时允许的重试次数（列表在两次调用之间变长时用）。
+constexpr qint32 kMaxDeviceEnumerateAttempts = 4;
 
 /**
  * @brief 进程级锁：保护 volk 的全局实例函数指针。
@@ -178,10 +181,43 @@ bool VkContext::pickPhysicalDevice(QString* error)
     {
         return false;
     }
-    QList<VkPhysicalDevice> devices(static_cast<qsizetype>(count));
-    if (count > 0 && !checkResult(vkEnumeratePhysicalDevices(m_instance, &count, devices.data()),
-                                  "vkEnumeratePhysicalDevices", error))
+    // 两次调用之间插入新设备（如热插拔独立显卡）时接口返回 VK_INCOMPLETE：重新查一次数量再
+    // 枚举，而不是把这个暂时状态当成硬失败把整个后端关掉。VK_INCOMPLETE 返回的 count 是
+    // 「实际写入的个数」，所以不能拿它直接重试，必须先回到数量查询。
+    QList<VkPhysicalDevice> devices;
+    bool enumerated = false;
+    for (qint32 attempt = 0; attempt < kMaxDeviceEnumerateAttempts && !enumerated; ++attempt)
     {
+        if (attempt > 0)
+        {
+            count = 0;
+            if (!checkResult(vkEnumeratePhysicalDevices(m_instance, &count, nullptr),
+                             "vkEnumeratePhysicalDevices", error))
+            {
+                return false;
+            }
+        }
+        devices.resize(static_cast<qsizetype>(count));
+        const VkResult result = vkEnumeratePhysicalDevices(m_instance, &count, devices.data());
+        if (result == VK_SUCCESS)
+        {
+            devices.resize(static_cast<qsizetype>(count));
+            enumerated = true;
+            continue;
+        }
+        if (result != VK_INCOMPLETE)
+        {
+            checkResult(result, "vkEnumeratePhysicalDevices", error);
+            return false;
+        }
+    }
+    if (!enumerated)
+    {
+        if (error != nullptr)
+        {
+            *error = QStringLiteral("枚举 Vulkan 适配器时设备列表持续变化（重试 %1 次后放弃）")
+                         .arg(kMaxDeviceEnumerateAttempts);
+        }
         return false;
     }
     qint32 bestRank = -1;

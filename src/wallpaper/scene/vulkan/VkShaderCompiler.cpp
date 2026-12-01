@@ -68,6 +68,17 @@ QString stageName(ShaderStage stage)
 }
 }  // namespace
 
+/**
+ * @brief 把一段 GLSL 450 源码编译成 SPIR-V 字。
+ * @param stage 着色器阶段。
+ * @param source 源码（UTF-8）。
+ * @param name 日志与错误信息里显示的名字（如缓存键）。
+ * @param error 失败原因（含 glslang 信息日志），可为 nullptr。
+ * @return SPIR-V 字；语法 / 链接错误时返回 nullopt。
+ * @note `GetDefaultResources()` 在本仓库使用的 glslang 版本里声明在**全局命名空间**
+ *       （`glslang/Public/ResourceLimits.h` 没有 `namespace glslang` 包裹），因此这里按全局名
+ *       调用；同文件其余 glslang 接口都在 `glslang::` 里，已显式限定。
+ */
 std::optional<QList<quint32>> compileGlslToSpirv(ShaderStage stage, const QByteArray& source,
                                                  const QString& name, QString* error)
 {

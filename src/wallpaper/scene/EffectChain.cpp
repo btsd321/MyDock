@@ -191,6 +191,224 @@ bool resolveNamedInput(const QString& name, const QSet<QString>& fbos, const QSt
 }
 
 /**
+ * @brief 缓存键：一组候选路径 + 可选阶段后缀。
+ * @param paths 候选路径（按读取顺序；同一场景内组合固定）。
+ * @param stage 阶段后缀（着色器源码用 `.vert` / `.frag`），可为空。
+ * @return 键。
+ */
+QString resourceKey(const QStringList& paths, const QByteArray& stage = {})
+{
+    return paths.join(QLatin1Char('|')) + QString::fromLatin1(stage);
+}
+
+/**
+ * @brief 判断缓存还能否放下这么多原始字节。
+ * @param cache 缓存。
+ * @param bytes 本次要缓存的原始字节数。
+ * @return 放得下返回 true。
+ */
+bool cacheHasRoom(const WeProgramCache& cache, qsizetype bytes)
+{
+    return cache.cachedBytes + bytes <= kMaxWeCacheBytes;
+}
+
+/**
+ * @brief 读并解析 effect.json（按路径缓存解析结果与失败原因）。
+ * @param reader 读资源回调。
+ * @param file effect json 路径。
+ * @param cache 缓存，可为 nullptr。
+ * @param error 失败原因，可为 nullptr。
+ * @return 解析结果；缺失或无法解析返回 nullopt。
+ */
+std::optional<format::EffectDocument> loadEffectDocument(const AssetReader& reader,
+                                                         const QString& file, WeProgramCache* cache,
+                                                         QString* error)
+{
+    if (cache != nullptr)
+    {
+        const auto found = cache->effectDocuments.constFind(file);
+        if (found != cache->effectDocuments.constEnd())
+        {
+            return *found;
+        }
+        const auto failed = cache->effectFailures.constFind(file);
+        if (failed != cache->effectFailures.constEnd())
+        {
+            setError(error, *failed);
+            return std::nullopt;
+        }
+    }
+    const std::optional<QByteArray> bytes = reader(file);
+    if (!bytes.has_value())
+    {
+        const QString message = QStringLiteral("effect 缺失：%1").arg(file);
+        if (cache != nullptr)
+        {
+            cache->effectFailures.insert(file, message);
+        }
+        setError(error, message);
+        return std::nullopt;
+    }
+    QString parseError;
+    const std::optional<format::EffectDocument> document =
+        format::parseEffectDocument(*bytes, &parseError);
+    if (cache != nullptr && cacheHasRoom(*cache, bytes->size()))
+    {
+        if (document.has_value())
+        {
+            cache->effectDocuments.insert(file, *document);
+        }
+        else
+        {
+            cache->effectFailures.insert(file,
+                                         QStringLiteral("effect 无法解析：%1").arg(parseError));
+        }
+        cache->cachedBytes += bytes->size();
+    }
+    if (!document.has_value())
+    {
+        setError(error, QStringLiteral("effect 无法解析：%1").arg(parseError));
+        return std::nullopt;
+    }
+    return document;
+}
+
+/**
+ * @brief 读并解析一个材质 json（按候选路径缓存解析结果与失败原因）。
+ * @param reader 读资源回调。
+ * @param paths 候选路径。
+ * @param context 失败原因里的上下文（如 `pass 0`）。
+ * @param cache 缓存，可为 nullptr。
+ * @param error 失败原因，可为 nullptr。
+ * @return 解析结果；缺失或无法解析返回 nullopt。
+ */
+std::optional<format::MaterialDocument> loadMaterialDocument(const AssetReader& reader,
+                                                             const QStringList& paths,
+                                                             const QString& context,
+                                                             WeProgramCache* cache, QString* error)
+{
+    const QString key = resourceKey(paths);
+    if (cache != nullptr)
+    {
+        const auto found = cache->materialDocuments.constFind(key);
+        if (found != cache->materialDocuments.constEnd())
+        {
+            return *found;
+        }
+        const auto failed = cache->materialFailures.constFind(key);
+        if (failed != cache->materialFailures.constEnd())
+        {
+            setError(error, *failed);
+            return std::nullopt;
+        }
+    }
+    const std::optional<QByteArray> bytes = readFirst(reader, paths);
+    if (!bytes.has_value())
+    {
+        const QString message =
+            QStringLiteral("%1 的材质缺失：%2").arg(context, paths.constFirst());
+        if (cache != nullptr)
+        {
+            cache->materialFailures.insert(key, message);
+        }
+        setError(error, message);
+        return std::nullopt;
+    }
+    QString parseError;
+    const std::optional<format::MaterialDocument> document =
+        format::parseMaterialDocument(*bytes, &parseError);
+    const QString failure = QStringLiteral("%1 的材质无法解析：%2").arg(context, parseError);
+    if (cache != nullptr && cacheHasRoom(*cache, bytes->size()))
+    {
+        if (document.has_value())
+        {
+            cache->materialDocuments.insert(key, *document);
+        }
+        else
+        {
+            cache->materialFailures.insert(key, failure);
+        }
+        cache->cachedBytes += bytes->size();
+    }
+    if (!document.has_value())
+    {
+        setError(error, failure);
+        return std::nullopt;
+    }
+    return document;
+}
+
+/**
+ * @brief 读一个着色器阶段并展开 `#include`（按候选路径与阶段缓存展开结果）。
+ * @param reader 读资源回调。
+ * @param paths 候选路径。
+ * @param stage 阶段后缀（`.vert` / `.frag`）。
+ * @param includes include 解析回调。
+ * @param context 失败原因里的上下文（如 `pass 0`）。
+ * @param cache 缓存，可为 nullptr。
+ * @param error 失败原因，可为 nullptr。
+ * @return 展开后的源码；读取失败、展开失败或超过 `kMaxShaderSourceBytes` 时返回 nullopt。
+ */
+std::optional<QByteArray> loadShaderSource(const AssetReader& reader, const QStringList& paths,
+                                           const QByteArray& stage, const IncludeResolver& includes,
+                                           const QString& context, WeProgramCache* cache,
+                                           QString* error)
+{
+    const QString key = resourceKey(paths, stage);
+    if (cache != nullptr)
+    {
+        const auto found = cache->shaderSources.constFind(key);
+        if (found != cache->shaderSources.constEnd())
+        {
+            return *found;
+        }
+        const auto failed = cache->shaderFailures.constFind(key);
+        if (failed != cache->shaderFailures.constEnd())
+        {
+            setError(error, *failed);
+            return std::nullopt;
+        }
+    }
+    QString message;
+    std::optional<QByteArray> expanded;
+    const std::optional<QByteArray> raw = readFirst(reader, paths);
+    if (!raw.has_value())
+    {
+        message = QStringLiteral("%1 的着色器缺失：%2").arg(context, paths.constFirst());
+    }
+    else if (raw->size() > kMaxShaderSourceBytes)
+    {
+        message = QStringLiteral("%1 的着色器超过 %2 字节").arg(context).arg(kMaxShaderSourceBytes);
+    }
+    else
+    {
+        QString includeError;
+        expanded = expandIncludes(*raw, includes, &includeError);
+        if (!expanded.has_value())
+        {
+            message = QStringLiteral("%1：%2").arg(context, includeError);
+        }
+    }
+    if (cache != nullptr)
+    {
+        if (expanded.has_value() && cacheHasRoom(*cache, expanded->size()))
+        {
+            cache->shaderSources.insert(key, *expanded);
+            cache->cachedBytes += expanded->size();
+        }
+        else if (!expanded.has_value())
+        {
+            cache->shaderFailures.insert(key, message);
+        }
+    }
+    if (!expanded.has_value())
+    {
+        setError(error, message);
+    }
+    return expanded;
+}
+
+/**
  * @brief 读取并改写一个 pass 的着色器（带缓存）。
  * @param shader 着色器名（如 `effects/shake`）。
  * @param vertex 顶点源码（已展开 include）。
@@ -286,18 +504,10 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
         return std::nullopt;
     }
     const QString directory = effectDirectory(effect.file);
-    const std::optional<QByteArray> effectBytes = reader(effect.file);
-    if (!effectBytes.has_value())
-    {
-        setError(error, QStringLiteral("effect 缺失：%1").arg(effect.file));
-        return std::nullopt;
-    }
-    QString parseError;
     const std::optional<format::EffectDocument> document =
-        format::parseEffectDocument(*effectBytes, &parseError);
+        loadEffectDocument(reader, effect.file, cache, error);
     if (!document.has_value())
     {
-        setError(error, QStringLiteral("effect 无法解析：%1").arg(parseError));
         return std::nullopt;
     }
     if (document->passMaterials.isEmpty() ||
@@ -355,18 +565,10 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
             setError(error, QStringLiteral("%1 不是材质 pass（不支持 command）").arg(passName));
             return std::nullopt;
         }
-        const std::optional<QByteArray> materialBytes =
-            readFirst(reader, candidatePaths(materialPath, directory));
-        if (!materialBytes.has_value())
-        {
-            setError(error, QStringLiteral("%1 的材质缺失：%2").arg(passName, materialPath));
-            return std::nullopt;
-        }
-        const std::optional<format::MaterialDocument> material =
-            format::parseMaterialDocument(*materialBytes, &parseError);
+        const std::optional<format::MaterialDocument> material = loadMaterialDocument(
+            reader, candidatePaths(materialPath, directory), passName, cache, error);
         if (!material.has_value())
         {
-            setError(error, QStringLiteral("%1 的材质无法解析：%2").arg(passName, parseError));
             return std::nullopt;
         }
         const format::MaterialPass& materialPass = material->passes.constFirst();
@@ -376,33 +578,18 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
             return std::nullopt;
         }
 
-        // 读源码并展开 include
+        // 读源码并展开 include（按候选路径与阶段缓存展开结果）
         std::array<QByteArray, 2> sources{};
         const std::array<const char*, 2> extensions{".vert", ".frag"};
         for (size_t stage = 0; stage < sources.size(); ++stage)
         {
             const QString path =
                 QStringLiteral("shaders/") + materialPass.shader + QLatin1String(extensions[stage]);
-            const std::optional<QByteArray> raw =
-                readFirst(reader, candidatePaths(path, directory));
-            if (!raw.has_value())
-            {
-                setError(error, QStringLiteral("%1 的着色器缺失：%2").arg(passName, path));
-                return std::nullopt;
-            }
-            if (raw->size() > kMaxShaderSourceBytes)
-            {
-                setError(error, QStringLiteral("%1 的着色器超过 %2 字节")
-                                    .arg(passName)
-                                    .arg(kMaxShaderSourceBytes));
-                return std::nullopt;
-            }
-            QString includeError;
             const std::optional<QByteArray> expanded =
-                expandIncludes(*raw, includes, &includeError);
+                loadShaderSource(reader, candidatePaths(path, directory),
+                                 QByteArray(extensions[stage]), includes, passName, cache, error);
             if (!expanded.has_value())
             {
-                setError(error, QStringLiteral("%1：%2").arg(passName, includeError));
                 return std::nullopt;
             }
             sources[stage] = *expanded;

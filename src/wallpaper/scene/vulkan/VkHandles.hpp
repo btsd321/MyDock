@@ -30,6 +30,7 @@ public:
     /// 销毁函数签名，与 `PFN_vkDestroyXxx` 一致。
     using DestroyFn = void(VKAPI_PTR*)(VkDevice, T, const VkAllocationCallbacks*);
 
+    /// @brief 构造一个空包装（不持有任何对象）。
     DeviceObject() = default;
 
     /**
@@ -43,12 +44,16 @@ public:
     {
     }
 
+    /// @brief 析构：销毁持有的对象。
     ~DeviceObject()
     {
         reset();
     }
 
+    /// @brief 拷贝构造被禁止：对象所有权唯一。
     DeviceObject(const DeviceObject&) = delete;
+
+    /// @brief 拷贝赋值被禁止：对象所有权唯一。
     DeviceObject& operator=(const DeviceObject&) = delete;
 
     /// @brief 移动构造：源对象变为空。
@@ -100,6 +105,7 @@ private:
 class AllocatedImage final
 {
 public:
+    /// @brief 构造一个空包装（不持有任何图像）。
     AllocatedImage() = default;
 
     /**
@@ -113,12 +119,16 @@ public:
     {
     }
 
+    /// @brief 析构：释放图像与内存。
     ~AllocatedImage()
     {
         reset();
     }
 
+    /// @brief 拷贝构造被禁止：图像所有权唯一。
     AllocatedImage(const AllocatedImage&) = delete;
+
+    /// @brief 拷贝赋值被禁止：图像所有权唯一。
     AllocatedImage& operator=(const AllocatedImage&) = delete;
 
     /// @brief 移动构造：源对象变为空。
@@ -171,6 +181,7 @@ private:
 class AllocatedBuffer final
 {
 public:
+    /// @brief 构造一个空包装（不持有任何缓冲）。
     AllocatedBuffer() = default;
 
     /**
@@ -191,12 +202,16 @@ public:
     {
     }
 
+    /// @brief 析构：释放缓冲与内存。
     ~AllocatedBuffer()
     {
         reset();
     }
 
+    /// @brief 拷贝构造被禁止：缓冲所有权唯一。
     AllocatedBuffer(const AllocatedBuffer&) = delete;
+
+    /// @brief 拷贝赋值被禁止：缓冲所有权唯一。
     AllocatedBuffer& operator=(const AllocatedBuffer&) = delete;
 
     /// @brief 移动构造：源对象变为空。

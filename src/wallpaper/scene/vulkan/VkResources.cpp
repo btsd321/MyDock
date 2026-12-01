@@ -189,6 +189,18 @@ void recordMipChain(const VolkDeviceTable& vk, VkCommandBuffer cmd, VkImage imag
 bool uploadLevels(VkContext& context, VkImage image, const rhi::TextureDesc& desc,
                   const rhi::TextureData& data, quint32 levels, QString* error)
 {
+    // 图像级数必须覆盖全部提供的数据：否则 vkCmdCopyBufferToImage 会引用图像上不存在的级别
+    // （非法用法）。反过来提供的数据少于图像级数是正常情况，其余级别由 recordMipChain() 生成。
+    if (data.mips.isEmpty() || static_cast<quint32>(data.mips.size()) > levels)
+    {
+        if (error != nullptr)
+        {
+            *error = QStringLiteral("纹理 mip 数据级数非法：%1 级数据，图像 %2 级")
+                         .arg(static_cast<qlonglong>(data.mips.size()))
+                         .arg(levels);
+        }
+        return false;
+    }
     QList<VkDeviceSize> offsets;
     VkDeviceSize total = 0;
     for (const QByteArray& mip : data.mips)
@@ -217,7 +229,14 @@ bool uploadLevels(VkContext& context, VkImage image, const rhi::TextureDesc& des
                               static_cast<quint32>(extent.height()), 1};
         regions.append(region);
     }
-    vmaFlushAllocation(context.allocator(), staging->allocation(), 0, VK_WHOLE_SIZE);
+    // staging 写入对设备可见；这一步失败（例如设备丢失）时下面的复制读到的可能是旧数据，
+    // 必须像其它 Vulkan 调用一样把结果报出去
+    if (!checkResult(
+            vmaFlushAllocation(context.allocator(), staging->allocation(), 0, VK_WHOLE_SIZE),
+            "vmaFlushAllocation", error))
+    {
+        return false;
+    }
 
     const VkCommandBuffer cmd = context.beginOneShot(error);
     if (cmd == VK_NULL_HANDLE)
@@ -455,13 +474,20 @@ QSharedPointer<TextureObject> createTextureObject(VkContext& context, const rhi:
                                                   QString* error)
 {
     const VkFormat format = toVkFormat(desc.format);
-    quint32 levels = static_cast<quint32>(desc.mipLevels);
-    if (desc.generateMipmaps && levels > 1 && !canBlitMips(context, format))
+    // 级数取「描述要求的」与「实际提供的」较大值：copy 必须覆盖全部提供的数据级别，
+    // 描述多出来的级别由 blit 生成。校验保证两者要么相等、要么生成 mip 时只提供第 0 级，
+    // 这里把不变量就地固定下来，避免 uploadLevels() 与图像级数各按各的假设走。
+    const quint32 supplied = static_cast<quint32>(data.mips.size());
+    const quint32 requested = static_cast<quint32>(qMax<qint32>(1, desc.mipLevels));
+    // 图像至少要有一级：数据为空时也先用 1 级建图，随后 uploadLevels() 会以「没有 mip 数据」失败
+    quint32 levels = qMax(requested, qMax(supplied, quint32{1}));
+    // 是否需要生成级别取决于图像级数是否多于数据级数，而不是只看 desc.generateMipmaps
+    if (levels > supplied && !canBlitMips(context, format))
     {
-        qCInfo(lcVkResources) << "格式不支持线性 blit，纹理只保留第 0 级 mip";
-        levels = 1;
+        qCInfo(lcVkResources) << "格式不支持线性 blit，纹理只保留提供的" << supplied << "级 mip";
+        levels = qMax(supplied, quint32{1});
     }
-    const bool generate = levels > static_cast<quint32>(data.mips.size());
+    const bool generate = levels > supplied;
     ImageSpec spec;
     spec.format = format;
     spec.size = desc.size;

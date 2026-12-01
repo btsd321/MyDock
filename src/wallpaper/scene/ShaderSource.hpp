@@ -6,7 +6,7 @@
  * 两个后端共用同一份规范化 GLSL 450：显式 `layout(binding)`、std140 uniform 块（binding 0）、
  * 组合采样器（binding 1..kMaxTextureSlots）。本文件提供：
  * - `layerProgram()`：基础图层使用的内置顶点 / 片元着色器；
- * - `expandIncludes()` / `applyCombos()`：把带 `#include` 与 combo 宏的源码展开成单文件文本；
+ * - `expandIncludes()`：把带 `#include` 的源码展开成单文件文本；
  * - `layoutStd140()`：按 std140 规则计算 uniform 成员的偏移与块大小，写入反射信息。
  *
  * @note 纯 CPU 逻辑，只依赖 QtCore 与 rhi 值类型，不需要渲染设备即可单测。
@@ -85,18 +85,11 @@ std::optional<QByteArray> expandIncludes(const QByteArray& source, const Include
                                          QString* error);
 
 /**
- * @brief 把 combo 宏作为 `#define NAME VALUE` 注入源码。
- * @param source 源码；以 `#version` 开头时，宏插在该行之后。
- * @param combos combo 名到取值的映射。
- * @return 注入后的源码；宏按名字排序，同一输入的输出稳定。
- */
-QByteArray applyCombos(const QByteArray& source, const QHash<QString, qint32>& combos);
-
-/**
  * @brief 生成着色器程序的缓存键。
- * @param name 着色器名。
+ * @param name 着色器名（调用方负责带上 effect 目录，保证同名不同源的着色器不共用缓存）。
  * @param combos combo 取值。
- * @return `名字|COMBO=值|...`，combo 按名字排序。
+ * @return `名字|COMBO=值|...`，combo 按名字排序；combo 名不是合法标识符时该段按
+ *         `|长度:原文=值` 编码，保证不同的 combo 集合不会拼出同一个键。
  */
 QString programCacheKey(const QString& name, const QHash<QString, qint32>& combos);
 

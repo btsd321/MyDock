@@ -32,6 +32,7 @@
 #include <array>
 #include <optional>
 
+#include "wallpaper/format/MaterialDocument.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/WeShaderTranslator.hpp"
@@ -50,6 +51,9 @@ inline constexpr qint32 kMaxEffectFboScale = 16;
 
 /// 一个图层最多执行的 effect 数。
 inline constexpr qint32 kMaxLayerEffects = 16;
+
+/// 规划缓存允许累计的原始字节数（effect.json / 材质 / 着色器源码）；超出后新条目不再缓存。
+inline constexpr qsizetype kMaxWeCacheBytes = 64 * 1024 * 1024;
 
 /**
  * @brief 纹理槽的来源种类。
@@ -102,16 +106,29 @@ struct EffectPlan
     QString file;                  ///< effect json 路径
     QList<EffectFboPlan> fbos;     ///< 中间 FBO
     QList<EffectPassPlan> passes;  ///< pass（执行顺序）
-    bool usesTime{false};          ///< 是否有 pass 的生效代码引用 `g_Time`
+    bool usesTime{false};          ///< 是否有 pass 的生效代码引用 `g_Time` 或 `g_Frametime`
 };
 
 /**
- * @brief 着色器改写结果的缓存（按 `programCacheKey()` 区分 combo 取值）。
+ * @brief 规划 effect 时的缓存：改写结果 + 已解析的文档 + 已展开的着色器源码。
+ * @details 同一场景内同一个路径的内容不会变化，所以 effect.json、材质 json 与展开 `#include`
+ *          后的着色器源码都按路径缓存，避免「每个图层 × 每个 effect」重复解包与解析
+ *          （`SceneRenderer` 对每个引用同一 effect 的图层都会调用一次 `planEffect()`）。
+ * @note 失败原因也一并缓存（内容不变，重新解析只会得到同样的失败）；缓存里的失败原因带着
+ *       首次规划时的上下文（如 `pass 2`），换个 effect 复用时前缀可能不是它自己的 pass 号。
+ *       缓存总量超过 `kMaxWeCacheBytes` 后仍正常返回结果，只是不再新增缓存项。
  */
 struct WeProgramCache
 {
-    QHash<QString, WeProgram> programs;  ///< 缓存键 → 改写结果
-    QHash<QString, QString> failures;    ///< 缓存键 → 失败原因
+    QHash<QString, WeProgram> programs;                          ///< 着色器缓存键 → 改写结果
+    QHash<QString, QString> failures;                            ///< 着色器缓存键 → 改写失败原因
+    QHash<QString, format::EffectDocument> effectDocuments;      ///< effect json 路径 → 解析结果
+    QHash<QString, QString> effectFailures;                      ///< effect json 路径 → 失败原因
+    QHash<QString, format::MaterialDocument> materialDocuments;  ///< 材质路径 → 解析结果
+    QHash<QString, QString> materialFailures;                    ///< 材质路径 → 失败原因
+    QHash<QString, QByteArray> shaderSources;  ///< 候选路径 + 阶段 → 已展开 include 的源码
+    QHash<QString, QString> shaderFailures;    ///< 候选路径 + 阶段 → 失败原因
+    qsizetype cachedBytes{0};                  ///< 已缓存的原始字节数
 };
 
 /**
@@ -119,7 +136,7 @@ struct WeProgramCache
  * @param effect 场景对象上的 effect（含各 pass 的覆盖参数）。
  * @param reader 读资源的回调；effect 引用的相对路径先按原样读，读不到再加上 effect 所在目录
  *        （WE 内置 effect 的材质与着色器放在 `effects/<名字>/` 下）。
- * @param cache 改写结果缓存，可为 nullptr。
+ * @param cache 规划缓存（改写结果、已解析文档与已展开源码），可为 nullptr（不缓存）。
  * @param error 失败原因，可为 nullptr。
  * @return 计划；effect / 材质 / 着色器缺失或无法解析、pass 不是材质 pass、超过上限、引用未声明的
  *         渲染目标或 pass 读写同一个目标时返回 nullopt。

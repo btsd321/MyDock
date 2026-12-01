@@ -7,7 +7,8 @@
  *   帧内 `destroy()` 只把对象移出资源表，真正的释放推迟到提交完成之后；
  * - 一帧的全部 pass 录进同一个命令缓冲，`readback()` 时一次提交并等待；
  * - uniform 数据写进主机可见的分块缓冲，每次绘制分配一个描述符集；两者在提交完成后整体复位；
- * - 管线按「cacheKey + 源码哈希 + 混合模式 + 目标格式」缓存，重复创建共享同一份底层管线；
+ * - 管线按「cacheKey + 源码哈希 + 混合模式 + 目标格式 + uniform 块大小 + 纹理槽数」缓存，
+ *   重复创建共享同一份底层管线；
  * - 裁剪空间按 Vulkan 约定（y 向下、深度 0..1），与 rhi 契约一致，本后端不做翻转；
  *   帧缓冲第 0 行即图像顶行，回读直接得到自上而下的图像。
  *
@@ -142,7 +143,10 @@ public:
      * @param target 渲染目标。
      * @param out 输出图像（RGBA8888 预乘，自上而下）。
      * @param error 失败原因，可为 nullptr。
-     * @return 成功返回 true；设备丢失返回 false。
+     * @return 成功返回 true；失败返回 false（`out` 为空、目标无效、还有未结束的 pass、
+     *         回读缓冲分配失败、提交失败或设备丢失）。
+     * @note 参数错误（`out` 为空、未 `endPass`、目标无效）不改录制状态，修正后可以重试；
+     *       回读缓冲分配失败与提交失败会丢弃本帧未提交的录制。
      */
     bool readback(rhi::TargetHandle target, QImage* out, QString* error) override;
 
@@ -218,6 +222,13 @@ private:
 
     /// @brief 提交完成或放弃本帧后复位 uniform、描述符池与本帧强引用。
     void resetFrame();
+
+    /**
+     * @brief 丢弃本帧未提交的录制：结束未完成的 render pass、重置命令缓冲，再 `resetFrame()`。
+     * @note 失败路径与析构都要调用它：录了一半的命令缓冲仍引用着帧内的帧缓冲 / 视图 / 管线，
+     *       不丢弃就继续录制会把上一帧的残留混进下一帧，析构时还会在对象仍被引用时销毁它们。
+     */
+    void discardFrame();
 
     std::unique_ptr<VkContext> m_context;    ///< 上下文（最后析构）
     DeviceObject<VkRenderPass> m_clearPass;  ///< loadOp = CLEAR 的 render pass

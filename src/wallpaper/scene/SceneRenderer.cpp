@@ -75,6 +75,8 @@ void setError(QString* error, const QString& message)
  * @param root 根目录（绝对路径）；空串表示没有该根。
  * @param relative 资源引用的相对路径（来自不可信的场景文件）。
  * @return 绝对路径；根为空、引用为绝对路径或规范化后越出根目录时返回空串。
+ * @note 包含检查按大小写敏感比较：规范化后 `joined` 的前缀就是 `base` 本身，与文件系统是否
+ *       大小写敏感无关；大小写不敏感的比较会把 `/tmp/root` 之外的 `/tmp/ROOT/secret` 也放过。
  */
 QString resolveInside(const QString& root, const QString& relative)
 {
@@ -85,7 +87,7 @@ QString resolveInside(const QString& root, const QString& relative)
     }
     const QString base = QDir::cleanPath(QDir(root).absolutePath());
     const QString joined = QDir::cleanPath(base + QLatin1Char('/') + relative);
-    if (!joined.startsWith(base + QLatin1Char('/'), Qt::CaseInsensitive))
+    if (!joined.startsWith(base + QLatin1Char('/')))
     {
         return {};
     }
@@ -165,6 +167,10 @@ constexpr qint32 kFboPoolSlotBase = 100;
 
 /// 乒乓目标个数：保证总有一个既不是链输出也不是本 effect 输入的目标可写。
 constexpr qint32 kPingTargetCount = 3;
+
+/// 一个场景的 effect 中间目标池允许占用的总字节数（256 MiB）：超过后新建的目标失败，
+/// 该图层的 effect 链按基础纹理绘制，不拖垮其它图层。
+constexpr qsizetype kMaxEffectTargetBytes = qsizetype{256} * 1024 * 1024;
 
 /**
  * @brief 计算图层 effect 链的中间目标尺寸。
@@ -258,7 +264,7 @@ struct PreparedEffect
     QString file;                      ///< effect json 路径
     QList<EffectFboPlan> fbos;         ///< 中间 FBO
     QList<PreparedEffectPass> passes;  ///< pass（执行顺序）
-    bool usesTime{false};              ///< 是否引用 `g_Time`
+    bool usesTime{false};              ///< 是否引用 `g_Time` / `g_Frametime`
 };
 
 /**
@@ -293,6 +299,7 @@ struct PooledTarget
 {
     rhi::ScopedHandle<TargetHandle> target;  ///< 渲染目标
     QSize size;                              ///< 像素尺寸；请求尺寸变化时重建
+    qsizetype bytes{0};  ///< 该目标的 RGBA8 字节数（计入 `Impl::effectTargetBytes`）
 };
 
 /**
@@ -420,15 +427,16 @@ struct SceneRenderer::Impl
     QSize targetSize;                        ///< 输出目标尺寸
     QSize sceneSize;                         ///< 构图尺寸
     bool animated{false};                    ///< 是否含 GIF 动画纹理
-    bool effectsAnimated{false};             ///< 是否有可执行的 effect 引用 `g_Time`
-    qint64 lastFrameTimeMs{-1};              ///< 上一帧的场景时间，用于算 g_Frametime
-    WeProgramCache programCache;             ///< effect 着色器改写缓存（按 combo 取值区分）
+    bool effectsAnimated{false};  ///< 是否有可执行的 effect 引用 `g_Time` / `g_Frametime`
+    qint64 lastFrameTimeMs{-1};   ///< 上一帧的场景时间，用于算 g_Frametime
+    WeProgramCache programCache;  ///< effect 着色器改写缓存（按 combo 取值区分）
     std::map<QString, rhi::ScopedHandle<PipelineHandle>>
         effectPipelines;                             ///< 着色器缓存键 → effect 管线
     QHash<QString, QString> effectPipelineFailures;  ///< 着色器缓存键 → 管线创建失败原因
     rhi::ShaderProgram copyProgram;  ///< 图层原图拷进 effect 目标用的程序（非预乘输出）
     rhi::ScopedHandle<PipelineHandle> copyPipeline;         ///< 拷贝管线（不混合）
     std::map<EffectTargetKey, PooledTarget> effectTargets;  ///< effect 中间目标池（乒乓目标与 FBO）
+    qsizetype effectTargetBytes{0};  ///< 目标池占用的字节数（上限 `kMaxEffectTargetBytes`）
 
     /**
      * @brief 按「scene.pkg → 项目目录 → WE assets」读一个资源。
@@ -606,6 +614,9 @@ struct SceneRenderer::Impl
         desc.size = base;
         desc.format = uploadFormat;
         rhi::TextureData data;
+        // R8 / RG88 展开成 RGBA8 后是 4 倍字节：解析层的单文件上限只统计存储字节，
+        // 这里按展开后的字节累计卡住整张纹理，超了就整张跳过（不让它占满 CPU 与显存）
+        qint64 expandedBytes = 0;
         // 逐级转换；某一级尺寸与减半规则不符时停在上一级，避免把坏数据交给后端
         for (qsizetype level = 0; level < mips.size() && level < rhi::kMaxMipLevels; ++level)
         {
@@ -645,9 +656,26 @@ struct SceneRenderer::Impl
                 {
                     break;
                 }
-                bytes = channels == 4
-                            ? mip.pixels.left(static_cast<qsizetype>(expected))
-                            : expandToRgba(mip.pixels, mip.size, channels, options.dataChannels);
+                if (channels == 4)
+                {
+                    bytes = mip.pixels.left(static_cast<qsizetype>(expected));
+                }
+                else
+                {
+                    const qint64 expanded =
+                        static_cast<qint64>(mip.size.width()) * mip.size.height() * 4;
+                    if (expandedBytes + expanded > format::kMaxPkgEntryBytes)
+                    {
+                        qCWarning(lcSceneRenderer).noquote()
+                            << "单通道纹理展开后超过" << format::kMaxPkgEntryBytes << "字节，跳过"
+                            << QStringLiteral("%1x%2").arg(base.width()).arg(base.height());
+                        setError(error, QStringLiteral("纹理展开后超过 %1 字节")
+                                            .arg(format::kMaxPkgEntryBytes));
+                        return {};
+                    }
+                    expandedBytes += expanded;
+                    bytes = expandToRgba(mip.pixels, mip.size, channels, options.dataChannels);
+                }
             }
             data.mips.append(bytes);
         }
@@ -788,7 +816,9 @@ struct SceneRenderer::Impl
      * @param key 目标键。
      * @param size 期望像素尺寸。
      * @param error 失败原因，可为 nullptr。
-     * @return 目标；创建失败返回 nullptr。
+     * @return 目标；创建失败或超出目标池字节预算返回 nullptr。
+     * @note 目标池整个场景共用一份字节预算（`kMaxEffectTargetBytes`）：超出时只让当前这个目标
+     *       创建失败，调用方的 effect 链按基础纹理绘制，其它图层不受影响。
      */
     PooledTarget* pooledTarget(EffectTargetKey key, QSize size, QString* error)
     {
@@ -796,6 +826,17 @@ struct SceneRenderer::Impl
         if (found != effectTargets.end() && found->second.size == size)
         {
             return &found->second;
+        }
+        const qsizetype bytes = static_cast<qsizetype>(size.width()) * size.height() * 4;
+        const qsizetype existing = found != effectTargets.end() ? found->second.bytes : 0;
+        if (effectTargetBytes - existing + bytes > kMaxEffectTargetBytes)
+        {
+            qCWarning(lcSceneRenderer).noquote()
+                << "effect 目标池超过字节预算，跳过目标" << size << "（已用" << effectTargetBytes
+                << "字节，上限" << kMaxEffectTargetBytes << "）";
+            setError(error, QStringLiteral("effect 中间目标超过场景预算（%1 MiB）")
+                                .arg(kMaxEffectTargetBytes / (1024 * 1024)));
+            return nullptr;
         }
         TargetHandle handle = device->createRenderTarget(size, rhi::PixelFormat::Rgba8, error);
         if (!handle.isValid())
@@ -805,6 +846,8 @@ struct SceneRenderer::Impl
         PooledTarget pooled;
         pooled.target = rhi::ScopedHandle<TargetHandle>(device.get(), handle);
         pooled.size = size;
+        pooled.bytes = bytes;
+        effectTargetBytes = effectTargetBytes - existing + bytes;
         effectTargets[key] = std::move(pooled);
         return &effectTargets[key];
     }
@@ -1068,7 +1111,9 @@ struct SceneRenderer::Impl
                     }
                     if (targetSlot < 0)
                     {
-                        setError(error, QStringLiteral("effect 目标池没有空闲槽"));
+                        setError(error, QStringLiteral("effect %1（%2）的目标池没有空闲槽")
+                                            .arg(effect.id)
+                                            .arg(effect.file));
                         return false;
                     }
                 }
@@ -1084,10 +1129,16 @@ struct SceneRenderer::Impl
                 }
                 PooledTarget* pooled =
                     pooledTarget(EffectTargetKey{layerIndex, targetSlot}, passTargetSize, error);
-                if (pooled == nullptr ||
-                    !device->beginPass(pooled->target.get(), std::optional<QColor>()))
+                if (pooled == nullptr)
                 {
-                    setError(error, QStringLiteral("开始 effect pass 失败"));
+                    // pooledTarget() 已经写了具体原因（创建失败或超出目标池字节预算）
+                    return false;
+                }
+                if (!device->beginPass(pooled->target.get(), std::optional<QColor>()))
+                {
+                    setError(error, QStringLiteral("effect %1（%2）开始 pass 失败")
+                                        .arg(effect.id)
+                                        .arg(effect.file));
                     return false;
                 }
                 rhi::DrawCall call;

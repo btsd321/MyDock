@@ -115,6 +115,124 @@ bool isIdentifier(const QByteArray& text)
 }
 
 /**
+ * @brief 把一行里的块注释遮成空格，行注释与行尾块注释保持原样。
+ * @param line 一行源码。
+ * @param inBlock 跨行块注释状态：进入时为 true 表示本行开头在块注释里，返回时更新。
+ * @return 用于识别声明的文本；`//` 及其后的内容原样保留，供注解（JSON）解析使用。
+ * @note 行首块注释被遮掉，所以 `/* 说明 *\/ uniform float g_Speed;` 仍能识别成声明；
+ *       跨行块注释里的行整行变成空格，不会被当成声明。行尾且在同一行闭合的块注释保留，
+ *       兼容 `uniform float g_X; /* {"default": 1} *\/` 这种块注释注解。
+ */
+QByteArray maskBlockComments(const QByteArray& line, bool* inBlock)
+{
+    QByteArray masked = line;
+    qsizetype index = 0;
+    while (index < masked.size())
+    {
+        const char current = line.at(index);
+        const char next = index + 1 < line.size() ? line.at(index + 1) : '\0';
+        if (*inBlock)
+        {
+            masked[index] = ' ';
+            if (current == '*' && next == '/')
+            {
+                masked[index + 1] = ' ';
+                *inBlock = false;
+                index += 2;
+                continue;
+            }
+            ++index;
+            continue;
+        }
+        if (current == '/' && next == '/')
+        {
+            // 行注释及其后的内容原样保留：注解就写在行尾的行注释里
+            return masked;
+        }
+        if (current == '/' && next == '*')
+        {
+            const qsizetype close = line.indexOf("*/", index + 2);
+            if (close < 0)
+            {
+                masked[index] = ' ';
+                masked[index + 1] = ' ';
+                *inBlock = true;
+                index += 2;
+                continue;
+            }
+            // 同一行闭合：代码之后当注解候选保留，代码之前（行首注释）遮掉。
+            // 判断看已遮过注释的 masked 前缀，连续多个行首注释都会被遮掉。
+            if (masked.left(index).trimmed().isEmpty())
+            {
+                for (qsizetype at = index; at <= close + 1; ++at)
+                {
+                    masked[at] = ' ';
+                }
+            }
+            index = close + 2;
+            continue;
+        }
+        ++index;
+    }
+    return masked;
+}
+
+/**
+ * @brief 把源码里所有注释遮成空格。
+ * @param source 源码。
+ * @return 副本；注释内容全是空格，换行符与字节数不变。
+ * @note 按标识符扫描（如「是否引用了 `g_Time`」）之前先遮掉注释，注释里出现的名字不算引用。
+ */
+QByteArray maskComments(const QByteArray& source)
+{
+    QByteArray masked = source;
+    bool inBlock = false;
+    bool inLine = false;
+    for (qsizetype index = 0; index < masked.size(); ++index)
+    {
+        const char current = source.at(index);
+        if (current == '\n')
+        {
+            inLine = false;
+            continue;
+        }
+        if (inBlock)
+        {
+            masked[index] = ' ';
+            if (current == '*' && index + 1 < source.size() && source.at(index + 1) == '/')
+            {
+                masked[index + 1] = ' ';
+                ++index;
+                inBlock = false;
+            }
+            continue;
+        }
+        if (inLine)
+        {
+            masked[index] = ' ';
+            continue;
+        }
+        const char next = index + 1 < source.size() ? source.at(index + 1) : '\0';
+        if (current == '/' && next == '/')
+        {
+            masked[index] = ' ';
+            masked[index + 1] = ' ';
+            ++index;
+            inLine = true;
+            continue;
+        }
+        if (current == '/' && next == '*')
+        {
+            masked[index] = ' ';
+            masked[index + 1] = ' ';
+            ++index;
+            inBlock = true;
+        }
+    }
+    return masked;
+}
+
+/**
  * @brief 判断源码里是否出现某个完整的标识符。
  * @param source 源码。
  * @param name 标识符。
@@ -193,7 +311,7 @@ QJsonObject parseAnnotation(const QByteArray& comment)
 
 /**
  * @brief 尝试把一行解析成声明。
- * @param line 一行源码。
+ * @param line 一行源码（块注释已由 `maskBlockComments()` 遮成空格，行注释保留）。
  * @param declaration 成功时写入声明。
  * @param malformed 以限定词开头却不符合单行单声明形式时置 true。
  * @return 是声明返回 true。
@@ -276,7 +394,8 @@ bool parseDeclaration(const QByteArray& line, Declaration* declaration, bool* ma
  */
 struct StageScan
 {
-    QList<QByteArray> body;         ///< 去掉声明行后的源码行
+    QList<QByteArray> body;         ///< 去掉声明行与 `#extension` 行后的源码行
+    QList<QByteArray> extensions;   ///< 源里的 `#extension` 行（已去首尾空白、按出现顺序去重）
     QList<Declaration> uniforms;    ///< 非采样器 uniform
     QList<Declaration> samplers;    ///< 采样器 uniform
     QList<Declaration> varyings;    ///< varying
@@ -290,15 +409,33 @@ struct StageScan
  * @param out 扫描结果。
  * @param error 失败原因，可为 nullptr。
  * @return 成功返回 true；出现无法改写的声明时返回 false。
+ * @note 声明识别前先把块注释遮成空格（见 `maskBlockComments()`），跨行块注释里的声明不会被
+ *       当成生效代码；`#extension` 行单独收集，由调用方提到 `#version` 之后。
  */
 bool scanStage(const QByteArray& source, const QString& stage, StageScan* out, QString* error)
 {
     const QList<QByteArray> lines = source.split('\n');
+    QSet<QByteArray> seenExtensions;
+    bool inBlockComment = false;
     for (qsizetype index = 0; index < lines.size(); ++index)
     {
+        const QByteArray code = maskBlockComments(lines.at(index), &inBlockComment);
+        const QByteArray trimmed = code.trimmed();
+        if (trimmed.startsWith("#extension"))
+        {
+            // `#extension` 必须在所有非预处理记号之前：先摘出来，由 translateWeShader()
+            // 统一放到生成的 `#version 450` 之后
+            if (!seenExtensions.contains(trimmed))
+            {
+                seenExtensions.insert(trimmed);
+                out->extensions.append(trimmed);
+            }
+            out->body.append(QByteArray());
+            continue;
+        }
         Declaration declaration;
         bool malformed = false;
-        if (!parseDeclaration(lines.at(index), &declaration, &malformed))
+        if (!parseDeclaration(code, &declaration, &malformed))
         {
             if (malformed)
             {
@@ -311,8 +448,11 @@ bool scanStage(const QByteArray& source, const QString& stage, StageScan* out, Q
             out->body.append(lines.at(index));
             continue;
         }
-        // 声明行改为空行：body 片段内部的行号与原文对齐（头部另有版本、宏与块声明）
-        out->body.append(QByteArray());
+        // 声明行只保留声明之前的原文前缀：`/* 说明 */ uniform ...`、`*/ uniform ...` 这类行
+        // 里注释的开头 / 结尾与声明同行，整行丢弃会让注释失去闭合，保留前缀则注释仍然有效。
+        // 声明本身由生成的 uniform 块替代，行号仍与原文对齐（前缀后内容为空）。
+        const qsizetype declarationAt = lines.at(index).indexOf(trimmed);
+        out->body.append(declarationAt > 0 ? lines.at(index).left(declarationAt) : QByteArray());
         if (declaration.qualifier == "uniform")
         {
             if (declaration.type.startsWith("sampler"))
@@ -579,9 +719,8 @@ bool layoutUniforms(const StageScan& vertex, const StageScan& fragment,
                                          QString::fromUtf8(declaration.name)));
                 return false;
             }
-            if (declaration.arrayLength < 0 || declaration.arrayLength > kMaxUniformArrayLength ||
-                (declaration.arrayLength == 0 &&
-                 declaration.name.isEmpty()))  // 名字为空不会出现，保留防御
+            // 数组长度来自 `\d{1,6}` 捕获，名字来自必选的标识符捕获，因此只需要卡上限
+            if (declaration.arrayLength > kMaxUniformArrayLength)
             {
                 setError(error, QStringLiteral("uniform 数组长度非法：%1")
                                     .arg(QString::fromUtf8(declaration.name)));
@@ -687,6 +826,29 @@ QByteArray uniformBlock(const QList<MergedUniform>& merged)
     }
     block += "};\n";
     return block;
+}
+
+/**
+ * @brief 生成一个阶段的文件头。
+ * @param extensions 源里收集到的 `#extension` 行（已去首尾空白、按出现顺序去重）。
+ * @param defines combo 的 `#define` 行。
+ * @param uniformBlockText 合并后的 uniform 块声明。
+ * @return 头部文本：`#version 450` → 源里的 `#extension` → 兼容宏 → combo 定义 → uniform 块。
+ * @note `#version` 必须是第一条指令，`#extension` 必须排在所有非预处理记号之前；源里原有的
+ *       `#version` 已在 `preprocessConditionals()` 里丢弃，所以这里给出的版本号不会被重复声明。
+ */
+QByteArray stageHeader(const QList<QByteArray>& extensions, const QByteArray& defines,
+                       const QByteArray& uniformBlockText)
+{
+    QByteArray header = QByteArrayLiteral("#version 450\n");
+    for (const QByteArray& extension : extensions)
+    {
+        header += extension + '\n';
+    }
+    header += QByteArray(kCompatMacros);
+    header += defines;
+    header += uniformBlockText;
+    return header;
 }
 
 /**
@@ -918,9 +1080,11 @@ WeShaderAnnotations scanShaderAnnotations(const QByteArray& vertex, const QByteA
     for (const QByteArray* source : {&vertex, &fragment})
     {
         const QList<QByteArray> lines = source->split('\n');
+        bool inBlockComment = false;
         for (const QByteArray& rawLine : lines)
         {
-            const QByteArray line = rawLine.trimmed();
+            // 块注释里的 `[COMBO]` 与采样器声明不是生效代码，先遮掉再匹配
+            const QByteArray line = maskBlockComments(rawLine, &inBlockComment).trimmed();
             if (line.startsWith("//"))
             {
                 const QByteArray comment = line.mid(2).trimmed();
@@ -1023,11 +1187,13 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
         return std::nullopt;
     }
 
-    const QByteArray header = QByteArrayLiteral("#version 450\n") + QByteArray(kCompatMacros) +
-                              defines + uniformBlock(merged);
+    // 两个阶段共用 uniform 块与 combo 定义，但 `#extension` 只属于声明它的那个阶段
+    const QByteArray stageDefines = uniformBlock(merged);
+    const QByteArray vertexHeader = stageHeader(vertexScan.extensions, defines, stageDefines);
+    const QByteArray fragmentHeader = stageHeader(fragmentScan.extensions, defines, stageDefines);
 
     // 顶点阶段：声明两阶段 varying 的并集，片元阶段读到的每个量都有对应输出
-    QByteArray vertexOut = header + vertexSamplers;
+    QByteArray vertexOut = vertexHeader + vertexSamplers;
     for (qsizetype location = 0; location < varyings.size(); ++location)
     {
         vertexOut += "layout(location = " + QByteArray::number(location) + ") out " +
@@ -1055,7 +1221,7 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
     vertexOut += assignments;
     vertexOut += "    mydock_we_main();\n}\n";
 
-    QByteArray fragmentOut = header + fragmentSamplers;
+    QByteArray fragmentOut = fragmentHeader + fragmentSamplers;
     for (qsizetype location = 0; location < varyings.size(); ++location)
     {
         const Declaration& varying = varyings.at(location);
@@ -1093,8 +1259,14 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
         result.program.uniforms.append({uniform.name, uniform.offset, uniform.size});
     }
     result.combos = combos;
-    result.usesTime =
-        containsIdentifier(vertexBody, "g_Time") || containsIdentifier(fragmentBody, "g_Time");
+    // 只看生效代码：注释里的 `g_Time` / `g_Frametime` 不算引用。`g_Frametime` 同样让帧随时间
+    // 变化（累积、反馈类效果靠它推进），因此和 `g_Time` 一起作为「动画」判据。
+    const QByteArray vertexCode = maskComments(vertexBody);
+    const QByteArray fragmentCode = maskComments(fragmentBody);
+    result.usesTime = containsIdentifier(vertexCode, "g_Time") ||
+                      containsIdentifier(fragmentCode, "g_Time") ||
+                      containsIdentifier(vertexCode, "g_Frametime") ||
+                      containsIdentifier(fragmentCode, "g_Frametime");
     return result;
 }
 

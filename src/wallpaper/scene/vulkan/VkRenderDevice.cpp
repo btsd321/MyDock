@@ -9,6 +9,8 @@
 #include <QLoggingCategory>
 #include <array>
 #include <cstring>
+#include <iterator>
+#include <utility>
 
 #include "wallpaper/scene/rhi/RenderValidation.hpp"
 #include "wallpaper/scene/vulkan/VkRenderDevice.hpp"
@@ -89,6 +91,9 @@ VkRenderDevice::VkRenderDevice(std::unique_ptr<VkContext> context) : m_context(s
 
 VkRenderDevice::~VkRenderDevice()
 {
+    // 先丢弃可能未完成的录制：录了一半的命令缓冲还引用着帧内的帧缓冲 / 视图 / 管线，
+    // 释放这些对象之前必须让它退出录制状态（Vulkan 不允许销毁仍被命令缓冲引用的对象）
+    discardFrame();
     // 所有提交都是同步等待的；这里再等一次，保证成员析构时 GPU 不再引用任何对象
     if (m_context && m_context->device() != VK_NULL_HANDLE)
     {
@@ -241,12 +246,13 @@ rhi::PipelineHandle VkRenderDevice::createPipeline(const rhi::PipelineDesc& desc
         setError(error, QStringLiteral("管线目标格式只支持 Rgba8"));
         return {};
     }
-    // 源码哈希一并进键：同名程序换了源码不会误用旧管线
-    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6")
+    // 源码哈希与目标格式一并进键：同名程序换了源码或目标格式不会误用旧管线
+    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6|%7")
                             .arg(program.cacheKey)
                             .arg(qHash(program.vertexGlsl))
                             .arg(qHash(program.fragmentGlsl))
                             .arg(static_cast<qint32>(desc.blend))
+                            .arg(static_cast<qint32>(desc.targetFormat))
                             .arg(program.uniformBlockBytes)
                             .arg(program.textureSlotCount);
     QSharedPointer<PipelineObject> object = m_pipelineCache.value(key).toStrongRef();
@@ -460,6 +466,8 @@ void VkRenderDevice::endPass()
 
 bool VkRenderDevice::readback(rhi::TargetHandle target, QImage* out, QString* error)
 {
+    // 参数错误（输出为空、还有 pass 未结束、目标无效）只报错、不改录制状态：调用方可以
+    // endPass() 之后重试，录制里已有的 pass 仍然有效。
     if (out == nullptr)
     {
         setError(error, QStringLiteral("readback 输出为空"));
@@ -484,6 +492,9 @@ bool VkRenderDevice::readback(rhi::TargetHandle target, QImage* out, QString* er
             createHostBuffer(*m_context, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, error);
         if (!buffer.has_value())
         {
+            // 本帧已经录了 pass 却拿不到回读缓冲：这一帧无法交付，丢弃录制，
+            // 否则下一次 beginPass 会接在半截命令缓冲后面，把两帧混在一起提交
+            discardFrame();
             return false;
         }
         object->readback = std::move(*buffer);
@@ -500,8 +511,11 @@ bool VkRenderDevice::readback(rhi::TargetHandle target, QImage* out, QString* er
     toTransfer.to = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     toTransfer.srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     toTransfer.dstAccess = VK_ACCESS_TRANSFER_READ_BIT;
-    toTransfer.srcStage =
-        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    // 同一帧里这个目标可能已经被顶点 / 片元着色器采样过（乒乓 pass 输出留到主 pass 再用），
+    // 那些读也必须先完成，否则回读的写会与之前的采样竞争
+    toTransfer.srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                          VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
     toTransfer.dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     recordTransition(vk, m_frameCmd, toTransfer);
 
@@ -520,8 +534,10 @@ bool VkRenderDevice::readback(rhi::TargetHandle target, QImage* out, QString* er
     toRead.srcAccess = VK_ACCESS_TRANSFER_READ_BIT;
     toRead.dstAccess = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     toRead.srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    toRead.dstStage =
-        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    // 采样器绑定声明为「顶点 + 片元」两个阶段（见 createSetLayout），因此转回可采样布局后
+    // 必须同时对接顶点与片元的读，不能只写片元阶段
+    toRead.dstStage = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     recordTransition(vk, m_frameCmd, toRead);
 
     // 复制结果对主机读可见
@@ -755,5 +771,23 @@ void VkRenderDevice::resetFrame()
     m_frameTargets.clear();
     m_framePipelines.clear();
     m_recording = false;
+}
+
+void VkRenderDevice::discardFrame()
+{
+    if (m_context && m_context->device() != VK_NULL_HANDLE && m_recording)
+    {
+        const VolkDeviceTable& vk = m_context->vk();
+        if (!m_passTarget.isNull())
+        {
+            // 录制停在 render pass 中间：先结束它，命令缓冲才能安全地重置
+            vk.vkCmdEndRenderPass(m_frameCmd);
+        }
+        // 重置即丢弃整段录制，之后 beginPass() 会从干净的帧命令缓冲重新开始
+        vk.vkResetCommandBuffer(m_frameCmd, 0);
+    }
+    m_passTarget.reset();
+    m_passTargetId = 0;
+    resetFrame();
 }
 }  // namespace my_dock::wallpaper::vulkan

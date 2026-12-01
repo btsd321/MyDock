@@ -105,6 +105,8 @@ DeviceObject<VkDescriptorSetLayout> createSetLayout(VkContext& context,
  *         - Translucent：着色器输出非预乘颜色，颜色 `src × srcA + dst × (1 - srcA)`，
  *           alpha `srcA + dstA × (1 - srcA)`，结果仍是预乘；
  *         - Additive：颜色 `src × srcA + dst`，目标 alpha 不变。
+ * @note 不写 `default` 分支：给 `rhi::BlendMode` 加枚举值时 `-Wswitch` / C4062 会直接报错，
+ *       不会静默按 Normal 处理。枚举值越界（实际不会发生）时保持默认的不混合。
  */
 VkPipelineColorBlendAttachmentState blendState(rhi::BlendMode mode)
 {
@@ -133,7 +135,6 @@ VkPipelineColorBlendAttachmentState blendState(rhi::BlendMode mode)
             state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             break;
         case rhi::BlendMode::Normal:
-        default:
             state.blendEnable = VK_TRUE;
             state.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
             state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -218,6 +219,15 @@ DeviceObject<VkPipeline> createGraphicsPipeline(VkContext& context, const Pipeli
 }
 }  // namespace
 
+/**
+ * @brief 编译两个阶段并创建完整图形管线（着色器模块 + 描述符集布局 + 管线布局 + 管线）。
+ * @param context 上下文。
+ * @param desc 固定功能状态（目前只用到混合模式）。
+ * @param program 规范化后的着色器程序。
+ * @param renderPass 管线使用的 render pass。
+ * @param error 失败原因，可为 nullptr。
+ * @return 管线对象；任一环节失败返回空指针（已创建的中间对象由 RAII 释放）。
+ */
 QSharedPointer<PipelineObject> buildPipeline(VkContext& context, const rhi::PipelineDesc& desc,
                                              const rhi::ShaderProgram& program,
                                              VkRenderPass renderPass, QString* error)
