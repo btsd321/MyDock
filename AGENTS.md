@@ -106,8 +106,9 @@ assets/    图标与内置皮肤（skins/<id>/skin.json + 背景 PNG，PNG 由 s
 - 代码签名：在 `.env` 设置 `MYDOCK_SIGN_THUMBPRINT` 后，`build.ps1 -Preset release` 与
   `package.ps1` 会自动签三个 exe 与 MSI（package 先签 exe 再压 ZIP，MSI 单独签）；
   `-NoSign` 可跳过。`scripts/sign.ps1` 可单独签；私钥/PFX 密码不入库，`.env` 只放指纹。
-- CI：`.github/workflows/release.yml` 在推送 `v*` 标签（或手动触发）时构建并创建
-  GitHub Release；首次构建 Qt 较慢，缓存 `build/release/vcpkg_installed` 后是分钟级。
+- CI：`.github/workflows/release.yml` **只在推送 `v*` 标签时**触发（没有 `workflow_dispatch`，重跑用该次运行的 “Re-run jobs”）：
+  校验标签与 `project(VERSION)` 一致 → 构建并创建 / 更新 GitHub Release；首次构建 Qt 较慢，
+  缓存 `build/release/vcpkg_installed` 后是分钟级。
 
 ## 测试
 
