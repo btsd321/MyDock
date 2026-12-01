@@ -109,7 +109,11 @@ VkContext::~VkContext()
     QMutexLocker locker(&volkMutex());
     if (m_device != VK_NULL_HANDLE)
     {
-        m_vk.vkDeviceWaitIdle(m_device);
+        // 设备丢失时队列上可能还有未完成的提交，vkDeviceWaitIdle 会一直阻塞，跳过等待
+        if (!m_lost)
+        {
+            m_vk.vkDeviceWaitIdle(m_device);
+        }
         if (m_fence != VK_NULL_HANDLE)
         {
             m_vk.vkDestroyFence(m_device, m_fence, nullptr);
@@ -345,7 +349,12 @@ bool VkContext::endOneShot(VkCommandBuffer cmd, QString* error)
     {
         ok = submitAndWait(cmd, error);
     }
-    m_vk.vkFreeCommandBuffers(m_device, m_commandPool, 1, &cmd);
+    if (ok)
+    {
+        m_vk.vkFreeCommandBuffers(m_device, m_commandPool, 1, &cmd);
+    }
+    // 提交失败（超时或设备丢失）时命令缓冲可能仍在队列上，释放它是非法用法；
+    // 留给命令池在上下文销毁时统一回收。
     return ok;
 }
 

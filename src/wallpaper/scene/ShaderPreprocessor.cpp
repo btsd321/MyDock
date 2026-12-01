@@ -944,8 +944,9 @@ std::optional<QByteArray> preprocessConditionals(const QByteArray& source,
         }
         else if (active)
         {
-            // #define / #undef 照常记账；其他指令（#pragma 等）原样保留
-            keep = true;
+            // #define / #undef 照常记账；其他指令（#pragma 等）原样保留。
+            // `#version` 丢弃：改写后的程序由翻译器自己给出 `#version 450`，留着会重复。
+            keep = name != "version";
             if (name == "define" && !recordDefine(rest, &macros))
             {
                 failure = QStringLiteral("#define 缺少合法的宏名");

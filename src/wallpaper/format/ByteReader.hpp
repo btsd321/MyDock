@@ -42,6 +42,9 @@ public:
     {
     }
 
+    /// @brief 禁止绑定临时 QByteArray：视图不持有数据，临时对象销毁后指针会悬垂。
+    ByteReader(QByteArray&& bytes) = delete;
+
     /// @brief 之前的读取是否全部成功。
     bool ok() const
     {

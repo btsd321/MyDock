@@ -222,7 +222,13 @@ bool parseDeclaration(const QByteArray& line, Declaration* declaration, bool* ma
     {
         return false;
     }
-    const qsizetype commentAt = trimmed.indexOf("//");
+    // 行尾注释既可能是 `//`，也可能是 `/* … */`；声明本身只取注释之前的部分
+    qsizetype commentAt = trimmed.indexOf("//");
+    const qsizetype blockAt = trimmed.indexOf("/*");
+    if (blockAt >= 0 && (commentAt < 0 || blockAt < commentAt))
+    {
+        commentAt = blockAt;
+    }
     const QByteArray code = (commentAt < 0 ? trimmed : trimmed.left(commentAt)).trimmed();
     static const QRegularExpression kPattern(QStringLiteral(
         R"(^(uniform|varying|attribute)\s+(?:(?:lowp|mediump|highp)\s+)?([A-Za-z_]\w*)\s+)"
@@ -243,8 +249,25 @@ bool parseDeclaration(const QByteArray& line, Declaration* declaration, bool* ma
     declaration->type = match.captured(2).toUtf8();
     declaration->name = match.captured(3).toUtf8();
     declaration->arrayLength = match.captured(4).isEmpty() ? 0 : match.captured(4).toInt();
-    declaration->annotation =
-        commentAt < 0 ? QJsonObject() : parseAnnotation(trimmed.mid(commentAt + 2));
+    if (commentAt < 0)
+    {
+        declaration->annotation = QJsonObject();
+    }
+    else if (trimmed.mid(commentAt, 2) == QByteArrayLiteral("//"))
+    {
+        declaration->annotation = parseAnnotation(trimmed.mid(commentAt + 2));
+    }
+    else
+    {
+        // 块注释注解：去掉结尾的 `*/` 后按 JSON 解析
+        QByteArray block = trimmed.mid(commentAt + 2);
+        const qsizetype closeAt = block.lastIndexOf("*/");
+        if (closeAt >= 0)
+        {
+            block.truncate(closeAt);
+        }
+        declaration->annotation = parseAnnotation(block);
+    }
     return true;
 }
 
@@ -912,7 +935,10 @@ WeShaderAnnotations scanShaderAnnotations(const QByteArray& vertex, const QByteA
                 if (!combo.isEmpty() && !annotations.comboDefaults.contains(combo))
                 {
                     annotations.comboDefaults.insert(
-                        combo, value.isEmpty() ? 0 : static_cast<qint32>(std::round(value.at(0))));
+                        combo, value.isEmpty()
+                                   ? 0
+                                   : static_cast<qint32>(qBound(
+                                         -2147483647.0, std::round(value.at(0)), 2147483647.0)));
                 }
                 continue;
             }

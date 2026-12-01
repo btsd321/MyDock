@@ -184,7 +184,8 @@ bool FrameScaler::convert(AVFrame* frame, const QSize& target, QImage* image, QS
     }
     if (hasAlpha)
     {
-        output.convertTo(QImage::Format_ARGB32_Premultiplied);
+        // 源带 alpha 时 swscale 给出非预乘 ARGB，转成预乘后再交出（调用方按预乘格式使用）
+        output = output.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     }
     *image = std::move(output);
     return true;

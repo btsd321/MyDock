@@ -67,6 +67,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QStringView>
 #include <QTimer>
 #include <QWidget>
 #include <QtMath>

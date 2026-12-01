@@ -56,6 +56,7 @@ qint32 maxMipLevels(QSize size);
  * @param error 失败原因，可为 nullptr。
  * @return 合法返回 true；尺寸为空或超过 `kMaxTextureEdge`、mip 级数越界、
  *         数据级数或每级字节数不符、对非 Rgba8 格式请求生成 mip 时返回 false。
+ * @note 请求生成 mip（`desc.generateMipmaps`）时只接受第 0 级数据，其余级由后端生成。
  */
 bool validateTexture(const TextureDesc& desc, const TextureData& data, QString* error);
 

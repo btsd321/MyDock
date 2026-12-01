@@ -89,7 +89,11 @@ void blankJsonExtensions(QByteArray& body)
         }
         if (current == '/' && next == '*')
         {
-            // 块注释里的换行保留，便于对照行号；未闭合的注释一直清到文件末尾
+            // 块注释里的换行保留，便于对照行号；未闭合的注释一直清到文件末尾。
+            // 先吃掉开头两个字符，避免内容以 `/` 开头（如 `/*/x*/`）时把 `/` 当成结束标记。
+            body[index] = ' ';
+            body[index + 1] = ' ';
+            index += 2;
             while (index < size &&
                    !(body.at(index) == '*' && index + 1 < size && body.at(index + 1) == '/'))
             {
@@ -102,7 +106,11 @@ void blankJsonExtensions(QByteArray& body)
             if (index < size)
             {
                 body[index] = ' ';
-                body[index + 1] = ' ';
+                // 未闭合的注释可能正好停在末尾，第二个字符要先确认还在范围内
+                if (index + 1 < size)
+                {
+                    body[index + 1] = ' ';
+                }
                 ++index;
             }
             continue;
@@ -194,8 +202,10 @@ std::optional<qreal> readNumber(const QJsonValue& value)
     {
         return std::nullopt;
     }
-    if (!std::isfinite(number))
+    if (!std::isfinite(number) ||
+        qAbs(number) > static_cast<qreal>(std::numeric_limits<float>::max()))
     {
+        // 调用方一律按 32 位浮点使用：先在这里挡掉超出 float 范围的值，避免窄化转换的未定义行为
         return std::nullopt;
     }
     return number;

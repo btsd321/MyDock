@@ -132,8 +132,9 @@ QHash<QString, qint32> overrideCombos(const QJsonValue& value)
         const QList<qreal> number = parseShaderValue(it.value());
         if (!number.isEmpty())
         {
-            combos.insert(it.key(), static_cast<qint32>(std::round(
-                                        qBound(-2147483647.0, number.at(0), 2147483647.0))));
+            combos.insert(
+                it.key(),
+                static_cast<qint32>(std::round(qBound(-2147483647.0, number.at(0), 2147483647.0))));
         }
     }
     return combos;
@@ -324,7 +325,8 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
     {
         if (fbo.scale < 1 || fbo.scale > kMaxEffectFboScale)
         {
-            setError(error, QStringLiteral("FBO %1 的缩小倍数非法：%2").arg(fbo.name).arg(fbo.scale));
+            setError(error,
+                     QStringLiteral("FBO %1 的缩小倍数非法：%2").arg(fbo.name).arg(fbo.scale));
             return std::nullopt;
         }
         if (!fbo.name.startsWith(kRenderTargetPrefix) || fboNames.contains(fbo.name))
@@ -337,8 +339,12 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
     }
 
     const IncludeResolver includes = [&reader, &directory](const QString& name)
-    { return readFirst(reader, candidatePaths(QStringLiteral("shaders/") + name, directory)); };
+    {
+        return readFirst(reader, candidatePaths(QStringLiteral("shaders/") + name, directory));
+    };
 
+    // 上一个 pass 的输出目标：槽 0 默认取「链上最近输出」，若与本 pass 的目标相同就是反馈回路
+    QString previousTarget;
     for (qsizetype index = 0; index < document->passMaterials.size(); ++index)
     {
         const QString passName = QStringLiteral("pass %1").arg(index);
@@ -377,7 +383,8 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
         {
             const QString path =
                 QStringLiteral("shaders/") + materialPass.shader + QLatin1String(extensions[stage]);
-            const std::optional<QByteArray> raw = readFirst(reader, candidatePaths(path, directory));
+            const std::optional<QByteArray> raw =
+                readFirst(reader, candidatePaths(path, directory));
             if (!raw.has_value())
             {
                 setError(error, QStringLiteral("%1 的着色器缺失：%2").arg(passName, path));
@@ -391,7 +398,8 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
                 return std::nullopt;
             }
             QString includeError;
-            const std::optional<QByteArray> expanded = expandIncludes(*raw, includes, &includeError);
+            const std::optional<QByteArray> expanded =
+                expandIncludes(*raw, includes, &includeError);
             if (!expanded.has_value())
             {
                 setError(error, QStringLiteral("%1：%2").arg(passName, includeError));
@@ -429,7 +437,8 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
         {
             if (it.key() >= rhi::kMaxTextureSlots)
             {
-                setError(error, QStringLiteral("%1 绑定的纹理槽越界：%2").arg(passName).arg(it.key()));
+                setError(error,
+                         QStringLiteral("%1 绑定的纹理槽越界：%2").arg(passName).arg(it.key()));
                 return std::nullopt;
             }
         }
@@ -465,8 +474,10 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
         }
 
         QString translateError;
-        const std::optional<WeProgram> program = translateCached(
-            materialPass.shader, sources[0], sources[1], combos, cache, &translateError);
+        // 缓存键带上 effect 目录：同名着色器在不同 effect 目录下可能是不同源码
+        const std::optional<WeProgram> program =
+            translateCached(directory + materialPass.shader, sources[0], sources[1], combos, cache,
+                            &translateError);
         if (!program.has_value())
         {
             setError(error, QStringLiteral("%1：%2").arg(passName, translateError));
@@ -491,10 +502,9 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
                 QString inputError;
                 if (!resolveNamedInput(name, fboNames, directory, &input, &inputError))
                 {
-                    setError(error, QStringLiteral("%1 纹理槽 %2：%3")
-                                        .arg(passName)
-                                        .arg(slot)
-                                        .arg(inputError));
+                    setError(
+                        error,
+                        QStringLiteral("%1 纹理槽 %2：%3").arg(passName).arg(slot).arg(inputError));
                     return std::nullopt;
                 }
             }
@@ -515,14 +525,25 @@ std::optional<EffectPlan> planEffect(const format::SceneEffect& effect, const As
             }
             if (input.kind == EffectInputKind::Fbo && input.fbo == passPlan.target)
             {
-                setError(error, QStringLiteral("%1 读写同一个渲染目标：%2")
-                                    .arg(passName, passPlan.target));
+                setError(
+                    error,
+                    QStringLiteral("%1 读写同一个渲染目标：%2").arg(passName, passPlan.target));
                 return std::nullopt;
             }
+        }
+        // 槽 0 的 Current 指向链上最近输出：上一个 pass 写过同一个 FBO 时，本 pass 会在
+        // 采样自己正在写的目标（反馈回路，Vulkan 会报错或按未定义行为处理）
+        if (!passPlan.target.isEmpty() && passPlan.target == previousTarget &&
+            passPlan.inputs[0].kind == EffectInputKind::Current)
+        {
+            setError(error,
+                     QStringLiteral("%1 读写同一个渲染目标：%2").arg(passName, passPlan.target));
+            return std::nullopt;
         }
         passPlan.baseUniforms = baseUniformBlock(*program, materialPass.constants, sceneConstants);
         plan.usesTime = plan.usesTime || program->usesTime;
         plan.passes.append(passPlan);
+        previousTarget = passPlan.target;
     }
     return plan;
 }

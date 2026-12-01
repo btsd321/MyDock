@@ -111,11 +111,20 @@ WallpaperHostSession::WallpaperHostSession(const QString& cacheDir, QObject* par
 
 WallpaperHostSession::~WallpaperHostSession()
 {
+    // 连接的生命周期长于会话：先摘掉捕获 this 的回调，避免之后回调进已销毁的会话
+    if (m_connection != nullptr)
+    {
+        m_connection->setRequestHandler({});
+        m_connection->setShutdownHandler({});
+    }
     shutdown();
     m_thread.quit();
     if (!m_thread.wait(kThreadStopTimeoutMs))
     {
+        // 线程还在跑时销毁 QThread 是 Qt 的致命错误：先终止再等，避免整个进程 abort
         qCWarning(lcWallpaperSession) << "producer thread did not stop in time";
+        m_thread.terminate();
+        m_thread.wait();
     }
 }
 

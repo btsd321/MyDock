@@ -357,8 +357,9 @@ void ProcessSupervisor::onProcessFinished(qint32 exitCode, QProcess::ExitStatus 
     qCInfo(lcIpcSupervisor) << "child process exited, code" << exitCode << "status"
                             << static_cast<qint32>(exitStatus);
     m_handshakeTimer->stop();
-    m_channel->detach();
+    // 先上报在途请求再断开：detach() 会清空待响应表，顺序反过来业务层就收不到失败
     m_channel->failAllPending(normalClose ? m_options.texts.closed : m_options.texts.exited);
+    m_channel->detach();
 
     if (normalClose)
     {
@@ -419,6 +420,16 @@ void ProcessSupervisor::failProtocol(const QString& reason)
 void ProcessSupervisor::onHandshakeSucceeded(qint32 peerPid, const QJsonObject& helloParams)
 {
     m_handshakeTimer->stop();
+    if (m_shuttingDown || m_state == State::Stopped || m_state == State::GaveUp)
+    {
+        // 关闭流程或终态里迟到的握手：不再进入 Ready，按断开收尾
+        qCInfo(lcIpcSupervisor) << "ignoring handshake while" << static_cast<qint32>(m_state);
+        m_channel->failAllPending(m_options.texts.disconnected);
+        m_channel->detach();
+        return;
+    }
+    // 一次成功的握手说明子进程恢复可用：退避档位回到初始值（崩溃预算窗口不变）
+    m_policy.resetBackoff();
     m_helloParams = helloParams;
     setState(State::Ready);
     m_channel->startHeartbeat();

@@ -22,6 +22,7 @@
 #include <QString>
 #include <QtGlobal>
 #include <QtMath>
+#include <cmath>
 #include <variant>
 
 #include "wallpaper/RenderBackend.hpp"
@@ -135,8 +136,18 @@ inline QSize backdropFrameSize(const PlaybackSpec& spec)
     // 与 win::renderWallpaper 相同的线性插值：强度 0 不降采样，强度 100 降到 1/16
     const qreal factor = 1.0 + (static_cast<qreal>(blur) / static_cast<qreal>(kMaxBackdropBlur)) *
                                    (kMaxBackdropBlurFactor - 1.0);
-    const qint32 width = qMax<qint32>(1, qCeil(physicalWidth / factor));
-    const qint32 height = qMax<qint32>(1, qCeil(physicalHeight / factor));
+    // `qCeil()` 返回 int：先按 qint32 上限钳制，避免超大或非有限值转成 int 的未定义行为
+    const auto toEdge = [](qreal value) -> qint32
+    {
+        if (!std::isfinite(value))
+        {
+            return 1;
+        }
+        const qreal rounded = std::ceil(value);
+        return qMax<qint32>(1, static_cast<qint32>(qMin<qreal>(rounded, 2147483647.0)));
+    };
+    const qint32 width = toEdge(physicalWidth / factor);
+    const qint32 height = toEdge(physicalHeight / factor);
     if (qint64{width} * qint64{height} > kMaxBackdropFramePixels)
     {
         return {};
