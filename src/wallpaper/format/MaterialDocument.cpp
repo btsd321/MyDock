@@ -23,6 +23,7 @@
 #include <QtGlobal>
 
 #include "wallpaper/format/FormatError.hpp"
+#include "wallpaper/format/FormatLimits.hpp"
 #include "wallpaper/format/JsonValues.hpp"
 #include "wallpaper/format/MaterialDocument.hpp"
 
@@ -188,6 +189,12 @@ std::optional<MaterialDocument> parseMaterialDocument(const QByteArray& json, QS
     {
         if (element.isObject())
         {
+            if (material.passes.size() >= kMaxMaterialPasses)
+            {
+                setFormatError(
+                    error, QStringLiteral("材质 json 的 pass 超过 %1 个").arg(kMaxMaterialPasses));
+                return std::nullopt;
+            }
             material.passes.append(parsePass(element.toObject()));
         }
     }
@@ -214,6 +221,9 @@ std::optional<EffectDocument> parseEffectDocument(const QByteArray& json, QStrin
     {
         if (!element.isObject())
         {
+            // 非对象元素也占一个下标：场景 json 的 pass 覆盖按原数组下标对应，不能整体错位
+            effect.passMaterials.append(QString());
+            effect.passOverrides.append(MaterialPass());
             continue;
         }
         const QJsonObject object = element.toObject();

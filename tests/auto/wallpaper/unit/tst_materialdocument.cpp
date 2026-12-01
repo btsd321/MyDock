@@ -162,8 +162,10 @@ void MaterialDocumentTest::parseEffect_wrongTypes_skipped()
                                             nullptr);
     QVERIFY(effect.has_value());
     QVERIFY(effect->name.isEmpty());
-    QCOMPARE(effect->passMaterials.size(), 1);
+    // 非对象元素占一个下标：passMaterials/passOverrides 与原数组一一对应，不做压缩
+    QCOMPARE(effect->passMaterials.size(), 2);
     QVERIFY(effect->passMaterials.at(0).isEmpty());
+    QVERIFY(effect->passMaterials.at(1).isEmpty());
     QVERIFY(effect->passOverrides.at(0).binds.isEmpty());
     QCOMPARE(effect->fbos.size(), 1);
     QCOMPARE(effect->fbos.at(0).scale, 1);

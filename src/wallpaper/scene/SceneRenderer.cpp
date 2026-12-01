@@ -323,16 +323,17 @@ const QStringList kIdentityMatrixUniforms{
  * @brief 写 effect pass 的内置 uniform。
  * @param program 改写结果。
  * @param timeMs 场景时间（毫秒）。
+ * @param frameSeconds 距上一帧的秒数（第一帧按 1/30 秒）。
  * @param targetSize 本 pass 输出目标的像素尺寸。
  * @param block uniform 块。
  * @note 纹理分辨率由调用方按实际绑定的纹理写入。
  */
-void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, QSize targetSize,
-                         QByteArray* block)
+void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, qreal frameSeconds,
+                         QSize targetSize, QByteArray* block)
 {
     const qreal seconds = static_cast<qreal>(qMax<qint64>(0, timeMs)) / 1000.0;
     writeWeUniformByName(program, QStringLiteral("g_Time"), {seconds}, block);
-    writeWeUniformByName(program, QStringLiteral("g_Frametime"), {1.0 / 30.0}, block);
+    writeWeUniformByName(program, QStringLiteral("g_Frametime"), {frameSeconds}, block);
     writeWeUniformByName(program, QStringLiteral("g_PointerPosition"), {0.5, 0.5}, block);
     writeWeUniformByName(program, QStringLiteral("g_PointerPositionLast"), {0.5, 0.5}, block);
     writeWeUniformByName(program, QStringLiteral("g_ParallaxPosition"), {0.5, 0.5}, block);
@@ -398,28 +399,6 @@ void writeUniform(const rhi::ShaderProgram& program, const QString& name, const 
     }
 }
 
-/**
- * @brief 生成内置图层着色器的 uniform 块。
- * @param program 内置图层程序。
- * @param mvp 模型视图投影矩阵。
- * @param color 颜色乘子与透明度。
- * @param uv 纹理坐标矩形（xy 偏移、zw 缩放）。
- * @return uniform 块。
- */
-QByteArray layerUniforms(const rhi::ShaderProgram& program, const QMatrix4x4& mvp,
-                         const std::array<float, 4>& color, const QRectF& uv)
-{
-    QByteArray block(program.uniformBlockBytes, '\0');
-    const std::array<float, 4> uvRect{static_cast<float>(uv.x()), static_cast<float>(uv.y()),
-                                      static_cast<float>(uv.width()),
-                                      static_cast<float>(uv.height())};
-    // QMatrix4x4 按列主序存放，与 GLSL std140 的 mat4 默认布局一致
-    writeUniform(program, QStringLiteral("g_ModelViewProjectionMatrix"), mvp.constData(), 16,
-                 &block);
-    writeUniform(program, QStringLiteral("g_Color"), color.data(), 4, &block);
-    writeUniform(program, QStringLiteral("g_UvRect"), uvRect.data(), 4, &block);
-    return block;
-}
 }  // namespace
 
 /**
@@ -442,6 +421,7 @@ struct SceneRenderer::Impl
     QSize sceneSize;                         ///< 构图尺寸
     bool animated{false};                    ///< 是否含 GIF 动画纹理
     bool effectsAnimated{false};             ///< 是否有可执行的 effect 引用 `g_Time`
+    qint64 lastFrameTimeMs{-1};              ///< 上一帧的场景时间，用于算 g_Frametime
     WeProgramCache programCache;             ///< effect 着色器改写缓存（按 combo 取值区分）
     std::map<QString, rhi::ScopedHandle<PipelineHandle>>
         effectPipelines;                             ///< 着色器缓存键 → effect 管线
@@ -527,10 +507,31 @@ struct SceneRenderer::Impl
                 QStringLiteral("封装图像尺寸非法：%1x%2").arg(size.width()).arg(size.height()));
             return {};
         }
+        // 边长合法不代表解码后的大小可接受：一张小体积 PNG 可以声明 16384²，
+        // 解码后是 1 GiB。先按声明尺寸卡住总字节数，解码后再按实际尺寸复核。
+        const qint64 budget = static_cast<qint64>(format::kMaxPkgEntryBytes);
+        const auto decodedBytes = [](QSize imageSize) -> qint64
+        {
+            return static_cast<qint64>(imageSize.width()) * imageSize.height() * 4;
+        };
+        if (decodedBytes(size) > budget)
+        {
+            setError(
+                error,
+                QStringLiteral("封装图像解码后过大：%1x%2").arg(size.width()).arg(size.height()));
+            return {};
+        }
         QImage decoded = reader.read();
         if (decoded.isNull())
         {
             setError(error, QStringLiteral("封装图像解码失败：%1").arg(reader.errorString()));
+            return {};
+        }
+        if (decodedBytes(decoded.size()) > budget)
+        {
+            setError(error, QStringLiteral("封装图像解码后过大：%1x%2")
+                                .arg(decoded.width())
+                                .arg(decoded.height()));
             return {};
         }
         decoded = decoded.convertToFormat(QImage::Format_RGBA8888);
@@ -995,17 +996,19 @@ struct SceneRenderer::Impl
      * @return 成功返回 true。
      */
     bool runEffects(qint32 layerIndex, const PreparedLayer& prepared, QSize baseSize, qint64 timeMs,
-                    LayerDrawInput* out, QString* error)
+                    qreal frameSeconds, LayerDrawInput* out, QString* error)
     {
-        // FBO 目标按名字分槽：不同 effect 里同下标的 FBO 是两个不同的目标，池键不能只看下标
+        // FBO 目标按「effect 序号 + FBO 名」分槽：FBO 名只在声明它的 effect 内有意义，
+        // 两个 effect 各声明一个同名 FBO 时必须是两个不同的目标
         QHash<QString, qint32> fboSlots;
-        for (const PreparedEffect& effect : std::as_const(prepared.effects))
+        for (qsizetype effectIndex = 0; effectIndex < prepared.effects.size(); ++effectIndex)
         {
-            for (const EffectFboPlan& fbo : effect.fbos)
+            for (const EffectFboPlan& fbo : prepared.effects.at(effectIndex).fbos)
             {
-                if (!fboSlots.contains(fbo.name))
+                const QString key = QStringLiteral("%1/%2").arg(effectIndex).arg(fbo.name);
+                if (!fboSlots.contains(key))
                 {
-                    fboSlots.insert(fbo.name, static_cast<qint32>(fboSlots.size()));
+                    fboSlots.insert(key, static_cast<qint32>(fboSlots.size()));
                 }
             }
         }
@@ -1025,8 +1028,9 @@ struct SceneRenderer::Impl
             }
             currentTexture = device->targetTexture(found->second.target.get());
         }
-        for (const PreparedEffect& effect : std::as_const(prepared.effects))
+        for (qsizetype effectIndex = 0; effectIndex < prepared.effects.size(); ++effectIndex)
         {
+            const PreparedEffect& effect = prepared.effects.at(effectIndex);
             const auto fboIndex = [&effect](const QString& name) -> qint32
             {
                 for (qsizetype index = 0; index < effect.fbos.size(); ++index)
@@ -1037,6 +1041,12 @@ struct SceneRenderer::Impl
                     }
                 }
                 return -1;
+            };
+            // FBO 名只在声明它的 effect 内有效，池槽按「effect 序号 + 名字」定位
+            const auto fboPoolSlot = [&fboSlots, effectIndex](const QString& name) -> qint32
+            {
+                return kFboPoolSlotBase +
+                       fboSlots.value(QStringLiteral("%1/%2").arg(effectIndex).arg(name));
             };
             // `previous` 在整个 effect 内固定指向进入该 effect 时的链输出
             const TextureHandle effectInputTexture = currentTexture;
@@ -1069,7 +1079,7 @@ struct SceneRenderer::Impl
                     {
                         continue;
                     }
-                    targetSlot = kFboPoolSlotBase + fboSlots.value(pass.plan.target);
+                    targetSlot = fboPoolSlot(pass.plan.target);
                     passTargetSize = fboSize(baseSize, effect.fbos.at(index).scale);
                 }
                 PooledTarget* pooled =
@@ -1083,7 +1093,8 @@ struct SceneRenderer::Impl
                 rhi::DrawCall call;
                 call.pipeline = pass.pipeline;
                 call.uniformData = pass.plan.baseUniforms;
-                writeEffectBuiltins(pass.plan.program, timeMs, passTargetSize, &call.uniformData);
+                writeEffectBuiltins(pass.plan.program, timeMs, frameSeconds, passTargetSize,
+                                    &call.uniformData);
                 for (qint32 slot = 0; slot < rhi::kMaxTextureSlots; ++slot)
                 {
                     const EffectInput& input = pass.plan.inputs.at(static_cast<size_t>(slot));
@@ -1114,8 +1125,7 @@ struct SceneRenderer::Impl
                             const qint32 boundIndex = fboIndex(input.fbo);
                             if (boundIndex >= 0)
                             {
-                                const qint32 boundSlot =
-                                    kFboPoolSlotBase + fboSlots.value(input.fbo);
+                                const qint32 boundSlot = fboPoolSlot(input.fbo);
                                 const auto found =
                                     effectTargets.find(EffectTargetKey{layerIndex, boundSlot});
                                 if (found != effectTargets.end())
@@ -1350,7 +1360,15 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
         impl.targetSize = targetSize;
     }
 
-    const QColor clear = impl.graph.clearEnabled ? impl.graph.clearColor : QColor(Qt::black);
+    // clearEnabled 为 false 时不清屏（`beginPass` 收到空 optional 即跳过清屏）
+    const std::optional<QColor> clear =
+        impl.graph.clearEnabled ? std::optional<QColor>(impl.graph.clearColor) : std::nullopt;
+    // g_Frametime 用实际帧间隔：时间可以往回跳（播放器 seek），结果钳到 1 ms..500 ms
+    const qreal frameSeconds =
+        impl.lastFrameTimeMs >= 0
+            ? qBound(0.001, static_cast<qreal>(timeMs - impl.lastFrameTimeMs) / 1000.0, 0.5)
+            : 1.0 / 30.0;
+    impl.lastFrameTimeMs = timeMs;
     // effect 链要各自开 pass，必须在主目标 pass 之外先跑完，结果留到主 pass 里贴图
     QHash<qsizetype, LayerDrawInput> effectInputs;
     for (qsizetype layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
@@ -1362,7 +1380,8 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
         }
         LayerDrawInput input;
         if (!impl.runEffects(static_cast<qint32>(layerIndex), prepared,
-                             effectTargetSize(prepared.layer.size), timeMs, &input, error))
+                             effectTargetSize(prepared.layer.size), timeMs, frameSeconds, &input,
+                             error))
         {
             // 运行期失败只影响该图层的 effect：这一帧按基础纹理绘制，不丢掉整帧
             qCWarning(lcSceneRenderer).noquote()

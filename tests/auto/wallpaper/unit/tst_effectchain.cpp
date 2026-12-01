@@ -498,6 +498,16 @@ void EffectChainTest::plan_targetErrors_fail()
                                   "\"bind\":[{\"name\":\"previous\",\"index\":8}]}")),
                               material, texturedFragment()),
                     QStringLiteral("绑定的纹理槽越界"));
+    // 上一个 pass 写同一个 FBO 时，槽 0 的 Current 就是该 FBO 的纹理：反馈回路要判失败
+    verifyPlanFails(
+        makeEffect(),
+        baseFiles(effectDocument(QByteArrayLiteral("{\"material\":\"materials/demo.json\","
+                                                   "\"target\":\"_rt_A\"},") +
+                                     QByteArrayLiteral("{\"material\":\"materials/demo.json\","
+                                                       "\"target\":\"_rt_A\"}"),
+                                 QByteArrayLiteral("{\"name\":\"_rt_A\"}")),
+                  material, texturedFragment()),
+        QStringLiteral("读写同一个渲染目标"));
     QCOMPARE(kMaxTextureSlots, 8);
 }
 
@@ -565,7 +575,8 @@ void EffectChainTest::plan_cacheReusesProgram()
     const std::optional<EffectPlan> first =
         planEffect(makeEffect(), readerFor(files), &cache, &error);
     QVERIFY2(first.has_value(), qPrintable(error));
-    const QString key = programCacheKey(QStringLiteral("demo"),
+    // 缓存键带上 effect 目录：同名着色器在不同 effect 目录下可能是不同源码
+    const QString key = programCacheKey(QStringLiteral("effects/demo/demo"),
                                         QHash<QString, qint32>{{QStringLiteral("HAS_TEXTURE"), 1}});
     QCOMPARE(cache.programs.size(), 1);
     QVERIFY(cache.programs.contains(key));

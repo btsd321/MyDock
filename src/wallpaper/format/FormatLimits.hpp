@@ -41,4 +41,7 @@ inline constexpr qint64 kMaxJsonDocumentBytes = qint64{32} * 1024 * 1024;
 
 /// 场景对象树的最大对象数。
 inline constexpr qint32 kMaxSceneObjects = 4096;
+
+/// 一个材质文件最多的 pass 数；effect 的 pass 另有上限（`scene::kMaxEffectPasses`）。
+inline constexpr qint32 kMaxMaterialPasses = 64;
 }  // namespace my_dock::wallpaper::format

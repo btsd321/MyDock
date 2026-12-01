@@ -91,6 +91,8 @@ void logInfo(MSIHANDLE install, const std::wstring& text)
     ::MsiRecordSetStringW(record, 0, L"[1]");
     ::MsiRecordSetStringW(record, 1, line.c_str());
     ::MsiProcessMessage(install, INSTALLMESSAGE_INFO, record);
+    // PMSIHANDLE 只是 MSIHANDLE 的 typedef（不是自动关闭的智能句柄），必须自己关
+    ::MsiCloseHandle(record);
 }
 
 /**

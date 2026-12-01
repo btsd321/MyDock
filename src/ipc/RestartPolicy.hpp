@@ -104,6 +104,12 @@ public:
         m_consecutiveFailures = 0;
     }
 
+    /// @brief 只把退避档位清零（子进程恢复可用后调用），崩溃预算窗口保持不变。
+    void resetBackoff()
+    {
+        m_consecutiveFailures = 0;
+    }
+
     /// @brief 窗口内的崩溃次数。
     qsizetype crashCount() const
     {
