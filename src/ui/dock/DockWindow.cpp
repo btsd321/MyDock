@@ -581,7 +581,7 @@ void DockWindow::mouseMoveEvent(QMouseEvent* event)
             m_dragTarget = m_pressIndex;
             m_dragCursorMain = m_cursorMain;
             // 拖拽期间不放大：让位平移与放大位移叠加会让被拖图标与邻居一起错位
-            suppressMagnifyForDrag();
+            freezeMagnify();
             beginDragShift();
         }
         if (m_dragging)

@@ -441,17 +441,19 @@ private:
      * @brief 是否禁止悬停放大。
      * @return 禁止返回 true。
      * @note 判据比 `isDragGeometry()` 更宽：拖拽 / 外部拖入之外，让位偏移还在收回
-     *       （`m_resumeMagnifyAfterDrop`）与显示 / 隐藏位移动画期间同样禁止——前者会让
-     *       dropShift 与放大位移叠加，后者的逐帧 `setGeometry` 会与位置动画抢 `pos`。
+     *       （`m_resumeMagnifyAfterDrop`）、显示 / 隐藏位移动画期间，以及文件夹列表菜单
+     *       展开（`m_folderMenu != nullptr`）时同样禁止——最后一条是为了让图标位置固定，
+     *       菜单锚点不随光标漂。
      */
     bool magnifyBlocked() const;
 
     /**
-     * @brief 拖拽开始：立即把放大强度压到 0 并重算本帧几何。
+     * @brief 立即把放大强度压到 0 并重算本帧几何（拖拽开始 / 列表菜单展开时用）。
      * @note 用 snapTo 而不是等弹簧衰减：拖拽的第一帧就必须按静止布局命中，
-     *       否则起点一半的图标还带着放大位移，拖动落点会先跳一下。
+     *       否则起点一半的图标还带着放大位移，拖动落点会先跳一下；列表菜单同理，
+     *       锚点必须取静止矩形。
      */
-    void suppressMagnifyForDrag();
+    void freezeMagnify();
 
     /**
      * @brief 交互结束（拖拽落盘 / 外部拖入让位收回 / 隐藏滑出动画）后把放大强度交还给悬停状态。
@@ -746,9 +748,47 @@ private:
     void onFolderMenuPathsDropped(const QStringList& paths);
 
     /**
+     * @brief 列表菜单「添加子条目…」：弹出子条目编辑器，保存后刷新菜单。
+     */
+    void onFolderMenuChildAdd();
+
+    /**
+     * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
+     * @param childId 子条目 id。
+     */
+    void onFolderMenuChildEdit(const QString& childId);
+
+    /**
+     * @brief 列表菜单「删除子条目」。
+     * @param childId 子条目 id。
+     */
+    void onFolderMenuChildRemove(const QString& childId);
+
+    /**
+     * @brief 列表菜单「上移 / 下移」。
+     * @param childId 子条目 id。
+     * @param delta -1 上移、+1 下移。
+     */
+    void onFolderMenuChildMove(const QString& childId, qint32 delta);
+
+    /**
+     * @brief 列表菜单「打开文件位置」。
+     * @param childId 子条目 id。
+     */
+    void onFolderMenuChildReveal(const QString& childId);
+
+    /**
+     * @brief 把某个 Folder 的最新子列表推给打开中的菜单。
+     * @param folderIndex Folder 在主列表中的下标。
+     * @note 子列表被删空时直接收起菜单：没有内容的菜单没有意义。
+     */
+    void refreshFolderMenu(qsizetype folderIndex);
+
+    /**
      * @brief 关闭并销毁当前打开的文件夹子菜单。
      * @note 统一走 `dismiss()` + `deleteLater()`：调用点可能在 FolderMenu 自己的事件回调里，
      *       同步 delete 会析构调用栈上的对象。
+     * @note 关闭即退出「选择状态」：通知可见性控制器恢复自动隐藏，并放行悬停放大。
      */
     void closeFolderMenu();
 

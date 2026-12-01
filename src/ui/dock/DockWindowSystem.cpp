@@ -24,6 +24,7 @@
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
+#include <QProcess>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUuid>
@@ -32,6 +33,7 @@
 #include <utility>
 
 #include "core/ItemClassTraits.hpp"
+#include "core/LaunchTarget.hpp"
 #include "core/PathText.hpp"
 #include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
@@ -90,6 +92,30 @@ QString sessionDesktopIconsMarkerValueName(const QString& session)
         return win::desktopIconsMarkerValueName();
     }
     return win::desktopIconsMarkerValueName() + QLatin1Char('-') + session;
+}
+
+/**
+ * @brief 在子条目列表里按 id 找下标。
+ * @param children 子条目列表。
+ * @param id 子条目 id；空串直接返回 -1。
+ * @return 下标；找不到返回 -1。
+ * @note 列表菜单的动作都带 id 而不是下标：菜单打开期间列表可能被右键增删 / 拖入改过，
+ *       下标会漂，id 不会。
+ */
+qsizetype childIndexById(const QList<core::DockChildItem>& children, const QString& id)
+{
+    if (id.isEmpty())
+    {
+        return -1;
+    }
+    for (qsizetype i = 0; i < children.size(); ++i)
+    {
+        if (children.at(i).id == id)
+        {
+            return i;
+        }
+    }
+    return -1;
 }
 }  // namespace
 
@@ -324,7 +350,7 @@ void DockWindow::addChildItem(qsizetype folderIndex)
         return;
     }
 
-    FolderEditDialog dlg(this, nullptr);
+    FolderEditDialog dlg(m_iconLoader, m_skinManager.skin(), this, nullptr);
     if (dlg.exec() != QDialog::Accepted)
     {
         return;
@@ -455,10 +481,13 @@ void DockWindow::launchItem(const core::DockItem& item, qsizetype index)
 
 void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
 {
-    // 锚点取**变换后**的矩形：悬停放大时图标中心与尺寸都变了，菜单要挂在用户点的那一格上
-    const QRect iconRect =
-        dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
-    const QRect screenAnchor(mapToGlobal(iconRect.topLeft()), iconRect.size());
+    // 再点一次同一个列表菜单图标 = 退出「选择状态」并收起列表（开关语义）
+    if (m_folderMenu != nullptr && m_folderMenuId == item.id)
+    {
+        closeFolderMenu();
+        return;
+    }
+
     // children 为空时退回直接打开 target（旧配置 / 子项全部无效），不创建菜单
     if (item.children.isEmpty())
     {
@@ -476,6 +505,17 @@ void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
         return;
     }
 
+    // 进入「选择状态」前先把放大瞬间收回静止：图标位置固定后，菜单锚点不会再随光标漂，
+    // 用户也能稳稳点到别的图标（放大被 magnifyBlocked() 挡住，指针移动不会把它拉起来）
+    freezeMagnify();
+
+    // 锚点取**静止版面**里那一格的矩形（放大已归零，frameItemRect 给的就是静止矩形）
+    const QRect iconRect =
+        dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
+    const QRect screenAnchor(mapToGlobal(iconRect.topLeft()), iconRect.size());
+    // 整个 dock 的屏幕矩形要交给菜单当保活区：选择状态下指针会停到别的图标上
+    const QRect dockRect(mapToGlobal(QPoint(0, 0)), size());
+
     if (m_folderMenu != nullptr)
     {
         m_folderMenu->dismiss();
@@ -488,16 +528,167 @@ void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
     m_folderMenuId = item.id;
     // 子菜单跟随当前皮肤（面板配色由主 dock 传入，未传时用内置 Default）
     m_folderMenu->setSkin(m_skinManager.skin());
-    // 子菜单打开期间抑制自动隐藏（与 contextMenuEvent 路径一致）
+    // 子菜单打开期间抑制自动隐藏（与 contextMenuEvent 路径一致），并且通知可见性控制器
     cancelHide();
+    m_visibility.setFolderMenuOpen(true);
     // 拖入菜单的路径只负责交回来：写 DockModel 的地方仍然只有本类
     connect(m_folderMenu, &FolderMenu::childPathsDropped, this,
             &DockWindow::onFolderMenuPathsDropped);
     connect(m_folderMenu, &FolderMenu::closeRequested, this, &DockWindow::closeFolderMenu);
+    // 右键菜单的动作同样只发信号：增删改与落盘都在本类里做
+    connect(m_folderMenu, &FolderMenu::childEditRequested, this,
+            &DockWindow::onFolderMenuChildEdit);
+    connect(m_folderMenu, &FolderMenu::childRemoveRequested, this,
+            &DockWindow::onFolderMenuChildRemove);
+    connect(m_folderMenu, &FolderMenu::childMoveRequested, this,
+            &DockWindow::onFolderMenuChildMove);
+    connect(m_folderMenu, &FolderMenu::childRevealRequested, this,
+            &DockWindow::onFolderMenuChildReveal);
+    connect(m_folderMenu, &FolderMenu::childAddRequested, this, &DockWindow::onFolderMenuChildAdd);
     // 一次显示多少个图标来自 Dock 设置（默认 5，1–20），超出部分在菜单里滚动
     m_folderMenu->setMaxVisibleItems(m_model.settings().folderMenuVisibleItems);
     // 弹出方向由 dock 停靠边推导：底边向上、顶边向下、左边向右、右边向左
-    m_folderMenu->openAt(item.children, screenAnchor, dockEdge());
+    m_folderMenu->openAt(item.children, screenAnchor, dockEdge(), dockRect);
+}
+
+void DockWindow::onFolderMenuChildAdd()
+{
+    const qsizetype folderIndex = itemIndexById(m_folderMenuId);
+    if (folderIndex < 0)
+    {
+        // 目标 Folder 已经不在了：收掉菜单，别在空气上加子项
+        closeFolderMenu();
+        return;
+    }
+    FolderEditDialog dlg(m_iconLoader, m_skinManager.skin(), this, nullptr);
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    const core::DockChildItem child = dlg.result();
+    if (child.id.isEmpty())
+    {
+        return;
+    }
+    QList<core::DockItem> items = m_model.items();
+    items[folderIndex].children.append(child);
+    m_model.setItems(items);
+    saveItems();
+    update();
+    refreshFolderMenu(folderIndex);
+    qCInfo(lcDock) << "child item added from list menu:" << child.name;
+}
+
+void DockWindow::onFolderMenuChildEdit(const QString& childId)
+{
+    const qsizetype folderIndex = itemIndexById(m_folderMenuId);
+    const qsizetype childIndex =
+        folderIndex >= 0 ? childIndexById(m_model.items().at(folderIndex).children, childId) : -1;
+    if (folderIndex < 0 || childIndex < 0)
+    {
+        closeFolderMenu();
+        return;
+    }
+    const QList<core::DockItem> items = m_model.items();
+    const core::DockChildItem existing = items.at(folderIndex).children.at(childIndex);
+    FolderEditDialog dlg(m_iconLoader, m_skinManager.skin(), this, &existing);
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    const core::DockChildItem updated = dlg.result();
+    if (updated.id.isEmpty())
+    {
+        return;
+    }
+    QList<core::DockItem> edited = m_model.items();
+    edited[folderIndex].children[childIndex] = updated;
+    m_model.setItems(edited);
+    saveItems();
+    update();
+    refreshFolderMenu(folderIndex);
+    qCInfo(lcDock) << "child item edited from list menu:" << updated.name;
+}
+
+void DockWindow::onFolderMenuChildRemove(const QString& childId)
+{
+    const qsizetype folderIndex = itemIndexById(m_folderMenuId);
+    const qsizetype childIndex =
+        folderIndex >= 0 ? childIndexById(m_model.items().at(folderIndex).children, childId) : -1;
+    if (folderIndex < 0 || childIndex < 0)
+    {
+        closeFolderMenu();
+        return;
+    }
+    QList<core::DockItem> items = m_model.items();
+    const QString removed = items[folderIndex].children.at(childIndex).name;
+    items[folderIndex].children.removeAt(childIndex);
+    m_model.setItems(items);
+    saveItems();
+    update();
+    refreshFolderMenu(folderIndex);
+    qCInfo(lcDock) << "child item removed from list menu:" << removed;
+}
+
+void DockWindow::onFolderMenuChildMove(const QString& childId, qint32 delta)
+{
+    const qsizetype folderIndex = itemIndexById(m_folderMenuId);
+    const qsizetype childIndex =
+        folderIndex >= 0 ? childIndexById(m_model.items().at(folderIndex).children, childId) : -1;
+    QList<core::DockItem> items = m_model.items();
+    if (folderIndex < 0 || childIndex < 0)
+    {
+        closeFolderMenu();
+        return;
+    }
+    const qsizetype target = childIndex + delta;
+    if (delta == 0 || target < 0 || target >= items.at(folderIndex).children.size())
+    {
+        return;
+    }
+    items[folderIndex].children.move(childIndex, target);
+    m_model.setItems(items);
+    saveItems();
+    update();
+    refreshFolderMenu(folderIndex);
+}
+
+void DockWindow::onFolderMenuChildReveal(const QString& childId)
+{
+    const qsizetype folderIndex = itemIndexById(m_folderMenuId);
+    const qsizetype childIndex =
+        folderIndex >= 0 ? childIndexById(m_model.items().at(folderIndex).children, childId) : -1;
+    if (folderIndex < 0 || childIndex < 0)
+    {
+        return;
+    }
+    const QString target = m_model.items().at(folderIndex).children.at(childIndex).target;
+    if (core::analyzeLaunchTarget(target).kind != core::LaunchTargetKind::LocalPath)
+    {
+        return;
+    }
+    const QString nativePath = core::toUserPath(QFileInfo(target).absoluteFilePath());
+    if (!QProcess::startDetached(QStringLiteral("explorer.exe"),
+                                 QStringList{QStringLiteral("/select,"), nativePath}))
+    {
+        qCWarning(lcDock) << "reveal failed:" << nativePath;
+    }
+}
+
+void DockWindow::refreshFolderMenu(qsizetype folderIndex)
+{
+    if (m_folderMenu == nullptr || folderIndex < 0 || folderIndex >= itemCount())
+    {
+        return;
+    }
+    const QList<core::DockChildItem> children = m_model.items().at(folderIndex).children;
+    if (children.isEmpty())
+    {
+        // 子项清空：菜单没有可显示的内容，直接收起（与 FolderMenu::refresh 的口径一致）
+        closeFolderMenu();
+        return;
+    }
+    m_folderMenu->refresh(children);
 }
 
 void DockWindow::openTarget(const core::DockItem& item)

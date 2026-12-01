@@ -335,6 +335,9 @@ void DockWindow::closeFolderMenu()
     // 同步 delete 会析构调用栈上的发送者，统一 deleteLater
     m_folderMenu->deleteLater();
     m_folderMenu = nullptr;
+    // 退出「选择状态」：恢复自动隐藏与悬停放大（magnifyBlocked 已经不再拦）
+    m_visibility.setFolderMenuOpen(false);
+    resumeMagnify();
     if (!cursorOverDock())
     {
         scheduleHide();
