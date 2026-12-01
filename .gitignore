@@ -57,6 +57,11 @@ ui_*.h
 .env.*
 !.env.example
 
+# ===== 代码签名证书（私钥/PFX 绝不入库；.cer 也默认忽略）=====
+*.pfx
+*.pvk
+*.cer
+
 # ===== 系统与编辑器 =====
 .DS_Store
 Thumbs.db

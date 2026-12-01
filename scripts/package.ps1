@@ -37,6 +37,9 @@
 .PARAMETER StopRunning
     构建前结束正在运行的 dock，等价于 build.ps1 -StopRunning。
 
+.PARAMETER NoSign
+    跳过自动代码签名。默认在 .env 配置 MYDOCK_SIGN_THUMBPRINT 时，给三个 exe 与 MSI 签名。
+
 .PARAMETER OutputDir
     产物目录，默认 <repo>/dist（已被 .gitignore 忽略）。
 
@@ -55,6 +58,8 @@ param(
     [switch]$SkipRuntime,
 
     [switch]$StopRunning,
+
+    [switch]$NoSign,
 
     [string]$OutputDir
 )
@@ -222,11 +227,32 @@ if (-not $SkipBuild)
     {
         $buildArgs['StopRunning'] = $true
     }
+    if ($NoSign)
+    {
+        $buildArgs['NoSign'] = $true
+    }
     & (Join-Path $PSScriptRoot 'build.ps1') @buildArgs
 }
 if (-not $SkipRuntime)
 {
     & (Join-Path $PSScriptRoot 'pack-runtime.ps1') -Preset $preset
+}
+
+# Release exe 先签再进 staging：ZIP 是从 staging 直接压的，ZIP 本身不能签名，
+# 只有在打包前签好 exe，解压出来的程序才带签名。build.ps1 已经签过的文件会被
+# sign.ps1 识别并跳过，不会重复访问时间戳服务器。
+if (-not $NoSign)
+{
+    if ([string]::IsNullOrWhiteSpace($env:MYDOCK_SIGN_THUMBPRINT))
+    {
+        Write-Warning '[package] MYDOCK_SIGN_THUMBPRINT 未设置，产物不签名；不需要签名时忽略此提示'
+    }
+    else
+    {
+        $signFiles = @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe') |
+            ForEach-Object { Join-Path $buildDir $_ }
+        & (Join-Path $PSScriptRoot 'sign.ps1') -Files $signFiles
+    }
 }
 
 # ---- 2. 整理运行时目录 ----
@@ -471,6 +497,12 @@ if ($msiArtifact)
 {
     Assert-MsiPerUserFlag -MsiPath $msiArtifact.FullName
     Assert-MsiInstallerOptions -MsiPath $msiArtifact.FullName
+
+    # MSI 是独立产物，EXE 已签不代表 MSI 已签；语义校验完再签，签名不会改动 MSI 数据库。
+    if (-not $NoSign -and -not [string]::IsNullOrWhiteSpace($env:MYDOCK_SIGN_THUMBPRINT))
+    {
+        & (Join-Path $PSScriptRoot 'sign.ps1') -Files @($msiArtifact.FullName)
+    }
 }
 
 # ZIP 内容校验：必需的运行文件在、测试产物不在。只看文件存在不足以证明能运行
