@@ -6,7 +6,8 @@
  * - `start()` / `updateSpec()` 用 `QtConcurrent::run` 在线程池里解码，GUI 线程不阻塞；
  * - 帧尺寸取 `backdropFrameSize(spec)`：模糊靠「按降采样尺寸出帧、绘制时平滑放大」实现，
  *   与 `win::renderWallpaper()` 的降采样倍数一致；
- * - 解码按「等比铺满 + 居中裁切」到帧尺寸，EXIF 方向自动转正；
+ * - 解码按「等比铺满 + 居中裁切」到帧尺寸，EXIF 方向自动转正；原图比帧小时整图解码，
+ *   缩放解码只用于降采样（不放大）；
  * - 只出一帧，`isAnimated()` 恒为 false；`pause()` / `resume()` 为空操作。
  *
  * @note 解码函数 `renderStaticFrame()` 只用 `QImage` / `QImageReader`，可以在任意线程调用。
@@ -54,15 +55,16 @@ public:
 
     /**
      * @brief 开始解码。
-     * @param spec 输出参数。
+     * @param spec 播放参数。
      * @param error 失败原因，可为 nullptr。
-     * @return 路径为空或帧尺寸无效返回 false。
+     * @return 路径为空或帧尺寸无效返回 false；否则返回 true 并在工作线程里解码
+     *         （上一次解码失败时会重新排一次）。
      */
     bool start(const PlaybackSpec& spec, QString* error) override;
 
     /**
-     * @brief 更新输出参数；帧尺寸变化时重新解码。
-     * @param spec 新参数。
+     * @brief 更新播放参数；帧尺寸变化时重新解码。
+     * @param spec 播放参数。
      */
     void updateSpec(const PlaybackSpec& spec) override;
 

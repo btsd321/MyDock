@@ -161,9 +161,11 @@ QJsonObject encodePlaybackSpec(const PlaybackSpec& spec);
 /**
  * @brief 从线上 JSON 解码播放参数。
  * @param object 线上 JSON。
- * @param spec 成功时写入；数值越界一律钳制而不是失败。
+ * @param spec 成功时写入。
  * @param error 失败原因，可为 nullptr。
- * @return 必需字段齐全返回 true。
+ * @return 必需字段齐全且取值合法返回 true：逻辑尺寸的两条边必须是正整数（不是整数、非正或
+ *         超过安全整数上限都失败，超过逻辑边上限则钳制），像素比必须是有限正数（超过上限钳制）；
+ *         `blur` 与 `maxFps` 越界只钳制，字段缺失取默认值。
  */
 bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* error);
 

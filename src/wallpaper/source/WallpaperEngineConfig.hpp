@@ -6,8 +6,8 @@
  * 结构（本机实测，并与 dsh-wallpaper-engine 的 `lib/wallpaper-scan.js` 对照）：
  * `{ "<用户名>": { "general": { "wallpaperconfig": { "selectedwallpapers":
  *     { "Monitor0": { "file": "<项目文件绝对路径>", "playlist": {...} }, ... } } } } }`
- * - 多个用户名并存时（换过 Windows 用户名），优先取与当前用户名相同的那一份，
- *   否则取第一份带 `selectedwallpapers` 的；
+ * - 多个用户名并存时（换过 Windows 用户名），优先取与当前用户名相同的那一份；那一份没有
+ *   可用选中项时，按键序取第一份有可用选中项的用户段；
  * - `file` 指向项目里的主文件（`scene.pkg` / `xxx.mp4` / `index.html`），项目目录是它的父目录。
  *
  * @note

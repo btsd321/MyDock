@@ -36,7 +36,9 @@ class WallpaperHostSupervisor final : public WallpaperHostLink
 
 public:
     /**
-     * @brief 可注入的运行参数（用例用它把程序路径与各超时换成小值）。
+     * @brief 可注入的运行参数（用例用它把程序路径、握手 / 请求 / 关闭超时、退避与崩溃预算
+     *        换成小值）。
+     * @note 心跳间隔、单次心跳超时与连续超时次数不在这里暴露，固定取 `ipc` 的默认值。
      */
     struct Options
     {
@@ -64,7 +66,7 @@ public:
      */
     explicit WallpaperHostSupervisor(const Options& options, QObject* parent = nullptr);
 
-    /// @brief 析构：先销毁通用监督者（会强制结束仍在运行的辅助进程）。
+    /// @brief 析构：摘掉通用监督者的连接后销毁它（会强制结束仍在运行的辅助进程）。
     ~WallpaperHostSupervisor() override;
 
     Q_DISABLE_COPY(WallpaperHostSupervisor)
@@ -83,9 +85,6 @@ public:
 
     /// @brief 最近一次 `processError` 的说明（`gaveUp()` 的原因）。
     QString lastError() const override;
-
-    /// @brief 当前状态。
-    ipc::ProcessSupervisor::State state() const;
 
     /**
      * @brief 发一条 dock → 宿主请求。

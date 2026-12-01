@@ -37,9 +37,17 @@ public:
      */
     static std::unique_ptr<VkContext> create(QString* error);
 
+    /**
+     * @brief 析构：等待设备空闲（已判定丢失时跳过，避免队列上的提交一直不完成把关闭卡死），
+     *        然后依次释放栅栏、命令池、VMA 分配器、逻辑设备与实例。
+     * @note 包装图像 / 缓冲 / 管线的对象必须先于本上下文析构。
+     */
     ~VkContext();
 
+    /// @brief 拷贝构造被禁止：持有独占的 Vulkan 对象。
     VkContext(const VkContext&) = delete;
+
+    /// @brief 拷贝赋值被禁止：持有独占的 Vulkan 对象。
     VkContext& operator=(const VkContext&) = delete;
 
     /// @brief 设备级函数表。
@@ -127,6 +135,7 @@ public:
     }
 
 private:
+    /// @brief 构造一个空上下文；只用 `create()` 创建，失败时由 `unique_ptr` 立即释放。
     VkContext() = default;
 
     /**

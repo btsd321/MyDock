@@ -11,8 +11,9 @@
  *   孙进程与后续读取者都拿不到它；
  * - **分帧**：`FrameCodec` 编解码；`decode()` 返回任何非 `Ok` 都断开退出（不做重同步）；
  * - **分发**：`pingMethod` 回空响应、`shutdownMethod` 先调注入的落盘回调再回响应并退出，
- *   其余 `inboundMethods` 里的方法交给注入的 `RequestHandler`；不认识的方法回
- *   `unknown_method`，`outboundMethods` 里的方法被当作请求发来按协议错误退出；
+ *   这两个方法按方法名优先处理，不需要登记进 `inboundMethods`；其余 `inboundMethods` 里的
+ *   方法交给注入的 `RequestHandler`；不认识的方法回 `unknown_method`，`outboundMethods` 里的
+ *   方法被当作请求发来按协议错误退出；
  * - **孤儿防护**：管道断开立即退出；另持有父进程句柄（`OpenProcess(SYNCHRONIZE)`）
  *   配 `QWinEventNotifier`，父进程结束时自己也退出。
  *
@@ -84,7 +85,7 @@ public:
         QString helloMethod;               ///< 握手方法名（子进程 → 父进程请求）
         QString pingMethod;                ///< 心跳方法名（父进程 → 子进程请求）
         QString shutdownMethod;            ///< 正常关闭方法名（父进程 → 子进程请求）
-        QStringList inboundMethods;        ///< 父进程 → 子进程方向的全部方法
+        QStringList inboundMethods;        ///< 父进程 → 子进程方向的业务方法（心跳与关闭不必登记）
         QStringList outboundMethods;       ///< 子进程 → 父进程方向的全部方法（握手与事件）
         QJsonObject helloParams;  ///< 握手的业务参数；`protocol` / `token` / `pid` 由本类填写
         qint32 handshakeTimeoutMs{kDefaultHandshakeTimeoutMs};  ///< 握手超时
@@ -117,9 +118,10 @@ public:
 
     /**
      * @brief 开始连接：读令牌（并立刻删除）、连管道、发握手请求。
-     * @param error 可选错误输出；只在**同步**失败（没有令牌）时写入原因。
-     * @return 已发起连接返回 true；没有令牌返回 false（调用方应直接退出）。
+     * @param error 可选错误输出；只在**同步**失败（没有令牌、重复 `start()`）时写入原因。
+     * @return 已发起连接返回 true；没有令牌或本连接已启动 / 正在退出返回 false。
      * @note 后续失败（连不上、握手被拒、协议错误、管道断开）一律经 `exitRequested()` 上报。
+     *       重复调用不会重新连一次：那会覆盖父进程句柄与通知器，留下泄漏的句柄。
      */
     bool start(QString* error = nullptr);
 
@@ -156,7 +158,7 @@ private:
     /**
      * @brief 把一条消息编码并写入管道。
      * @param message 待发送消息。
-     * @return 已写入返回 true。
+     * @return 已整帧写出返回 true；写不完整时按致命错误 `requestExit()` 并返回 false。
      */
     bool writeMessage(const Message& message);
 

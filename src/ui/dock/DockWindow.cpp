@@ -78,7 +78,8 @@ Q_LOGGING_CATEGORY(lcDock, "mydock.dock")
 
 namespace my_dock::ui
 {
-DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoader)
+DockWindow::DockWindow(QWidget* parent)
+    : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
 {
     initWindowFlags();
 

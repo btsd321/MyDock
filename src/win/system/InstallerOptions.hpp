@@ -11,8 +11,9 @@
  *
  * @note
  * - 键名来自 `core/AppRegistryKeys.hpp`，与 wxs 片段共用同一组字面量。
- * - 配置读失败（`DockModel::loadFailed()`）时既不采纳也不删除：模型里是默认设置，
- *   `save()` 会拒绝写盘，删掉值就等于丢掉了用户在安装向导里的选择。
+ * - 配置读失败（`DockModel::loadFailed()`）时不采纳 `Enabled` / `Disabled` 的取值，也不删除
+ *   值：模型里是默认设置，`save()` 会拒绝写盘，删掉值就等于丢掉了用户在安装向导里的选择。
+ *   类型无效的值（`Invalid`）不表达任何选择，任何情况下都直接删除（见 docs/packaging.md）。
  *
  * @warning 测试通过 `InstallerOptionsTarget` 指定自己的子键与值名，不碰真实键。
  */
@@ -56,10 +57,10 @@ struct InstallerOptionsTarget
 enum class InstallerAdoptResult
 {
     NotPresent,         ///< 没有该值，配置不变
-    Adopted,            ///< 已写进配置并落盘、值已删除
+    Adopted,            ///< 已写进配置并落盘（一次性值已删除；删不掉时留到下次启动再清）
     DiscardedInvalid,   ///< 值类型无效，已删除，配置不变
     SkippedLoadFailed,  ///< 配置读失败，未采纳也未删除
-    Failed,             ///< 读值、落盘或删值失败，原因见出参 `error`
+    Failed,             ///< 读值或落盘失败，原因见出参 `error`
 };
 
 /**
@@ -88,6 +89,8 @@ bool clearInstallerAutoStart(const InstallerOptionsTarget& target = InstallerOpt
  * @return 采纳结果，见 `InstallerAdoptResult`。
  * @note 必须在 `syncAutoStart()` 之前调用。落盘失败时保留注册表值，下次启动重试；
  *       此时模型内存里的设置已经更新，随后的对账仍按安装器的选择写 Run 值。
+ *       落盘成功后删除一次性值失败仍返回 `Adopted`（选择已经生效），只记一条 warning，
+ *       残留值会在下次启动按同样的选择再采纳一次。
  */
 InstallerAdoptResult adoptInstallerAutoStart(
     core::DockModel& model, const InstallerOptionsTarget& target = InstallerOptionsTarget{},

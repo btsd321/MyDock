@@ -158,13 +158,16 @@ public:
     /**
      * @brief 取若干字节的子视图（不拷贝）。
      * @param count 字节数。
-     * @return 子读取器；越界时返回空读取器并置本读取器为失败态。
+     * @return 子读取器；越界时返回失败态的空读取器，并置本读取器为失败态。
      */
     ByteReader sub(qsizetype count)
     {
         if (!require(count))
         {
-            return ByteReader(nullptr, 0);
+            // 子读取器也要带上失败态：调用方只看子视图的 ok() 时不能把越界当成功
+            ByteReader failed(nullptr, 0);
+            failed.m_ok = false;
+            return failed;
         }
         ByteReader view(m_data + m_pos, count);
         m_pos += count;

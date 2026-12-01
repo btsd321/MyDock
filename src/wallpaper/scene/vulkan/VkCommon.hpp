@@ -14,12 +14,19 @@
 
 #include <volk.h>
 
-// VMA 不直接链接 vulkan-1.lib，也不自己查函数指针：两者都关掉，统一从 volk 导入
+// VMA 不直接链接 vulkan-1.lib，也不自己查函数指针：两者都关掉，统一从 volk 导入。
+// 这里不用 `#ifndef` 兜底：外部（或误改）给出的不同取值必须变成编译错误，否则
+// VmaUsage.cpp 里的实现会与调用方编译出不同的行为（例如导入函数被编成空实现），
+// 只在运行时才暴露。
 #ifndef VMA_STATIC_VULKAN_FUNCTIONS
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
+#elif VMA_STATIC_VULKAN_FUNCTIONS != 0
+#error "VMA_STATIC_VULKAN_FUNCTIONS 必须为 0：Vulkan 函数指针统一由 volk 提供"
 #endif
 #ifndef VMA_DYNAMIC_VULKAN_FUNCTIONS
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 0
+#elif VMA_DYNAMIC_VULKAN_FUNCTIONS != 0
+#error "VMA_DYNAMIC_VULKAN_FUNCTIONS 必须为 0：Vulkan 函数指针统一由 volk 提供"
 #endif
 #include <vk_mem_alloc.h>
 
@@ -37,7 +44,7 @@ QString resultText(VkResult result);
 /**
  * @brief 判断调用是否成功，失败时写错误信息。
  * @param result 结果码。
- * @param what 失败的调用名（如 `vkCreateImage`）。
+ * @param what 失败的调用名（UTF-8 文本，如 `vkCreateImage`；可以是中文说明，可为 nullptr）。
  * @param error 失败原因，可为 nullptr。
  * @return `VK_SUCCESS` 返回 true。
  */

@@ -118,6 +118,18 @@ const ChildConnection::Options& ChildConnection::options() const
 
 bool ChildConnection::start(QString* error)
 {
+    // 重入保护：重复调用会重新 watchParent()，把上一个父进程句柄与通知器覆盖成泄漏状态
+    if (m_socket->state() != QLocalSocket::UnconnectedState || m_exitSent)
+    {
+        const QString reason = QStringLiteral("连接已启动或正在退出，不能重复 start()");
+        qCWarning(lcIpcChild).noquote() << reason;
+        if (error != nullptr)
+        {
+            *error = reason;
+        }
+        return false;
+    }
+
     // 令牌：先取显式传入的，再从环境变量读；读到就立刻删除
     m_token = m_options.token;
     const QByteArray tokenName = m_options.tokenEnvironmentVariable.toUtf8();
@@ -191,7 +203,9 @@ bool ChildConnection::writeMessage(const Message& message)
     const QByteArray frame = m_codec.encode(message);
     if (m_socket->write(frame) != frame.size())
     {
-        qCWarning(lcIpcChild) << "short write to pipe";
+        // 短写说明只发出了半帧：字节流已经失步，对端下一帧必然解码失败。
+        // 不能只返回 false 让调用方继续写，直接按致命错误断开
+        requestExit(1, QStringLiteral("管道写入不完整，字节流已失步"));
         return false;
     }
     return true;
@@ -281,21 +295,16 @@ void ChildConnection::handleRequest(const Message& message)
         requestExit(1, QStringLiteral("收到反方向请求：%1").arg(message.method));
         return;
     }
-    if (!m_options.inboundMethods.contains(message.method))
-    {
-        // 不认识的方法回错误码，不断开
-        writeMessage(FrameCodec::errorResponse(message.id, errorUnknownMethod(),
-                                               QStringLiteral("未知方法：%1").arg(message.method)));
-        return;
-    }
 
-    if (message.method == m_options.pingMethod)
+    // 心跳与关闭方法有专用语义，先于 inboundMethods 判定：调用方只登记业务方法时，
+    // 关闭请求也不能被回成 unknown_method（否则父进程等不到响应会直接 kill）
+    if (!m_options.pingMethod.isEmpty() && message.method == m_options.pingMethod)
     {
         writeMessage(FrameCodec::response(message.id));
         return;
     }
 
-    if (message.method == m_options.shutdownMethod)
+    if (!m_options.shutdownMethod.isEmpty() && message.method == m_options.shutdownMethod)
     {
         // 先让子进程落盘，再回响应，然后退出
         if (m_shutdownHandler)
@@ -304,6 +313,14 @@ void ChildConnection::handleRequest(const Message& message)
         }
         writeMessage(FrameCodec::response(message.id));
         requestExit(0, QStringLiteral("收到 %1").arg(message.method));
+        return;
+    }
+
+    if (!m_options.inboundMethods.contains(message.method))
+    {
+        // 不认识的方法回错误码，不断开
+        writeMessage(FrameCodec::errorResponse(message.id, errorUnknownMethod(),
+                                               QStringLiteral("未知方法：%1").arg(message.method)));
         return;
     }
 

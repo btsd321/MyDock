@@ -36,12 +36,22 @@ namespace my_dock::wallpaper::scene
 class SceneRenderer final
 {
 public:
+    /// @brief 构造一个未打开任何场景的渲染器；不会创建渲染设备。
     SceneRenderer();
+
+    /// @brief 析构：按「句柄先于设备」的顺序释放场景资源与渲染设备。
     ~SceneRenderer();
 
+    /// @brief 移动构造：源对象变为未打开状态。
     SceneRenderer(SceneRenderer&& other) noexcept;
+
+    /// @brief 移动赋值：先关闭并释放自己持有的场景。
     SceneRenderer& operator=(SceneRenderer&& other) noexcept;
+
+    /// @brief 拷贝构造被禁止：内部持有独占的设备与资源句柄。
     SceneRenderer(const SceneRenderer&) = delete;
+
+    /// @brief 拷贝赋值被禁止：内部持有独占的设备与资源句柄。
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
     /**
@@ -68,9 +78,9 @@ public:
 
     /**
      * @brief 渲染器输出的帧是否随时间变化。
-     * @return 有图层使用 GIF 动画纹理（按帧表时长循环），或至少一个成功规划并引用 `g_Time` 的
-     *         effect 时返回 true；否则返回 false。规划失败的 effect 不参与判据。
-     *         未打开时返回 false。
+     * @return 有图层使用 GIF 动画纹理（按帧表时长循环），或至少一个成功规划并引用
+     *         `g_Time` / `g_Frametime` 的 effect 时返回 true；否则返回 false。规划失败的
+     *         effect 不参与判据。未打开时返回 false。
      */
     bool isAnimated() const;
 

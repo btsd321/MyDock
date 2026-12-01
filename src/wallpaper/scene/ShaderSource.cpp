@@ -59,8 +59,58 @@ qint32 alignUp(qint32 value, qint32 align)
 }
 
 /**
+ * @brief 把一行里的注释（`//` 与 `/* … *\/`）遮成空格，字节位置与行数不变。
+ * @param line 一行源码。
+ * @param inBlock 跨行块注释状态：进入时为 true 表示本行开头在块注释里，返回时更新。
+ * @return 遮掉注释后的行；被遮掉的字符都换成了空格。
+ * @note `#include` 的识别只看这份副本：注释里的 `#include` 不会被展开，`#include "x" //
+ *       说明` 这种行尾注释也不影响指令。块注释里被注释掉的代码行保持原样输出。
+ */
+QByteArray maskLineComments(const QByteArray& line, bool* inBlock)
+{
+    QByteArray masked = line;
+    for (qsizetype index = 0; index < masked.size(); ++index)
+    {
+        const char current = line.at(index);
+        if (*inBlock)
+        {
+            const char next = index + 1 < line.size() ? line.at(index + 1) : '\0';
+            masked[index] = ' ';
+            if (current == '*' && next == '/')
+            {
+                masked[index + 1] = ' ';
+                ++index;
+                *inBlock = false;
+            }
+            continue;
+        }
+        if (current != '/')
+        {
+            continue;
+        }
+        const char next = index + 1 < line.size() ? line.at(index + 1) : '\0';
+        if (next == '/')
+        {
+            for (qsizetype at = index; at < masked.size(); ++at)
+            {
+                masked[at] = ' ';
+            }
+            return masked;
+        }
+        if (next == '*')
+        {
+            *inBlock = true;
+            masked[index] = ' ';
+            masked[index + 1] = ' ';
+            ++index;
+        }
+    }
+    return masked;
+}
+
+/**
  * @brief 从一行 `#include` 指令里取出文件名。
- * @param line 已去除首尾空白的行。
+ * @param line 已去除首尾空白的行（注释已遮成空格）。
  * @return 文件名；不是 include 指令或引号不成对返回空串。
  */
 QString includeName(const QByteArray& line)
@@ -91,6 +141,9 @@ QString includeName(const QByteArray& line)
  * @param out 累积输出。
  * @param error 失败原因，可为 nullptr。
  * @return 成功返回 true。
+ * @note 注释先遮成空格再识别指令：被注释掉的 `#include` 不会被展开，行尾注释也不影响识别。
+ *       `#if 0` 之类的条件分支不在这里求值（条件编译在 `preprocessConditionals()` 里做，
+ *       那时 include 已经展开完毕），因此不生效分支里的 `#include` 仍会被展开。
  */
 bool expandInto(const QByteArray& source, const IncludeResolver& resolver, qint32 depth,
                 QByteArray* out, QString* error)
@@ -104,9 +157,10 @@ bool expandInto(const QByteArray& source, const IncludeResolver& resolver, qint3
         return false;
     }
     const QList<QByteArray> lines = source.split('\n');
+    bool inBlockComment = false;
     for (const QByteArray& rawLine : lines)
     {
-        const QString name = includeName(rawLine.trimmed());
+        const QString name = includeName(maskLineComments(rawLine, &inBlockComment).trimmed());
         if (name.isEmpty())
         {
             out->append(rawLine);
@@ -182,6 +236,31 @@ void main()
 #endif
 }
 )glsl";
+
+/**
+ * @brief 判断 combo 名是否是合法标识符（与 `comboDefines()` 的要求一致）。
+ * @param name combo 名。
+ * @return 非空、首字符为字母或下划线、其余字符为字母 / 数字 / 下划线时返回 true。
+ */
+bool isComboIdentifier(const QString& name)
+{
+    const auto isIdentChar = [](QChar ch) -> bool
+    {
+        return (ch >= QLatin1Char('a') && ch <= QLatin1Char('z')) ||
+               (ch >= QLatin1Char('A') && ch <= QLatin1Char('Z')) ||
+               (ch >= QLatin1Char('0') && ch <= QLatin1Char('9')) || ch == QLatin1Char('_');
+    };
+    if (name.isEmpty())
+    {
+        return false;
+    }
+    const QChar first = name.at(0);
+    if (first >= QLatin1Char('0') && first <= QLatin1Char('9'))
+    {
+        return false;
+    }
+    return std::all_of(name.cbegin(), name.cend(), isIdentChar);
+}
 }  // namespace
 
 std::optional<Std140Layout> layoutStd140(const QList<UniformDecl>& decls, QString* error)
@@ -233,28 +312,9 @@ std::optional<QByteArray> expandIncludes(const QByteArray& source, const Include
     return out;
 }
 
-QByteArray applyCombos(const QByteArray& source, const QHash<QString, qint32>& combos)
-{
-    QStringList names = combos.keys();
-    std::sort(names.begin(), names.end());
-    QByteArray defines;
-    for (const QString& name : std::as_const(names))
-    {
-        defines += "#define " + name.toUtf8() + ' ' + QByteArray::number(combos.value(name)) + '\n';
-    }
-    if (!source.startsWith("#version"))
-    {
-        return defines + source;
-    }
-    // #version 必须是第一条指令：宏插在它所在行之后
-    const qsizetype lineEnd = source.indexOf('\n');
-    if (lineEnd < 0)
-    {
-        return source + '\n' + defines;
-    }
-    return source.left(lineEnd + 1) + defines + source.mid(lineEnd + 1);
-}
-
+/**
+ * @brief 生成着色器程序的缓存键。
+ */
 QString programCacheKey(const QString& name, const QHash<QString, qint32>& combos)
 {
     QStringList names = combos.keys();
@@ -262,7 +322,21 @@ QString programCacheKey(const QString& name, const QHash<QString, qint32>& combo
     QString key = name;
     for (const QString& combo : std::as_const(names))
     {
-        key += QStringLiteral("|%1=%2").arg(combo).arg(combos.value(combo));
+        const qint32 value = combos.value(combo);
+        if (isComboIdentifier(combo))
+        {
+            key += QStringLiteral("|%1=%2").arg(combo).arg(value);
+        }
+        else
+        {
+            // combo 名来自不可信的材质 / 场景 json：名字里带 `|`、`=` 时按「长度:原文」编码，
+            // 否则 `{A=1|B: 2}` 与 `{A:1, B:2}` 会拼出同一个键，命中别人的编译结果。
+            // 合法标识符不会以数字开头，因此编码项与普通项永远不会互相混淆。
+            key += QStringLiteral("|%1:%2=%3")
+                       .arg(static_cast<qlonglong>(combo.size()))
+                       .arg(combo)
+                       .arg(value);
+        }
     }
     return key;
 }

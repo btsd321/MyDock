@@ -42,10 +42,22 @@ public:
     static std::optional<SharedFrameReader> create(const QString& mappingName, QSize frameSize,
                                                    quint32 generation, QString* error);
 
+    /**
+     * @brief 移动构造。
+     * @param other 源对象；移动后不再持有映射，析构时什么也不做。
+     */
     SharedFrameReader(SharedFrameReader&& other) noexcept;
+
+    /**
+     * @brief 移动赋值。
+     * @param other 源对象；本对象原有映射先释放，再接管源对象的映射。
+     * @return 本对象。
+     */
     SharedFrameReader& operator=(SharedFrameReader&& other) noexcept;
     SharedFrameReader(const SharedFrameReader&) = delete;
     SharedFrameReader& operator=(const SharedFrameReader&) = delete;
+
+    /// @brief 析构：关闭映射视图与句柄（不通知对端）。
     ~SharedFrameReader();
 
     /// @brief 映射名。
@@ -66,6 +78,10 @@ public:
 
 private:
     struct Impl;
+    /**
+     * @brief 接管已建好的内部状态。
+     * @param impl 新建的映射状态；所有权转给本对象。
+     */
     explicit SharedFrameReader(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;  ///< 映射句柄与视图
 };
@@ -87,10 +103,22 @@ public:
     static std::optional<SharedFrameWriter> open(const QString& mappingName, QSize expectedSize,
                                                  quint32 expectedGeneration, QString* error);
 
+    /**
+     * @brief 移动构造。
+     * @param other 源对象；移动后不再持有映射，析构时什么也不做。
+     */
     SharedFrameWriter(SharedFrameWriter&& other) noexcept;
+
+    /**
+     * @brief 移动赋值。
+     * @param other 源对象；本对象原有映射先释放，再接管源对象的映射。
+     * @return 本对象。
+     */
     SharedFrameWriter& operator=(SharedFrameWriter&& other) noexcept;
     SharedFrameWriter(const SharedFrameWriter&) = delete;
     SharedFrameWriter& operator=(const SharedFrameWriter&) = delete;
+
+    /// @brief 析构：关闭映射视图与句柄（不通知对端）。
     ~SharedFrameWriter();
 
     /// @brief 帧像素尺寸。
@@ -105,6 +133,10 @@ public:
 
 private:
     struct Impl;
+    /**
+     * @brief 接管已校验过头部的内部状态。
+     * @param impl 打开的映射状态；所有权转给本对象。
+     */
     explicit SharedFrameWriter(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;  ///< 映射句柄、视图与写序号
 };

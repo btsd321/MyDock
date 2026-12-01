@@ -53,7 +53,11 @@ bool checkResult(VkResult result, const char* what, QString* error)
     }
     if (error != nullptr)
     {
-        *error = QStringLiteral("%1 失败：%2").arg(QLatin1StringView(what), resultText(result));
+        // 调用点传的是本仓库里写死的 UTF-8 字面量（可能含中文），必须按 UTF-8 解码；
+        // 参数在文档里允许为空，这里也按空指针兜底，避免模板字符串去 strlen
+        const QString call =
+            what != nullptr ? QString::fromUtf8(what) : QStringLiteral("Vulkan 调用");
+        *error = QStringLiteral("%1 失败：%2").arg(call, resultText(result));
     }
     return false;
 }

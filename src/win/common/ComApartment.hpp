@@ -6,8 +6,8 @@
  * 构造时按指定套间模型调用 `CoInitializeEx`，析构时按需配对 `CoUninitialize`：
  * - `S_OK`（本线程首次初始化）与 `S_FALSE`（本线程已按同一模型初始化过）都算成功，
  *   两者都必须配对一次 `CoUninitialize`；
- * - `RPC_E_CHANGED_MODE`（本线程已按另一种模型初始化）不配对反初始化，是否继续使用
- *   COM 由调用方决定：`usable()` 把它算作可用，`initialized()` 不算。
+ * - `RPC_E_CHANGED_MODE`（本线程已按另一种模型初始化）不配对反初始化，也不能当成
+ *   本次请求的模型可用：`initialized()` 与 `usable()` 都返回 false，调用方据此报错。
  *
  * @note 头文件只用 Qt 类型，HRESULT 以 `qint32` 透出（二者都是 32 位有符号整数），
  *       使用方不必为它 include `windows.h`。
@@ -54,8 +54,10 @@ public:
     bool initialized() const;
 
     /**
-     * @brief 当前线程的 COM 是否可用。
-     * @return 初始化成功，或线程已按另一种模型初始化（`RPC_E_CHANGED_MODE`）时为 true。
+     * @brief 当前线程的 COM 是否按请求的套间模型可用。
+     * @return `CoInitializeEx` 返回 `S_OK` 或 `S_FALSE` 时为 true；`RPC_E_CHANGED_MODE`
+     *         （线程是另一种模型）与其它失败都返回 false。
+     * @note 本类不查询线程的实际套间类型，只按本次 `CoInitializeEx` 的结果判断。
      */
     bool usable() const;
 

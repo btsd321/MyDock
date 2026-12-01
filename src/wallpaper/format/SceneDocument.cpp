@@ -192,6 +192,12 @@ QList<SceneEffect> parseEffects(const QJsonValue& value)
         effect.visible = toBool(object.value(QStringLiteral("visible")), true);
         effect.passes = passesByIndex(object.value(QStringLiteral("passes")));
         effect.passesList = object.value(QStringLiteral("passes")).toArray();
+        // 同一份数组再按对象形式存一份：非对象元素也占一个下标，下标与 effect json 的 pass 序号一致
+        effect.passList.reserve(effect.passesList.size());
+        for (qsizetype index = 0; index < effect.passesList.size(); ++index)
+        {
+            effect.passList.append(effect.passesList.at(index).toObject());
+        }
         effects.append(effect);
     }
     return effects;

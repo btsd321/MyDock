@@ -33,7 +33,7 @@
 
 namespace my_dock::wallpaper
 {
-/// `wallpaper.open` / `updateSpec` 参数：壁纸描述。
+/// `wallpaper.open` 参数：壁纸描述（只有 `open` 带它，`updateSpec` 不带）。
 inline constexpr QStringView kParamDescriptor = u"descriptor";
 /// `wallpaper.open` / `updateSpec` 参数：播放参数。
 inline constexpr QStringView kParamSpec = u"spec";

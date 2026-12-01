@@ -35,7 +35,9 @@ struct BackdropProbes
     std::function<QString()> wallpaperEngineInstallDir;
     /// WE 壁纸进程（wallpaper32/64.exe）是否在运行。
     std::function<bool()> wallpaperEngineRunning;
-    /// 读文件全部字节；失败返回 `nullopt`。用于 config.json / project.json。
+    /// 读文件字节：最多读 `format::kMaxJsonDocumentBytes + 1` 字节（多读的一个字节让解析器
+    /// 判定超限，超大文件不会被整块读进内存）；打不开返回 `nullopt`。用于 config.json /
+    /// project.json。
     std::function<std::optional<QByteArray>(const QString& path)> readFile;
     /// 文件是否存在且是普通文件。
     std::function<bool(const QString& path)> isFile;

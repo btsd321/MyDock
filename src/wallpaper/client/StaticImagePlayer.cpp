@@ -4,8 +4,10 @@
  *
  * @details
  * 解码先读元数据算出「铺满帧尺寸」的缩放解码尺寸，交给 `QImageReader::setScaledSize()`，
- * 大图不按原分辨率进内存；带 90 / 270 度 EXIF 旋转的图片跳过缩放解码（缩放作用在旋转前的
- * 像素网格上，按旋转后宽高算会把画面压扁），整图解码后再缩放。
+ * 大图不按原分辨率进内存；只有算出来的尺寸真的比原图小（缩放比 < 1）时才走缩放解码，
+ * 原图比帧还小时整图解码即可（后续的 `scaled()` 会把图放大，结果相同），避免把窄图
+ * 在解码阶段放大成远超帧尺寸的位图。带 90 / 270 度 EXIF 旋转的图片跳过缩放解码
+ * （缩放作用在旋转前的像素网格上，按旋转后宽高算会把画面压扁），整图解码后再缩放。
  */
 #include <QImageReader>
 #include <QLoggingCategory>
@@ -61,9 +63,14 @@ QImage renderStaticFrame(const QString& path, const QSize& frameSize)
             const qreal scale = qMax(
                 static_cast<qreal>(frameSize.width()) / static_cast<qreal>(sourceSize.width()),
                 static_cast<qreal>(frameSize.height()) / static_cast<qreal>(sourceSize.height()));
-            scaledSize =
-                QSize(qMax<qint32>(1, qCeil(static_cast<qreal>(sourceSize.width()) * scale)),
-                      qMax<qint32>(1, qCeil(static_cast<qreal>(sourceSize.height()) * scale)));
+            // 只在缩放解码真的能减小体积时用它：scale >= 1 说明原图比帧小，按 cover 比例
+            // 放大解码只会把窄图（如 1×480）放大到远超帧尺寸，白白占内存且可能整数溢出
+            if (scale < 1.0)
+            {
+                scaledSize =
+                    QSize(qMax<qint32>(1, qCeil(static_cast<qreal>(sourceSize.width()) * scale)),
+                          qMax<qint32>(1, qCeil(static_cast<qreal>(sourceSize.height()) * scale)));
+            }
         }
         decoded = readImage(path, scaledSize);
     }
@@ -104,7 +111,9 @@ bool StaticImagePlayer::start(const PlaybackSpec& spec, QString* error)
         }
         return false;
     }
-    if (frameSize != m_frameSize || !m_future.isValid())
+    // 帧尺寸变了、上一次解码失败、或者还没有任务：都要排一次新的解码。
+    // 失败后不排的话同一尺寸的 start() 会返回 true 却永远等不到帧
+    if (m_failed || frameSize != m_frameSize || !m_future.isValid())
     {
         schedule(frameSize);
     }

@@ -9,6 +9,8 @@
  * `mul`、`frac`、`saturate`、`CAST3` 等宏由宿主提供，combo 宏以 `// [COMBO] {...}` 注释声明默认值。
  * 本文件把它改写成 rhi 约定的 GLSL 450：
  * - 条件编译先按 combo 取值在 CPU 侧求值（`preprocessConditionals()`），只扫描生效的声明；
+ * - 源里的 `#version` 丢弃、`#extension` 提到生成的 `#version 450` 之后（两者都必须是
+ *   文件最前面的指令），`#define` 与 uniform 块排在它们后面；
  * - 非采样器 uniform 合并成 binding 0 的 std140 块（两个阶段共用同一份块声明）；
  * - `sampler2D g_TextureN` 改为 `layout(binding = N + 1)`；
  * - `varying` 按名字分配 location，顶点阶段声明两个阶段的并集；
@@ -92,7 +94,7 @@ struct WeProgram
     rhi::ShaderProgram program;     ///< 规范化后的着色器程序（含反射信息）
     QList<WeUniform> uniforms;      ///< uniform 块成员（含类型与默认值）
     QHash<QString, qint32> combos;  ///< 实际使用的 combo 取值
-    bool usesTime{false};           ///< 生效代码里是否引用了 `g_Time`
+    bool usesTime{false};           ///< 生效代码里是否引用了 `g_Time` 或 `g_Frametime`
 };
 
 /**

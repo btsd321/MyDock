@@ -7,7 +7,7 @@
  * （视频 / 场景，经共享内存）。约定的调用节奏：
  * 1. `start(spec)`：开始准备第一帧，立即返回，不阻塞 GUI；
  * 2. GUI 线程按自己的绘制节奏调 `takeFrame()`：有比上次更新的帧才返回，否则 `nullopt`；
- * 3. `isAnimated()` 在拿到第一帧后才可信：false 表示只会出这一帧，启动台随即停掉轮询定时器；
+ * 3. `isAnimated()` 在拿到第一帧后才可信：false 表示只会出这一帧，调用方可以据此停掉轮询定时器；
  * 4. 启动台隐藏时 `pause()`，再次显示 `resume()`；参数变化（尺寸 / 像素比 / 模糊）
  *    调 `updateSpec()`；不用时直接析构。
  *
@@ -41,7 +41,9 @@ public:
      * @brief 开始播放。
      * @param spec 输出帧参数。
      * @param error 失败时写入可读原因，可为 nullptr。
-     * @return 已开始准备第一帧返回 true；参数无效或来源不可用返回 false。
+     * @return 已开始准备第一帧返回 true；参数无效（来源路径为空、帧尺寸为空或超上限）或
+     *         来源无法定位（远端链路缺失或已放弃重试）返回 false。静态图片的文件读不到不在
+     *         `start()` 里失败，由 `hasFailed()` 反映。
      * @note 立即返回，第一帧异步就绪；重复调用等价于 `updateSpec()`。
      */
     virtual bool start(const PlaybackSpec& spec, QString* error) = 0;

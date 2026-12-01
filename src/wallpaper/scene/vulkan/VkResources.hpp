@@ -34,11 +34,12 @@ inline constexpr VkFormat kTargetFormat = VK_FORMAT_R8G8B8A8_UNORM;
  */
 struct TextureObject
 {
-    AllocatedImage image;                 ///< 图像与内存；渲染目标的采样视图为空
-    DeviceObject<VkImageView> ownedView;  ///< 自己拥有的视图；渲染目标的采样视图为空
-    VkImageView view{VK_NULL_HANDLE};     ///< 采样用视图（自有或借用渲染目标的）
-    VkSampler sampler{VK_NULL_HANDLE};    ///< 采样器（设备缓存，不拥有）
-    quint32 ownerTarget{0};               ///< 所属渲染目标 id；普通纹理为 0
+    AllocatedImage image;                 ///< 图像与内存；渲染目标的采样纹理由目标持有，这里为空
+    DeviceObject<VkImageView> ownedView;  ///< 自己拥有的视图；渲染目标的采样纹理这里为空
+    /// 采样用视图：普通纹理等于 `ownedView`，渲染目标纹理借用 `TargetObject::view`
+    VkImageView view{VK_NULL_HANDLE};
+    VkSampler sampler{VK_NULL_HANDLE};  ///< 采样器（设备缓存，不拥有）
+    quint32 ownerTarget{0};             ///< 所属渲染目标 id；普通纹理为 0
 };
 
 /**
@@ -121,14 +122,15 @@ DeviceObject<VkSampler> createSampler(VkContext& context, rhi::AddressMode addre
                                       QString* error);
 
 /**
- * @brief 创建纹理并经 staging 缓冲上传全部 mip（同步完成）。
+ * @brief 创建纹理并经 staging 缓冲上传 mip（同步完成）。
  * @param context 上下文。
  * @param desc 已校验的纹理描述。
- * @param data 已校验的 mip 数据。
+ * @param data 已校验的 mip 数据（级数等于 `desc.mipLevels`，或生成 mip 时只有第 0 级）。
  * @param sampler 采样器（不转移所有权）。
  * @param error 失败原因，可为 nullptr。
  * @return 纹理对象；失败返回空指针。
- * @note `generateMipmaps` 时用 blit 逐级生成；格式不支持线性 blit 时只保留第 0 级。
+ * @note 图像级数取 `desc.mipLevels` 与 `data.mips.size()` 的较大值：多出来的级用 blit 逐级
+ *       生成；格式不支持线性 blit 时只保留数据提供的级别并记日志。
  */
 QSharedPointer<TextureObject> createTextureObject(VkContext& context, const rhi::TextureDesc& desc,
                                                   const rhi::TextureData& data, VkSampler sampler,

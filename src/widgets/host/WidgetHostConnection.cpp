@@ -95,11 +95,19 @@ WidgetHostConnection::WidgetHostConnection(const Options& options, QObject* pare
         {
             ipc::Reply reply;
             WidgetMethod method = WidgetMethod::HostPing;
-            if (!m_requestHandler || !parseMethod(name, &method))
+            if (!m_requestHandler)
             {
                 // 通用连接只把 dock → 宿主的方法交过来；走到这里说明没有注册处理器
                 reply.code = errorCodeName(ErrorCode::UnknownMethod);
                 reply.message = QStringLiteral("宿主没有注册请求处理器");
+                return reply;
+            }
+            if (!parseMethod(name, &method))
+            {
+                // 连接层已按方法表过滤，正常走不到；两侧方法表不一致时留痕，别报成「没有处理器」
+                qCWarning(lcWidgetHostConnection) << "unparsable widget method:" << name;
+                reply.code = errorCodeName(ErrorCode::UnknownMethod);
+                reply.message = QStringLiteral("不认识的方法：%1").arg(name);
                 return reply;
             }
             const HostReply hostReply = m_requestHandler(method, params);

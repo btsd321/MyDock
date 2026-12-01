@@ -51,6 +51,8 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
 - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只在测试里用的 `Qt6Test.dll`；
   其中 FFmpeg 的 `avcodec-*.dll` / `avformat-*.dll` / `avutil-*.dll` / `swscale-*.dll`
   （LGPL-2.1+ 动态链接）与 `lz4.dll` 只被壁纸辅助进程加载，脚本按前缀断言四个 FFmpeg DLL 都在；
+  `vcpkg.json` 的 ffmpeg 只开 `avcodec` / `avformat` / `swscale` 三个特性，不产出 swresample
+  DLL（`avcodec-*.dll` 的导入表里也只有 `avutil`）；
   Vulkan 走 volk 运行时加载系统的 `vulkan-1.dll`，volk / VMA / glslang 静态链接进
   `my_dock_wallpaper.exe`，不产生额外 DLL；
 - Qt 插件目录 `platforms` / `styles` / `imageformats` / `iconengines` / `tls`；
@@ -135,8 +137,13 @@ MSI 的产品图标复用同一份 ICO。构建需要 PowerShell 7（`pwsh`）�
    （完整界面，以及从「设置 → 应用」卸载时的基本界面）弹「是 / 否」询问框，默认「否」：
    「是否同时删除 my_dock 的用户数据（dock 配置、启动台、小部件数据；便携版也共用这份
    数据）？」。静默卸载（`/qn`）一律保留数据。结果与 `INSTALL_ROOT` 经 CustomActionData
-   交给延迟动作。
-2. **`MyDockUninstallCleanup`（延迟阶段、以当前用户身份运行，`RemoveFolders` 之后）**：
+   交给 commit 阶段的清理动作。
+2. **`MyDockUninstallCleanup`（commit 阶段、以当前用户身份运行）**：
+   这是一个 commit 自定义动作：在 `InstallExecuteSequence` 里排在 `InstallInitialize` 之后、
+   `InstallFinalize` 之前（MSI 的 ICE77 要求），实际由 Windows Installer 在 `InstallFinalize`
+   成功、安装事务提交之后才执行（[Commit Custom Actions](https://learn.microsoft.com/windows/win32/msi/commit-custom-actions)）。
+   因此用户在进度页取消、或后续标准动作失败触发回滚时，下面这些删除一条都不会发生，
+   程序文件回滚回来时配置与 Run 值仍然在。
    - Run 值 `my_dock`：只有命令行指向 `<安装目录>\my_dock.exe`（不区分大小写、去引号比较）
      时才删除；指向便携版或其他目录时保留；
    - `DesktopIconsHiddenByDock` 标记存在时，先恢复桌面图标显示；
@@ -144,13 +151,16 @@ MSI 的产品图标复用同一份 ICO。构建需要 PowerShell 7（`pwsh`）�
      `Software\btsd321` 为空时一并删除。此时 MSI 自己的文件与注册表值已经删完，组件登记
      在 Windows Installer 自己的存储里，不受影响；
    - 用户选「是」时删除 `%LOCALAPPDATA%\my_dock\my_dock\`：路径由
-     `SHGetKnownFolderPath(FOLDERID_LocalAppData)` 推出，并再次校验必须恰好等于该目录；
-     递归删除不进入目录型重解析点（只删链接本身）；
+     `SHGetKnownFolderPath(FOLDERID_LocalAppData)` 推出，不可信时为空串、直接放弃删除；
+     路径只有这一个来源，所以不再拿同一个推导结果做「二次校验」（那样比较必然为真）。
+     真正独立的把关在文件系统层：目标必须是普通目录（不是文件、不是重解析点），递归删除
+     不进入目录型重解析点（只删链接本身）；
    - 安装目录与 `%LOCALAPPDATA%\my_dock` 为空时删除，非空时保留。
 
 所有失败只写 MSI 日志（`msiexec /x ... /l*v log.txt` 里以 `my_dock uninstall:` 开头），
-动作返回成功，卸载不会因为清理失败而回滚。没有用 `util:RemoveFolderEx`（WiX v4 有回归，
-wixtoolset/issues#8199）。
+动作始终返回成功，清理失败不会让安装会话失败或触发回滚；动作开头还会检查
+`MsiGetMode(MSIRUNMODE_ROLLBACK)`，万一它被当作回滚动作执行就整体跳过、什么都不删。
+没有用 `util:RemoveFolderEx`（WiX v4 有回归，wixtoolset/issues#8199）。
 
 | 位置 | 卸载后 |
 |---|---|
@@ -174,6 +184,14 @@ wixtoolset/issues#8199）。
   旧值；下次登录时 Run 值会拉起 dock，dock 启动时先采纳再对账，结果一致。
 - **桌面图标恢复依赖资源管理器**：卸载时资源管理器没有运行（或桌面视图拿不到）时恢复失败，
   只记日志；用户可在桌面右键「查看 → 显示桌面图标」手动恢复。
+- **关闭回滚时卸载清理整体跳过**：清理是 commit 自定义动作，Windows Installer 只在
+  `InstallFinalize` 成功之后执行它。用 `msiexec /x ... DISABLEROLLBACK=1`（或组策略关闭回滚）
+  时 rollback / commit 动作都不执行，Run 值、`HKCU\Software\btsd321\my_dock` 与用户数据都会
+  留在原处，只能手工清理。默认卸载不受影响。
+- **清理中途被打断会留下部分残留**：动作逐项删除，某一项失败（文件被占用，例如 dock 或
+  壁纸辅助进程还在运行）只写日志、其余项继续；如果进程在删除途中被结束，已完成的部分不会
+  恢复（提交之后没有回滚），残余需要手工清理。这与「用户数据只在询问框选『是』时删除」是
+  两件事：没选「是」时数据不碰。
 - **安装选项页只有 x64 界面**：CPack 固定以 `-arch x64` 调用 `wix build`，wxs 只定义了
   `MyDockUI_InstallDir_X64`。
 - **询问框文案只有中文**：`MsiProcessMessage` 的文本写在 DLL 里，不随 MSI 语言切换。

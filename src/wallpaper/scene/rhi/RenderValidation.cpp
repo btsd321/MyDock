@@ -104,6 +104,9 @@ bool validateTexture(const TextureDesc& desc, const TextureData& data, QString* 
             QStringLiteral("纹理尺寸非法：%1x%2").arg(desc.size.width()).arg(desc.size.height()));
         return false;
     }
+    // 尺寸已限在 kMaxTextureEdge（16384）内，边长最多 15 级，因此 kMaxMipLevels（16）这一条
+    // 只是常量兜底；真正决定级数上限的是随后的 maxMipLevels(desc.size)。两条都保留：
+    // 前者让文档里的常量真的被校验，后者才是当前的生效约束（尺寸上限变大时这里仍然安全）。
     if (desc.mipLevels < 1 || desc.mipLevels > kMaxMipLevels ||
         desc.mipLevels > maxMipLevels(desc.size))
     {

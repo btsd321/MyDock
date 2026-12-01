@@ -109,7 +109,8 @@ Starting/Ready --shutdown() 后进程退出--> Stopped
 `src/ipc/SharedFrameLayout.hpp`，读写端接口见 `src/ipc/SharedFrameBuffer.hpp`：
 
 - 一块文件映射 = 4 KiB 头 + 3 个等长帧槽（三缓冲），像素格式 BGRA8 预乘；
-- 单写者（辅助进程）、单读者（dock），用 release / acquire 原子发布，不加锁、不撕裂；
+- 单写者（辅助进程）、单读者（dock），用无锁的原子发布协议（写者发布槽号，读者登记槽号后
+  复核未被写者占用再拷贝），不加锁、不撕裂；具体时序与内存序见 `SharedFrameLayout.hpp` 的文件头；
 - 头里的 magic / 版本 / 代号 / 尺寸 / stride 对读者都是不可信输入，任一不符即视为「没有新帧」；
 - 映射名由 dock 生成（含随机令牌），安全描述符只允许当前用户。
 

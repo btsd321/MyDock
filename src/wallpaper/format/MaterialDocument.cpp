@@ -11,7 +11,7 @@
  * @note
  * - `textures` 的下标就是纹理槽号：`null` 与类型不对的元素都记为空串占位，不删除，
  *   否则后面的槽号整体错位；
- * - `combos` 与 `bind` 里类型不对的元素跳过；
+ * - `combos` 与 `bind` 里类型不对的元素跳过；`combos` 的值转不成 qint32 也跳过；
  * - effect 的 `passMaterials` 与 `passOverrides` 等长、下标一一对应；没有 `material`
  *   的 pass（如 `command: copy`）记空串。
  */
@@ -56,7 +56,7 @@ QStringList parseTextures(const QJsonValue& value)
 /**
  * @brief 解析 combo 宏。
  * @param value `combos` 字段（对象）。
- * @return 宏名 → 整数值；值无法转成整数的跳过。
+ * @return 宏名 → 整数值；值无法转成整数（含超出 qint32 范围）的跳过。
  */
 QHash<QString, qint32> parseCombos(const QJsonValue& value)
 {
@@ -64,10 +64,10 @@ QHash<QString, qint32> parseCombos(const QJsonValue& value)
     const QJsonObject object = unwrapUserValue(value).toObject();
     for (auto it = object.constBegin(); it != object.constEnd(); ++it)
     {
-        const std::optional<qreal> number = detail::readNumber(it.value());
+        const std::optional<qint32> number = detail::readInt32(it.value());
         if (number.has_value())
         {
-            combos.insert(it.key(), toInt32(it.value(), 0));
+            combos.insert(it.key(), *number);
         }
     }
     return combos;
@@ -219,6 +219,14 @@ std::optional<EffectDocument> parseEffectDocument(const QByteArray& json, QStrin
     const QJsonArray passes = root->value(QStringLiteral("passes")).toArray();
     for (const QJsonValue& element : passes)
     {
+        if (effect.passMaterials.size() >= kMaxParsedEffectPasses)
+        {
+            // 解析期就挡住：每个 pass 都要建若干容器，不能等 EffectChain 事后判定
+            setFormatError(
+                error,
+                QStringLiteral("effect json 的 pass 超过 %1 个").arg(kMaxParsedEffectPasses));
+            return std::nullopt;
+        }
         if (!element.isObject())
         {
             // 非对象元素也占一个下标：场景 json 的 pass 覆盖按原数组下标对应，不能整体错位

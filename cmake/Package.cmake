@@ -1,7 +1,7 @@
 # 打包：ZIP 便携包与 MSI 安装包（CPack）。
 #
 # 取舍与产物约定见 docs/packaging.md。要点：
-# - 运行时文件（两个 exe、Qt/VC DLL、插件目录）由 scripts/package.ps1 先整理到
+# - 运行时文件（三个 exe、Qt/VC DLL、插件目录）由 scripts/package.ps1 先整理到
 #   build/<preset>/package/，这里只声明「把这个目录整体装进包」。CPack 的 WIX
 #   generator 据此自动生成组件与文件表，不手写 .wxs、也不维护文件清单；
 # - 安装范围 perUser：默认 %LOCALAPPDATA%\my_dock，不需要管理员；安装向导仍然带

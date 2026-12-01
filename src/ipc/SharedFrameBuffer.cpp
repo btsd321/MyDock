@@ -13,8 +13,9 @@
  *
  * @note
  * - 像素区对读者是不可信数据，但只会被当作像素逐行拷贝，不会被解释；
- * - 帧尺寸上限取 `kSharedFrameMaxPixels`（与壁纸业务的 `kMaxBackdropFramePixels` 相等，
- *   由业务侧 static_assert 保证），本文件不依赖任何业务头。
+ * - 帧尺寸上限取 `kSharedFrameMaxPixels`，不依赖任何业务头；它必须与壁纸业务的
+ *   `kMaxBackdropFramePixels` 相等，相等性由 `tests/auto/ipc/unit/tst_sharedframebuffer.cpp`
+ *   的 static_assert 保证。
  */
 #include <QDebug>
 #include <QImage>
@@ -214,6 +215,48 @@ uchar* slotPointer(void* view, quint64 slotBytes, quint32 slot)
 }
 
 /**
+ * @brief 进程令牌句柄的 RAII 包装：中途分配失败也不会泄漏 `OpenProcessToken` 的句柄。
+ */
+struct TokenHandle
+{
+    HANDLE handle{nullptr};  ///< `OpenProcessToken` 返回的句柄
+
+    TokenHandle() = default;
+    TokenHandle(const TokenHandle&) = delete;
+    TokenHandle& operator=(const TokenHandle&) = delete;
+
+    /// @brief 关闭句柄。
+    ~TokenHandle()
+    {
+        if (handle != nullptr)
+        {
+            ::CloseHandle(handle);
+        }
+    }
+};
+
+/**
+ * @brief 字符串 SID 的 RAII 包装：`ConvertSidToStringSidW` 用 `LocalAlloc` 分配。
+ */
+struct SidText
+{
+    LPWSTR text{nullptr};  ///< SID 文本
+
+    SidText() = default;
+    SidText(const SidText&) = delete;
+    SidText& operator=(const SidText&) = delete;
+
+    /// @brief `LocalFree` 释放 SID 文本。
+    ~SidText()
+    {
+        if (text != nullptr)
+        {
+            ::LocalFree(text);
+        }
+    }
+};
+
+/**
  * @brief 只允许当前用户访问的安全属性。
  */
 struct OwnerOnlySecurity
@@ -241,37 +284,36 @@ struct OwnerOnlySecurity
      */
     bool build(QString* error)
     {
-        HANDLE token = nullptr;
-        if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token) == 0)
+        // 句柄与 SID 文本都用 RAII 持有：中间任何一次分配抛异常都不会泄漏
+        TokenHandle token;
+        if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token.handle) == 0)
         {
             setError(error, win32ErrorText(QStringLiteral("无法打开进程令牌"), ::GetLastError()));
             return false;
         }
         DWORD needed = 0;
-        ::GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+        ::GetTokenInformation(token.handle, TokenUser, nullptr, 0, &needed);
         std::vector<BYTE> buffer(needed);
         BOOL got = FALSE;
         if (needed != 0)
         {
-            got = ::GetTokenInformation(token, TokenUser, buffer.data(), needed, &needed);
+            got = ::GetTokenInformation(token.handle, TokenUser, buffer.data(), needed, &needed);
         }
         const DWORD tokenError = ::GetLastError();
-        ::CloseHandle(token);
         if (got == FALSE)
         {
             setError(error, win32ErrorText(QStringLiteral("无法读取令牌用户"), tokenError));
             return false;
         }
         const auto* user = reinterpret_cast<const TOKEN_USER*>(buffer.data());
-        LPWSTR sidText = nullptr;
-        if (::ConvertSidToStringSidW(user->User.Sid, &sidText) == 0)
+        SidText sid;
+        if (::ConvertSidToStringSidW(user->User.Sid, &sid.text) == 0)
         {
             setError(error, win32ErrorText(QStringLiteral("无法转换用户 SID"), ::GetLastError()));
             return false;
         }
         // D:P = 受保护 DACL（不继承）；只有一条 ACE：当前用户 SID 获得全部访问
-        const std::wstring sddl = std::wstring(L"D:P(A;;GA;;;") + sidText + L")";
-        ::LocalFree(sidText);
+        const std::wstring sddl = std::wstring(L"D:P(A;;GA;;;") + sid.text + L")";
         if (::ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
                                                                    &descriptor, nullptr) == 0)
         {
@@ -467,11 +509,10 @@ std::optional<QImage> SharedFrameReader::takeLatest()
  */
 struct SharedFrameWriter::Impl
 {
-    MappedRegion region;    ///< 映射句柄与视图
-    QSize frameSize;        ///< 帧像素尺寸
-    quint32 generation{0};  ///< 代号
-    quint64 slotBytes{0};   ///< 单槽字节数（本端按尺寸算出）
-    quint64 sequence{0};    ///< 最近发布的帧序号
+    MappedRegion region;   ///< 映射句柄与视图
+    QSize frameSize;       ///< 帧像素尺寸
+    quint64 slotBytes{0};  ///< 单槽字节数（本端按尺寸算出）
+    quint64 sequence{0};   ///< 最近发布的帧序号
 };
 
 std::optional<SharedFrameWriter> SharedFrameWriter::open(const QString& mappingName,
@@ -515,7 +556,6 @@ std::optional<SharedFrameWriter> SharedFrameWriter::open(const QString& mappingN
     }
 
     impl->frameSize = expectedSize;
-    impl->generation = expectedGeneration;
     impl->slotBytes = quint64{static_cast<quint32>(expectedSize.width())} *
                       kSharedFrameBytesPerPixel * static_cast<quint32>(expectedSize.height());
     // 接着已有序号往后发：辅助进程重启后重新打开同一块映射，读者只认更大的序号

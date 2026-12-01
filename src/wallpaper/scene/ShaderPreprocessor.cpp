@@ -166,9 +166,19 @@ QByteArray maskComments(const QByteArray& source)
             while (index + 1 < source.size())
             {
                 const char inner = source.at(index + 1);
-                if (inner == '\n' && source.at(index) != '\\')
+                if (inner == '\n')
                 {
-                    break;
+                    // 换行前可能是反斜杠（CRLF 文件里反斜杠与 '\n' 之间还有一个 '\r'），
+                    // 越过可选的回车再看续行符，否则 CRLF 文件里的续行永远识别不到
+                    qsizetype cursor = index;
+                    if (source.at(cursor) == '\r' && cursor > 0)
+                    {
+                        --cursor;
+                    }
+                    if (source.at(cursor) != '\\')
+                    {
+                        break;
+                    }
                 }
                 ++index;
                 if (inner != '\n')

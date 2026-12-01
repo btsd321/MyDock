@@ -20,6 +20,7 @@
 
 #include "core/AppRegistryKeys.hpp"
 #include "core/ErrorReport.hpp"
+#include "win/common/Win32ErrorText.hpp"
 #include "win/shell/DesktopIcons.hpp"
 #include "win/shell/DesktopIconsGuard.hpp"
 
@@ -54,37 +55,6 @@ constexpr DWORD kMarkerValue = 1;
 const char* translateContext()
 {
     return "my_dock::win::DesktopIconsGuard";
-}
-
-/**
- * @brief 把注册表 API 的错误码转成可读的中文提示。
- * @param code Win32 错误码。
- * @return `系统错误文本（错误码 N）`；系统没有对应文本时只给错误码。
- */
-QString systemErrorText(LSTATUS code)
-{
-    const DWORD errorCode = static_cast<DWORD>(code);
-    wchar_t* buffer = nullptr;
-    const DWORD length = FormatMessageW(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr, errorCode, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-        reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
-    QString text;
-    if (length > 0 && buffer != nullptr)
-    {
-        text = QString::fromWCharArray(buffer, static_cast<qsizetype>(length)).trimmed();
-    }
-    if (buffer != nullptr)
-    {
-        LocalFree(buffer);
-    }
-    if (text.isEmpty())
-    {
-        return QCoreApplication::translate(translateContext(), "错误码 %1").arg(errorCode);
-    }
-    return QCoreApplication::translate(translateContext(), "%1（错误码 %2）")
-        .arg(text)
-        .arg(errorCode);
 }
 
 /**
@@ -124,7 +94,7 @@ bool setMarkerValue(const std::wstring& subKey, const std::wstring& name, QStrin
     {
         setError(error,
                  QCoreApplication::translate(translateContext(), "创建桌面图标标记所在键失败：%1")
-                     .arg(systemErrorText(status)));
+                     .arg(systemErrorText(static_cast<quint32>(status))));
         return false;
     }
     const DWORD value = kMarkerValue;
@@ -134,7 +104,7 @@ bool setMarkerValue(const std::wstring& subKey, const std::wstring& name, QStrin
     if (status != ERROR_SUCCESS)
     {
         setError(error, QCoreApplication::translate(translateContext(), "写入桌面图标标记失败：%1")
-                            .arg(systemErrorText(status)));
+                            .arg(systemErrorText(static_cast<quint32>(status))));
         return false;
     }
     return true;
@@ -159,7 +129,7 @@ bool deleteMarkerValue(const std::wstring& subKey, const std::wstring& name, QSt
     {
         setError(error,
                  QCoreApplication::translate(translateContext(), "打开桌面图标标记所在键失败：%1")
-                     .arg(systemErrorText(status)));
+                     .arg(systemErrorText(static_cast<quint32>(status))));
         return false;
     }
     status = RegDeleteValueW(key, name.c_str());
@@ -169,7 +139,7 @@ bool deleteMarkerValue(const std::wstring& subKey, const std::wstring& name, QSt
         return true;
     }
     setError(error, QCoreApplication::translate(translateContext(), "删除桌面图标标记失败：%1")
-                        .arg(systemErrorText(status)));
+                        .arg(systemErrorText(static_cast<quint32>(status))));
     return false;
 }
 }  // namespace
@@ -202,10 +172,11 @@ std::optional<bool> queryDesktopIconsMarker(const DesktopIconsMarkerTarget& targ
     {
         // ERROR_UNSUPPORTED_TYPE（值不是 REG_DWORD）也走这里：不能把来历不明的值当成 dock 的标记
         setError(error, QCoreApplication::translate(translateContext(), "读取桌面图标标记失败：%1")
-                            .arg(systemErrorText(status)));
+                            .arg(systemErrorText(static_cast<quint32>(status))));
         return std::nullopt;
     }
-    return true;
+    // 契约把标记固定为 1：残留的 0（别的程序或旧版本写的）不能当成「dock 藏过图标」
+    return value != 0;
 }
 
 bool writeDesktopIconsMarker(bool set, const DesktopIconsMarkerTarget& target, QString* error)
@@ -268,9 +239,27 @@ DesktopIconsSetResult DesktopIconsGuard::setVisible(bool visible, QString* error
     {
         return DesktopIconsSetResult::Failed;
     }
+    bool actuallyChanged = true;
+    if (!visible)
+    {
+        // 隐藏前先读当前状态：DesktopIcons::setVisible(false) 在已经隐藏时是空操作，
+        // 此时写标记会让退出时的恢复把用户自己藏的图标显示出来
+        const std::optional<bool> current = m_ops.isVisible(error);
+        if (!current.has_value())
+        {
+            return DesktopIconsSetResult::Failed;
+        }
+        actuallyChanged = current.value();
+    }
     if (!m_ops.setVisible(visible, error))
     {
         return DesktopIconsSetResult::Failed;
+    }
+    if (!actuallyChanged)
+    {
+        // 桌面本来就是这个状态：dock 没有改动任何东西，不该留下标记
+        setError(error, QString());
+        return DesktopIconsSetResult::Applied;
     }
     // 隐藏成功才写标记、显示成功才删标记：标记只记录 dock 真正完成的那次隐藏
     QString markerError;

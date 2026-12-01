@@ -162,7 +162,8 @@ bool FrameProducer::openScene(const wallpaper::SceneSource& source,
     m_mode = Mode::Scene;
     m_sceneSource = source;
     m_rendererRebuilds = 0;
-    // 只有 GIF 动画纹理会让输出随时间变化（effect 不执行）：false 时只出一帧
+    // 是否持续出帧交给渲染器判断：图层用了 GIF 动画纹理，或至少一个成功规划的 effect 引用
+    // `g_Time` 时为 true；false（静态场景）时只出这一帧
     m_animated = m_renderer.isAnimated();
     const std::optional<wallpaper::RenderBackendKind> kind = m_renderer.backend();
     m_backend = kind.has_value() ? wallpaper::renderBackendKindKey(*kind) : QString();

@@ -7,13 +7,13 @@
  * - 资源一律用强类型句柄（`TextureHandle` / `TargetHandle` / `PipelineHandle`）表示，
  *   `id == 0` 是无效句柄；具体后端在内部维护自己的资源表，调用方拿不到后端类型，
  *   因此不需要也不允许 `dynamic_cast`；
- * - 着色器以规范化后的 GLSL 450 源码 + 反射信息（`ShaderProgram`）交给后端：Vulkan 后端用
- *   glslang 编成 SPIR-V，OpenGL 后端直接编译同一份 GLSL 源码。
+ * - 着色器以规范化后的 GLSL 450 源码 + 反射信息（`ShaderProgram`）交给后端：目前唯一的
+ *   实现是 Vulkan 后端，它用 glslang 编成 SPIR-V（OpenGL 后端没有实现）。
  *
  * @note
  * - 只依赖 QtCore / QtGui 的值类型（QSize、QColor、QByteArray），不出现任何 Vulkan / GL 头。
- * - 坐标约定：裁剪空间按 Vulkan（y 向下、深度 0..1）给出，OpenGL 后端在内部做校正；
- *   `RenderDevice::readback()` 统一输出自上而下的图像。
+ * - 坐标约定：裁剪空间按 Vulkan（y 向下、深度 0..1）给出；`RenderDevice::readback()`
+ *   统一输出自上而下的图像。
  */
 #pragma once
 
@@ -127,7 +127,13 @@ struct TextureDesc
  */
 struct TextureData
 {
-    QList<QByteArray> mips;  ///< 下标即 mip 级别，长度必须等于 `TextureDesc::mipLevels`
+    /**
+     * @brief 每级 mip 的数据，下标即 mip 级别。
+     * @note 长度有两种合法形式：`generateMipmaps == false` 时必须等于
+     *       `TextureDesc::mipLevels`；`generateMipmaps == true` 时只能有第 0 级一项，
+     *       其余 `mipLevels - 1` 级由后端生成。
+     */
+    QList<QByteArray> mips;
 };
 
 /**
@@ -169,9 +175,11 @@ struct PipelineDesc
  */
 struct DrawCall
 {
-    PipelineHandle pipeline;                                 ///< 管线
-    std::array<TextureHandle, kMaxTextureSlots> textures{};  ///< 纹理槽；无效句柄表示不绑定
+    PipelineHandle pipeline;  ///< 管线
+    /// 纹理槽；无效句柄表示不绑定，后端改绑 1×1 不透明白色默认纹理（不是未定义采样）
+    std::array<TextureHandle, kMaxTextureSlots> textures{};
     QByteArray uniformData;  ///< uniform 块内容，长度等于管线的 `uniformBlockBytes`
-    qint32 vertexCount{6};   ///< 顶点数（四边形固定 6）
+    /// 顶点数：绘制四边形时为 6（两个三角形），校验允许 1..6
+    qint32 vertexCount{6};
 };
 }  // namespace my_dock::wallpaper::rhi
