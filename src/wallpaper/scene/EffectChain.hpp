@@ -10,7 +10,7 @@
  * - `previous` 指本 effect 的输入（上一个 effect 的输出，第一个 effect 为图层原图）；
  *   `_rt_` 开头的名字必须是本 effect 在 `fbos` 里声明的 FBO；
  * - `target` 为空的 pass 写入链上的乒乓目标并成为新的链输出；`target` 为 FBO 名的 pass 写入该
- *   FBO，链输出不变。最后的链输出即该 effect 的结果；
+ *   FBO，其输出同样成为新的链输出。最后的链输出即该 effect 的结果；
  * - combo 取值：着色器 `[COMBO]` 默认值 → 材质 `combos` → 场景对象 pass 的 `combos`；采样器注解
  *   带 `combo` 的槽显式绑定了纹理时该 combo 置 1，否则在未显式给出时置 0；
  * - uniform 初值：注解 `default` → 材质 `constantshadervalues` → 场景对象 pass 的
@@ -78,10 +78,10 @@ struct EffectInput
  */
 struct EffectPassPlan
 {
-    WeProgram program;                                    ///< 改写后的着色器程序
+    WeProgram program;                                        ///< 改写后的着色器程序
     std::array<EffectInput, rhi::kMaxTextureSlots> inputs{};  ///< 纹理槽来源
-    QString target;            ///< 输出 FBO 名；空表示写入链上的乒乓目标
-    QByteArray baseUniforms;   ///< uniform 块初值（默认值与常量覆盖已写入，内置量未写）
+    QString target;           ///< 输出 FBO 名；空表示写入链上的乒乓目标
+    QByteArray baseUniforms;  ///< uniform 块初值（默认值与常量覆盖已写入，内置量未写）
 };
 
 /**

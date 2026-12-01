@@ -160,6 +160,10 @@ private slots:
     void translate_unsupported_fails();
     /// @brief uniform 写入：广播、矩阵列补齐、数组步长、整数取整与越界忽略。
     void writeUniform_variants();
+    /// @brief 矩阵数组的写入按 std140 的列补齐与元素步长排列。
+    void writeUniform_matrixArray();
+    /// @brief 两阶段分量数不同时按更宽的类型合并。
+    void translate_promotesVectorWidth();
     /// @brief 值的分量展开：数字、布尔、字符串、数组与用户属性对象。
     void parseShaderValue_variants();
 };
@@ -474,8 +478,8 @@ void WeShaderTranslatorTest::translate_unsupported_fails()
     verifyTranslateFails(minimalVertex(),
                          QByteArrayLiteral("uniform float g_A, g_B;\n") + minimalFragment(),
                          QStringLiteral("声明无法改写"));
-    verifyTranslateFails(QByteArrayLiteral("uniform float g_X;\n") + minimalVertex(),
-                         QByteArrayLiteral("uniform vec4 g_X;\n") + minimalFragment(),
+    verifyTranslateFails(QByteArrayLiteral("uniform mat4 g_X;\n") + minimalVertex(),
+                         QByteArrayLiteral("uniform float g_X;\n") + minimalFragment(),
                          QStringLiteral("uniform 在两个阶段的类型不一致"));
     verifyTranslateFails(QByteArrayLiteral("varying vec2 v_A;\n") + minimalVertex(),
                          QByteArrayLiteral("varying vec3 v_A;\n") + minimalFragment(),
@@ -506,6 +510,20 @@ void WeShaderTranslatorTest::translate_unsupported_fails()
     // 条件编译出错时带上阶段名
     verifyTranslateFails(QByteArrayLiteral("#if 1\n") + minimalVertex(), minimalFragment(),
                          QStringLiteral(".vert 条件编译失败"));
+    // 只有限定词的一行是多行声明，不能当普通代码放过
+    verifyTranslateFails(QByteArrayLiteral("uniform\nvec4 g_X;\n") + minimalVertex(),
+                         minimalFragment(), QStringLiteral("声明无法改写"));
+    // 长度为 0 的数组按标量写进块会让随后的下标引用编不过
+    verifyTranslateFails(minimalVertex(),
+                         QByteArrayLiteral("uniform float g_X[0];\n") + minimalFragment(),
+                         QStringLiteral("声明无法改写"));
+
+    // 输入源码超过上限时直接失败
+    QString error;
+    QVERIFY(!translateWeShader(QStringLiteral("case"), QByteArray(kMaxShaderSourceBytes + 1, ' '),
+                               QByteArray(), {}, &error)
+                 .has_value());
+    QVERIFY2(error.contains("源码超过"), qPrintable(error));
 }
 
 void WeShaderTranslatorTest::writeUniform_variants()
@@ -589,6 +607,74 @@ void WeShaderTranslatorTest::writeUniform_variants()
     writeWeUniform(*color, {}, &block);
     writeWeUniform(*color, {1.0}, nullptr);
     QCOMPARE(block, before);
+}
+
+void WeShaderTranslatorTest::writeUniform_matrixArray()
+{
+    const QByteArray fragment = QByteArrayLiteral(
+        "uniform mat3 g_Basis[2];\n"
+        "void main()\n"
+        "{\n"
+        "    gl_FragColor = vec4(g_Basis[0][0]);\n"
+        "}\n");
+    QString error;
+    const std::optional<WeProgram> program =
+        translateWeShader(QStringLiteral("matrixArray"), minimalVertex(), fragment, {}, &error);
+    QVERIFY2(program.has_value(), qPrintable(error));
+    const WeUniform* basis = findUniform(*program, QStringLiteral("g_Basis"));
+    QVERIFY(basis != nullptr);
+    QCOMPARE(basis->type, WeValueType::Mat3);
+    QCOMPARE(basis->arrayLength, 2);
+    // 元素步长 48（mat3 的 3 列各补齐到 16 字节）
+    QCOMPARE(basis->size, 96);
+    QCOMPARE(program->program.uniformBlockBytes, 96);
+
+    QByteArray block(program->program.uniformBlockBytes, '\0');
+    QList<qreal> values;
+    for (qint32 index = 1; index <= 18; ++index)
+    {
+        values.append(static_cast<qreal>(index));
+    }
+    writeWeUniform(*basis, values, &block);
+    for (qint32 element = 0; element < 2; ++element)
+    {
+        for (qint32 component = 0; component < 9; ++component)
+        {
+            const qint32 offset =
+                basis->offset + element * 48 + (component / 3) * 16 + (component % 3) * 4;
+            QCOMPARE(readFloat(block, offset), static_cast<qreal>(element * 9 + component + 1));
+        }
+        // 每列末尾的 4 字节补齐保持 0
+        for (qint32 column = 0; column < 3; ++column)
+        {
+            QCOMPARE(readFloat(block, basis->offset + element * 48 + column * 16 + 12), 0.0);
+        }
+    }
+}
+
+void WeShaderTranslatorTest::translate_promotesVectorWidth()
+{
+    // WE 内置素材里同一个 uniform 在顶点是 vec2、片元是 vec4（如 clouds 的 g_CloudSpeeds）
+    const QByteArray vertex =
+        QByteArrayLiteral("uniform vec2 g_Clouds; // {\"material\": \"clouds\"}\n") +
+        minimalVertex();
+    const QByteArray fragment =
+        QByteArrayLiteral(
+            "uniform vec4 g_Clouds; // {\"material\": \"clouds\", \"default\": "
+            "\"1 2 3 4\"}\n") +
+        minimalFragment();
+    QString error;
+    const std::optional<WeProgram> program =
+        translateWeShader(QStringLiteral("promote"), vertex, fragment, {}, &error);
+    QVERIFY2(program.has_value(), qPrintable(error));
+    QCOMPARE(program->uniforms.size(), 1);
+    QCOMPARE(program->uniforms.at(0).type, WeValueType::Vec4);
+    QCOMPARE(program->uniforms.at(0).size, 16);
+    QCOMPARE(program->uniforms.at(0).materialKey, QStringLiteral("clouds"));
+    // 注解按字段合并：顶点给了材质键，片元给了默认值
+    QCOMPARE(program->uniforms.at(0).defaults, (QList<qreal>{1.0, 2.0, 3.0, 4.0}));
+    QVERIFY(program->program.vertexGlsl.contains("vec4 g_Clouds;"));
+    QVERIFY(program->program.fragmentGlsl.contains("vec4 g_Clouds;"));
 }
 
 void WeShaderTranslatorTest::parseShaderValue_variants()

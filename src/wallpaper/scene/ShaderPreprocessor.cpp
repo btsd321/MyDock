@@ -4,7 +4,8 @@
  *
  * @details
  * - 表达式先做宏展开：`defined X` / `defined(X)` 换成 0 / 1，对象宏按宏体递归展开（有深度上限，
- *   自引用按未定义处理），未定义的标识符换成 0；函数宏出现在条件里按语法错误处理；
+ *   自引用按未定义处理），未定义的标识符换成 0（`true` / `false` 换成 1 / 0）；函数宏出现在
+ *   条件里按语法错误处理；
  * - 展开后按 C 预处理器的优先级求值，`&&` / `||` / `?:` 短路，未求值一侧的除以零不报错；
  * - 算术按 64 位补码回绕，避免有符号溢出的未定义行为；
  * - 指令行以 `\` 续行时按一条逻辑行处理，被吞掉的物理行同样输出为空行。
@@ -19,7 +20,7 @@ namespace my_dock::wallpaper::scene
 {
 namespace
 {
-/// 表达式（括号 / 一元运算）允许的最大嵌套深度。
+/// 表达式（括号、一元运算与条件运算）允许的最大嵌套深度。
 constexpr qint32 kMaxExpressionDepth = 64;
 
 /// 宏展开允许的最大嵌套深度。
@@ -46,8 +47,8 @@ void setError(QString* error, const QString& message)
  */
 struct Macro
 {
-    QByteArray body;            ///< 宏体（已去注释、去首尾空白）
-    bool functionLike{false};   ///< 是否是函数宏
+    QByteArray body;           ///< 宏体（已去注释、去首尾空白）
+    bool functionLike{false};  ///< 是否是函数宏
 };
 
 /// 宏名 → 定义。
@@ -127,6 +128,68 @@ QByteArray stripComments(const QByteArray& text)
 }
 
 /**
+ * @brief 把注释内容替换成空格，保持字节数与行数。
+ * @param source 源码。
+ * @return 副本：注释内容都是空格，换行符原样保留。
+ * @note 跨行块注释与行尾反斜杠续行都按注释处理。指令识别只看这份副本，注释里的
+ *       `#if` / `#define` 不会被当成指令，也不会因为注释里的半截指令而报错。
+ */
+QByteArray maskComments(const QByteArray& source)
+{
+    QByteArray masked = source;
+    bool inBlock = false;
+    for (qsizetype index = 0; index < masked.size(); ++index)
+    {
+        const char current = source.at(index);
+        const char next = index + 1 < source.size() ? source.at(index + 1) : '\0';
+        if (inBlock)
+        {
+            if (current == '*' && next == '/')
+            {
+                masked[index] = ' ';
+                masked[index + 1] = ' ';
+                ++index;
+                inBlock = false;
+            }
+            else if (current != '\n')
+            {
+                masked[index] = ' ';
+            }
+            continue;
+        }
+        if (current == '/' && next == '/')
+        {
+            masked[index] = ' ';
+            masked[index + 1] = ' ';
+            ++index;
+            // 行注释末尾的反斜杠会续到下一行，同样属于注释
+            while (index + 1 < source.size())
+            {
+                const char inner = source.at(index + 1);
+                if (inner == '\n' && source.at(index) != '\\')
+                {
+                    break;
+                }
+                ++index;
+                if (inner != '\n')
+                {
+                    masked[index] = ' ';
+                }
+            }
+            continue;
+        }
+        if (current == '/' && next == '*')
+        {
+            masked[index] = ' ';
+            masked[index + 1] = ' ';
+            ++index;
+            inBlock = true;
+        }
+    }
+    return masked;
+}
+
+/**
  * @brief 把表达式文本切成记号。
  * @param text 表达式。
  * @param tokens 输出记号。
@@ -140,6 +203,11 @@ bool tokenize(const QByteArray& text, QList<Token>* tokens, QString* error)
     qsizetype index = 0;
     while (index < text.size())
     {
+        if (tokens->size() > kMaxExpressionTokens)
+        {
+            setError(error, QStringLiteral("条件表达式超过 %1 个记号").arg(kMaxExpressionTokens));
+            return false;
+        }
         const char current = text.at(index);
         if (current == ' ' || current == '\t' || current == '\r' || current == '\n')
         {
@@ -298,7 +366,8 @@ public:
             const auto found = m_macros.constFind(token.text);
             if (found == m_macros.constEnd() || m_expanding.contains(token.text))
             {
-                output->append({TokenKind::Number, {}, 0});
+                // `true` / `false` 是预处理器里的布尔字面量，其余未定义标识符按 0
+                output->append({TokenKind::Number, {}, token.text == "true" ? 1 : 0});
                 continue;
             }
             if (found->functionLike)
@@ -319,9 +388,8 @@ public:
                 continue;
             }
             m_expanding.insert(token.text);
-            output->append({TokenKind::Operator, "(", 0});
+            // 宏体按记号原样替换：与 C 预处理器一致，不额外加括号改变运算的结合方式
             const bool ok = expand(body, depth + 1, output, error);
-            output->append({TokenKind::Operator, ")", 0});
             m_expanding.remove(token.text);
             if (!ok)
             {
@@ -332,7 +400,7 @@ public:
     }
 
 private:
-    const MacroTable& m_macros;   ///< 宏表（不拥有）
+    const MacroTable& m_macros;    ///< 宏表（不拥有）
     QSet<QByteArray> m_expanding;  ///< 正在展开的宏（防自引用）
 };
 
@@ -450,11 +518,15 @@ private:
     std::optional<qint64> binary(qint32 level, bool live, qint32 depth)
     {
         static const std::array<QList<QByteArray>, 10> kLevels{
-            QList<QByteArray>{"||"},       QList<QByteArray>{"&&"},
-            QList<QByteArray>{"|"},        QList<QByteArray>{"^"},
-            QList<QByteArray>{"&"},        QList<QByteArray>{"==", "!="},
+            QList<QByteArray>{"||"},
+            QList<QByteArray>{"&&"},
+            QList<QByteArray>{"|"},
+            QList<QByteArray>{"^"},
+            QList<QByteArray>{"&"},
+            QList<QByteArray>{"==", "!="},
             QList<QByteArray>{"<", "<=", ">", ">="},
-            QList<QByteArray>{"<<", ">>"}, QList<QByteArray>{"+", "-"},
+            QList<QByteArray>{"<<", ">>"},
+            QList<QByteArray>{"+", "-"},
             QList<QByteArray>{"*", "/", "%"}};
         if (level >= static_cast<qint32>(kLevels.size()))
         {
@@ -645,8 +717,8 @@ private:
             }
             return value;
         }
-        return fail(QStringLiteral("条件表达式里出现意外的记号：%1")
-                        .arg(QString::fromUtf8(token.text)));
+        return fail(
+            QStringLiteral("条件表达式里出现意外的记号：%1").arg(QString::fromUtf8(token.text)));
     }
 
     const QList<Token>& m_tokens;  ///< 记号（不拥有）
@@ -758,27 +830,33 @@ std::optional<QByteArray> preprocessConditionals(const QByteArray& source,
     {
         macros.insert(it.key().toUtf8(), Macro{QByteArray::number(it.value()), false});
     }
-    const QList<QByteArray> lines = source.split('\n');
+    // 部分编辑器保存的文件带 UTF-8 BOM，不去掉会让首行指令识别不到
+    const QByteArray bom(QByteArrayLiteral("\xEF\xBB\xBF"));
+    const QByteArray body = source.startsWith(bom) ? source.mid(bom.size()) : source;
+    // 注释先整体遮成空格：行数与字节位置不变，注释里的指令不参与求值。
+    // 输出仍用原文，保留注释里的注解（WE 的 uniform 注解写在行尾注释里）。
+    const QList<QByteArray> sourceLines = body.split('\n');
+    const QList<QByteArray> maskedLines = maskComments(body).split('\n');
     QList<QByteArray> out;
-    out.reserve(lines.size());
+    out.reserve(sourceLines.size());
     QList<Frame> stack;
 
-    for (qsizetype index = 0; index < lines.size(); ++index)
+    for (qsizetype index = 0; index < sourceLines.size(); ++index)
     {
         const bool active = stack.isEmpty() || stack.constLast().active;
-        const QByteArray trimmed = lines.at(index).trimmed();
+        const QByteArray trimmed = maskedLines.at(index).trimmed();
         if (!trimmed.startsWith('#'))
         {
-            out.append(active ? lines.at(index) : QByteArray());
+            out.append(active ? sourceLines.at(index) : QByteArray());
             continue;
         }
         // 拼出逻辑行：以反斜杠结尾的物理行与下一行相连
         const qsizetype first = index;
         QByteArray logical = trimmed.mid(1);
-        while (logical.endsWith('\\') && index + 1 < lines.size())
+        while (logical.endsWith('\\') && index + 1 < maskedLines.size())
         {
             logical.chop(1);
-            logical += ' ' + lines.at(++index).trimmed();
+            logical += ' ' + maskedLines.at(++index).trimmed();
         }
         const qsizetype lineNumber = first + 1;
         QByteArray name;
@@ -884,7 +962,7 @@ std::optional<QByteArray> preprocessConditionals(const QByteArray& source,
         }
         for (qsizetype line = first; line <= index; ++line)
         {
-            out.append(keep ? lines.at(line) : QByteArray());
+            out.append(keep ? sourceLines.at(line) : QByteArray());
         }
     }
     if (!stack.isEmpty())

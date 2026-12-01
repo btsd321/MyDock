@@ -149,6 +149,14 @@ private slots:
     void activeDirectives_kept();
     /// @brief 对象宏互相引用时按未定义处理，不会无限展开。
     void macroRecursion_terminates();
+    /// @brief 跨行块注释里的指令不参与求值。
+    void blockCommentsIgnored();
+    /// @brief 文件开头的 UTF-8 BOM 不影响首行指令。
+    void byteOrderMarkIgnored();
+    /// @brief 宏体按记号替换，不额外加括号改变优先级。
+    void macroBodyKeepsPrecedence();
+    /// @brief `true` / `false` 按 1 / 0 求值。
+    void trueFalseLiterals();
 };
 
 void ShaderPreprocessorTest::arithmetic_expressions()
@@ -454,6 +462,77 @@ void ShaderPreprocessorTest::macroRecursion_terminates()
     QVERIFY(expanded->contains(kKeptLine));
 }
 
-QTEST_GUILESS_MAIN(ShaderPreprocessorTest)
+void ShaderPreprocessorTest::blockCommentsIgnored()
+{
+    // 块注释里的 #define 不记账、#if 不参与配对；注释本身照原样留在输出里（换成空格）
+    const QByteArray source =
+        "/*\n"
+        "#define QUALITY 2\n"
+        "#if 0\n"
+        "*/\n"
+        "#if QUALITY == 2\n"
+        "no\n"
+        "#endif\n"
+        "/* 行内注释 */ kept\n";
+    QString error;
+    const std::optional<QByteArray> result = preprocessConditionals(source, {}, &error);
+    QVERIFY2(result.has_value(), qPrintable(error));
+    QVERIFY(result->contains(kKeptLine));
+    QVERIFY(!result->contains("no"));
+    // 行数不变
+    QCOMPARE(result->split('\n').size(), source.split('\n').size());
+}
 
+void ShaderPreprocessorTest::byteOrderMarkIgnored()
+{
+    const QByteArray source =
+        QByteArray(QByteArrayLiteral("\xEF\xBB\xBF")) + "#if 1\nkept\n#endif\n";
+    QString error;
+    const std::optional<QByteArray> result = preprocessConditionals(source, {}, &error);
+    QVERIFY2(result.has_value(), qPrintable(error));
+    QVERIFY(result->contains(kKeptLine));
+    QVERIFY(!result->startsWith(QByteArrayLiteral("\xEF\xBB\xBF")));
+
+    // 首行是 #define 时同样要生效
+    const QByteArray defineSource =
+        QByteArray(QByteArrayLiteral("\xEF\xBB\xBF")) + "#define A 7\n#if A == 7\nkept\n#endif\n";
+    const std::optional<QByteArray> defined = preprocessConditionals(defineSource, {}, &error);
+    QVERIFY2(defined.has_value(), qPrintable(error));
+    QVERIFY(defined->contains(kKeptLine));
+}
+
+void ShaderPreprocessorTest::macroBodyKeepsPrecedence()
+{
+    // 宏体按记号替换：`1 << 2` 与 `+ 1` 组合成 `1 << 3`
+    const QByteArray shift = "#define A 1 << 2\n#if A + 1 == 8\nkept\n#endif\n";
+    QString error;
+    const std::optional<QByteArray> shifted = preprocessConditionals(shift, {}, &error);
+    QVERIFY2(shifted.has_value(), qPrintable(error));
+    QVERIFY(shifted->contains(kKeptLine));
+
+    // `1 + 2` 乘 3 得 7，而不是 (1 + 2) * 3
+    const QByteArray sum = "#define B 1 + 2\n#if B * 3 == 7\nkept\n#endif\n";
+    const std::optional<QByteArray> summed = preprocessConditionals(sum, {}, &error);
+    QVERIFY2(summed.has_value(), qPrintable(error));
+    QVERIFY(summed->contains(kKeptLine));
+}
+
+void ShaderPreprocessorTest::trueFalseLiterals()
+{
+    const QByteArray source =
+        "#define FOG true\n"
+        "#if FOG\n"
+        "kept\n"
+        "#endif\n"
+        "#if false\n"
+        "no\n"
+        "#endif\n";
+    QString error;
+    const std::optional<QByteArray> result = preprocessConditionals(source, {}, &error);
+    QVERIFY2(result.has_value(), qPrintable(error));
+    QVERIFY(result->contains(kKeptLine));
+    QVERIFY(!result->contains("no"));
+}
+
+QTEST_GUILESS_MAIN(ShaderPreprocessorTest)
 #include "tst_shaderpreprocessor.moc"

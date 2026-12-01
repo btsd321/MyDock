@@ -82,11 +82,11 @@ void setError(QString* error, const QString& message)
  */
 struct Declaration
 {
-    QByteArray qualifier;     ///< `uniform` / `varying` / `attribute`
-    QByteArray type;          ///< 类型原文
-    QByteArray name;          ///< 变量名
-    qint32 arrayLength{0};    ///< 数组长度；0 表示不是数组
-    QJsonObject annotation;   ///< 行尾注释里的 JSON 注解；没有为空
+    QByteArray qualifier;    ///< `uniform` / `varying` / `attribute`
+    QByteArray type;         ///< 类型原文
+    QByteArray name;         ///< 变量名
+    qint32 arrayLength{0};   ///< 数组长度；0 表示不是数组
+    QJsonObject annotation;  ///< 行尾注释里的 JSON 注解；没有为空
 };
 
 /**
@@ -148,8 +148,7 @@ bool containsIdentifier(const QByteArray& source, const QByteArray& name)
  * @param to 新标识符。
  * @return 替换后的源码；作为更长标识符一部分的出现不替换。
  */
-QByteArray replaceIdentifier(const QByteArray& source, const QByteArray& from,
-                             const QByteArray& to)
+QByteArray replaceIdentifier(const QByteArray& source, const QByteArray& from, const QByteArray& to)
 {
     QByteArray out;
     out.reserve(source.size());
@@ -213,7 +212,13 @@ bool parseDeclaration(const QByteArray& line, Declaration* declaration, bool* ma
     {
         return false;
     }
-    if (wordEnd >= trimmed.size() || (trimmed.at(wordEnd) != ' ' && trimmed.at(wordEnd) != '\t'))
+    // 只有限定词的一行（多行声明）无法按单行单声明改写，按无法改写处理
+    if (wordEnd >= trimmed.size())
+    {
+        *malformed = true;
+        return false;
+    }
+    if (trimmed.at(wordEnd) != ' ' && trimmed.at(wordEnd) != '\t')
     {
         return false;
     }
@@ -224,6 +229,12 @@ bool parseDeclaration(const QByteArray& line, Declaration* declaration, bool* ma
         R"(([A-Za-z_]\w*)\s*(?:\[\s*(\d{1,6})\s*\])?\s*;$)"));
     const QRegularExpressionMatch match = kPattern.match(QString::fromUtf8(code));
     if (!match.hasMatch())
+    {
+        *malformed = true;
+        return false;
+    }
+    // `[0]` 之类没有实际长度的数组：按标量写进块会让 `g_X[...]` 的引用编不过，直接判失败
+    if (!match.captured(4).isEmpty() && match.captured(4).toInt() <= 0)
     {
         *malformed = true;
         return false;
@@ -277,7 +288,7 @@ bool scanStage(const QByteArray& source, const QString& stage, StageScan* out, Q
             out->body.append(lines.at(index));
             continue;
         }
-        // 声明行改为空行，编译器报错的行号仍可对照原文
+        // 声明行改为空行：body 片段内部的行号与原文对齐（头部另有版本、宏与块声明）
         out->body.append(QByteArray());
         if (declaration.qualifier == "uniform")
         {
@@ -433,11 +444,88 @@ qint32 arrayStride(WeValueType type)
 }
 
 /**
+ * @brief 一个分量在 std140 元素内的字节偏移。
+ * @param type 值类型。
+ * @param component 分量下标。
+ * @return 字节偏移；mat3 的每列补齐到 16 字节。
+ */
+qint32 componentOffset(WeValueType type, qsizetype component)
+{
+    if (type == WeValueType::Mat3)
+    {
+        return static_cast<qint32>((component / 3) * 16 + (component % 3) * 4);
+    }
+    return static_cast<qint32>(component * 4);
+}
+
+/**
+ * @brief 值类型对应的 GLSL 类型名。
+ * @param type 值类型。
+ * @return 类型名。
+ */
+QByteArray valueTypeName(WeValueType type)
+{
+    switch (type)
+    {
+        case WeValueType::Float:
+            return QByteArrayLiteral("float");
+        case WeValueType::Int:
+            return QByteArrayLiteral("int");
+        case WeValueType::Vec2:
+            return QByteArrayLiteral("vec2");
+        case WeValueType::Vec3:
+            return QByteArrayLiteral("vec3");
+        case WeValueType::Vec4:
+            return QByteArrayLiteral("vec4");
+        case WeValueType::Mat3:
+            return QByteArrayLiteral("mat3");
+        case WeValueType::Mat4:
+            return QByteArrayLiteral("mat4");
+    }
+    return QByteArrayLiteral("float");
+}
+
+/**
+ * @brief 两个阶段声明同一个 uniform 时取兼容的类型。
+ * @param first 前一阶段的值类型。
+ * @param second 后一阶段的值类型。
+ * @return 分量更多的浮点类型；整数、矩阵与跨类组合返回 nullopt。
+ * @note WE 内置素材里同一个 uniform 可能顶点用 vec2、片元用 vec4（如 clouds 的
+ *       `g_CloudSpeeds`），按更宽的类型声明进块时两边的引用仍然合法。
+ */
+std::optional<WeValueType> promoteValueType(WeValueType first, WeValueType second)
+{
+    const auto rank = [](WeValueType type) -> qint32
+    {
+        switch (type)
+        {
+            case WeValueType::Float:
+                return 1;
+            case WeValueType::Vec2:
+                return 2;
+            case WeValueType::Vec3:
+                return 3;
+            case WeValueType::Vec4:
+                return 4;
+            default:
+                return 0;
+        }
+    };
+    const qint32 firstRank = rank(first);
+    const qint32 secondRank = rank(second);
+    if (firstRank == 0 || secondRank == 0)
+    {
+        return std::nullopt;
+    }
+    return firstRank >= secondRank ? first : second;
+}
+
+/**
  * @brief 合并后的 uniform（两个阶段的并集）。
  */
 struct MergedUniform
 {
-    Declaration declaration;  ///< 声明（类型原文用于输出块声明）
+    Declaration declaration;               ///< 声明（类型原文用于输出块声明）
     WeValueType type{WeValueType::Float};  ///< 值类型
 };
 
@@ -480,16 +568,41 @@ bool layoutUniforms(const StageScan& vertex, const StageScan& fragment,
             if (found != byName.constEnd())
             {
                 MergedUniform& existing = (*merged)[*found];
-                if (existing.declaration.type != declaration.type ||
-                    existing.declaration.arrayLength != declaration.arrayLength)
+                if (existing.declaration.arrayLength != declaration.arrayLength)
                 {
                     setError(error, QStringLiteral("uniform 在两个阶段的类型不一致：%1")
                                         .arg(QString::fromUtf8(declaration.name)));
                     return false;
                 }
+                if (existing.declaration.type != declaration.type)
+                {
+                    const std::optional<WeValueType> promoted =
+                        promoteValueType(existing.type, *type);
+                    if (!promoted.has_value())
+                    {
+                        setError(error, QStringLiteral("uniform 在两个阶段的类型不一致：%1")
+                                            .arg(QString::fromUtf8(declaration.name)));
+                        return false;
+                    }
+                    existing.type = *promoted;
+                    existing.declaration.type = valueTypeName(*promoted);
+                }
                 if (existing.declaration.annotation.isEmpty())
                 {
                     existing.declaration.annotation = declaration.annotation;
+                }
+                else
+                {
+                    // 两个阶段各带注解时补齐缺失的字段：默认值与材质键常只写在其中一个阶段
+                    for (auto annotation = declaration.annotation.constBegin();
+                         annotation != declaration.annotation.constEnd(); ++annotation)
+                    {
+                        if (!existing.declaration.annotation.contains(annotation.key()))
+                        {
+                            existing.declaration.annotation.insert(annotation.key(),
+                                                                   annotation.value());
+                        }
+                    }
                 }
                 continue;
             }
@@ -763,8 +876,8 @@ void writeComponent(bool integer, qreal value, char* at)
 {
     if (integer)
     {
-        const qint32 number = static_cast<qint32>(qBound(-2147483647.0, std::round(value),
-                                                         2147483647.0));
+        const qint32 number =
+            static_cast<qint32>(qBound(-2147483647.0, std::round(value), 2147483647.0));
         std::memcpy(at, &number, sizeof(number));
     }
     else
@@ -816,7 +929,8 @@ WeShaderAnnotations scanShaderAnnotations(const QByteArray& vertex, const QByteA
                 continue;
             }
             WeSamplerInfo info;
-            info.defaultTexture = declaration.annotation.value(QStringLiteral("default")).toString();
+            info.defaultTexture =
+                declaration.annotation.value(QStringLiteral("default")).toString();
             info.combo = declaration.annotation.value(QStringLiteral("combo")).toString();
             annotations.samplers.insert(slot, info);
         }
@@ -828,6 +942,11 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
                                            const QByteArray& fragment,
                                            const QHash<QString, qint32>& combos, QString* error)
 {
+    if (vertex.size() > kMaxShaderSourceBytes || fragment.size() > kMaxShaderSourceBytes)
+    {
+        setError(error, QStringLiteral("着色器源码超过 %1 字节").arg(kMaxShaderSourceBytes));
+        return std::nullopt;
+    }
     QByteArray defines;
     if (!comboDefines(combos, &defines, error))
     {
@@ -914,9 +1033,11 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
     for (qsizetype location = 0; location < varyings.size(); ++location)
     {
         const Declaration& varying = varyings.at(location);
-        const bool used =
-            std::any_of(fragmentScan.varyings.cbegin(), fragmentScan.varyings.cend(),
-                        [&varying](const Declaration& own) { return own.name == varying.name; });
+        const bool used = std::any_of(fragmentScan.varyings.cbegin(), fragmentScan.varyings.cend(),
+                                      [&varying](const Declaration& own)
+                                      {
+                                          return own.name == varying.name;
+                                      });
         if (used)
         {
             fragmentOut += "layout(location = " + QByteArray::number(location) + ") in " +
@@ -946,8 +1067,8 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
         result.program.uniforms.append({uniform.name, uniform.offset, uniform.size});
     }
     result.combos = combos;
-    result.usesTime = containsIdentifier(vertexBody, "g_Time") ||
-                      containsIdentifier(fragmentBody, "g_Time");
+    result.usesTime =
+        containsIdentifier(vertexBody, "g_Time") || containsIdentifier(fragmentBody, "g_Time");
     return result;
 }
 
@@ -1015,32 +1136,25 @@ void writeWeUniform(const WeUniform& uniform, const QList<qreal>& values, QByteA
     const qint32 components = componentCount(uniform.type);
     if (uniform.arrayLength > 0)
     {
-        // 数组：按元素依次填，每个元素占一个 16 字节对齐的步长
+        // 数组：按元素依次填，元素步长按 std140，元素内分量按类型排（mat3 每列补齐到 16 字节）
         const qint32 stride = arrayStride(uniform.type);
-        const qsizetype count = qMin<qsizetype>(values.size(), qint64{uniform.arrayLength} *
-                                                                   components);
+        const qsizetype count =
+            qMin<qsizetype>(values.size(), qint64{uniform.arrayLength} * components);
         for (qsizetype index = 0; index < count; ++index)
         {
             const qsizetype element = index / components;
             const qsizetype component = index % components;
-            writeComponent(integer, values.at(index), base + element * stride + component * 4);
+            writeComponent(integer, values.at(index),
+                           base + element * stride + componentOffset(uniform.type, component));
         }
         return;
     }
-    if (uniform.type == WeValueType::Mat3)
+    if (uniform.type == WeValueType::Mat3 || uniform.type == WeValueType::Mat4)
     {
-        // 列主序；每列 vec3 补齐到 16 字节
-        for (qsizetype index = 0; index < qMin<qsizetype>(values.size(), 9); ++index)
+        // 列主序；mat3 每列 vec3 补齐到 16 字节，mat4 的 16 个分量紧密排列
+        for (qsizetype index = 0; index < qMin<qsizetype>(values.size(), components); ++index)
         {
-            writeComponent(false, values.at(index), base + (index / 3) * 16 + (index % 3) * 4);
-        }
-        return;
-    }
-    if (uniform.type == WeValueType::Mat4)
-    {
-        for (qsizetype index = 0; index < qMin<qsizetype>(values.size(), 16); ++index)
-        {
-            writeComponent(false, values.at(index), base + index * 4);
+            writeComponent(false, values.at(index), base + componentOffset(uniform.type, index));
         }
         return;
     }
@@ -1057,8 +1171,8 @@ void writeWeUniform(const WeUniform& uniform, const QList<qreal>& values, QByteA
     }
 }
 
-bool writeWeUniformByName(const WeProgram& program, const QString& name,
-                          const QList<qreal>& values, QByteArray* block)
+bool writeWeUniformByName(const WeProgram& program, const QString& name, const QList<qreal>& values,
+                          QByteArray* block)
 {
     for (const WeUniform& uniform : program.uniforms)
     {
