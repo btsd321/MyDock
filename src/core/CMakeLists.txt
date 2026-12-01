@@ -11,6 +11,10 @@ add_library(my_dock_core STATIC
     DockSettings.hpp
     DroppedPath.cpp
     DroppedPath.hpp
+    ErrorReport.hpp
+    JsonFile.hpp
+    LaunchTarget.hpp
+    PathText.hpp
     RunningMatch.cpp
     RunningMatch.hpp
 )

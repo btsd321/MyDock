@@ -44,7 +44,6 @@
 #include <utility>
 
 #include "widgets/host/WidgetContext.hpp"
-#include "widgets/host/WidgetStore.hpp"
 #include "widgets/host/WidgetWindow.hpp"
 
 #ifdef Q_OS_WIN
@@ -211,7 +210,7 @@ QSize WidgetWindow::widgetWindowSize(WidgetType type, qint32 scalePercent)
 
 QSize WidgetWindow::contentSize() const
 {
-    // 与 WidgetStore 的断屏拉回估算共用同一个折算函数；标题栏占用的高度计入窗口尺寸，
+    // 与 WidgetStore 的断屏拉回估算共用 WidgetTypes 的折算函数；标题栏占用的高度计入窗口尺寸，
     // 否则内容区会比旧版少一条标题带（时钟这类矮窗口会被压扁）
     return widgetWindowSize(m_type, m_scalePercent);
 }

@@ -60,18 +60,12 @@ qreal clampAmount(qreal amount)
 /// 吸附判定用的换算帧长（秒）：速度容差 = 位置容差 / 它，即「再跑一帧也走不出位置容差」。
 constexpr qreal kSettleFrameSeconds = 1.0 / 60.0;
 
-/**
- * @brief 由位置容差推出速度容差：一帧（kSettleFrameSeconds）内走不出位置容差即视为停住。
- * @param positionEpsilon 位置容差（像素或 0..1 强度）。
- * @return 速度容差（单位 / 秒）。
- * @note 是**除**不是乘：写成 `positionEpsilon * kSettleFrameSeconds` 会把判据收紧 3600 倍
- *       （0.05px 对应 0.00083px/s），弹簧尾巴要多跑几百毫秒才肯停表。
- */
-qreal settleVelocityEpsilon(qreal positionEpsilon)
+}  // namespace
+
+qreal MagnifyAnimator::settleVelocityEpsilon(qreal positionEpsilon)
 {
     return positionEpsilon / kSettleFrameSeconds;
 }
-}  // namespace
 
 MagnifyAnimator::MagnifyAnimator(QObject* parent) : QObject(parent)
 {
@@ -171,41 +165,6 @@ void MagnifyAnimator::setActive(bool active)
         startTicking();
     }
 }
-
-#ifdef MYDOCK_TESTING
-bool MagnifyAnimator::tickingForTesting() const
-{
-    return m_timer.isActive();
-}
-
-qint32 MagnifyAnimator::tickIntervalForTesting() const
-{
-    return m_timer.interval();
-}
-
-void MagnifyAnimator::advanceForTesting(qreal dtSeconds, qsizetype steps)
-{
-    for (qsizetype step = 0; step < steps; ++step)
-    {
-        advance(dtSeconds);
-    }
-}
-
-qreal MagnifyAnimator::cursorSettleVelocityForTesting() const
-{
-    return settleVelocityEpsilon(kCursorSettleEpsilon);
-}
-
-bool MagnifyAnimator::settledForTesting() const
-{
-    return settled();
-}
-
-void MagnifyAnimator::setSpringConfigForTesting(const dock::SpringConfig& config)
-{
-    m_config = config;
-}
-#endif
 
 void MagnifyAnimator::tick()
 {

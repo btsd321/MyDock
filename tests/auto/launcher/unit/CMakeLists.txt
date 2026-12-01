@@ -4,5 +4,6 @@
 mydock_add_tests_in_dir(
     LIBS       my_dock_launcher
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadModel.cpp
+    INCLUDES   ${CMAKE_SOURCE_DIR}/tests/support
     LABELS     unit
 )

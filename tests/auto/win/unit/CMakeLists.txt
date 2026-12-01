@@ -2,5 +2,6 @@
 
 mydock_add_tests_in_dir(
     LIBS   my_dock_win
-    LABELS unit
+    INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+    LABELS   unit
 )

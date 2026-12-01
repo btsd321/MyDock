@@ -19,6 +19,9 @@
 
 #include <QtConcurrent/QtConcurrentRun>
 
+#include "core/ErrorReport.hpp"
+#include "win/common/ComApartment.hpp"
+#include "win/common/Win32ErrorText.hpp"
 #include "win/shell/RecycleBin.hpp"
 
 // clang-format off
@@ -38,6 +41,8 @@
 
 namespace my_dock::win
 {
+using my_dock::core::setError;
+
 namespace
 {
 /// 外壳通知消息号（发给隐藏消息窗口）。
@@ -50,19 +55,6 @@ constexpr qint32 kFallbackPollMs = 15000;
 constexpr std::array<qint32, 6> kIconSizes = {256, 128, 96, 64, 48, 32};
 /// 消息窗口类名；Win32 API 边界只接受以 NUL 结尾的宽字符串，这里是唯一例外。
 const wchar_t* const kWindowClassName = L"my_dock.RecycleBinMonitor";
-
-/**
- * @brief 记录错误描述。
- * @param error 可选输出参数。
- * @param message 错误文本。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 消息窗口过程：把外壳通知转给监听器。
@@ -120,16 +112,13 @@ bool ensureWindowClass()
 
 RecycleBinState queryRecycleBin()
 {
-    // 线程池线程没有初始化 COM；外壳内部可能用到，按 MTA 初始化并成对释放
-    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-
     SHQUERYRBINFO info{};
     info.cbSize = sizeof(SHQUERYRBINFO);
-    const HRESULT result = SHQueryRecycleBinW(nullptr, &info);
-
-    if (SUCCEEDED(comResult))
+    HRESULT result = E_FAIL;
     {
-        CoUninitialize();
+        // 线程池线程没有初始化 COM；外壳内部可能用到，按 MTA 初始化并成对释放
+        const ComApartment apartment(ComApartment::Model::MultiThreaded);
+        result = SHQueryRecycleBinW(nullptr, &info);
     }
 
     RecycleBinState state;
@@ -156,8 +145,8 @@ bool emptyRecycleBin(WId owner, bool confirm, QString* error)
     if (FAILED(result))
     {
         // 用户在确认框点「否」也会返回失败码，调用方据此不提示错误
-        setError(error, QStringLiteral("清空回收站未完成（HRESULT 0x%1）")
-                            .arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0')));
+        setError(error, QStringLiteral("清空回收站未完成（HRESULT %1）")
+                            .arg(hresultHex(static_cast<qint32>(result))));
         return false;
     }
     return true;

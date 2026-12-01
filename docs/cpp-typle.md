@@ -104,7 +104,7 @@ Qt 已为跨平台定义了整型与浮点别名，项目内**一律使用 Qt �
 - `consteval` / `constinit`（`constexpr` 照常可用）
 - 模块（`import`）
 
-可以放心使用的 C++17 能力：结构化绑定、`if constexpr`、内联变量、`std::optional`、`std::variant`、`std::string_view`（仅限局部变量与实现细节，跨模块接口仍用 Qt 类型）、`std::filesystem`（实现细节，接口用 `QDir`/`QFileInfo`）、`[[nodiscard]]`、`[[maybe_unused]]`。
+可以放心使用的 C++17 能力：结构化绑定、`if constexpr`、内联变量、`std::optional`、`std::variant`、`std::string_view`（仅限局部变量与实现细节，跨模块接口仍用 Qt 类型；不链接 Qt 的 `src/installer/` 例外见第四节）、`std::filesystem`（实现细节，接口用 `QDir`/`QFileInfo`）、`[[nodiscard]]`、`[[maybe_unused]]`。
 
 替代写法：`std::span` → `QList<T>` 配合起止下标；`std::jthread` → `QThreadPool` + `QRunnable`；`std::ranges` → `std::for_each` 或显式循环。
 
@@ -139,13 +139,18 @@ Qt 已为跨平台定义了整型与浮点别名，项目内**一律使用 Qt �
 ```
 src/
 ├─ core/        条目模型、能力表、JSON 配置、设置、运行匹配（纯逻辑）
+├─ ipc/         进程间通信公共库：帧编解码、协议通道、子进程连接、进程监督、重启策略、
+│               会话管道名、共享内存帧缓冲（QtCore + QtNetwork，契约见 docs/ipc.md）
 ├─ dock/        布局、放大曲线、命中测试、自动隐藏几何（纯逻辑）
 ├─ launcher/    启动台数据层：索引、过滤、用户条目与落盘、拖放、网格几何（纯 QtCore）
 ├─ render/      皮肤契约、JSON 校验与加载、当前皮肤、三段式绘制（QtCore + QtGui）
-├─ win/         Win32 封装，按子域分 shell/（图标、快捷方式、回收站、桌面图标）、
+├─ wallpaper/   壁纸：格式解析 format/、来源 source/、视频解码 media/、场景渲染 scene/（含 rhi/）
+├─ win/         Win32 封装，按子域分 common/（COM 套间守卫、错误码文本）、
+│               shell/（图标、快捷方式、回收站、桌面图标）、
 │               audio/（回环采集）、system/（AppBar、壁纸、背景、电源、定位、统计）、
 │               input/（全局热键、开始菜单、运行窗口）
-├─ widgets/     小部件宿主：host/（协议、编解码、窗口基类、上下文、持久化、监督）、items/（内置小部件）
+├─ widgets/     小部件宿主：host/（业务协议、宿主连接与监督、窗口基类、上下文、持久化）、items/（内置小部件）
+├─ installer/   MSI 卸载自定义动作 DLL（不链接 Qt，见本节末尾的例外）
 ├─ widgethost/  宿主进程入口
 ├─ ui/          界面层，按子域分 dock/、launchpad/、dialogs/、common/
 └─ main.cpp     入口与单实例
@@ -156,6 +161,10 @@ assets/         图标与内置皮肤（随 qrc 编译）
 - 头文件与源文件同目录同级放置，不设 `include/` 镜像树。
 - 一个类一个文件；单文件超过 600 行按职责拆分。
 - `core/` / `dock/` / `render/` / `launcher/` 不得包含 `QWidget` 派生头文件；依赖方向由 CMake 目标链接关系强制（`target_link_libraries`），反向 include 会编译失败。
+- **例外：`src/installer/` 不链接 Qt。** 它编进 MSI 的卸载自定义动作 DLL，运行在 msiexec 的
+  进程里（此时安装目录中的 Qt DLL 可能已被删除），只能用 Win32 API 与 `msi.lib`，CRT 静态链接。
+  因此该目录的接口用 `std::wstring` / `std::wstring_view` 与 `bool`，也不受 §2.5「`std::string_view`
+  仅限局部变量与实现细节」的限制；其余模块仍按 Qt 优先处理。
 
 ---
 

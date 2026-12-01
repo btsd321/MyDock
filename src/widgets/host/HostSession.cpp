@@ -30,10 +30,10 @@
 
 #include "render/Skin.hpp"
 #include "render/SkinLoader.hpp"
-#include "widgets/host/HostConnection.hpp"
 #include "widgets/host/HostSession.hpp"
 #include "widgets/host/WidgetContext.hpp"
 #include "widgets/host/WidgetContextImpl.hpp"
+#include "widgets/host/WidgetHostConnection.hpp"
 #include "widgets/host/WidgetStore.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/host/WidgetWindow.hpp"
@@ -48,7 +48,7 @@ HostSession::~HostSession()
     shutdown();
 }
 
-void HostSession::attach(HostConnection* connection)
+void HostSession::attach(WidgetHostConnection* connection)
 {
     m_connection = connection;
     if (m_connection == nullptr)
@@ -122,6 +122,34 @@ void HostSession::start()
     }
 }
 
+void HostSession::disposeLive(HostLiveInstance& live, bool flushStorage)
+{
+    if (live.window != nullptr)
+    {
+        live.window->dispose();
+    }
+    if (live.context != nullptr)
+    {
+        QString error;
+        if (!live.context->teardown(&error, flushStorage))
+        {
+            qCWarning(lcHostSession).noquote() << "卸载实例时落盘失败：" << error;
+        }
+    }
+    if (live.window != nullptr)
+    {
+        live.window->setContext(nullptr);
+        live.window->hide();
+        live.window->deleteLater();
+    }
+}
+
+HostReply HostSession::unknownInstanceReply(const QString& instanceId)
+{
+    return HostReply::failure(ErrorCode::UnknownInstance,
+                              QStringLiteral("实例不存在：%1").arg(instanceId));
+}
+
 void HostSession::shutdown()
 {
     if (m_shutDown)
@@ -132,24 +160,7 @@ void HostSession::shutdown()
 
     for (const std::unique_ptr<HostLiveInstance>& live : m_live)
     {
-        if (live->window != nullptr)
-        {
-            live->window->dispose();
-        }
-        if (live->context != nullptr)
-        {
-            QString error;
-            if (!live->context->teardown(&error, true))
-            {
-                qCWarning(lcHostSession).noquote() << "卸载实例时落盘失败：" << error;
-            }
-        }
-        if (live->window != nullptr)
-        {
-            live->window->setContext(nullptr);
-            live->window->hide();
-            live->window->deleteLater();
-        }
+        disposeLive(*live, true);
     }
     m_live.clear();
 
@@ -289,8 +300,7 @@ HostReply HostSession::handleRemove(const QJsonObject& params)
     }
     if (!m_store->contains(instanceId))
     {
-        return HostReply::failure(ErrorCode::UnknownInstance,
-                                  QStringLiteral("实例不存在：%1").arg(instanceId));
+        return unknownInstanceReply(instanceId);
     }
 
     if (!removeInstanceNow(instanceId))
@@ -340,8 +350,7 @@ HostReply HostSession::handleSetVisible(const QJsonObject& params)
     const bool all = (requested == QStringLiteral("*"));
     if (!all && !m_store->contains(requested))
     {
-        return HostReply::failure(ErrorCode::UnknownInstance,
-                                  QStringLiteral("实例不存在：%1").arg(requested));
+        return unknownInstanceReply(requested);
     }
 
     for (const WidgetInstance& current : m_store->instances())
@@ -380,8 +389,7 @@ HostReply HostSession::handleConfigure(const QJsonObject& params)
     }
     if (!m_store->contains(instanceId))
     {
-        return HostReply::failure(ErrorCode::UnknownInstance,
-                                  QStringLiteral("实例不存在：%1").arg(instanceId));
+        return unknownInstanceReply(instanceId);
     }
 
     // 合并而不是整体替换：只改传来的字段，未给出的保持原值
@@ -519,25 +527,7 @@ bool HostSession::destroyInstance(const QString& id, bool flushStorage)
         {
             continue;
         }
-        HostLiveInstance& live = **iterator;
-        if (live.window != nullptr)
-        {
-            live.window->dispose();
-        }
-        if (live.context != nullptr)
-        {
-            QString error;
-            if (!live.context->teardown(&error, flushStorage))
-            {
-                qCWarning(lcHostSession).noquote() << "卸载实例时落盘失败：" << error;
-            }
-        }
-        if (live.window != nullptr)
-        {
-            live.window->setContext(nullptr);
-            live.window->hide();
-            live.window->deleteLater();
-        }
+        disposeLive(**iterator, flushStorage);
         m_live.erase(iterator);
         return true;
     }

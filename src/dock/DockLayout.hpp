@@ -315,6 +315,16 @@ public:
     qsizetype indexAt(const QPoint& position, qsizetype count) const;
 
     /**
+     * @brief 外部拖入的插入位：光标之前有多少个条目。
+     * @param position 相对 dock 窗口左上角的坐标。
+     * @param count 条目总数。
+     * @return 0 表示插到最前，@p count 表示追加到末尾。
+     * @note 用**未叠加让位偏移**的静止矩形：让位是观感，命中不能跟着一起动。
+     * @note 纯几何，不依赖 Widgets，可无 GUI 单测。
+     */
+    qsizetype insertionIndexAt(const QPoint& position, qsizetype count) const;
+
+    /**
      * @brief 命中测试：在**变换后**的条目矩形里找光标所在条目。
      * @param position  相对 dock 窗口左上角的坐标（当前帧的窗口坐标系）。
      * @param count     条目总数。

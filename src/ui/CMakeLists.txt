@@ -14,11 +14,19 @@ add_library(my_dock_ui STATIC
     dock/DockAction.hpp
     dock/DockAppearanceSync.cpp
     dock/DockAppearanceSync.hpp
+    dock/DockFramePacer.cpp
+    dock/DockDropAnimation.cpp
+    dock/DockDropController.cpp
+    dock/DockDropController.hpp
+    dock/DockDropAnimation.hpp
+    dock/DockFramePacer.hpp
     dock/DockItemActions.cpp
     dock/DockItemActions.hpp
     dock/DockMenuBuilder.cpp
     dock/DockMenuBuilder.hpp
     dock/DockVisibilityController.cpp
+    dock/ModalScope.cpp
+    dock/ModalScope.hpp
     dock/DockVisibilityController.hpp
     dock/DockWidgetHost.cpp
     dock/DockWidgetHost.hpp
@@ -30,8 +38,12 @@ add_library(my_dock_ui STATIC
     dock/DockWindowMenu.cpp
     dock/DockWindowPaint.cpp
     dock/DockWindowSystem.cpp
+    dock/DropIndicatorPainter.cpp
+    dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
     dock/ThumbnailView.hpp
+    launchpad/LaunchPadBackdrop.cpp
+    launchpad/LaunchPadBackdrop.hpp
     launchpad/LaunchPadController.cpp
     launchpad/LaunchPadController.hpp
     launchpad/LaunchPadIconSettingsDialog.cpp

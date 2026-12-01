@@ -7,7 +7,7 @@
 ```
 assets/
 ├─ icons/
-│   ├─ app/                 条目、功能与应用图标（27 个，256×256 RGBA 透明底圆角）
+│   ├─ app/                 条目、功能与应用图标（31 个，256×256 RGBA 透明底圆角）
 │   │   └─ <name>.png       → dock 条目、应用中心条目、小部件入口、程序窗口图标（app-launcher）
 │   ├─ ui/                  界面线性图标（24 网格、2px 描边、currentColor，52 个）
 │   │   └─ <name>.svg       → 右键菜单、设置页、状态行（16–24 px）
@@ -35,7 +35,7 @@ assets/
 | 玻璃砖 | `icons/app/<name>.png` | 深海军蓝玻璃圆角砖 + 单色霓虹线字形 | 256（1024 母版） | dock 条目、应用中心条目、小部件入口 |
 | 线性 | `icons/ui/<name>.svg` | 纯线、`currentColor`、无发光 | 16–24 逻辑像素 | 右键菜单、设置页、状态行 |
 
-`icons/app/` 的 27 个名字：`app-center`、`app-launcher`、`battery`、`calculator`、`calendar`、`clock`、`computer`、`cpu`、`folder`、`launchpad`、`lock`、`logout`、`network`、`note`、`power`、`restart`、`screenshot`、`settings`、`shutdown`、`sleep`、`spectrum`、`start-menu`、`terminal`、`todo`、`trash`、`weather`、`widgets`。
+`icons/app/` 的 31 个名字：`app-center`、`app-launcher`、`battery`、`calculator`、`calendar`、`clock`、`computer`、`cpu`、`folder`、`launchpad`、`list-menu`、`lock`、`logout`、`network`、`note`、`notepad`、`power`、`restart`、`screenshot`、`separator`、`settings`、`shutdown`、`sleep`、`spectrum`、`start-menu`、`task-manager`、`terminal`、`todo`、`trash`、`weather`、`widgets`。
 
 分类色：电源/文件夹/便签/锁/计算器用琥珀 `#F2A64C`；设置/启动台/CPU/网络/应用中心/重启/截图用青 `#58C8E8`；时钟/日历/睡眠/天气用暖白 `#F5EAD7`；回收站/注销/关机用珊瑚 `#E2645A`；电池/频谱/待办/小部件用青绿 `#3FB6A8`。
 

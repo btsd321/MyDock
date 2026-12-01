@@ -34,6 +34,9 @@
 #include "widgets/host/WidgetContextImpl.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/items/ClockWidget.hpp"
+#include "widgets/items/ClockWidgetTestApi.hpp"
+
+using my_dock::widgets::ClockWidgetTestApi;
 #include "widgets/items/WidgetItemStyle.hpp"
 
 using my_dock::render::SkinLoader;
@@ -441,7 +444,7 @@ void ClockWidgetTest::scale_remeasuresTextWidths()
     for (const qint32 scale : {50, 75, 100, 150, 200})
     {
         widget.setScalePercent(scale);
-        const auto widths = widget.cacheWidthsForTesting();
+        const auto widths = ClockWidgetTestApi::cacheWidths(widget);
         // 缩放换了字号：缓存宽度必须等于「用当前字体重新测量」的结果。
         // 修复前这里用的是上一档字号的宽度，放大后文字会偏左甚至溢出。
         QVERIFY2(qAbs(widths.timeLineCached - widths.timeLineMeasured) < 0.5,

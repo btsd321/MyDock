@@ -20,6 +20,20 @@
       ]
     },
     "qtsvg",
-    "kdsingleapplication"
+    "kdsingleapplication",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swscale"
+      ]
+    },
+    "lz4",
+    "volk",
+    "vulkan-headers",
+    "vulkan-memory-allocator",
+    "glslang"
   ]
 }

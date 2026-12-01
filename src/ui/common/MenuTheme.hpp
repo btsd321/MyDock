@@ -4,15 +4,18 @@
  *
  * @details
  * 菜单是独立弹出窗口，不参与 dock 的三段式背景绘制，但它和 dock 同屏出现，配色必须
- * 与当前皮肤一致，否则浅色皮肤下会出现「dock 浅、菜单深」的割裂。这里只做三件事：
+ * 与当前皮肤一致，否则浅色皮肤下会出现「dock 浅、菜单深」的割裂。这里做四件事：
  * - 把皮肤的面板色 / 边框色 / 文字色 / 悬停色 / 分隔线色按同一口径（`blendedOpacity`）
  *   折算成 QSS 颜色串；
  * - 给出统一的菜单图标边长与最小宽度，避免每个调用点各写一份常量；
  * - 暴露菜单文字色，供 `MenuActionIcons` 给 SVG 图标染色（内置是黑色描边，
- *   深色面板上必须染色才看得见）。
+ *   深色面板上必须染色才看得见）；
+ * - 给菜单套上「无边框 + 分层窗口」外壳：样式表里的圆角与 alpha 只有在这种窗口上
+ *   才生效，否则 Windows 会用窗口底色填满圆角、alpha 不参与合成。
  *
- * @note 本文件只用 QtCore + QtGui（颜色、字符串），不依赖 QWidget：样式表是纯字符串，
+ * @note 本文件只用 QtCore + QtGui（颜色、字符串）的数据类型：样式表是纯字符串，
  *       可以在无 GUI 的用例里断言颜色与字号，符合「render 层可无 GUI 单测」的约定。
+ *       唯一的窗口级接口 `applyMenuChrome()` 只接收前置声明的 `QMenu&`，实现放在 .cpp。
  * @note 依赖方向：本文件属于 ui 层，但只依赖 render 的数据结构，不反向依赖 DockWindow。
  */
 #pragma once
@@ -20,6 +23,9 @@
 #include <QColor>
 #include <QString>
 #include <QtGlobal>
+
+/// @brief 前置声明：只传引用，窗口属性在 MenuTheme.cpp 里设置。
+class QMenu;
 
 namespace my_dock::render
 {
@@ -39,6 +45,16 @@ qint32 menuIconSize();
  * @return 固定的 208，短文案时用它兜底，避免菜单过窄导致图标与文字挤压。
  */
 qint32 menuMinimumWidth();
+
+/**
+ * @brief 给弹出菜单套上「无边框 + 分层窗口」外壳。
+ * @param menu 任意层级的菜单：`exec()` 打开的主菜单与它的每个子菜单都要调用。
+ * @note 圆角与半透明面板要求顶层窗口无边框且参与 alpha 合成：不设这两个属性时
+ *       Windows 会用窗口底色填满圆角、alpha 也不参与合成（样式表本身没错，是宿主
+ *       窗口没配好）。
+ * @note 子菜单是独立 popup 顶层窗口，不继承父菜单的窗口属性，必须逐个调用。
+ */
+void applyMenuChrome(QMenu& menu);
 
 /**
  * @brief 菜单主文字色（已按皮肤透明度折算）。

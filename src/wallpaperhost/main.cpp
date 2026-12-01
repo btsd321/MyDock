@@ -1,0 +1,124 @@
+/**
+ * @file   main.cpp
+ * @brief  壁纸辅助进程入口：令牌校验、连接握手，`wallpaper.*` 请求交给 `WallpaperHostSession`。
+ *
+ * @details
+ * 进程边界见 docs/wallpaper-host.md：`my_dock_wallpaper.exe` 由 dock 按需拉起，FFmpeg / Vulkan /
+ * glslang 只链接进本进程。启动顺序：
+ * 1. 环境变量 `MYDOCK_WALLPAPER_TOKEN` 不存在即退出（用户双击 exe 的路径）；
+ * 2. `ipc::ChildConnection` 读令牌（读后立即从环境删除）、连管道、发 `host.hello`，
+ *    并监视 dock 进程，dock 结束时本进程也退出；
+ * 3. 收到 `host.shutdown`、握手失败或管道断开时关闭来源并退出。
+ *
+ * @note
+ * - 用 `QGuiApplication`：出帧只用 QImage，不创建窗口；平台插件按产物目录里的 qwindows 加载。
+ * - 场景内嵌视频的缓存目录是 `QStandardPaths::CacheLocation` 下的 `wallpaper-video/`。
+ */
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDir>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLoggingCategory>
+#include <QStandardPaths>
+#include <QtGlobal>
+
+#include "core/AppInfo.hpp"
+#include "ipc/ChildConnection.hpp"
+#include "wallpaper/RenderBackend.hpp"
+#include "wallpaper/WallpaperProtocol.hpp"
+#include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaperhost/WallpaperHostSession.hpp"
+
+Q_LOGGING_CATEGORY(lcWallpaperHostMain, "mydock.wallpaper.host")
+
+namespace
+{
+namespace wallpaper = my_dock::wallpaper;
+
+/**
+ * @brief 组装子进程连接参数。
+ * @return 壁纸协议的方法表、令牌变量、握手业务字段都已填好的参数。
+ */
+my_dock::ipc::ChildConnection::Options connectionOptions()
+{
+    QJsonArray backends;
+    backends.append(wallpaper::videoBackendKey());
+    backends.append(wallpaper::renderBackendKindKey(wallpaper::RenderBackendKind::Vulkan));
+
+    QJsonObject hello;
+    hello.insert(QStringLiteral("hostVersion"), my_dock::core::appVersion());
+    hello.insert(QStringLiteral("backends"), backends);
+
+    my_dock::ipc::ChildConnection::Options options;
+    options.pipeName = wallpaper::wallpaperHostPipeName();
+    options.tokenEnvironmentVariable = wallpaper::wallpaperTokenEnvironmentVariable();
+    options.codec = wallpaper::wallpaperCodecOptions();
+    options.helloMethod = wallpaper::wallpaperHelloMethod();
+    options.pingMethod = wallpaper::wallpaperPingMethod();
+    options.shutdownMethod = wallpaper::wallpaperShutdownMethod();
+    options.inboundMethods = wallpaper::wallpaperDockToHostMethodNames();
+    options.outboundMethods = wallpaper::wallpaperHostToDockMethodNames();
+    options.helloParams = hello;
+    options.watchParentProcess = true;
+    return options;
+}
+
+/**
+ * @brief 内嵌视频缓存目录。
+ * @return `<CacheLocation>/wallpaper-video` 绝对路径。
+ */
+QString videoCacheDir()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation))
+        .filePath(QStringLiteral("wallpaper-video"));
+}
+}  // namespace
+
+/**
+ * @brief 辅助进程入口。
+ * @param argc 命令行参数个数。
+ * @param argv 命令行参数数组（不使用：输入只来自环境变量与管道）。
+ * @return 事件循环退出码；没有令牌时立即返回 0。
+ */
+int main(int argc, char* argv[])
+{
+    // 没有令牌就不建 QGuiApplication：用户双击 exe 时不加载平台插件、不留任何痕迹
+    const QByteArray tokenName = wallpaper::wallpaperTokenEnvironmentVariable().toUtf8();
+    if (qEnvironmentVariableIsEmpty(tokenName.constData()))
+    {
+        return 0;
+    }
+
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName(my_dock::core::appName());
+    QGuiApplication::setOrganizationName(my_dock::core::appName());
+    QGuiApplication::setApplicationVersion(my_dock::core::appVersion());
+    // 本进程没有窗口：不因「最后一个窗口关闭」退出，只由连接决定生命周期
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+
+    my_dock::ipc::ChildConnection connection(connectionOptions());
+    my_dock::wallpaperhost::WallpaperHostSession session(videoCacheDir());
+    session.attach(&connection);
+
+    QObject::connect(&connection, &my_dock::ipc::ChildConnection::exitRequested, &app,
+                     [&session](qint32 exitCode, const QString& reason)
+                     {
+                         session.shutdown();
+                         qCInfo(lcWallpaperHostMain).noquote() << "exiting:" << reason;
+                         QCoreApplication::exit(exitCode);
+                     });
+
+    QString error;
+    if (!connection.start(&error))
+    {
+        qCInfo(lcWallpaperHostMain).noquote() << "cannot start wallpaper host:" << error;
+        return 0;
+    }
+
+    const int exitCode = QGuiApplication::exec();
+    // 兜底：正常情况下 exitRequested 里已经关过来源，shutdown() 是幂等的
+    session.shutdown();
+    return exitCode;
+}

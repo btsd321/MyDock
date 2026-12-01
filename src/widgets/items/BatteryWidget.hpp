@@ -44,6 +44,7 @@ class QResizeEvent;
 
 namespace my_dock::widgets
 {
+struct BatteryWidgetTestApi;  ///< 用例专用入口（tests/support/widgets/items/）
 /// 低电量阈值（百分比）：低于它把电量条换成警示色。
 inline constexpr qint32 kBatteryLowPercent = 20;
 
@@ -108,27 +109,8 @@ public:
     static WidgetWindow* create(WidgetContext* context);
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 是否正在监听 `WM_POWERBROADCAST`（用例断言卸载后已停止）。
-     * @return 已安装原生事件过滤器返回 true。
-     * @note 仅测试目标可见；生产代码没有这个宏，误用会直接编译失败。
-     */
-    bool isWatchingPower() const;
-
-    /**
-     * @brief 注入一次电源采样，走与真实采样完全相同的刷新链路。
-     * @param sample 采样；有电池的排版（百分比、状态、剩余时间、电量条）因此能在
-     *               没有电池的机器上被用例与截图验证。
-     * @note 仅测试目标可见；不影响真实采样，下一次定时器或广播会覆盖它。
-     */
-    void applySampleForTesting(const win::PowerStatusSample& sample);
-
-    /**
-     * @brief 当前文案缓存。
-     * @return 最近一次刷新算出的文案；用例用来断言「改设置后仍是最新采样」。
-     * @note 仅测试目标可见。
-     */
-    BatteryDisplay displayForTesting() const;
+    // 用例专用接口收在 BatteryWidgetTestApi（用例专用入口（tests/support/widgets/items/））。
+    friend struct BatteryWidgetTestApi;
 #endif
 
 protected:

@@ -1,20 +1,17 @@
 # my_dock_widgets_proto：dock 进程与宿主进程共用的协议层。
 #
-# HostConnection / HostProtocolChannel / WidgetCodec / WidgetStore 由 dock 与宿主共同链接，
-# 只编译一次。
+# WidgetHostConnection / WidgetHostSupervisor / WidgetStore 由 dock 与宿主共同链接，帧格式、
+# 握手与进程监督来自 my_dock_ipc，只编译一次。
 
 add_library(my_dock_widgets_proto STATIC
-    host/HostConnection.cpp
-    host/HostConnection.hpp
-    host/HostProtocolChannel.cpp
-    host/HostProtocolChannel.hpp
-    host/WidgetCodec.cpp
-    host/WidgetCodec.hpp
+    host/WidgetHostConnection.cpp
+    host/WidgetHostConnection.hpp
+    host/WidgetProtocol.hpp
     host/WidgetStore.cpp
     host/WidgetStore.hpp
     # dock 侧的进程监督者：DockWidgetHost 拉宿主进程要用它，因此归协议层库
-    host/HostSupervisor.cpp
-    host/HostSupervisor.hpp
+    host/WidgetHostSupervisor.cpp
+    host/WidgetHostSupervisor.hpp
 )
 
 target_include_directories(my_dock_widgets_proto PUBLIC
@@ -23,6 +20,7 @@ target_include_directories(my_dock_widgets_proto PUBLIC
 )
 
 target_link_libraries(my_dock_widgets_proto PUBLIC
+    my_dock_ipc
     my_dock_core
     Qt6::Core
     Qt6::Gui
@@ -38,6 +36,8 @@ add_library(my_dock_widgets_host STATIC
     host/HostSession.cpp
     host/HostSession.hpp
     host/WidgetContextImpl.cpp
+    host/WidgetDataStorage.cpp
+    host/WidgetDataStorage.hpp
     host/WidgetContextImpl.hpp
     host/WidgetFactory.cpp
     host/WidgetWindow.cpp

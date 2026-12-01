@@ -14,21 +14,21 @@
  * @warning 读取失败时不要清空内存中的条目，否则 UI 会突然变空；保留旧数据并返回错误。
  */
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
-#include <QSaveFile>
 #include <QStandardPaths>
 #include <Qt>
 #include <algorithm>
 #include <utility>
 
 #include "core/DockModel.hpp"
+#include "core/ErrorReport.hpp"
 #include "core/HotkeyText.hpp"
 #include "core/ItemClassTraits.hpp"
+#include "core/JsonFile.hpp"
+#include "core/PathText.hpp"
 
 namespace my_dock::core
 {
@@ -37,9 +37,11 @@ Q_LOGGING_CATEGORY(lcModel, "mydock.core.model")
 namespace
 {
 /// 配置格式版本，字段结构或默认值变化时递增。
-// v2：默认停靠边由「右侧」改为「底部」，并移除 v1 的两个默认条目（见 load()）
-// v3：悬停放大默认值由 25% 改为 60%，把「旧默认值 25」一次性迁移到 60（见 load()）
-constexpr qint32 kConfigVersion = 3;
+// v2：默认停靠边由「右侧」改为「底部」，并移除 v1 的两个默认条目（见 migrateLegacyConfig()）
+// v3：悬停放大默认值由 25% 改为 60%，把「旧默认值 25」一次性迁移到 60（见 migrateLegacyConfig()）
+// v4：「列表菜单」（Folder + 空 target）的文件夹图标换成专属 list-menu 图标（见
+// migrateLegacyConfig()）
+constexpr qint32 kConfigVersion = 4;
 /// 配置文件的第一个版本号；缺 version 字段的文件按它处理（见 load()）。
 constexpr qint32 kFirstConfigVersion = 1;
 /// 配置文件名。
@@ -300,19 +302,6 @@ QString keyChildren()
 }
 
 /**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
-
-/**
  * @brief 通过 PATH 查找系统自带程序。
  * @param executable 程序名，例如 "notepad.exe"。
  * @return 绝对路径；找不到时返回空字符串。
@@ -321,7 +310,7 @@ void setError(QString* error, const QString& message)
 QString findSystemExecutable(const QString& executable)
 {
     const QString path = QStandardPaths::findExecutable(executable);
-    return path.isEmpty() ? QString() : QDir::toNativeSeparators(path);
+    return path.isEmpty() ? QString() : core::toUserPath(path);
 }
 
 /**
@@ -354,6 +343,80 @@ QList<DockItem> parseItems(const QJsonArray& array)
     }
     return items;
 }
+/**
+ * @brief 按配置版本把老配置迁移到当前形态。
+ * @param configVersion 文件里的版本号。
+ * @param settings 读出的设置，可就地修改。
+ * @param items 读出的条目，可就地增删改。
+ * @return 迁移确实改了内容返回 true（调用方据此回写版本号）。
+ * @note 每个迁移都按版本号一次性生效：v1 移除已收进应用中心的默认条目、v3 把旧默认放大
+ *       25% 抬到 60%、v4 给「列表菜单」换专属图标。用户显式改过的东西不再覆盖。
+ */
+bool migrateLegacyConfig(qint32 configVersion, DockSettings* settings, QList<DockItem>* items)
+{
+    bool changed = false;
+    // v1 的默认停靠边是右侧（写进了配置），升级时一次性迁回底部；
+    // 用户之后在 Dock 设置里选别的边会写成新版本配置，不再被覆盖
+    if (configVersion < 2 && settings->edge == Qt::RightEdge)
+    {
+        // 只改「旧默认值」：v1 里用户显式选过 top / left / bottom 的保持不变
+        settings->edge = Qt::BottomEdge;
+        changed = true;
+    }
+    // v2 的悬停放大默认值是 25%：升到 v3 时抬到新默认 60%，否则老配置里写死的旧默认值
+    // 会让「默认值改大」永远不生效。只把 25 当迁移信号——语义上这仍是 v3 之前的文件
+    if (configVersion < 3 && settings->magnifyPercent == 25)
+    {
+        settings->magnifyPercent = 60;
+        changed = true;
+    }
+    // v4：「列表菜单」（Folder 且没有 target）早期借用了文件夹图标，和真正的文件夹快捷方式
+    // 长得一样。只认「空 target + 恰好是文件夹图标」，用户自定义过图标就不动
+    if (configVersion < 4)
+    {
+        for (DockItem& item : *items)
+        {
+            if (item.itemClass == ItemClass::Folder && item.target.isEmpty() &&
+                item.iconPath == QStringLiteral(":/icons/app/folder.png"))
+            {
+                item.iconPath = QStringLiteral(":/icons/app/list-menu.png");
+                changed = true;
+            }
+        }
+    }
+    // v1 的默认条目里带「计算器 / 截图工具」：已收进应用中心，升级时从 dock 上移除
+    if (configVersion < 2)
+    {
+        // 只删「旧默认条目」：id / 类型 / 目标三者都匹配才动手，避免误删用户同 id 的自建条目
+        const QList<DockItem> before = *items;
+        items->erase(
+            std::remove_if(items->begin(), items->end(),
+                           [](const DockItem& item)
+                           {
+                               const bool isCalc = item.id == QStringLiteral("calc") &&
+                                                   item.itemClass == ItemClass::App &&
+                                                   item.target.endsWith(QStringLiteral("calc.exe"));
+                               const bool isShot =
+                                   item.id == QStringLiteral("snippingtool") &&
+                                   item.itemClass == ItemClass::App &&
+                                   item.target.endsWith(QStringLiteral("snippingtool.exe"));
+                               return isCalc || isShot;
+                           }),
+            items->end());
+        if (items->isEmpty())
+        {
+            // 全是这两个条目时不能留下空 dock：退回默认条目（这也是一次改动，要写回版本号）
+            *items = DockModel::defaultItems();
+            changed = true;
+        }
+        else if (items->size() != before.size())
+        {
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 }  // namespace
 
 DockModel::DockModel(QString filePath) : m_filePath(std::move(filePath))
@@ -373,48 +436,49 @@ bool DockModel::load(QString* error)
         return save(error);
     }
 
-    QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        setError(error, QStringLiteral("无法打开配置文件：%1").arg(m_filePath));
-        m_loadFailed = true;
-        return false;
-    }
-
     // 配置是人工可编辑的：给一个上界，避免手误写入超大文件时把整个文件读进内存
     constexpr qint64 kMaxConfigBytes = 8 * 1024 * 1024;
-    if (file.size() > kMaxConfigBytes)
+    const core::JsonFileResult read = core::readJsonObjectFile(m_filePath, kMaxConfigBytes);
+    switch (read.status)
     {
-        setError(error, QStringLiteral("配置文件过大：%1（上限 %2 字节）")
-                            .arg(m_filePath)
-                            .arg(kMaxConfigBytes));
-        m_loadFailed = true;
-        return false;
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            // 上面的 exists() 已处理首次运行；这里只可能是判存与打开之间被删的竞态
+            setError(error, QStringLiteral("配置文件不存在：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::ReadFailed:
+            setError(error,
+                     QStringLiteral("读取配置文件失败：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::OpenFailed:
+            setError(error,
+                     QStringLiteral("无法打开配置文件：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::TooLarge:
+            setError(error, QStringLiteral("配置文件过大：%1（上限 %2 字节）")
+                                .arg(core::toUserPath(m_filePath))
+                                .arg(kMaxConfigBytes));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::ParseFailed:
+            setError(error, QStringLiteral("配置文件解析失败：%1（偏移 %2）")
+                                .arg(read.detail)
+                                .arg(read.offset));
+            m_loadFailed = true;
+            return false;
+        case core::JsonFileStatus::NotObject:
+            setError(
+                error,
+                QStringLiteral("配置文件根节点必须是对象：%1").arg(core::toUserPath(m_filePath)));
+            m_loadFailed = true;
+            return false;
     }
 
-    const QByteArray payload = file.readAll();
-    // 读完立刻关闭：迁移成功后要马上用 QSaveFile 覆盖同一个文件，
-    // Windows 上留着打开的读句柄会让提交（替换文件）失败，版本号就写不回去
-    file.close();
-
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError)
-    {
-        setError(error, QStringLiteral("配置文件解析失败：%1（偏移 %2）")
-                            .arg(parseError.errorString())
-                            .arg(parseError.offset));
-        m_loadFailed = true;
-        return false;
-    }
-    if (!document.isObject())
-    {
-        setError(error, QStringLiteral("配置文件根节点必须是对象：%1").arg(m_filePath));
-        m_loadFailed = true;
-        return false;
-    }
-
-    const QJsonObject root = document.object();
+    const QJsonObject root = read.object;
     const QJsonObject settingsObject = root.value(keySettings()).toObject();
     DockSettings loadedSettings;
     loadedSettings.autoHide = settingsObject.value(keyAutoHide()).toBool(loadedSettings.autoHide);
@@ -431,13 +495,7 @@ bool DockModel::load(QString* error)
     // 缺 version 的极旧配置按 v1 处理：缺省值不能跟着 kConfigVersion 走，
     // 否则版本号一涨，这些文件就跳过了 v1→v2 那一段迁移
     const qint32 configVersion = root.value(keyVersion()).toInt(kFirstConfigVersion);
-    // v1 的默认停靠边是右侧（写进了配置），升级时一次性迁回底部；
-    // 用户之后在 Dock 设置里选别的边会写成新版本配置，不再被覆盖
-    if (configVersion < 2 && loadedSettings.edge == Qt::RightEdge)
-    {
-        // 只改「旧默认值」：v1 里用户显式选过 top / left / bottom 的保持不变
-        loadedSettings.edge = Qt::BottomEdge;
-    }
+
     // 皮肤标识：空串（或非字符串）视为未配置，保住默认的 "default"
     const QString skinId = settingsObject.value(keySkin()).toString().trimmed();
     if (!skinId.isEmpty())
@@ -460,15 +518,7 @@ bool DockModel::load(QString* error)
                        kMaxMainAxisPadding);
     loadedSettings.magnifyPercent = readIntClamped(
         settingsObject, keyMagnifyPercent(), loadedSettings.magnifyPercent, 0, kMaxMagnifyPercent);
-    // v2 的悬停放大默认值是 25%：升级到 v3 时把它抬到新默认 60%，否则老用户配置里
-    // 写死的旧默认值会让「默认值改大」永远不生效。只把 25 当迁移信号——v3 之后用户
-    // 显式把放大调到 25% 的配置带 version 3，不会被再次改写。
-    // 缺 magnifyPercent 字段时上面读到的是新默认 60，不会命中这个条件。
-    if (configVersion < 3 && loadedSettings.magnifyPercent == 25)
-    {
-        loadedSettings.magnifyPercent = 60;
-        m_migratedConfig = true;
-    }
+
     loadedSettings.hideDelayMs = readIntClamped(settingsObject, keyHideDelayMs(),
                                                 loadedSettings.hideDelayMs, 0, kMaxHideDelayMs);
     loadedSettings.renderFps = snapRenderFps(readIntClamped(
@@ -495,40 +545,15 @@ bool DockModel::load(QString* error)
     }
 
     QList<DockItem> loaded = parseItems(root.value(keyItems()).toArray());
-    // v1 的默认条目里带「计算器 / 截图工具」：已收进应用中心，升级时从 dock 上移除，
-    // 避免同一入口同时出现在 dock 与应用中心
-    if (configVersion < 2)
+    // 按版本把老配置迁移到当前形态：改过内容就回写版本号，避免每次启动都重跑
+    if (migrateLegacyConfig(configVersion, &loadedSettings, &loaded))
     {
-        // 只删「旧默认条目」：id / 类型 / 目标三者都匹配才动手，避免误删用户同 id 的自建条目
-        const QList<DockItem> before = loaded;
-        loaded.erase(
-            std::remove_if(loaded.begin(), loaded.end(),
-                           [](const DockItem& item)
-                           {
-                               const bool isCalc = item.id == QStringLiteral("calc") &&
-                                                   item.itemClass == ItemClass::App &&
-                                                   item.target.endsWith(QStringLiteral("calc.exe"));
-                               const bool isShot =
-                                   item.id == QStringLiteral("snippingtool") &&
-                                   item.itemClass == ItemClass::App &&
-                                   item.target.endsWith(QStringLiteral("snippingtool.exe"));
-                               return isCalc || isShot;
-                           }),
-            loaded.end());
-        if (loaded.isEmpty())
-        {
-            // 全是这两个条目时不能留下空 dock：退回默认条目
-            loaded = withDefaultsIfEmpty(std::move(loaded));
-        }
-        else if (loaded.size() != before.size())
-        {
-            // 迁移确实改了内容：把当前版本号写回文件，避免每次启动都重跑一遍
-            m_migratedConfig = true;
-        }
+        m_migratedConfig = true;
     }
     if (loaded.isEmpty())
     {
-        setError(error, QStringLiteral("配置文件没有可用条目：%1").arg(m_filePath));
+        setError(error,
+                 QStringLiteral("配置文件没有可用条目：%1").arg(core::toUserPath(m_filePath)));
         m_loadFailed = true;
         return false;
     }
@@ -555,14 +580,17 @@ bool DockModel::save(QString* error) const
     if (m_loadFailed)
     {
         // 读失败后内存里是空列表：此时写盘会覆盖用户仍可能修复的配置文件
-        setError(error, QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(m_filePath));
+        setError(
+            error,
+            QStringLiteral("配置文件未成功加载，拒绝覆盖：%1").arg(core::toUserPath(m_filePath)));
         return false;
     }
 
     const QFileInfo info(m_filePath);
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
-        setError(error, QStringLiteral("无法创建配置目录：%1").arg(info.absolutePath()));
+        setError(error,
+                 QStringLiteral("无法创建配置目录：%1").arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -605,30 +633,26 @@ bool DockModel::save(QString* error) const
     root.insert(keyItems(), array);
     root.insert(keySettings(), settingsObject);
 
-    // QSaveFile：写临时文件后原子替换，断电或崩溃不会留下半个 JSON
-    QSaveFile file(m_filePath);
-    if (!file.open(QIODevice::WriteOnly))
+    // 原子写（QSaveFile）：写临时文件后替换，断电或崩溃不会留下半个 JSON
+    const core::JsonWriteResult write = core::writeJsonObjectFile(m_filePath, root);
+    switch (write.status)
     {
-        setError(error, QStringLiteral("无法写入配置文件：%1").arg(m_filePath));
-        return false;
-    }
-
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    const qint64 written = file.write(payload);
-    if (written != payload.size())
-    {
-        // 写入不完整时取消临时文件，避免 QSaveFile 把半截 JSON 提交上去
-        file.cancelWriting();
-        setError(error, QStringLiteral("配置文件写入不完整：%1（%2 / %3 字节）")
-                            .arg(m_filePath)
-                            .arg(written)
-                            .arg(payload.size()));
-        return false;
-    }
-    if (!file.commit())
-    {
-        setError(error, QStringLiteral("配置文件提交失败：%1").arg(m_filePath));
-        return false;
+        case core::JsonWriteStatus::Ok:
+            break;
+        case core::JsonWriteStatus::OpenFailed:
+            setError(error,
+                     QStringLiteral("无法写入配置文件：%1").arg(core::toUserPath(m_filePath)));
+            return false;
+        case core::JsonWriteStatus::WriteIncomplete:
+            setError(error, QStringLiteral("配置文件写入不完整：%1（%2 / %3 字节）")
+                                .arg(core::toUserPath(m_filePath))
+                                .arg(write.written)
+                                .arg(write.expected));
+            return false;
+        case core::JsonWriteStatus::CommitFailed:
+            setError(error,
+                     QStringLiteral("配置文件提交失败：%1").arg(core::toUserPath(m_filePath)));
+            return false;
     }
     return true;
 }

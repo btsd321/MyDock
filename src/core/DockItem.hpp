@@ -3,12 +3,12 @@
  * @brief  Dock 图标条目模型：dock 上每一个可点击项的数据定义。
  *
  * @details
- * 图标按语义 Class 分发（ICON / BLANK / MENU / RECYCLE / SHUTDOWN / LAUNCHPAD），
- * 但字段收敛为 target + itemClass 两个核心概念，落盘格式改为 JSON。
+ * 图标按语义类型（`ItemClass`）经能力表 `ItemClassTraits` 分发；字段收敛为
+ * target + itemClass 两个核心概念，落盘格式为 JSON。
  *
  * @note
  * - target 既可以是本地路径（exe / lnk / 文件夹），也可以是 URI（如 ms-settings:）。
- * - id 只用于稳定引用与拖拽排序，不承担跨机器迁移语义，迁移器负责重新分配。
+ * - id 只用于稳定引用与拖拽排序；它随配置一起保存，不做跨机器迁移。
  * - Folder 条目的子列表使用独立的 DockChildItem 结构（不嵌套），
  *   避免 DockItem 自引用导致 QList 实例化时类型不完整。
  */
@@ -28,7 +28,7 @@ enum class ItemClass
     App,        ///< 普通应用（exe / lnk）
     Folder,     ///< 文件夹，展开为子 dock（主 dock 层）或文件夹快捷方式（子 dock 层）
     Separator,  ///< 间隔符，不响应点击
-    Recycle,    ///< 回收站，后续使用空 / 满双帧图标
+    Recycle,    ///< 回收站；图标固定（空 / 满状态只影响右键菜单的清空可用性）
     Power,      ///< 电源菜单
     Launchpad,  ///< 启动台入口
     Url,        ///< 网址或自定义 URI

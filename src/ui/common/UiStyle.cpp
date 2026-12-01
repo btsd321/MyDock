@@ -87,4 +87,19 @@ UiStyle uiStyleFromSkin(const render::SkinSpec& skin)
     style.cardHover = mixColor(base, style.text, hoverRatio);
     return style;
 }
+
+/**
+ * @brief 标题文字样式表：颜色 + 字号 + 半粗字重。
+ * @param color 文字色。
+ * @param pixelSize 字号（逻辑像素）。
+ * @return Qt 样式表片段。
+ * @note 颜色用 `QColor::name()`（丢弃 Alpha，与同组件的说明文字一致）：标题保持不透明，
+ *       不随皮肤透明度淡出；要让整块面板一起淡出是另一个视觉决定，需成组调整。
+ */
+QString titleStyleSheet(const QColor& color, qint32 pixelSize)
+{
+    return QStringLiteral("color: %1; font-size: %2px; font-weight: 600;")
+        .arg(color.name())
+        .arg(pixelSize);
+}
 }  // namespace my_dock::ui

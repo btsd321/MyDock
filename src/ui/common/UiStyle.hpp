@@ -15,6 +15,7 @@
 #pragma once
 
 #include <QColor>
+#include <QString>
 #include <QtGlobal>
 
 namespace my_dock::render
@@ -66,6 +67,18 @@ UiStyle uiStyleFromSkin(const render::SkinSpec& skin);
  * @return 混合后的颜色；Alpha 取 `from` 的 Alpha。
  */
 QColor mixColor(const QColor& from, const QColor& to, qreal ratio);
+
+/**
+ * @brief 标题文字样式表：颜色 + 字号 + 半粗字重。
+ * @param color 文字色。
+ * @param pixelSize 字号（逻辑像素）。
+ * @return 可直接交给 `QLabel::setStyleSheet()` 的文字样式，不含内边距与背景。
+ * @note 字重固定 600（与 `QFont::DemiBold` 同值）：页面标题、分组标题与空状态标题
+ *       共用一套，调用方不要再用 `setFont()` 重复设一遍字号与字重。
+ * @note 标题与同组件的说明文字一样保持不透明（用 `QColor::name()` 丢弃 Alpha）：
+ *       皮肤透明度只作用于绘制层与菜单面板，不改变对话框里的文字深浅。
+ */
+QString titleStyleSheet(const QColor& color, qint32 pixelSize);
 
 /**
  * @brief 判断颜色是否为浅色（用于决定卡片该提亮还是压暗）。

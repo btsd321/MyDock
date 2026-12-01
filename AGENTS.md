@@ -21,7 +21,8 @@ my_dock 是离线运行的 Windows Dock，用 C++17 + Qt 6 Widgets（QPainter �
 src/
 ├─ core/   条目模型、类型能力表（ItemClassTraits）、JSON 配置（DockModel）、设置、运行匹配（纯逻辑，不依赖 Widgets）
 ├─ dock/   布局与命中测试（DockLayout）、自动隐藏几何（AutoHide）（纯逻辑，可单测）
-├─ launcher/  启动台数据层：索引（开始菜单/桌面/PATH）、过滤与拼音首字母、流式布局的列数计算、设置
+├─ launcher/  启动台数据层：索引（开始菜单/桌面/PATH）、过滤与拼音首字母（数据在 PinyinTableData.inc，
+│             由 scripts/gen-pinyin-table.ps1 生成）、网格几何与波浪动画（LaunchPadLayout / LaunchPadSlide）、设置
 │             （纯 QtCore，可无 GUI 单测）
 ├─ render/ 皮肤层：数据契约（Skin.hpp）、JSON 校验与加载（SkinJson / SkinLoader）、
 │          当前皮肤与热加载（SkinManager）、三段式绘制与位图缓存（SkinPainter）
@@ -33,20 +34,21 @@ src/
 │                   SystemStats / SystemLocation / LocationCache）
 │          input/（GlobalHotkey / StartMenu / RunningApps）
 ├─ widgets/ 小部件宿主，分两个目录：
-│          host/（协议与数据契约 WidgetProtocol / WidgetTypes / WidgetContext、编解码 WidgetCodec、
+│          host/（协议与数据契约 WidgetProtocol / WidgetTypes / WidgetContext、宿主连接与监督 WidgetHostConnection / WidgetHostSupervisor、
 │                 窗口基类与注册表 WidgetWindow / WidgetFactory、上下文与持久化
-│                 WidgetContextImpl / WidgetStore、进程监督 HostSupervisor / HostConnection、
+│                 WidgetContextImpl / WidgetStore / WidgetDataStorage（单实例数据文件）、
 │                 天气与定位 WeatherClient / IpLocator）
 │          items/（8 个内置小部件）
 ├─ widgethost/ 宿主进程入口 main.cpp（产物 my_dock_widgets.exe）
 ├─ ui/     界面层，按子域分四个目录：
-│          dock/（DockWindow 家族与动作表、可见性状态机、小部件宿主缓存、ThumbnailView）
-│          launchpad/（LaunchPadWindow / LaunchPadController 与两个设置对话框）
+│          dock/（DockWindow 家族与动作表、可见性状态机、拖放 / 帧节奏 / 菜单外壳等协作对象、
+│                 小部件宿主缓存、ThumbnailView）
+│          launchpad/（LaunchPadWindow / LaunchPadController / LaunchPadBackdrop 与两个设置对话框）
 │          dialogs/（应用中心、Dock 设置、快捷键、图标选择/设置、文件夹编辑）
 │          common/（MenuTheme / MenuActionIcons / PanelDialog / FrameTimingProbe / IconWarmCache / FolderMenu）
 └─ main.cpp  入口与单实例（KDSingleApplication）
 tests/     Qt Test 用例：tests/auto/<模块>/<层>/tst_*.cpp（层 = unit / widget / desktop，决定 ctest label 与运行环境），公共夹具与测试支撑库在 tests/support/，约定见 tests/README.md
-scripts/   env / build / format / clang-tidy / pack-runtime / package / 沙盒 GUI 测试 / metrics / offline-check / make-skins
+scripts/   env / build / format / clang-tidy / pack-runtime / package / 沙盒 GUI 测试 / metrics / offline-check / make-skins / gen-pinyin-table
 cmake/     版本头模板、MSVC /showIncludes 前缀修正、Qt 插件与插件依赖部署
 docs/      规范（cpp-typle）、Git 流程、皮肤格式（skin-format.md）、小部件宿主契约（widget-host.md）
 .agents/   本地工作区（不入库）：plan / design / tasks / reviews / archive，见「本地工作区」一节
@@ -106,7 +108,7 @@ assets/    图标与内置皮肤（skins/<id>/skin.json + 背景 PNG，PNG 由 s
 ## 测试
 
 ```powershell
-.\scripts\build.ps1 -Test                    # Debug ctest，当前 66 组（unit 30 / widget 32 / desktop 4）
+.\scripts\build.ps1 -Test                    # Debug ctest，当前 77 组（unit 38 / widget 35 / desktop 4）
 .\scripts\build.ps1 -Preset release -Test    # Release ctest
 ```
 
@@ -129,6 +131,10 @@ GUI 用例内部仍按 `MYDOCK_GUI_TESTS=1` 门控；`widget` 层的目标由 `m
 - 沙盒同一时间只能有一个会话。首次弹出「无法初始化」时脚本会清理残留并自动重试第 2 次，不要手动再开一个。
 - 宿主上快速自查用 `ctest --test-dir build/debug -L unit` 与 `-L widget`（widget 层由 helper 自动设 `QT_QPA_PLATFORM=minimal`）。`desktop` 层（AppBar 改工作区、全局热键、dock 主窗口）只能在沙盒里跑。
 - 纯逻辑模块（core / dock）的改动必须带单元测试；修 bug 先补能复现的用例。
+- **测试入口用 friend TestApi 结构**：新增测试观察 / 驱动接口时，不要往生产类里加成员函数，
+  而是在 `tests/support/<模块>/<层>/<类名>TestApi.hpp` 写一个 `friend struct`（静态方法 + 接收者参数、
+  名字不带 `ForTesting`），生产头只留前置声明与 `friend`；该头必须 header-only（混链不带
+  `MYDOCK_TESTING` 的静态库会 ODR 冲突）。示例：`tests/support/ui/dock/DockWindowTestApi.hpp`。
 - **测试专用接口用编译开关门控**：LaunchPadModel::setScanRootsForTesting/setEntriesForTesting/launchCount、LaunchPadWindow::selectedIndex/setSettingsForTesting/backgroundReloadCountForTesting 等测试观察接口只在定义了 MYDOCK_TESTING 的目标里可见（	ests/CMakeLists.txt 末尾统一给测试目标加这个宏）。新增测试专用 API 时同步加门控与宏，不要在 src/ 生产代码里调用它们——生产目标没有该宏，误用会直接编译失败。
 - 改动绘制路径（`paintEvent` / `drawItem` / 图标加载）后，在**宿主真实桌面**跑帧计时，沙盒与无头平台测不出原生绘制速度。执行前退出已运行的 my_dock，期间脚本会移动光标约 10 秒（不点击）：
 

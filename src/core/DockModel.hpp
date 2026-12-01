@@ -141,8 +141,8 @@ private:
     QString m_filePath;       ///< 配置文件绝对路径
     QList<DockItem> m_items;  ///< 当前条目列表
     DockSettings m_settings;  ///< 自动隐藏 / 工作区预留等行为开关
-    /// 本次 load() 是否执行过配置迁移（v1→v2 的默认边 / 默认条目，v2→v3 的放大默认值）；
-    /// 迁移成功后立刻写回文件，避免每次启动重跑
+    /// 本次 load() 是否执行过配置迁移（v1→v2 的默认边 / 默认条目，v2→v3 的放大默认值，
+    /// v3→v4 的列表菜单图标）；迁移成功后立刻写回文件，避免每次启动重跑
     bool m_migratedConfig{false};
     /// 本次实例是否经历过「加载失败」：置位后拒绝写盘，避免用内存里的空列表覆盖用户配置
     bool m_loadFailed{false};

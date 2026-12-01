@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  安装选项页、桌面快捷方式、开机自启动与卸载清理（由 cmake/Package.cmake 经
+  configure_file 生成，作为 CPACK_WIX_EXTRA_SOURCES 编进 MSI）。
+
+  界面：MyDockUI_InstallDir 在 WixUI_InstallDir 的流程上，于「目标文件夹」页与
+  「准备安装」页之间插入 MyDockOptionsDlg（两个复选框）：
+  - MYDOCK_DESKTOP_SHORTCUT：创建桌面快捷方式，默认勾选；
+  - MYDOCK_AUTOSTART：开机自启动，默认不勾；HKCU 的 Run 值 my_dock 已存在时初值为勾，
+    升级 / 重装保持原状态。
+  复选框只认「属性有值 / 为空」：命令行静默安装时用 MYDOCK_DESKTOP_SHORTCUT="" 关闭
+  桌面快捷方式，用 MYDOCK_AUTOSTART=1 打开开机自启动。
+
+  组件（都挂在根 Feature ProductFeature 上，按条件安装）：
+  - MyDockDesktopShortcut：桌面快捷方式，指向 my_dock.exe、图标取 exe 嵌入的图标；
+  - MyDockAutoStartOn：写 Run 值 my_dock="<安装目录>\my_dock.exe"（带引号）与
+    InstallerAutoStart=1。Permanent：卸载时 MSI 不删 Run 值，由卸载自定义动作在它指向
+    本安装目录时才删（Run 值可能已被 dock 改写成便携版路径）；
+  - MyDockAutoStartOff：写 InstallerAutoStart=0。
+  InstallerAutoStart 是一次性值，dock 启动时采纳进 dock.json 并删除
+  （src/win/system/InstallerOptions.cpp）。
+
+  卸载自定义动作（src/installer/，DLL 只进 Binary 表，不装进安装目录），
+  条件 REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE（~= 不区分大小写：安装向导的 Remove 事件参数是「All」；升级时旧版本的卸载不清理）：
+  - MyDockUninstallPrompt：立即阶段，InstallInitialize 之前；有界面时询问是否删除用户数据，
+    并把结果写进与清理动作同名的属性（即它的 CustomActionData）；
+  - MyDockUninstallCleanup：commit 阶段、以当前用户身份运行，序列上排在 RemoveFolders 之后：
+    MSI 自己的文件、注册表值与组件 keypath 已经删完，再删 HKCU\Software\btsd321\my_dock
+    整棵子树不影响 Windows Installer 的组件登记。commit 动作只在 InstallFinalize 成功、
+    事务提交之后才执行，所以进度页取消或回滚时它里面那些不可逆删除一条都不会发生。
+
+  键名与 src/core/AppRegistryKeys.hpp 一致，改动时两边同步。
+  只定义了 x64 的 UI（MyDockUI_InstallDir_X64）：CPack 固定以 -arch x64 调用 wix build。
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <UI Id="MyDockUI_InstallDir_X64">
+      <Publish Dialog="LicenseAgreementDlg" Control="Print" Event="DoAction"
+               Value="WixUIPrintEula_X64" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="DoAction" Value="WixUIValidatePath_X64"
+               Order="3" Condition="NOT WIXUI_DONTVALIDATEPATH" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="DoAction"
+               Value="WixUIValidatePath_X64" Order="2" Condition="NOT WIXUI_DONTVALIDATEPATH" />
+    </UI>
+    <UIRef Id="MyDockUI_InstallDir" />
+  </Fragment>
+
+  <Fragment>
+    <UI Id="MyDockUI_InstallDir">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <Dialog Id="MyDockOptionsDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17"
+                 Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17"
+                 Text="!(loc.WixUIBack)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
+                 Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15"
+                 Transparent="yes" NoPrefix="yes"
+                 Text="选择安装完成后要附加的设置。" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15"
+                 Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}安装选项" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44"
+                 TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="DesktopShortcut" Type="CheckBox" X="20" Y="60" Width="330" Height="18"
+                 Property="MYDOCK_DESKTOP_SHORTCUT" CheckBoxValue="1"
+                 Text="创建桌面快捷方式(&amp;D)" />
+        <Control Id="AutoStart" Type="CheckBox" X="20" Y="84" Width="330" Height="18"
+                 Property="MYDOCK_AUTOSTART" CheckBoxValue="1"
+                 Text="开机自启动：登录 Windows 后自动运行 my_dock(&amp;A)" />
+        <Control Id="AutoStartNote" Type="Text" X="36" Y="104" Width="314" Height="30"
+                 NoPrefix="yes"
+                 Text="安装后可以在「Dock 设置 → 行为 → 开机自启动」里随时更改。" />
+      </Dialog>
+
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SpawnDialog" Value="InvalidDirDlg"
+               Order="4"
+               Condition="NOT WIXUI_DONTVALIDATEPATH AND WIXUI_INSTALLDIR_VALID&lt;&gt;&quot;1&quot;" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg"
+               Condition="NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg"
+               Condition="Installed AND PATCH" />
+
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Condition="LicenseAccepted = &quot;1&quot;" />
+
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SetTargetPath"
+               Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SpawnDialog" Value="InvalidDirDlg"
+               Order="3"
+               Condition="NOT WIXUI_DONTVALIDATEPATH AND WIXUI_INSTALLDIR_VALID&lt;&gt;&quot;1&quot;" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="MyDockOptionsDlg"
+               Order="4" Condition="WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Property="_BrowseProperty"
+               Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Event="SpawnDialog" Value="BrowseDlg"
+               Order="2" />
+
+      <Publish Dialog="MyDockOptionsDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" />
+      <Publish Dialog="MyDockOptionsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MyDockOptionsDlg"
+               Order="1" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg"
+               Order="2" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg"
+               Order="2" Condition="Installed AND PATCH" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog"
+               Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog"
+               Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog"
+               Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog"
+               Value="MaintenanceWelcomeDlg" />
+
+      <Property Id="ARPNOMODIFY" Value="1" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
+
+    <!-- 安装选项。默认值：桌面快捷方式勾选，开机自启动不勾 -->
+    <Property Id="MYDOCK_DESKTOP_SHORTCUT" Value="1" Secure="yes" />
+    <Property Id="MYDOCK_AUTOSTART" Secure="yes" />
+    <Property Id="MYDOCK_RUN_EXISTING" Secure="yes">
+      <RegistrySearch Id="MyDockRunSearch" Root="HKCU" Type="raw"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="my_dock" />
+    </Property>
+    <!-- Run 值已存在时自启动复选框初值为勾。有界面时只在界面序列里设一次，执行序列不再
+         覆盖用户在选项页上的选择；基本界面 / 静默安装（UILevel < 4）不跑界面序列，
+         由执行序列补上 -->
+    <SetProperty Id="MYDOCK_AUTOSTART" Action="MyDockAutoStartFromRunUi" Value="1"
+                 Before="CostInitialize" Sequence="ui"
+                 Condition="MYDOCK_RUN_EXISTING AND NOT Installed" />
+    <SetProperty Id="MYDOCK_AUTOSTART" Action="MyDockAutoStartFromRunExecute" Value="1"
+                 Before="CostInitialize" Sequence="execute"
+                 Condition="MYDOCK_RUN_EXISTING AND NOT Installed AND UILevel &lt; 4" />
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="MyDockDesktopShortcut" Guid="*" Condition="MYDOCK_DESKTOP_SHORTCUT">
+        <!-- 非广告快捷方式：图标取目标 exe 的第一个图标资源（cmake/AppIcon.cmake 嵌入） -->
+        <Shortcut Id="MyDockDesktopShortcutLink" Name="my_dock" Description="Windows 桌面 Dock"
+                  Target="[#CM_FP_my_dock.exe]" WorkingDirectory="INSTALL_ROOT" />
+        <RegistryValue Root="HKCU" Key="Software\btsd321\my_dock\Components"
+                       Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <DirectoryRef Id="INSTALL_ROOT">
+      <Component Id="MyDockAutoStartOn" Guid="*" Condition="MYDOCK_AUTOSTART" Permanent="yes">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                       Name="my_dock" Type="string" Value="&quot;[#CM_FP_my_dock.exe]&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\btsd321\my_dock" Name="InstallerAutoStart"
+                       Type="integer" Value="1" />
+        <RegistryValue Root="HKCU" Key="Software\btsd321\my_dock\Components"
+                       Name="AutoStartOn" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="MyDockAutoStartOff" Guid="*" Condition="NOT MYDOCK_AUTOSTART">
+        <RegistryValue Root="HKCU" Key="Software\btsd321\my_dock" Name="InstallerAutoStart"
+                       Type="integer" Value="0" />
+        <RegistryValue Root="HKCU" Key="Software\btsd321\my_dock\Components"
+                       Name="AutoStartOff" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <FeatureRef Id="ProductFeature">
+      <ComponentRef Id="MyDockDesktopShortcut" />
+      <ComponentRef Id="MyDockAutoStartOn" />
+      <ComponentRef Id="MyDockAutoStartOff" />
+    </FeatureRef>
+
+    <!-- 卸载自定义动作：失败一律只写日志、返回成功（DLL 内部保证），Return="ignore" 再兜一层 -->
+    <Binary Id="MyDockUninstallDll" SourceFile="@MYDOCK_UNINSTALL_DLL@" />
+    <CustomAction Id="MyDockUninstallPrompt" BinaryRef="MyDockUninstallDll"
+                  DllEntry="MyDockUninstallPrompt" Execute="immediate" Return="ignore" />
+    <!-- commit 动作：序列上必须在 InstallInitialize 与 InstallFinalize 之间（ICE77），但 Windows
+         Installer 只在 InstallFinalize 成功、事务提交之后才执行。删除失败也不让会话失败 -->
+    <CustomAction Id="MyDockUninstallCleanup" BinaryRef="MyDockUninstallDll"
+                  DllEntry="MyDockUninstallCleanup" Execute="commit" Impersonate="yes"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="MyDockUninstallPrompt" Before="InstallInitialize"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="MyDockUninstallCleanup" After="RemoveFolders"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

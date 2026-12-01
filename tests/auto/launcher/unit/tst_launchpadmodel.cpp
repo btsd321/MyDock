@@ -1,6 +1,6 @@
 /**
  * @file   tst_launchpadmodel.cpp
- * @brief  LaunchPadModel 单元测试：索引扫描、关键词过滤与设置持久化。
+ * @brief  LaunchPadModel 单元测试：索引扫描、关键词过滤、排名与设置钳制。
  *
  * @details
  * 所有用例都在 QTemporaryDir 里构造数据，既不读真实开始菜单 / PATH，
@@ -11,15 +11,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QStringList>
 #include <QTemporaryDir>
-#include <array>
 
 #include <QtTest/QtTest>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "launcher/LaunchPadModelTestApi.hpp"
 #include "launcher/PinyinTable.hpp"
 
 namespace
@@ -27,6 +25,7 @@ namespace
 using my_dock::launcher::EntrySource;
 using my_dock::launcher::LaunchEntry;
 using my_dock::launcher::LaunchPadModel;
+using my_dock::launcher::LaunchPadModelTestApi;
 namespace launcher = my_dock::launcher;
 
 /**
@@ -122,67 +121,10 @@ private slots:
      * @brief 快捷方式解析后按最终 exe 去重，并过滤卸载类与 Windows 目录下的系统工具。
      */
     void rebuildIndex_filtersSystemEntriesAndDedupesResolvedTargets();
-    // ---- 设置持久化 ----
-
-    /**
-     * @brief 设置文件不存在时应按契约默认值返回成功。
-     */
-    void load_missingFile_usesDefaults();
-
-    /**
-     * @brief 保存后重新加载，设置与启动计数应完整保留。
-     */
-    void saveAndLoad_roundTripsSettingsAndCounts();
-
-    /**
-     * @brief 损坏的 JSON 应返回失败并给出中文错误描述。
-     */
-    void load_brokenJson_reportsError();
-
-    /**
-     * @brief 根节点不是对象时应返回失败。
-     */
-    void load_rootNotObject_reportsError();
-
-    /**
-     * @brief 缺少 settings / launchCounts 的旧文件应回退默认值而不是失败。
-     */
-    void load_missingFields_usesDefaults();
-
-    /**
-     * @brief 字段类型错误或超界时应回退默认值或按边界截断。
-     */
-    void load_typeErrors_fallBackAndClamp();
-
-    /**
-     * @brief 更高版本的文件应忽略未知字段，已知字段照常读取。
-     */
-    void load_higherVersion_keepsKnownFields();
-
-    /**
-     * @brief 非正的启动计数应被丢弃（负数会让常用条目排到最后）。
-     */
-    void load_nonPositiveCounts_dropped();
-
-    /**
-     * @brief areaPercent / backgroundOpacity 缺省时应是契约默认值。
-     */
-    void load_missingAreaAndOpacity_usesDefaults();
-
     /**
      * @brief 越界的 areaPercent / backgroundOpacity 应夹到契约区间。
      */
     void setSettings_clampsAreaAndOpacity();
-
-    /**
-     * @brief 旧配置里残留的 rows / columns 应被忽略，不影响其它字段。
-     */
-    void load_legacyRowsColumns_ignored();
-
-    /**
-     * @brief areaPercent / backgroundOpacity 写盘后应原样读回。
-     */
-    void saveAndLoad_roundTripsAreaAndOpacity();
 
     // ---- 过滤 ----
 
@@ -271,17 +213,12 @@ private slots:
     // ---- 启动计数 ----
 
     /**
-     * @brief 计数到 int32 上限后不再自增。
-     */
-    void recordLaunch_clampsAtInt32Max();
-
-    /**
      * @brief 空 id 不应写入计数。
      */
     void recordLaunch_ignoresEmptyId();
 
     /**
-     * @brief setSettings 应把越界值钳制到合法范围，且 save→load 后保持一致。
+     * @brief setSettings 应把越界值钳制到合法范围（内存里的值即刻生效）。
      */
     void setSettings_clampsOutOfRange();
 
@@ -298,235 +235,13 @@ private slots:
     void pinyinTable_polyphonesHaveBothReadings();
 
     /**
-     * @brief replaceEntries() 按「计数降序、名称升序」重排，且 filter("") 顺序与 entries() 一致。
+     * @brief 注入条目后按「计数降序、名称升序」重排，且 filter("") 顺序与 entries() 一致。
      */
-    void replaceEntries_sortsLikeIndex();
-
-    /**
-     * @brief mergeLaunchCountsFrom() 同一 id 取较大值，重复合并（幂等）不改变结果。
-     */
-    void mergeLaunchCounts_takesLargerValue();
+    void setEntriesForTesting_sortsByLaunchCount();
 };
-
-void LaunchPadModelTest::load_missingFile_usesDefaults()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY2(model.load(&error), qPrintable(error));
-    QVERIFY(error.isEmpty());
-    QCOMPARE(model.settings().areaPercent, launcher::kDefaultAreaPercent);
-    QCOMPARE(model.settings().iconSize, 72);
-    QVERIFY(model.settings().showNames);
-    QVERIFY(model.settings().backgroundPath.isEmpty());
-    QCOMPARE(model.settings().backgroundBlur, 0);
-    QCOMPARE(model.settings().backgroundOpacity, launcher::kDefaultBackgroundOpacity);
-
-    QVERIFY(!QFile::exists(path));
-}
-
-void LaunchPadModelTest::saveAndLoad_roundTripsSettingsAndCounts()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    LaunchPadModel model(path);
-    if (!model.load(nullptr))
-    {
-        QFAIL("load 默认设置失败");
-    }
-
-    my_dock::launcher::LaunchPadSettings settings;
-    settings.areaPercent = 65;
-    settings.iconSize = 96;
-    settings.cellSizePercent = 150;
-    settings.showNames = false;
-    settings.backgroundPath = QStringLiteral("C:/wallpapers/paper.jpg");
-    settings.backgroundBlur = 42;
-    settings.backgroundOpacity = 55;
-
-    model.setSettings(settings);
-    model.recordLaunch(QStringLiteral("entry-a"));
-    model.recordLaunch(QStringLiteral("entry-a"));
-    model.recordLaunch(QStringLiteral("entry-b"));
-
-    QString error;
-    QVERIFY2(model.save(&error), qPrintable(error));
-    QVERIFY(QFile::exists(path));
-
-    LaunchPadModel reloaded(path);
-    QVERIFY2(reloaded.load(&error), qPrintable(error));
-    QCOMPARE(reloaded.settings().areaPercent, 65);
-    QCOMPARE(reloaded.settings().iconSize, 96);
-    QCOMPARE(reloaded.settings().cellSizePercent, 150);
-    QVERIFY(!reloaded.settings().showNames);
-    QCOMPARE(reloaded.settings().backgroundPath, QStringLiteral("C:/wallpapers/paper.jpg"));
-    QCOMPARE(reloaded.settings().backgroundBlur, 42);
-    QCOMPARE(reloaded.settings().backgroundOpacity, 55);
-
-    QCOMPARE(reloaded.launchCount(QStringLiteral("entry-a")), 2);
-    QCOMPARE(reloaded.launchCount(QStringLiteral("entry-b")), 1);
-    QCOMPARE(reloaded.launchCount(QStringLiteral("entry-missing")), 0);
-}
-
-void LaunchPadModelTest::load_brokenJson_reportsError()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("{ this is not json");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY(!model.load(&error));
-    QVERIFY(!error.isEmpty());
-}
-
-void LaunchPadModelTest::load_rootNotObject_reportsError()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("[]");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY(!model.load(&error));
-    QVERIFY(!error.isEmpty());
-}
-
-void LaunchPadModelTest::load_missingFields_usesDefaults()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"({"version":1})");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY2(model.load(&error), qPrintable(error));
-    QCOMPARE(model.settings().areaPercent, launcher::kDefaultAreaPercent);
-    QCOMPARE(model.settings().backgroundOpacity, launcher::kDefaultBackgroundOpacity);
-
-    QCOMPARE(model.launchCount(QStringLiteral("anything")), 0);
-}
-
-void LaunchPadModelTest::load_typeErrors_fallBackAndClamp()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"({
-        "version": 1,
-        "settings": {
-            "iconSize": 0,
-            "cellSizePercent": 5,
-            "showNames": "yes",
-            "backgroundPath": 42,
-            "backgroundBlur": 1000,
-            "areaPercent": 5,
-            "backgroundOpacity": 400
-        },
-        "launchCounts": {"entry-a": "many", "entry-b": 2.0}
-    })");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY2(model.load(&error), qPrintable(error));
-    // 类型错误回退默认值，数值超界按边界截断（范围与 LaunchPadModel.hpp 的共享常量一致）。
-    // cellSizePercent 用 5 而不是 999：999 会夹到 200，而 200 正好是默认值，
-    // 字段若根本没被读取，断言也会假绿
-    QCOMPARE(model.settings().areaPercent, launcher::kMinAreaPercent);
-    QCOMPARE(model.settings().iconSize, launcher::kMinIconSize);
-    QCOMPARE(model.settings().cellSizePercent, launcher::kMinCellSizePercent);
-    QVERIFY(model.settings().showNames);
-    QVERIFY(model.settings().backgroundPath.isEmpty());
-    QCOMPARE(model.settings().backgroundBlur, launcher::kMaxBackgroundBlur);
-    QCOMPARE(model.settings().backgroundOpacity, launcher::kMaxBackgroundOpacity);
-    QCOMPARE(model.launchCount(QStringLiteral("entry-a")), 0);
-    QCOMPARE(model.launchCount(QStringLiteral("entry-b")), 2);
-}
-
-void LaunchPadModelTest::load_higherVersion_keepsKnownFields()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    // 更高版本：多出的 unknownField 应被忽略，已知字段照常读取
-    file.write(R"({"version":99,"unknownField":{"a":1},"settings":{"areaPercent":60}})");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY2(model.load(&error), qPrintable(error));
-    QCOMPARE(model.settings().areaPercent, 60);
-}
-
-void LaunchPadModelTest::load_nonPositiveCounts_dropped()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"({"version":1,"launchCounts":{"neg":-5,"zero":0,"pos":3}})");
-    file.close();
-
-    LaunchPadModel model(path);
-    QVERIFY(model.load(nullptr));
-    QCOMPARE(model.launchCount(QStringLiteral("neg")), 0);
-    QCOMPARE(model.launchCount(QStringLiteral("zero")), 0);
-    QCOMPARE(model.launchCount(QStringLiteral("pos")), 3);
-}
-
-void LaunchPadModelTest::load_missingAreaAndOpacity_usesDefaults()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    // 早期配置里没有这两个字段：读回来必须是契约默认值（放置区域 80%、背景不透明）
-    file.write(R"({"version":1,"settings":{"iconSize":96}})");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY2(model.load(&error), qPrintable(error));
-    QCOMPARE(model.settings().areaPercent, launcher::kDefaultAreaPercent);
-    QCOMPARE(model.settings().backgroundOpacity, launcher::kDefaultBackgroundOpacity);
-    // 同一段里的已知字段照常生效，说明默认值是逐字段回退而不是整段丢弃
-    QCOMPARE(model.settings().iconSize, 96);
-}
-
 void LaunchPadModelTest::setSettings_clampsAreaAndOpacity()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
+    LaunchPadModel model;
 
     // 下限与上限两侧都越界：钳到契约区间（20–100 / 0–100）
     launcher::LaunchPadSettings settings;
@@ -549,81 +264,10 @@ void LaunchPadModelTest::setSettings_clampsAreaAndOpacity()
     QCOMPARE(model.settings().areaPercent, launcher::kMinAreaPercent);
     QCOMPARE(model.settings().backgroundOpacity, launcher::kMaxBackgroundOpacity);
 }
-
-void LaunchPadModelTest::load_legacyRowsColumns_ignored()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    // 旧配置残留的 rows / columns 必须被忽略：不报错、不影响其它字段
-    file.write(R"({"version":1,"settings":{"rows":3,"columns":5,"areaPercent":70,
-                 "backgroundOpacity":40,"iconSize":96,"cellSizePercent":150}})");
-    file.close();
-
-    LaunchPadModel model(path);
-    QString error;
-    QVERIFY2(model.load(&error), qPrintable(error));
-    QVERIFY2(error.isEmpty(), qPrintable(error));
-    QCOMPARE(model.settings().areaPercent, 70);
-    QCOMPARE(model.settings().backgroundOpacity, 40);
-    QCOMPARE(model.settings().iconSize, 96);
-    QCOMPARE(model.settings().cellSizePercent, 150);
-
-    // 写回时不再输出废弃键：下次读盘也就没有可忽略的残留
-    QVERIFY2(model.save(&error), qPrintable(error));
-    QFile written(path);
-    QVERIFY(written.open(QIODevice::ReadOnly));
-    const QJsonObject root = QJsonDocument::fromJson(written.readAll()).object();
-    const QJsonObject settingsObject = root.value(QStringLiteral("settings")).toObject();
-    QVERIFY2(!settingsObject.contains(QStringLiteral("rows")),
-             "written settings must not contain the removed rows key");
-    QVERIFY2(!settingsObject.contains(QStringLiteral("columns")),
-             "written settings must not contain the removed columns key");
-    QVERIFY(settingsObject.contains(QStringLiteral("areaPercent")));
-    QVERIFY(settingsObject.contains(QStringLiteral("backgroundOpacity")));
-}
-
-void LaunchPadModelTest::saveAndLoad_roundTripsAreaAndOpacity()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    LaunchPadModel model(path);
-    QVERIFY(model.load(nullptr));
-
-    launcher::LaunchPadSettings settings;
-    settings.areaPercent = 65;
-    settings.backgroundOpacity = 55;
-    model.setSettings(settings);
-
-    QString error;
-    QVERIFY2(model.save(&error), qPrintable(error));
-
-    // 落盘值按键名核对一次，避免「读回相等但其实两边都是默认值」的假绿
-    QFile written(path);
-    QVERIFY(written.open(QIODevice::ReadOnly));
-    const QJsonObject settingsObject = QJsonDocument::fromJson(written.readAll())
-                                           .object()
-                                           .value(QStringLiteral("settings"))
-                                           .toObject();
-    QCOMPARE(settingsObject.value(QStringLiteral("areaPercent")).toInt(), 65);
-    QCOMPARE(settingsObject.value(QStringLiteral("backgroundOpacity")).toInt(), 55);
-    written.close();
-
-    LaunchPadModel reloaded(path);
-    QVERIFY2(reloaded.load(&error), qPrintable(error));
-    QCOMPARE(reloaded.settings().areaPercent, 65);
-    QCOMPARE(reloaded.settings().backgroundOpacity, 55);
-}
-
 void LaunchPadModelTest::filter_emptyQuery_returnsAll()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(makeNumberedEntries(5));
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(model, makeNumberedEntries(5));
 
     QCOMPARE(model.filter(QString()).size(), static_cast<qsizetype>(5));
     QCOMPARE(model.filter(QStringLiteral("   ")).size(), static_cast<qsizetype>(5));
@@ -634,12 +278,12 @@ void LaunchPadModelTest::filter_emptyQuery_returnsAll()
 
 void LaunchPadModelTest::filter_substring_isCaseInsensitive()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("npp"), QStringLiteral("Notepad++"),
-                       QStringLiteral("C:/apps/notepad++.exe")),
-         makeTestEntry(QStringLiteral("wt"), QStringLiteral("Windows Terminal"),
-                       QStringLiteral("C:/apps/wt.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("npp"), QStringLiteral("Notepad++"),
+                              QStringLiteral("C:/apps/notepad++.exe")),
+                makeTestEntry(QStringLiteral("wt"), QStringLiteral("Windows Terminal"),
+                              QStringLiteral("C:/apps/wt.exe"))});
 
     const QList<LaunchEntry> lower = model.filter(QStringLiteral("pad"));
     QCOMPARE(lower.size(), static_cast<qsizetype>(1));
@@ -656,12 +300,12 @@ void LaunchPadModelTest::filter_substring_isCaseInsensitive()
 
 void LaunchPadModelTest::filter_latinInitials_match()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
-                       QStringLiteral("C:/apps/code.exe")),
-         makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
-                       QStringLiteral("C:/apps/calc.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
+                              QStringLiteral("C:/apps/code.exe")),
+                makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
+                              QStringLiteral("C:/apps/calc.exe"))});
 
     // 首字母缩写
     const QList<LaunchEntry> abbrev = model.filter(QStringLiteral("vsc"));
@@ -682,16 +326,16 @@ void LaunchPadModelTest::filter_latinInitials_match()
 
 void LaunchPadModelTest::filter_ranksExactBeforePrefixBeforeSubstring()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("insiders"), QStringLiteral("Code Insiders"),
-                       QStringLiteral("C:/apps/insiders.exe")),
-         makeTestEntry(QStringLiteral("code"), QStringLiteral("Code"),
-                       QStringLiteral("C:/apps/code.exe")),
-         makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
-                       QStringLiteral("C:/apps/vsc.exe")),
-         makeTestEntry(QStringLiteral("encode"), QStringLiteral("Encode"),
-                       QStringLiteral("C:/apps/encode.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("insiders"), QStringLiteral("Code Insiders"),
+                              QStringLiteral("C:/apps/insiders.exe")),
+                makeTestEntry(QStringLiteral("code"), QStringLiteral("Code"),
+                              QStringLiteral("C:/apps/code.exe")),
+                makeTestEntry(QStringLiteral("vsc"), QStringLiteral("Visual Studio Code"),
+                              QStringLiteral("C:/apps/vsc.exe")),
+                makeTestEntry(QStringLiteral("encode"), QStringLiteral("Encode"),
+                              QStringLiteral("C:/apps/encode.exe"))});
 
     const QList<LaunchEntry> result = model.filter(QStringLiteral("code"));
     QVERIFY(result.size() >= 3);
@@ -703,12 +347,12 @@ void LaunchPadModelTest::filter_ranksExactBeforePrefixBeforeSubstring()
 
 void LaunchPadModelTest::filter_recordLaunchReordersSameRank()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("game-a"), QStringLiteral("Game Alpha"),
-                       QStringLiteral("C:/apps/a.exe")),
-         makeTestEntry(QStringLiteral("game-b"), QStringLiteral("Game Bravo"),
-                       QStringLiteral("C:/apps/b.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("game-a"), QStringLiteral("Game Alpha"),
+                              QStringLiteral("C:/apps/a.exe")),
+                makeTestEntry(QStringLiteral("game-b"), QStringLiteral("Game Bravo"),
+                              QStringLiteral("C:/apps/b.exe"))});
 
     // 同档（都是前缀匹配）时按名称升序
     QList<LaunchEntry> result = model.filter(QStringLiteral("game"));
@@ -725,14 +369,14 @@ void LaunchPadModelTest::filter_recordLaunchReordersSameRank()
 
 void LaunchPadModelTest::filter_pinyinInitials_match()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信"),
-                       QStringLiteral("C:/apps/wechat.exe")),
-         makeTestEntry(QStringLiteral("netease"), QStringLiteral("网易云音乐"),
-                       QStringLiteral("C:/apps/cloudmusic.exe")),
-         makeTestEntry(QStringLiteral("notepad"), QStringLiteral("记事本"),
-                       QStringLiteral("C:/apps/notepad.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信"),
+                              QStringLiteral("C:/apps/wechat.exe")),
+                makeTestEntry(QStringLiteral("netease"), QStringLiteral("网易云音乐"),
+                              QStringLiteral("C:/apps/cloudmusic.exe")),
+                makeTestEntry(QStringLiteral("notepad"), QStringLiteral("记事本"),
+                              QStringLiteral("C:/apps/notepad.exe"))});
 
     QStringList names;
     for (const LaunchEntry& entry : model.filter(QStringLiteral("wx")))
@@ -756,18 +400,19 @@ void LaunchPadModelTest::filter_pinyinInitials_match()
     QCOMPARE(names, QStringList{QStringLiteral("记事本")});
 
     // 拼音首字母是缩写匹配，中文全名仍是前缀匹配：两者都能命中「微信电脑版」
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("wxpc"), QStringLiteral("微信电脑版"),
-                                              QStringLiteral("C:/apps/wechatpc.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("wxpc"), QStringLiteral("微信电脑版"),
+                              QStringLiteral("C:/apps/wechatpc.exe"))});
     QCOMPARE(model.filter(QStringLiteral("wxd")).size(), static_cast<qsizetype>(1));
     QCOMPARE(model.filter(QStringLiteral("微信")).size(), static_cast<qsizetype>(1));
 }
 
 void LaunchPadModelTest::filter_pinyinInitials_mixedName()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting(
-        {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信 WeChat"),
-                       QStringLiteral("C:/apps/wechat.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("wechat"), QStringLiteral("微信 WeChat"),
+                              QStringLiteral("C:/apps/wechat.exe"))});
 
     // 汉字部分贡献 wx，拉丁部分不参与拼音串
     QCOMPARE(model.filter(QStringLiteral("wx")).size(), static_cast<qsizetype>(1));
@@ -778,9 +423,10 @@ void LaunchPadModelTest::filter_pinyinInitials_mixedName()
 
 void LaunchPadModelTest::filter_noMatch_returnsEmpty()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
-                                              QStringLiteral("C:/apps/calc.exe"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("calc"), QStringLiteral("Calculator"),
+                              QStringLiteral("C:/apps/calc.exe"))});
     QVERIFY(model.filter(QStringLiteral("zzzz")).isEmpty());
     QVERIFY(model.filter(QStringLiteral("计算")).isEmpty());
 }
@@ -800,8 +446,8 @@ void LaunchPadModelTest::rebuildIndex_programsRecursiveAndFiltered()
     QVERIFY(writeStubFile(QDir(programsRoot).absoluteFilePath(QStringLiteral("sub/readme.txt"))));
     QVERIFY(writeStubFile(QDir(programsRoot).absoluteFilePath(QStringLiteral("sub/picture.png"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    model.setScanRootsForTesting({programsRoot}, QStringList(), QStringList());
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setScanRoots(model, {programsRoot}, QStringList(), QStringList());
 
     QString error;
     QVERIFY2(model.rebuildIndex(&error), qPrintable(error));
@@ -823,9 +469,9 @@ void LaunchPadModelTest::rebuildIndex_desktopIsNotRecursive()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("desk/Top.LNK"))));
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("desk/nested/Deep.LNK"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    model.setScanRootsForTesting(
-        QStringList(), {QDir(root).absoluteFilePath(QStringLiteral("desk"))}, QStringList());
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setScanRoots(
+        model, QStringList(), {QDir(root).absoluteFilePath(QStringLiteral("desk"))}, QStringList());
     QVERIFY(model.rebuildIndex(nullptr));
 
     const QList<LaunchEntry> entries = model.entries();
@@ -841,11 +487,11 @@ void LaunchPadModelTest::rebuildIndex_dedupesSameTarget()
     const QString root = dir.path();
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("shared/Only.LNK"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
+    LaunchPadModel model;
     // 同一目录既是开始菜单根目录又是桌面根目录：同一 target 只保留首个（programs）
-    model.setScanRootsForTesting({QDir(root).absoluteFilePath(QStringLiteral("shared"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("shared"))},
-                                 QStringList());
+    LaunchPadModelTestApi::setScanRoots(
+        model, {QDir(root).absoluteFilePath(QStringLiteral("shared"))},
+        {QDir(root).absoluteFilePath(QStringLiteral("shared"))}, QStringList());
     QVERIFY(model.rebuildIndex(nullptr));
 
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(1));
@@ -861,10 +507,11 @@ void LaunchPadModelTest::rebuildIndex_marksSource()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("desk/Shortcut.URL"))));
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("bin/tool.exe"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    model.setScanRootsForTesting({QDir(root).absoluteFilePath(QStringLiteral("prog"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("bin"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setScanRoots(model,
+                                        {QDir(root).absoluteFilePath(QStringLiteral("prog"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("bin"))});
     QVERIFY(model.rebuildIndex(nullptr));
 
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(3));
@@ -886,10 +533,10 @@ void LaunchPadModelTest::rebuildIndex_pathDedupesByName()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("second/other.exe"))));
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("second/notes.txt"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    model.setScanRootsForTesting(QStringList(), QStringList(),
-                                 {QDir(root).absoluteFilePath(QStringLiteral("first")),
-                                  QDir(root).absoluteFilePath(QStringLiteral("second"))});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setScanRoots(model, QStringList(), QStringList(),
+                                        {QDir(root).absoluteFilePath(QStringLiteral("first")),
+                                         QDir(root).absoluteFilePath(QStringLiteral("second"))});
     QVERIFY(model.rebuildIndex(nullptr));
 
     const QStringList names = namesOfSource(model.entries(), EntrySource::Path);
@@ -921,8 +568,8 @@ void LaunchPadModelTest::rebuildIndex_pathCapsEntryCount()
         QVERIFY(writeStubFile(QDir(binDir).absoluteFilePath(name)));
     }
 
-    LaunchPadModel model(QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json")));
-    model.setScanRootsForTesting(QStringList(), QStringList(), {binDir});
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setScanRoots(model, QStringList(), QStringList(), {binDir});
     QVERIFY(model.rebuildIndex(nullptr));
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(500));
     for (const LaunchEntry& entry : model.entries())
@@ -938,11 +585,12 @@ void LaunchPadModelTest::rebuildIndex_missingRootStillSucceeds()
     const QString root = dir.path();
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("desk/Kept.LNK"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
+    LaunchPadModel model;
     // 开始菜单与 PATH 目录都不存在，只剩桌面可用：不算失败
-    model.setScanRootsForTesting({QDir(root).absoluteFilePath(QStringLiteral("nope"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
-                                 {QDir(root).absoluteFilePath(QStringLiteral("ghost"))});
+    LaunchPadModelTestApi::setScanRoots(model,
+                                        {QDir(root).absoluteFilePath(QStringLiteral("nope"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("desk"))},
+                                        {QDir(root).absoluteFilePath(QStringLiteral("ghost"))});
     QString error;
     QVERIFY2(model.rebuildIndex(&error), qPrintable(error));
     QVERIFY(error.isEmpty());
@@ -958,13 +606,13 @@ void LaunchPadModelTest::rebuildIndex_entryIdIsStable()
     QVERIFY(writeStubFile(QDir(root).absoluteFilePath(QStringLiteral("prog/Stable.exe"))));
 
     const QStringList programRoots{QDir(root).absoluteFilePath(QStringLiteral("prog"))};
-    LaunchPadModel first(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    first.setScanRootsForTesting(programRoots, QStringList(), QStringList());
+    LaunchPadModel first;
+    LaunchPadModelTestApi::setScanRoots(first, programRoots, QStringList(), QStringList());
     QVERIFY(first.rebuildIndex(nullptr));
     QCOMPARE(first.entries().size(), static_cast<qsizetype>(1));
 
-    LaunchPadModel second(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    second.setScanRootsForTesting(programRoots, QStringList(), QStringList());
+    LaunchPadModel second;
+    LaunchPadModelTestApi::setScanRoots(second, programRoots, QStringList(), QStringList());
     QVERIFY(second.rebuildIndex(nullptr));
 
     // id 由规范化 target 派生：16 位十六进制，重复扫描结果一致
@@ -973,40 +621,16 @@ void LaunchPadModelTest::rebuildIndex_entryIdIsStable()
     QCOMPARE(first.entries().first().target, second.entries().first().target);
 }
 
-void LaunchPadModelTest::recordLaunch_clampsAtInt32Max()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"({"version":1,"launchCounts":{"hot":2147483647}})");
-    file.close();
-
-    LaunchPadModel model(path);
-    QVERIFY(model.load(nullptr));
-    QCOMPARE(model.launchCount(QStringLiteral("hot")), 2147483647);
-    model.recordLaunch(QStringLiteral("hot"));
-    // 到上限后保持不动，不会溢出成负数
-    QCOMPARE(model.launchCount(QStringLiteral("hot")), 2147483647);
-}
-
 void LaunchPadModelTest::recordLaunch_ignoresEmptyId()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
+    LaunchPadModel model;
     model.recordLaunch(QString());
-    QCOMPARE(model.launchCount(QString()), 0);
+    QCOMPARE(LaunchPadModelTestApi::launchCount(model, QString()), 0);
 }
 
 void LaunchPadModelTest::setSettings_clampsOutOfRange()
 {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = QDir(dir.path()).absoluteFilePath(QStringLiteral("launchpad.json"));
-
-    LaunchPadModel model(path);
-    QVERIFY(model.load(nullptr));
+    LaunchPadModel model;
 
     my_dock::launcher::LaunchPadSettings settings;
     settings.iconSize = 8;            // 低于下限 16
@@ -1017,30 +641,21 @@ void LaunchPadModelTest::setSettings_clampsOutOfRange()
 
     model.setSettings(settings);
 
-    // 内存里的值已经是钳制后的结果，不会出现「写入 8、重启后读回 16」
+    // 内存里的值就是钳制后的结果（不再有「写入 8、重启后读回 16」这条路径）
     QCOMPARE(model.settings().iconSize, launcher::kMinIconSize);
     QCOMPARE(model.settings().cellSizePercent, launcher::kMinCellSizePercent);
     QCOMPARE(model.settings().areaPercent, launcher::kMaxAreaPercent);
     QCOMPARE(model.settings().backgroundOpacity, launcher::kMinBackgroundOpacity);
     QCOMPARE(model.settings().backgroundBlur, launcher::kMinBackgroundBlur);
-
-    QString error;
-    QVERIFY2(model.save(&error), qPrintable(error));
-    LaunchPadModel reloaded(path);
-    QVERIFY2(reloaded.load(&error), qPrintable(error));
-    QCOMPARE(reloaded.settings().iconSize, launcher::kMinIconSize);
-    QCOMPARE(reloaded.settings().cellSizePercent, launcher::kMinCellSizePercent);
-    QCOMPARE(reloaded.settings().areaPercent, launcher::kMaxAreaPercent);
-    QCOMPARE(reloaded.settings().backgroundOpacity, launcher::kMinBackgroundOpacity);
-    QCOMPARE(reloaded.settings().backgroundBlur, launcher::kMinBackgroundBlur);
 }
 
 void LaunchPadModelTest::filter_pinyinAlternate_readsSecondPronunciation()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
+    LaunchPadModel model;
     // 「乐」的 Unihan 主读音是 lè(l)，第二读音 yuè(y)；这里只用「音乐」两个字断言
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("music"), QStringLiteral("音乐"),
-                                              QStringLiteral("C:/apps/music.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("music"), QStringLiteral("音乐"),
+                              QStringLiteral("C:/apps/music.exe"))});
 
     // 主读音 yl 与第二读音 yy 都能命中
     const QList<LaunchEntry> primary = model.filter(QStringLiteral("yl"));
@@ -1052,14 +667,16 @@ void LaunchPadModelTest::filter_pinyinAlternate_readsSecondPronunciation()
     QCOMPARE(alternate.first().name, QStringLiteral("音乐"));
 
     // 多音字与普通字混排：银行（行 xíng 主读音 x / háng 第二读音 h）
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("bank"), QStringLiteral("银行"),
-                                              QStringLiteral("C:/apps/bank.exe"))});
+    LaunchPadModelTestApi::setEntries(model,
+                                      {makeTestEntry(QStringLiteral("bank"), QStringLiteral("银行"),
+                                                     QStringLiteral("C:/apps/bank.exe"))});
     QCOMPARE(model.filter(QStringLiteral("yx")).size(), static_cast<qsizetype>(1));
     QCOMPARE(model.filter(QStringLiteral("yh")).size(), static_cast<qsizetype>(1));
 
     // 校准：校 xiào 主读音 x / jiào 第二读音 j
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("calib"), QStringLiteral("校准"),
-                                              QStringLiteral("C:/apps/calib.exe"))});
+    LaunchPadModelTestApi::setEntries(
+        model, {makeTestEntry(QStringLiteral("calib"), QStringLiteral("校准"),
+                              QStringLiteral("C:/apps/calib.exe"))});
     QCOMPARE(model.filter(QStringLiteral("xz")).size(), static_cast<qsizetype>(1));
     QCOMPARE(model.filter(QStringLiteral("jz")).size(), static_cast<qsizetype>(1));
 }
@@ -1115,24 +732,25 @@ void LaunchPadModelTest::pinyinTable_polyphonesHaveBothReadings()
     QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("; "))));
 }
 
-void LaunchPadModelTest::replaceEntries_sortsLikeIndex()
+void LaunchPadModelTest::setEntriesForTesting_sortsByLaunchCount()
 {
-    LaunchPadModel model(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    QVERIFY(model.load(nullptr));
+    LaunchPadModel model;
 
-    // 先给 b 记一次启动，再用「顺序相反」的新条目替换：排序应把 b 排到最前
-    model.setEntriesForTesting({makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
-                                              QStringLiteral("C:/apps/a.exe")),
-                                makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
-                                              QStringLiteral("C:/apps/b.exe"))});
+    // 先给 b 记一次启动，再注入「顺序相反」的新条目：排序应把 b 排到最前
+    LaunchPadModelTestApi::setEntries(model,
+                                      {makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
+                                                     QStringLiteral("C:/apps/a.exe")),
+                                       makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
+                                                     QStringLiteral("C:/apps/b.exe"))});
     model.recordLaunch(QStringLiteral("b"));
 
-    model.replaceEntries({makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
-                                        QStringLiteral("C:/apps/a.exe")),
-                          makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
-                                        QStringLiteral("C:/apps/b.exe")),
-                          makeTestEntry(QStringLiteral("c"), QStringLiteral("Charlie"),
-                                        QStringLiteral("C:/apps/c.exe"))});
+    LaunchPadModelTestApi::setEntries(model,
+                                      {makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
+                                                     QStringLiteral("C:/apps/a.exe")),
+                                       makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
+                                                     QStringLiteral("C:/apps/b.exe")),
+                                       makeTestEntry(QStringLiteral("c"), QStringLiteral("Charlie"),
+                                                     QStringLiteral("C:/apps/c.exe"))});
 
     // 替换的是条目、保留的是计数：b（1 次）在 a / c（0 次）之前，同计数按名称升序
     QCOMPARE(model.entries().size(), static_cast<qsizetype>(3));
@@ -1148,33 +766,6 @@ void LaunchPadModelTest::replaceEntries_sortsLikeIndex()
         QCOMPARE(filtered.at(index).id, model.entries().at(index).id);
     }
 }
-
-void LaunchPadModelTest::mergeLaunchCounts_takesLargerValue()
-{
-    LaunchPadModel current(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    current.setEntriesForTesting({makeTestEntry(QStringLiteral("a"), QStringLiteral("Alpha"),
-                                                QStringLiteral("C:/apps/a.exe")),
-                                  makeTestEntry(QStringLiteral("b"), QStringLiteral("Beta"),
-                                                QStringLiteral("C:/apps/b.exe"))});
-    current.recordLaunch(QStringLiteral("a"));
-    current.recordLaunch(QStringLiteral("a"));  // 前台 a 两次（扫描期间产生的那部分计数）
-
-    LaunchPadModel scanned(QDir(QDir::tempPath()).absoluteFilePath(QStringLiteral("unused.json")));
-    scanned.recordLaunch(QStringLiteral("a"));  // 后台模型里 a 只有 1 次（更小，不能被采纳）
-    scanned.recordLaunch(QStringLiteral("b"));
-    scanned.recordLaunch(QStringLiteral("b"));
-    scanned.recordLaunch(QStringLiteral("b"));  // b 三次（新出现的 id）
-
-    current.mergeLaunchCountsFrom(scanned);
-    QCOMPARE(current.launchCount(QStringLiteral("a")), static_cast<qint32>(2));
-    QCOMPARE(current.launchCount(QStringLiteral("b")), static_cast<qint32>(3));
-
-    // 幂等：再合并一次结果不变（重复触发刷新不会把计数翻倍）
-    current.mergeLaunchCountsFrom(scanned);
-    QCOMPARE(current.launchCount(QStringLiteral("a")), static_cast<qint32>(2));
-    QCOMPARE(current.launchCount(QStringLiteral("b")), static_cast<qint32>(3));
-}
-
 void LaunchPadModelTest::rebuildIndex_filtersSystemEntriesAndDedupesResolvedTargets()
 {
     QTemporaryDir dir;
@@ -1188,8 +779,8 @@ void LaunchPadModelTest::rebuildIndex_filtersSystemEntriesAndDedupesResolvedTarg
     QVERIFY(writeStubFile(QDir(programs).absoluteFilePath(QStringLiteral("Tool.LNK"))));
     QVERIFY(writeStubFile(QDir(desktop).absoluteFilePath(QStringLiteral("Dup.LNK"))));
 
-    LaunchPadModel model(QDir(root).absoluteFilePath(QStringLiteral("launchpad.json")));
-    model.setScanRootsForTesting({programs}, {desktop}, QStringList());
+    LaunchPadModel model;
+    LaunchPadModelTestApi::setScanRoots(model, {programs}, {desktop}, QStringList());
     model.setShortcutResolver(
         [](const QString& path)
         {

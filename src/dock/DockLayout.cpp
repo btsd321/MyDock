@@ -284,6 +284,27 @@ qsizetype DockLayout::indexAt(const QPoint& position, qsizetype count) const
     return kNoIndex;
 }
 
+qsizetype DockLayout::insertionIndexAt(const QPoint& position, qsizetype count) const
+{
+    const qint32 cursor = mainAxis(position);
+    // 「中心在光标之前」的条目数就是插入下标：0 表示插到最前，count 表示追加到末尾。
+    // 用静止矩形：让位偏移只影响观感，命中不能跟着它一起动
+    qsizetype index = 0;
+    for (qsizetype i = 0; i < count; ++i)
+    {
+        const QRect rect = iconRect(i, count);
+        if (rect.isEmpty())
+        {
+            continue;
+        }
+        if (mainAxis(rect.center()) < cursor)
+        {
+            ++index;
+        }
+    }
+    return index;
+}
+
 QRect DockLayout::centeredBarRect(const QRect& screenArea, qint32 barLength, qint32 barThickness,
                                   qint32 margin, Qt::Edge edge)
 {

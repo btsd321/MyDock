@@ -6,8 +6,12 @@
  * @details
  * `DockWindow` 按职责拆成多个编译单元，本文件覆盖「条目 → 动作」这条链路：
  * 自定义添加 / 文件夹快捷方式 / 删除、`launchItem()` 的类型分派与各类型的打开方式、
- * 回收站清空与状态回调、桌面图标切换、系统设置页入口，以及把 dock.json 里的
+ * 回收站清空、桌面图标切换、系统设置页入口，以及把 `dock.json` 里的
  * 开机自启动设置对账到注册表（`syncAutoStart()`）。
+ *
+ * 桌面图标的「由 dock 隐藏」标记按登录会话隔离：dock 读写值名带会话号的标记
+ * （`sessionScopedDesktopIconsOps()`），同用户的另一个会话不会清掉本会话的标记；同时维护
+ * 一份不带后缀的契约值供卸载自定义动作使用。
  *
  * @note 类型能力（能不能启动、要不要 target）仍然只由 `core/ItemClassTraits.hpp` 决定，
  *       本文件不重复判断，只做「点了做什么」的分派。
@@ -16,7 +20,6 @@
 #include <QAction>
 #include <QCursor>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenu>
@@ -29,21 +32,99 @@
 #include <utility>
 
 #include "core/ItemClassTraits.hpp"
+#include "core/PathText.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
 #include "ui/dock/DockItemActions.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/ModalScope.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/StartMenu.hpp"
-#include "win/shell/DesktopIcons.hpp"
+#include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/RecycleBin.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/AutoStart.hpp"
+#include "win/system/InstallerOptions.hpp"
 #include "win/system/PowerActions.hpp"
+
+// clang-format off
+// windows.h 只用来取会话号（ProcessIdToSessionId），桌面图标标记要按登录会话隔离
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
 
 namespace my_dock::ui
 {
+namespace
+{
+/**
+ * @brief 当前进程所在的登录会话号。
+ * @return 十进制会话号；`ProcessIdToSessionId` 失败时返回空串。
+ */
+QString currentSessionNumber()
+{
+    DWORD session = 0;
+    if (::ProcessIdToSessionId(::GetCurrentProcessId(), &session) == FALSE)
+    {
+        return QString();
+    }
+    return QString::number(static_cast<qint64>(session));
+}
+
+/**
+ * @brief 本会话的桌面图标标记值名。
+ * @param session 会话号字符串；空串表示取不到会话号。
+ * @return `DesktopIconsHiddenByDock-<会话号>`；取不到会话号时返回契约值本身（不做隔离）。
+ */
+QString sessionDesktopIconsMarkerValueName(const QString& session)
+{
+    if (session.isEmpty())
+    {
+        return win::desktopIconsMarkerValueName();
+    }
+    return win::desktopIconsMarkerValueName() + QLatin1Char('-') + session;
+}
+}  // namespace
+
+win::DesktopIconsOps sessionScopedDesktopIconsOps()
+{
+    const QString session = currentSessionNumber();
+    win::DesktopIconsMarkerTarget scoped;
+    scoped.valueName = sessionDesktopIconsMarkerValueName(session);
+    win::DesktopIconsOps ops = win::systemDesktopIconsOps(scoped);
+    if (session.isEmpty())
+    {
+        // 取不到会话号就没法隔离：直接读写契约值，行为与按会话隔离之前一致
+        return ops;
+    }
+
+    // 卸载自定义动作只认不带后缀的契约值（它按这个值判断退出前要不要恢复桌面图标），
+    // 因此写标记时顺带维护那份镜像；删除时一起删，否则卸载会留下过期标记
+    const auto writeScopedMarker = ops.writeMarker;
+    ops.writeMarker = [writeScopedMarker](bool set, QString* error)
+    {
+        if (!writeScopedMarker(set, error))
+        {
+            return false;
+        }
+        QString legacyError;
+        if (!win::writeDesktopIconsMarker(set, win::DesktopIconsMarkerTarget{}, &legacyError))
+        {
+            // 会话值已经写好：桌面图标的恢复只依赖它，这里只留痕，不让切换整体报失败
+            qCWarning(lcDock).noquote()
+                << "sync legacy desktop icons marker failed:" << legacyError;
+        }
+        return true;
+    };
+    return ops;
+}
 
 void DockWindow::openItem(qsizetype index)
 {
@@ -81,7 +162,7 @@ void DockWindow::addCustomIcon()
     core::DockItem item;
     item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     item.name = name;
-    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.target = core::toUserPath(info.absoluteFilePath());
     // getOpenFileName 只返回文件（选到目录会进入该目录），因此这里一定是 App；
     // 想要文件夹快捷图标请走「添加文件夹」
     item.itemClass = core::ItemClass::App;
@@ -123,7 +204,7 @@ void DockWindow::addFolderShortcut()
     core::DockItem item;
     item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
     item.name = info.fileName().isEmpty() ? info.absoluteFilePath() : info.fileName();
-    item.target = QDir::toNativeSeparators(info.absoluteFilePath());
+    item.target = core::toUserPath(info.absoluteFilePath());
     item.itemClass = core::ItemClass::Folder;
 
     QList<core::DockItem> items = m_model.items();
@@ -217,7 +298,14 @@ void DockWindow::openAppCenterForLaunchPad()
 void DockWindow::emptyRecycleBin()
 {
     // 系统确认框是模态的，期间不能自动隐藏，否则确认框的父窗口会滑出屏幕
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         if (!underMouse())
+                         {
+                             scheduleHide();
+                         }
+                     });
     cancelHide();
 
     QString error;
@@ -226,26 +314,7 @@ void DockWindow::emptyRecycleBin()
         // 用户点「否」也走这里，只记日志不弹错误
         qCInfo(lcDock) << "empty recycle bin not completed:" << error;
     }
-    m_visibility.setContextMenuOpen(false);
     m_recycleBin.refresh();
-
-    if (!underMouse())
-    {
-        scheduleHide();
-    }
-}
-
-void DockWindow::onRecycleBinFullChanged(bool full)
-{
-    if (m_iconLoader.setRecycleBinFull(full))
-    {
-        qCInfo(lcDock) << "recycle bin" << (full ? "full" : "empty");
-        // 位图缓存的键不含空/满状态：只失效回收站条目再预热，其他条目的缓存与
-        // IconLoader 里已解析的图标都不受影响（换帧常发生在反复下载/删除时）
-        m_iconCache.invalidateClass(core::ItemClass::Recycle);
-        warmIconCache();
-        update();
-    }
 }
 
 void DockWindow::addChildItem(qsizetype folderIndex)
@@ -387,7 +456,8 @@ void DockWindow::launchItem(const core::DockItem& item, qsizetype index)
 void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
 {
     // 锚点取**变换后**的矩形：悬停放大时图标中心与尺寸都变了，菜单要挂在用户点的那一格上
-    const QRect iconRect = frameItemRect(index);
+    const QRect iconRect =
+        dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
     const QRect screenAnchor(mapToGlobal(iconRect.topLeft()), iconRect.size());
     // children 为空时退回直接打开 target（旧配置 / 子项全部无效），不创建菜单
     if (item.children.isEmpty())
@@ -446,7 +516,7 @@ void DockWindow::openTarget(const core::DockItem& item)
 void DockWindow::toggleDesktopIcons()
 {
     QString error;
-    const std::optional<bool> visible = win::DesktopIcons::isVisible(&error);
+    const std::optional<bool> visible = m_desktopIcons.isVisible(&error);
     if (!visible.has_value())
     {
         // nullopt = 查询失败（资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事：
@@ -455,13 +525,44 @@ void DockWindow::toggleDesktopIcons()
         showTransientHint(tr("读取桌面图标状态失败：%1").arg(error));
         return;
     }
-    if (!win::DesktopIcons::setVisible(!visible.value(), &error))
+    const win::DesktopIconsSetResult result = m_desktopIcons.setVisible(!visible.value(), &error);
+    if (result == win::DesktopIconsSetResult::Failed)
     {
         qCWarning(lcDock).noquote() << "toggle desktop icons failed:" << error;
         showTransientHint(tr("切换桌面图标失败：%1").arg(error));
         return;
     }
     qCInfo(lcDock) << "desktop icons visible:" << !visible.value();
+    if (result == win::DesktopIconsSetResult::AppliedMarkerFailed)
+    {
+        // 桌面已切换但标记没同步：隐藏时没写上标记意味着退出后不会自动恢复，必须让用户知道
+        qCWarning(lcDock).noquote() << "desktop icons marker not updated:" << error;
+        showTransientHint(tr("桌面图标已切换，但未能记录状态：%1").arg(error));
+    }
+}
+
+bool DockWindow::restoreHiddenDesktopIcons(QStringView trigger)
+{
+    QString error;
+    switch (m_desktopIcons.restoreIfHiddenByDock(&error))
+    {
+        case win::DesktopIconsRestore::NotNeeded:
+            return true;
+        case win::DesktopIconsRestore::Restored:
+            qCInfo(lcDock).noquote() << "desktop icons restored at" << trigger;
+            return true;
+        case win::DesktopIconsRestore::AlreadyVisible:
+            // 图标本来就可见（dock 运行期间用户自己从右键菜单显示过）：只删了残留标记，
+            // 不能报成「已恢复」，否则排查时看不出这次到底动没动桌面
+            qCInfo(lcDock).noquote()
+                << "desktop icons already visible, stale marker cleared at" << trigger;
+            return true;
+        case win::DesktopIconsRestore::Failed:
+            break;
+    }
+    // 失败时标记仍在：下一个恢复时机（退出、下次启动）会再试
+    qCWarning(lcDock).noquote() << "restore desktop icons failed at" << trigger << ":" << error;
+    return false;
 }
 
 void DockWindow::openSystemSettings()
@@ -485,7 +586,8 @@ void DockWindow::performPowerTarget(const QString& target, const QString& label)
     }
 
     // 确认框 / 失败提示都是模态的，期间不能自动隐藏，否则对话框的父窗口会滑出屏幕
-    m_visibility.setContextMenuOpen(true);
+    ModalScope modal(m_visibility, {});
+
     cancelHide();
 
     bool proceed = true;
@@ -505,8 +607,6 @@ void DockWindow::performPowerTarget(const QString& target, const QString& label)
             QMessageBox::warning(this, tr("操作失败"), tr("%1失败：%2").arg(label, error));
         }
     }
-
-    m_visibility.setContextMenuOpen(false);
 }
 
 bool DockWindow::syncAutoStart(QString* error)
@@ -524,5 +624,32 @@ bool DockWindow::syncAutoStart(QString* error)
     // 只做一次「配置 → 注册表」的对账：开着的配置要保证值指向当前 exe（换过目录后旧
     // 路径失效），关着的配置要清掉遗留值。失败由调用方决定怎么提示（启动时只有日志）
     return win::applyAutoStart(m_model.settings().autoStart, error);
+}
+
+bool DockWindow::adoptInstallerOptions(QString* error)
+{
+    // 安装向导的选择以一次性注册表值交接：先写进 dock.json 再对账，Run 值才不会被误删。
+    // 配置读失败时 adoptInstallerAutoStart() 不采纳也不删值，留给下次成功加载后再处理
+    QString adoptError;
+    switch (win::adoptInstallerAutoStart(m_model, win::InstallerOptionsTarget{}, &adoptError))
+    {
+        case win::InstallerAdoptResult::NotPresent:
+        case win::InstallerAdoptResult::Adopted:
+        case win::InstallerAdoptResult::DiscardedInvalid:
+            return true;
+        case win::InstallerAdoptResult::SkippedLoadFailed:
+            if (error != nullptr)
+            {
+                *error = tr("配置文件未加载，已跳过安装器自启动选项");
+            }
+            return false;
+        case win::InstallerAdoptResult::Failed:
+            if (error != nullptr)
+            {
+                *error = adoptError;
+            }
+            return false;
+    }
+    return false;
 }
 }  // namespace my_dock::ui

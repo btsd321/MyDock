@@ -1,6 +1,6 @@
 /**
  * @file   LaunchPadModel.hpp
- * @brief  LaunchPad 数据层契约：条目模型、搜索过滤与持久化。
+ * @brief  LaunchPad 数据层契约：条目模型、搜索过滤与排名。
  *
  * @details
  * 本文件是 `LaunchPadSource` 接口的数据层实现，明确两侧边界：
@@ -13,7 +13,7 @@
  *
  * @note
  * - 本头文件只依赖 QtCore，不引入 Widgets / Win32，保持数据层可无 GUI 单测。
- * - LaunchPadModel 的公开接口只能追加，不得删除或修改已有签名；
+ * - 窗口层只依赖 `LaunchPadSource`：它的签名只能追加，不得删除或修改已有成员；
  *   窗口层按此契约编译，签名变更会破坏两侧并行。
  * - 条目 id 必须是稳定值（由规范化后的 target 派生），用于记录启动次数。
  */
@@ -27,6 +27,7 @@
 
 namespace my_dock::launcher
 {
+struct LaunchPadModelTestApi;  ///< 用例专用入口（tests/support/launcher/）
 /**
  * @brief 条目来源：索引扫描的三类根目录。
  *
@@ -81,7 +82,7 @@ constexpr qint32 kMaxBackgroundOpacity = 100;
 constexpr qint32 kDefaultBackgroundOpacity = 100;
 
 /**
- * @brief 启动台外观设置，由数据层落盘。
+ * @brief 启动台外观设置；落盘由 `LaunchPadItemsStore` 负责。
  *
  * @details 启动台是「流式自动换行 + 竖向滚动」的单页布局：列数由
  *          `放置区域宽度 ÷ 槽位宽度` 自动算出，行数随条目内容增长，因此没有行列数配置。
@@ -104,9 +105,9 @@ struct LaunchPadSettings
  * @brief 把设置钳制到合法范围。
  * @param settings 待钳制的设置。
  * @return 各字段都落在合法区间内的设置。
- * @note 这是全工程唯一的口径：LaunchPadModel::setSettings()、settingsFromJson()、
- *       save() 与 LaunchPadItemsStore::parseSettings() 都调用它，保证「内存里的值」
- *       与「落盘后读回的值」一致，不会出现写入 8、重启后读回 16 的偏差。
+ * @note 这是全工程唯一的口径：LaunchPadModel::setSettings() 与
+ *       LaunchPadItemsStore::parseSettings() 都调用它，保证内存里的值同样落在合法区间，
+ *       不会出现写入 8、读回 16 的偏差。
  */
 LaunchPadSettings clampLaunchPadSettings(const LaunchPadSettings& settings);
 
@@ -153,49 +154,20 @@ public:
 };
 
 /**
- * @brief 启动台数据层实现：索引、过滤与设置持久化。
+ * @brief 系统应用索引：扫描开始菜单 / 桌面 / PATH，提供过滤、排序与启动计数。
  *
- * @details 配置文件为单个 JSON，默认位于 QStandardPaths::AppConfigLocation 下，
- * 结构如下：
- * @code
- * {
- *   "version": 1,
- *   "settings": {"iconSize": 72, "areaPercent": 80, "backgroundOpacity": 100, ...},
- *   "launchCounts": {"<entry-id>": 3}
- * }
- * @endcode
- * 索引结果不落盘：每次启动重新扫描，避免开始菜单变化后显示过期条目。
+ * @details 只做内存索引：不读写任何配置文件。启动台的用户条目与外观设置由
+ * `LaunchPadItemsStore` 负责（`launchpad-items.json`），本类只服务「应用中心 →
+ * 图标应用 / 系统应用」的检索。
  *
- * @note 落盘使用 QSaveFile 原子写；文件缺失或损坏时回退默认设置并返回错误描述。
+ * @note 索引结果不落盘：每次 rebuildIndex() 重新扫描，避免开始菜单变化后显示过期条目；
+ *       启动计数只在本进程内累计（供「常用优先」排序），不持久化。
  */
 class LaunchPadModel final : public LaunchPadSource
 {
 public:
-    /**
-     * @brief 构造模型。
-     * @param filePath 设置文件路径；默认使用 defaultFilePath()。
-     */
-    explicit LaunchPadModel(QString filePath = defaultFilePath());
-
-    /**
-     * @brief 从设置文件加载设置与启动计数。
-     * @param error 可选输出参数，失败时写入可读的中文错误描述。
-     * @return 成功返回 true；文件缺失时按默认值返回 true。
-     */
-    bool load(QString* error = nullptr);
-
-    /**
-     * @brief 原子写回设置文件。
-     * @param error 可选输出参数，失败时写入可读的中文错误描述。
-     * @return 成功返回 true。
-     */
-    bool save(QString* error = nullptr) const;
-
-    /**
-     * @brief 计算默认设置文件路径。
-     * @return 形如 <AppConfigLocation>/launchpad.json 的路径。
-     */
-    static QString defaultFilePath();
+    /// @brief 构造一个空模型：索引由 rebuildIndex() 建立，设置由调用方注入。
+    LaunchPadModel() = default;
 
     /**
      * @brief 重新扫描开始菜单、桌面与 PATH，建立条目索引。
@@ -222,7 +194,7 @@ public:
     void setIndexFilteringEnabled(bool enabled);
 
     /**
-     * @brief 替换设置（只改内存，落盘需显式调用 save()）。
+     * @brief 替换设置（只改内存；启动台设置由 LaunchPadItemsStore 落盘）。
      * @param settings 新设置。
      */
     void setSettings(const LaunchPadSettings& settings);
@@ -232,54 +204,10 @@ public:
     const LaunchPadSettings& settings() const override;
     void recordLaunch(const QString& id) override;
 
-#if defined(MYDOCK_TESTING)
-    // ---- 测试专用接口：只在定义了 MYDOCK_TESTING 的测试目标里可见 ----
-
-    /**
-     * @brief 注入索引扫描根目录，替代系统默认位置。
-     * @param programRoots 开始菜单根目录列表（递归扫描）。
-     * @param desktopRoots 桌面根目录列表（只扫当前层）。
-     * @param pathDirs PATH 目录列表（只扫当前层的 *.exe）。
-     * @note 仅供单元测试使用：注入后 rebuildIndex() 不再读取真实开始菜单与 PATH，
-     *       用例因此可以在临时目录里构造可预期的扫描结果。
-     */
-    void setScanRootsForTesting(const QStringList& programRoots, const QStringList& desktopRoots,
-                                const QStringList& pathDirs);
-
-    /**
-     * @brief 直接替换索引条目，跳过文件系统扫描。
-     * @param entries 新条目列表。
-     * @note 仅供单元测试使用：过滤、排序用例不依赖真实扫描。
-     *       行为与 replaceEntries() 完全一致（就是它的转发）。
-     */
-    void setEntriesForTesting(const QList<LaunchEntry>& entries);
-
-    /**
-     * @brief 查询某个条目累计启动次数。
-     * @param id 条目稳定标识。
-     * @return 启动次数；从未记录过时返回 0。
-     */
-    qint32 launchCount(const QString& id) const;
+#ifdef MYDOCK_TESTING
+    // 用例专用接口收在 LaunchPadModelTestApi（tests/support/launcher/）。
+    friend struct LaunchPadModelTestApi;
 #endif  // MYDOCK_TESTING
-
-    // ---- 后台重建索引后「换条目、留计数」用，生产接口 ----
-
-    /**
-     * @brief 用给定条目替换索引内容（不动设置与启动计数）。
-     * @param entries 新条目列表。
-     * @note 条目按「启动次数降序、名称升序」重新排序，名称匹配键缓存清空，
-     *       启动计数原样保留。这样「后台扫描 + 前台换条目」不会丢掉扫描期间累加的
-     *       启动次数，模型身份保持不变（窗口持有的指针也不会失效）。
-     */
-    void replaceEntries(const QList<LaunchEntry>& entries);
-
-    /**
-     * @brief 合并另一个模型的启动计数。
-     * @param other 另一个模型，通常是后台扫描用的临时模型。
-     * @note 同一个 id 取两者较大值：计数只增不减，重复合并不改变结果（幂等）。
-     *       合并后按新计数重排现有条目（条目集合不变）。
-     */
-    void mergeLaunchCountsFrom(const LaunchPadModel& other);
 
 private:
     /**
@@ -298,7 +226,7 @@ private:
      * @brief 索引扫描根目录集合。
      *
      * @details 正常运行时由 defaultProgramRoots() 等函数填充；测试通过
-     *          setScanRootsForTesting() 注入临时目录，此时 injected 为 true，
+     *          `LaunchPadModelTestApi::setScanRoots()` 注入临时目录，此时 injected 为 true，
      *          rebuildIndex() 不再读取系统默认位置。
      */
     struct ScanRoots
@@ -352,14 +280,16 @@ private:
      */
     MatchRank rankOf(const QString& name, const QueryKeys& query, const NameKeys& keys) const;
 
-    QString m_filePath;                                         ///< 设置文件绝对路径
     std::function<QString(const QString&)> m_shortcutResolver;  ///< 快捷方式解析器（可空）
     bool m_indexFilteringEnabled{false};                        ///< 是否过滤系统/卸载类入口
-    QList<LaunchEntry> m_entries;                               ///< 索引结果
-    LaunchPadSettings m_settings;                               ///< 外观设置
-    QHash<QString, qint32> m_launchCounts;                      ///< 条目 id → 启动次数
-    ScanRoots m_scanRoots;  ///< 扫描根目录；默认空表示用系统位置
-    /// 名称 → 匹配键缓存；rebuildIndex() / setEntriesForTesting() 时清空
+    /// @brief 按启动次数重排 m_entries（常用优先）；条目或计数变化后调用。
+    void sortEntriesByPopularity();
+
+    QList<LaunchEntry> m_entries;           ///< 索引结果
+    LaunchPadSettings m_settings;           ///< 外观设置
+    QHash<QString, qint32> m_launchCounts;  ///< 条目 id → 启动次数
+    ScanRoots m_scanRoots;                  ///< 扫描根目录；默认空表示用系统位置
+    /// 名称 → 匹配键缓存；rebuildIndex() / 测试注入条目时清空
     mutable QHash<QString, NameKeys> m_nameKeyCache;
 };
 }  // namespace my_dock::launcher

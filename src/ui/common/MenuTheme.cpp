@@ -1,11 +1,13 @@
 /**
  * @file   MenuTheme.cpp
- * @brief  右键菜单与弹出面板样式表生成（实现见头文件说明）。
+ * @brief  右键菜单与弹出面板的样式表生成、菜单窗口外壳设置（实现见头文件说明）。
  *
  * @details 样式表里的数值与 `MenuTheme.hpp` 里的尺寸常量一一对应；
  *          改这里的同时要改文档，否则「文档说的」与「界面上看到的」会漂移。
+ *          `applyMenuChrome()` 是本文件里唯一直接操作窗口属性的入口。
  */
 #include <QColor>
+#include <QMenu>
 
 #include "render/Skin.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -401,5 +403,15 @@ QString panelStyleSheet(const render::SkinSpec& skin)
         .arg(render::cssColor(colors.accent.lighter(112)))
         .arg(kScrollBarExtent)
         .arg(render::cssColor(colors.surfaceActive));
+}
+
+/**
+ * @brief 给弹出菜单套上「无边框 + 分层窗口」外壳（实现见头文件说明）。
+ * @param menu 目标菜单。
+ */
+void applyMenuChrome(QMenu& menu)
+{
+    menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    menu.setAttribute(Qt::WA_TranslucentBackground);
 }
 }  // namespace my_dock::ui

@@ -9,6 +9,23 @@ mydock_add_test(
 # 因此不用 mydock_add_tests_in_dir 的目录级自动注册。
 
 mydock_add_test(
+    NAME    launchpadbackdrop
+    SOURCES tst_launchpadbackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
+    LIBS    my_dock_ui
+    LABELS  widget
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    modalscope
+    SOURCES tst_modalscope.cpp
+    LIBS    my_dock_ui
+    LABELS  widget
+    TESTLIB OFF
+)
+
+mydock_add_test(
     NAME    dockaction
     SOURCES tst_dockaction.cpp
     LIBS    my_dock_ui
@@ -62,7 +79,8 @@ mydock_add_test(
     LIBS    my_dock_ui
             Qt6::Widgets
     LABELS  widget
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 # 不需要真实桌面的界面用例：动作表、外观记账、条目操作、可见性状态机、宿主缓存。
 # 这些用例用 QTEST_MAIN（要 QGuiApplication 才能建 QPixmap），但不开真窗口，
@@ -179,6 +197,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
@@ -206,7 +225,8 @@ mydock_add_test(
             comctl32
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 mydock_add_test(
@@ -254,6 +274,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp
@@ -273,9 +294,43 @@ mydock_add_test(
             comctl32
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
+# 启动台动态背景：同 launchpadwindow 一样带 MYDOCK_TESTING 重编 LaunchPadWindow.cpp；
+# 探测函数与播放器创建函数经 TestApi 注入，不拉起壁纸辅助进程、不读本机 Wallpaper Engine。
+mydock_add_test(
+    NAME    launchpaddynamicbackdrop
+    SOURCES tst_launchpaddynamicbackdrop.cpp
+    MODULE_SRC ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
+               ${CMAKE_SOURCE_DIR}/src/render/SkinLoader.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp
+               ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadGrid.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/system/DesktopWallpaper.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/shell/IconLoader.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/shell/ShellIcons.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/shell/RecycleBin.cpp
+    LIBS    my_dock_core
+            my_dock_launcher
+            my_dock_render
+            my_dock_win
+            Qt6::Concurrent
+            Qt6::Widgets
+            comctl32
+    LABELS  widget
+    ENVIRONMENT "MYDOCK_GUI_TESTS=1"
+    INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+    TESTLIB OFF
+)
 # 放大动画器：光标与强度两根弹簧 → 5ms 精确定时器 → 收敛停表。
 # 用例要断言「停表后不再变化」与确定性推进，因此用 MODULE_SRC 让本目标带
 # MYDOCK_TESTING 重编 MagnifyAnimator.cpp，才能拿到 tickingForTesting /
@@ -287,7 +342,8 @@ mydock_add_test(
     LIBS    my_dock_ui
             Qt6::Widgets
     LABELS  widget
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 mydock_add_test(
@@ -318,7 +374,8 @@ mydock_add_test(
             Qt6::Widgets
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
-    TESTLIB OFF
+        INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
+TESTLIB OFF
 )
 
 mydock_add_test(

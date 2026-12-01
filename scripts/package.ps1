@@ -7,7 +7,9 @@
     流程：build → pack-runtime → 整理运行时目录 → cpack（ZIP / WIX）→ 复制到 dist/。
 
     build/<preset>/package/ 里只放发布需要的文件：
-    - my_dock.exe / my_dock_widgets.exe：宿主必须与 dock 同级（见 pack-runtime.ps1）；
+    - my_dock.exe / my_dock_widgets.exe / my_dock_wallpaper.exe：两个辅助进程都必须与 dock 同级
+      （见 pack-runtime.ps1）；
+    - FFmpeg 动态库 avcodec / avformat / avutil / swscale（LGPL-2.1+ 动态链接，只有壁纸辅助进程加载）；
     - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只有测试用的
       Qt6Test.dll；
     - Qt 插件目录 platforms / styles / imageformats / iconengines / tls；
@@ -63,65 +65,6 @@ $ErrorActionPreference = 'Stop'
 
 <#
 .SYNOPSIS
-    把应用图标 PNG 封装成单条目 PNG 压缩 ICO（WiX 的 Icon 只接受 .ico）。
-.DESCRIPTION
-    ICO 结构：ICONDIR(6 字节) + ICONDIRENTRY(16 字节) + PNG 数据。宽/高字段写 0 表示
-    256，PNG 压缩条目从 Windows Vista 起支持。安装包的产品图标在打包时生成，不单独入库。
-.PARAMETER SourcePng
-    源 PNG 路径，必须是 256x256。
-.PARAMETER DestinationIco
-    输出 ICO 路径。
-#>
-function New-AppIconIco
-{
-    param(
-        [Parameter(Mandatory)][string]$SourcePng,
-        [Parameter(Mandatory)][string]$DestinationIco
-    )
-
-    Add-Type -AssemblyName System.Drawing
-    $image = [System.Drawing.Image]::FromFile($SourcePng)
-    try
-    {
-        if ($image.Width -ne 256 -or $image.Height -ne 256)
-        {
-            throw "应用图标必须是 256x256 PNG：$SourcePng（实际 $($image.Width)x$($image.Height)）"
-        }
-    }
-    finally
-    {
-        $image.Dispose()
-    }
-
-    $pngBytes = [System.IO.File]::ReadAllBytes($SourcePng)
-    $stream = New-Object System.IO.MemoryStream
-    $writer = New-Object System.IO.BinaryWriter($stream)
-    try
-    {
-        $writer.Write([UInt16]0)             # 保留字段
-        $writer.Write([UInt16]1)             # 类型：1 = 图标
-        $writer.Write([UInt16]1)             # 图标数量
-        $writer.Write([Byte]0)               # 宽 256（0 表示 256）
-        $writer.Write([Byte]0)               # 高 256
-        $writer.Write([Byte]0)               # 调色板颜色数：PNG 条目固定 0
-        $writer.Write([Byte]0)               # 保留
-        $writer.Write([UInt16]1)             # 色彩平面数
-        $writer.Write([UInt16]32)            # 位深
-        $writer.Write([UInt32]$pngBytes.Length)
-        $writer.Write([UInt32]22)            # 数据偏移 = ICONDIR + ICONDIRENTRY
-        $writer.Write($pngBytes)
-        $writer.Flush()
-        [System.IO.File]::WriteAllBytes($DestinationIco, $stream.ToArray())
-    }
-    finally
-    {
-        $writer.Dispose()
-        $stream.Dispose()
-    }
-}
-
-<#
-.SYNOPSIS
     断言 MSI 的 Word Count 汇总位（PID 15）带「安装不需要提权」位（0x8）。
 .DESCRIPTION
     WiX 4 的 Package/@Scope="perUser" 会把 Word Count 设为 10（压缩源 2 + 免提权 8），
@@ -169,6 +112,97 @@ function Assert-MsiPerUserFlag
     Write-Host "[package] MSI Word Count=$wordCount（含免提权位，per-user 包）"
 }
 
+<#
+.SYNOPSIS
+    只读查询 MSI 表，断言安装选项页、桌面快捷方式与卸载自定义动作都编进了包。
+.DESCRIPTION
+    这些内容来自 cmake/wix-installer-options.wxs.in（经 CPACK_WIX_EXTRA_SOURCES 编入）。
+    任何一项缺失都说明 CPack 没有带上额外源文件或 UI 引用被改回了默认值，包能装但
+    没有选项页 / 卸载不清理，必须失败。数据库以只读模式（0）打开，不改文件。
+.PARAMETER MsiPath
+    要校验的 .msi 路径。
+#>
+function Assert-MsiInstallerOptions
+{
+    param(
+        [Parameter(Mandatory)][string]$MsiPath
+    )
+
+    # 表名、主键列与期望值：主键值逐条查询，查不到即缺失
+    $expectations = @(
+        @{ Table = 'Dialog'; Column = 'Dialog'; Value = 'MyDockOptionsDlg' },
+        @{ Table = 'Component'; Column = 'Component'; Value = 'MyDockDesktopShortcut' },
+        @{ Table = 'Component'; Column = 'Component'; Value = 'MyDockAutoStartOn' },
+        @{ Table = 'Component'; Column = 'Component'; Value = 'MyDockAutoStartOff' },
+        @{ Table = 'Shortcut'; Column = 'Shortcut'; Value = 'MyDockDesktopShortcutLink' },
+        @{ Table = 'Binary'; Column = 'Name'; Value = 'MyDockUninstallDll' },
+        @{ Table = 'CustomAction'; Column = 'Action'; Value = 'MyDockUninstallPrompt' },
+        @{ Table = 'CustomAction'; Column = 'Action'; Value = 'MyDockUninstallCleanup' },
+        @{ Table = 'InstallExecuteSequence'; Column = 'Action'; Value = 'MyDockUninstallPrompt' },
+        @{ Table = 'InstallExecuteSequence'; Column = 'Action'; Value = 'MyDockUninstallCleanup' }
+    )
+
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $null
+    $missing = @()
+    try
+    {
+        $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null,
+            $installer, @($MsiPath, 0))
+        foreach ($item in $expectations)
+        {
+            # 值都是本脚本里的固定标识符，不含引号，直接拼进查询是安全的
+            $query = "SELECT ``{0}`` FROM ``{1}`` WHERE ``{0}`` = '{2}'" -f $item.Column, $item.Table, $item.Value
+            $view = $null
+            $record = $null
+            try
+            {
+                $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null,
+                    $database, @($query))
+                $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null) | Out-Null
+                $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+                if (-not $record)
+                {
+                    $missing += "$($item.Table).$($item.Value)"
+                }
+            }
+            catch
+            {
+                # 表本身不存在时 OpenView 会抛异常，同样算缺失；异常文本要带上：
+                # 包损坏、数据库被占用、表名写错都会走到这里，只报「缺少条目」会把
+                # 排查方向错拉到 CPACK_WIX_EXTRA_SOURCES 上
+                $missing += "$($item.Table).$($item.Value)（$($_.Exception.Message)）"
+            }
+            finally
+            {
+                if ($record)
+                {
+                    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($record) | Out-Null
+                }
+                if ($view)
+                {
+                    $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) | Out-Null
+                    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($view) | Out-Null
+                }
+            }
+        }
+    }
+    finally
+    {
+        if ($database)
+        {
+            [System.Runtime.InteropServices.Marshal]::ReleaseComObject($database) | Out-Null
+        }
+        [System.Runtime.InteropServices.Marshal]::ReleaseComObject($installer) | Out-Null
+    }
+
+    if ($missing.Count -gt 0)
+    {
+        throw "MSI 缺少安装选项 / 卸载清理相关条目：$($missing -join ', ')。检查 cmake/Package.cmake 的 CPACK_WIX_EXTRA_SOURCES 与 CPACK_WIX_UI_REF。"
+    }
+    Write-Host "[package] MSI 含安装选项页、桌面快捷方式组件与卸载自定义动作（$($expectations.Count) 项）"
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $preset = 'release'
 $buildDir = Join-Path $repoRoot "build/$preset"
@@ -200,6 +234,7 @@ if (-not $SkipRuntime)
 $required = @(
     'my_dock.exe',
     'my_dock_widgets.exe',
+    'my_dock_wallpaper.exe',
     'Qt6Core.dll',
     'platforms\qwindows.dll',
     'vcruntime140.dll'
@@ -219,7 +254,7 @@ if (Test-Path -LiteralPath $stageDir)
 }
 New-Item -ItemType Directory -Path $stageDir | Out-Null
 
-foreach ($exe in @('my_dock.exe', 'my_dock_widgets.exe'))
+foreach ($exe in @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe'))
 {
     Copy-Item -LiteralPath (Join-Path $buildDir $exe) -Destination $stageDir
 }
@@ -262,11 +297,31 @@ if ($stray.Count -gt 0)
     throw "运行时目录混入测试产物：$names"
 }
 
+# 卸载自定义动作 DLL 只进 MSI 的 Binary 表：出现在安装目录里说明它被输出到了产物根目录
+$strayAction = @(Get-ChildItem -LiteralPath $stageDir -Filter 'my_dock_uninstall.*' -File -Recurse)
+if ($strayAction.Count -gt 0)
+{
+    throw "运行时目录混入卸载自定义动作：$(($strayAction | ForEach-Object { $_.Name }) -join ', ')（它只应嵌进 MSI）"
+}
+
 $stagedExes = @(Get-ChildItem -LiteralPath $stageDir -Filter '*.exe' -File)
-if ($stagedExes.Count -ne 2)
+if ($stagedExes.Count -ne 3)
 {
     $names = ($stagedExes | ForEach-Object { $_.Name }) -join ', '
-    throw "运行时目录应只有 my_dock.exe 与 my_dock_widgets.exe，实际：$names"
+    throw "运行时目录应只有 my_dock.exe、my_dock_widgets.exe 与 my_dock_wallpaper.exe，实际：$names"
+}
+
+# FFmpeg 动态库（文件名带 ABI 主版本号，按前缀匹配）：缺任何一个，壁纸辅助进程起不来，
+# 启动台的视频 / 场景背景会一直回退到系统壁纸，而 dock 本身看起来一切正常。
+# 只要这四个：vcpkg.json 的 ffmpeg 只开 avcodec / avformat / swscale 三个特性，没有
+# swresample 动态库；实测 avcodec-*.dll 的导入表里也只有 avutil。
+$ffmpegDlls = @('avcodec', 'avformat', 'avutil', 'swscale')
+foreach ($prefix in $ffmpegDlls)
+{
+    if (-not (Get-ChildItem -LiteralPath $stageDir -Filter "$prefix-*.dll" -File))
+    {
+        throw "运行时目录缺少 FFmpeg 动态库 $prefix-*.dll（壁纸辅助进程依赖它）"
+    }
 }
 
 $stagedSize = (Get-ChildItem -LiteralPath $stageDir -File -Recurse | Measure-Object -Property Length -Sum).Sum
@@ -276,13 +331,20 @@ Write-Host ("[package] staged {0} file(s), {1:N1} MB: {2}" -f
 # ---- 3. WiX（只有出 MSI 才需要）----
 if ($Format -ne 'zip')
 {
-    # 安装包产品图标：从应用窗口图标生成，仓库里不再保留 .ico
-    $appIcon = Join-Path $repoRoot 'assets/icons/app/app-launcher.png'
+    # 安装包产品图标复用构建时生成、已嵌入 exe 的多尺寸 ICO（cmake/AppIcon.cmake），
+    # 缺它说明 release 没有按当前 CMakeLists 重新构建
+    $appIcon = Join-Path $buildDir 'generated/my_dock/app.ico'
     if (-not (Test-Path -LiteralPath $appIcon))
     {
-        throw "缺少应用图标：$appIcon"
+        throw "缺少构建生成的应用图标：$appIcon。先运行 scripts\build.ps1 -Preset release。"
     }
-    New-AppIconIco -SourcePng $appIcon -DestinationIco (Join-Path $buildDir 'package-icon.ico')
+
+    # 卸载自定义动作 DLL（src/installer/）由 wix 编进 Binary 表；缺它 wix build 只会报一句找不到文件
+    $uninstallDll = Join-Path $buildDir 'installer/my_dock_uninstall.dll'
+    if (-not (Test-Path -LiteralPath $uninstallDll))
+    {
+        throw "缺少卸载自定义动作：$uninstallDll。先运行 scripts\build.ps1 -Preset release。"
+    }
 
     # CPACK_WIX_VERSION 从 CMake 3.27 才有；低于它 CPack 会回落到 WiX 3 的
     # candle/light，而本机装的是 WiX 4 的 wix.exe，cpack 只会报一句看不懂的错
@@ -401,12 +463,14 @@ foreach ($artifact in $artifacts)
     $copied += Get-Item -LiteralPath $destination
 }
 
-# MSI 语义校验：确认包里带「免提权安装」位（只读断言，不改文件）。必须在算校验和
-# 之前做，缺位时不能让坏包继续进入发布产物
+# MSI 语义校验（两道都是只读断言、不改文件，放在算校验和之前，坏包不能进发布产物）：
+# - Assert-MsiPerUserFlag：Word Count 里带「免提权安装」位；
+# - Assert-MsiInstallerOptions：安装选项页、桌面快捷方式组件与卸载自定义动作真的编进了包。
 $msiArtifact = $copied | Where-Object { $_.Extension -eq '.msi' } | Select-Object -First 1
 if ($msiArtifact)
 {
     Assert-MsiPerUserFlag -MsiPath $msiArtifact.FullName
+    Assert-MsiInstallerOptions -MsiPath $msiArtifact.FullName
 }
 
 # ZIP 内容校验：必需的运行文件在、测试产物不在。只看文件存在不足以证明能运行
@@ -418,7 +482,7 @@ if ($zipArtifact)
     try
     {
         $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-        foreach ($needed in @('my_dock.exe', 'my_dock_widgets.exe', 'Qt6Core.dll',
+        foreach ($needed in @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe', 'Qt6Core.dll',
                 'platforms/qwindows.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md'))
         {
             if (-not ($entryNames | Where-Object { $_ -like "*$needed" }))
@@ -426,8 +490,15 @@ if ($zipArtifact)
                 throw "ZIP 缺少 $needed：$($zipArtifact.FullName)"
             }
         }
+        foreach ($prefix in @('avcodec', 'avformat', 'avutil', 'swscale'))
+        {
+            if (-not ($entryNames | Where-Object { $_ -match "(^|/)$prefix-\d+\.dll$" }))
+            {
+                throw "ZIP 缺少 FFmpeg 动态库 $prefix-*.dll：$($zipArtifact.FullName)"
+            }
+        }
         $forbidden = @($entryNames | Where-Object {
-                $_ -match '(^|/)(tst_.*\.exe|FakeWidgetHost\.exe|Qt6Test\.dll)$' })
+                $_ -match '(^|/)(tst_.*\.exe|FakeWidgetHost\.exe|Qt6Test\.dll|my_dock_uninstall\.dll)$' })
         if ($forbidden.Count -gt 0)
         {
             throw "ZIP 混入测试产物：$($forbidden -join ', ')"

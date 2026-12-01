@@ -1,0 +1,109 @@
+# wallpaper 的纯逻辑用例：不依赖 GUI 平台，QImage 只做像素缓冲。
+# 逐条注册而不用 mydock_add_tests_in_dir：同目录下各子模块的用例链接的库不同，目录级注册会把
+# 用例重复注册并链错库。
+
+# config.json / project.json 解析、来源优先级判定、控制协议编解码：只依赖 QtCore 层。
+foreach(_wallpaper_test IN ITEMS backdropresolver wallpaperengineconfig wallpaperproject wallpaperprotocol)
+    mydock_add_test(
+        NAME    ${_wallpaper_test}
+        SOURCES tst_${_wallpaper_test}.cpp
+        LIBS    my_dock_wallpaper_client my_dock_wallpaper_source
+        LABELS  unit
+    )
+endforeach()
+
+# VideoDecoder：链接模块库 my_dock_wallpaper_media（FFmpeg 为其私有依赖，DLL 由 vcpkg applocal 部署）。
+# 测试样本在 data/ 下，用例里用 QFINDTESTDATA 按源码目录定位真实文件（FFmpeg 只读文件路径，不读 qrc）。
+mydock_add_test(
+    NAME    videodecoder
+    SOURCES tst_videodecoder.cpp
+    LIBS    my_dock_wallpaper_media
+    TESTLIB OFF
+    LABELS  unit
+)
+
+# 格式解析用例的字节由 FormatTestBytes.hpp 合成，其中 LZ4 链用 lz4 库压缩；
+# lz4 的导入目标只在 src/wallpaper 目录作用域可见，这里需要再查找一次。
+find_package(lz4 CONFIG REQUIRED)
+
+foreach(_format_test IN ITEMS lz4block pkgarchive texfile)
+    mydock_add_test(
+        NAME    ${_format_test}
+        SOURCES tst_${_format_test}.cpp FormatTestBytes.hpp
+        LIBS    my_dock_wallpaper_format lz4::lz4
+        LABELS  unit
+        TESTLIB OFF
+    )
+endforeach()
+
+# 真实样本验证（wesample）：未设置 MYDOCK_WE_SAMPLE_PKG 时整体 QSKIP，样本不入库。
+foreach(_format_test IN ITEMS scenedocument materialdocument wesample)
+    mydock_add_test(
+        NAME    ${_format_test}
+        SOURCES tst_${_format_test}.cpp
+        LIBS    my_dock_wallpaper_format
+        LABELS  unit
+        TESTLIB OFF
+    )
+endforeach()
+
+# 场景渲染：rhi 设备（按后端参数化，无设备时 QSKIP）、场景图组装（纯 CPU）、场景渲染器。
+# 渲染器用例的场景 pkg 与 TEX 由 FormatTestBytes.hpp 合成，需要 lz4。
+mydock_add_test(
+    NAME    renderdevice
+    SOURCES tst_renderdevice.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    scenegraph
+    SOURCES tst_scenegraph.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    scenerenderer
+    SOURCES tst_scenerenderer.cpp FormatTestBytes.hpp
+    LIBS    my_dock_wallpaper_scene lz4::lz4
+    LABELS  unit
+    TESTLIB OFF
+)
+
+# effect 链的纯 CPU 部分：条件编译求值、WE 着色器方言改写、effect 规划。三者都不需要渲染设备。
+mydock_add_test(
+    NAME    shaderpreprocessor
+    SOURCES tst_shaderpreprocessor.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    we_shadertranslator
+    SOURCES tst_we_shadertranslator.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    effectchain
+    SOURCES tst_effectchain.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+# 背景播放器：工厂分派、静态图片播放器、远程播放器（进程内假链路，不拉起辅助进程）。
+# QTEST_GUILESS_MAIN：只用 QImage 做像素缓冲，PNG 解码在 QtGui 内置，不需要平台插件。
+mydock_add_test(
+    NAME    backdropplayer
+    SOURCES tst_backdropplayer.cpp
+    LIBS    my_dock_wallpaper_client
+    LABELS  unit
+    TESTLIB OFF
+)

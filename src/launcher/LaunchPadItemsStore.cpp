@@ -1,6 +1,6 @@
 /**
  * @file   LaunchPadItemsStore.cpp
- * @brief  用户条目配置文件读写的实现：JSON 校验、归一化与 QSaveFile 原子写。
+ * @brief  用户条目配置文件读写的实现：JSON 校验、归一化与原子写。
  *
  * @details
  * 读写共用同一个归一化函数（normalizedItems），只有「是否丢弃 target 不可用的条目」
@@ -8,20 +8,16 @@
  * - 加载：丢弃（启动台只该显示能启动的东西）；
  * - 写盘：保留（配置不该因为 U 盘没插就把用户条目删掉）。
  *
- * @note 版本号的判定与 LaunchPadModel 的区别：这里严格拒绝非当前版本。
- *       launchpad.json 里的版本只用来提示「比本程序新」，而用户条目是唯一数据源，
- *       读到看不懂的版本还硬按旧结构解析，可能在下一次写盘时把新版本的数据结构抹掉。
+ * @note 版本号严格判定：`version` 不等于当前版本就拒绝读写，不尝试兼容解析。
+ *       用户条目是唯一数据源，读到看不懂的版本还硬按旧结构解析，
+ *       可能在下一次写盘时把新版本的数据结构抹掉。
  */
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonParseError>
 #include <QJsonValue>
 #include <QLoggingCategory>
-#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QString>
@@ -33,6 +29,10 @@
 #include <optional>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
+#include "core/JsonFile.hpp"
+#include "core/LaunchTarget.hpp"
+#include "core/PathText.hpp"
 #include "launcher/LaunchPadItemJson.hpp"
 #include "launcher/LaunchPadItemsStore.hpp"
 
@@ -40,6 +40,8 @@ Q_LOGGING_CATEGORY(lcLaunchPadStore, "mydock.launcher.items.store")
 
 namespace my_dock::launcher
 {
+using my_dock::core::setError;
+
 namespace
 {
 /// 配置格式版本，字段结构变化时递增。
@@ -130,19 +132,6 @@ LaunchPadSettings parseSettings(const QJsonObject& root)
     return clampLaunchPadSettings(settings);
 }
 /**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述；传空串表示清空上一次的错误。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
-
-/**
  * @brief 读取 JSON 里的整数，类型不对或超出 qint32 范围时回退默认值。
  * @param object 配置对象。
  * @param key 键名。
@@ -163,34 +152,6 @@ qint32 rawInt(const QJsonObject& object, const QString& key, qint32 fallback)
         return fallback;
     }
     return static_cast<qint32>(raw);
-}
-
-/**
- * @brief 判断 target 是否为 URL。
- * @param target 启动目标。
- * @return 带合法 scheme 的 URL 返回 true。
- * @note Windows 盘符路径（如 `C:/apps/a.exe`）会被 QUrl 解析成 scheme "c"，
- *       所以 scheme 长度必须大于 1 才算 URL，否则所有绝对路径都会被当 URL 放行。
- */
-bool isUrlTarget(const QString& target)
-{
-    if (target.isEmpty())
-    {
-        return false;
-    }
-    const QUrl url(target);
-    return url.isValid() && url.scheme().size() > 1;
-}
-
-/**
- * @brief 判断 target 是否为存在的绝对路径。
- * @param target 启动目标。
- * @return 绝对且存在返回 true；相对路径、不存在的路径返回 false。
- */
-bool isExistingAbsolutePath(const QString& target)
-{
-    const QFileInfo info(target);
-    return info.isAbsolute() && info.exists();
 }
 
 /**
@@ -219,7 +180,9 @@ QString freshItemId(QSet<QString>& seenIds)
 QString fallbackName(const QString& target)
 {
     // URL 用路径段参与文件名解析，例如 https://example.com/app.exe → app
-    const QString path = isUrlTarget(target) ? QUrl(target).path() : target;
+    const core::LaunchTarget parsed = core::analyzeLaunchTarget(target);
+    const QString path =
+        parsed.kind == core::LaunchTargetKind::Url ? QUrl(parsed.text).path() : parsed.text;
     const QFileInfo info(path);
     const QString baseName = info.completeBaseName();
     if (!baseName.isEmpty())
@@ -260,8 +223,10 @@ QList<LaunchPadItem> normalizedItems(const QList<LaunchPadItem>& items, bool dro
             qCWarning(lcLaunchPadStore) << "drop launchpad item without target:" << item.name;
             continue;
         }
-        const bool urlTarget = isUrlTarget(item.target);
-        if (!urlTarget && !isExistingAbsolutePath(item.target))
+        const core::LaunchTarget target = core::analyzeLaunchTarget(item.target);
+        const bool urlTarget = target.kind == core::LaunchTargetKind::Url;
+        const bool existingPath = core::launchTargetExists(target);
+        if (!urlTarget && !existingPath)
         {
             if (dropUnusableTargets)
             {
@@ -374,42 +339,55 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
         return true;
     }
 
-    QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
+    // 条目配置同样给一个上界：手误写入超大文件时不把整文件读进内存
+    constexpr qint64 kMaxItemsConfigBytes = 8 * 1024 * 1024;
+    const core::JsonFileResult read = core::readJsonObjectFile(m_filePath, kMaxItemsConfigBytes);
+    switch (read.status)
     {
-        setError(
-            error,
-            QStringLiteral("无法打开启动台条目配置：%1").arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            // 上面的 exists() 已处理首次运行；这里只可能是判存与打开之间被删的竞态
+            setError(error,
+                     QStringLiteral("启动台条目配置不存在：%1").arg(core::toUserPath(m_filePath)));
+            return false;
+        case core::JsonFileStatus::ReadFailed:
+            setError(
+                error,
+                QStringLiteral("读取启动台条目配置失败：%1").arg(core::toUserPath(m_filePath)));
+            return false;
+        case core::JsonFileStatus::OpenFailed:
+            setError(
+                error,
+                QStringLiteral("无法打开启动台条目配置：%1").arg(core::toUserPath(m_filePath)));
+            return false;
+        case core::JsonFileStatus::TooLarge:
+            setError(error, QStringLiteral("启动台条目配置过大：%1（上限 %2 字节）")
+                                .arg(core::toUserPath(m_filePath))
+                                .arg(kMaxItemsConfigBytes));
+            return false;
+        case core::JsonFileStatus::ParseFailed:
+            setError(error, QStringLiteral("启动台条目配置解析失败：%1（偏移 %2）")
+                                .arg(read.detail)
+                                .arg(read.offset));
+            return false;
+        case core::JsonFileStatus::NotObject:
+            setError(error, QStringLiteral("启动台条目配置根节点不是 JSON 对象：%1")
+                                .arg(core::toUserPath(m_filePath)));
+            return false;
     }
 
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError)
-    {
-        setError(error, QStringLiteral("启动台条目配置解析失败：%1（偏移 %2）")
-                            .arg(parseError.errorString())
-                            .arg(parseError.offset));
-        return false;
-    }
-    if (!document.isObject())
-    {
-        setError(error, QStringLiteral("启动台条目配置根节点不是 JSON 对象：%1")
-                            .arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
-    }
-
-    const QJsonObject root = document.object();
+    const QJsonObject root = read.object;
     // version 必须显式存在：缺失时按当前版本硬读，会在将来升级结构后把新结构当旧结构解析、
     // 再写回时抹掉不认识的字段。宁可拒绝并要求用户修文件，也不冒丢数据的风险
     const QJsonValue versionValue = root.value(keyVersion());
     if (!versionValue.isDouble())
     {
-        qCWarning(lcLaunchPadStore) << "launchpad items config has no integer version:"
-                                    << QDir::toNativeSeparators(m_filePath);
+        qCWarning(lcLaunchPadStore)
+            << "launchpad items config has no integer version:" << core::toUserPath(m_filePath);
         setError(error, QStringLiteral("启动台条目配置缺少 version 字段（本程序支持 %1）：%2")
                             .arg(kConfigVersion)
-                            .arg(QDir::toNativeSeparators(m_filePath)));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
     // 无法表示为 int 的数字（1.5、1e30）用 -1 兜底落到「版本不受支持」，不能回退成当前版本放行
@@ -430,7 +408,7 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
     {
         // 字段结构整体错误时静默当空集合会让用户以为条目全丢了，直接报错更可排查
         setError(error, QStringLiteral("启动台条目配置的 items 不是数组：%1")
-                            .arg(QDir::toNativeSeparators(m_filePath)));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -462,7 +440,7 @@ bool LaunchPadItemsStore::load(QList<LaunchPadItem>& items, LaunchPadSettings* s
         *settings = parseSettings(root);
     }
     qCInfo(lcLaunchPadStore) << "launchpad items loaded:" << items.size() << "from"
-                             << QDir::toNativeSeparators(m_filePath);
+                             << core::toUserPath(m_filePath);
     return true;
 }
 
@@ -500,7 +478,7 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
     if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
     {
         setError(error, QStringLiteral("无法创建启动台条目配置目录：%1")
-                            .arg(QDir::toNativeSeparators(info.absolutePath())));
+                            .arg(core::toUserPath(info.absolutePath())));
         return false;
     }
 
@@ -523,33 +501,28 @@ bool LaunchPadItemsStore::save(const QList<LaunchPadItem>& items,
         root.insert(keySettings(), settingsToJson(clampLaunchPadSettings(*settings)));
     }
 
-    // QSaveFile：写临时文件后原子替换，断电或崩溃不会留下半个 JSON
-    QSaveFile file(m_filePath);
-    if (!file.open(QIODevice::WriteOnly))
+    // 原子写（core::writeJsonObjectFile）：写临时文件后替换，断电或崩溃不会留下半个 JSON
+    const core::JsonWriteResult write = core::writeJsonObjectFile(m_filePath, root);
+    switch (write.status)
     {
-        setError(
-            error,
-            QStringLiteral("无法写入启动台条目配置：%1").arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
-    }
-    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    const qint64 written = file.write(payload);
-    if (written != payload.size())
-    {
-        // 写入不完整时取消临时文件，避免 QSaveFile 把半截 JSON 提交上去
-        file.cancelWriting();
-        setError(error, QStringLiteral("启动台条目配置写入不完整：%1（%2 / %3 字节）")
-                            .arg(QDir::toNativeSeparators(m_filePath))
-                            .arg(written)
-                            .arg(payload.size()));
-        return false;
-    }
-    if (!file.commit())
-    {
-        setError(
-            error,
-            QStringLiteral("启动台条目配置提交失败：%1").arg(QDir::toNativeSeparators(m_filePath)));
-        return false;
+        case core::JsonWriteStatus::Ok:
+            break;
+        case core::JsonWriteStatus::OpenFailed:
+            setError(
+                error,
+                QStringLiteral("无法写入启动台条目配置：%1").arg(core::toUserPath(m_filePath)));
+            return false;
+        case core::JsonWriteStatus::WriteIncomplete:
+            setError(error, QStringLiteral("启动台条目配置写入不完整：%1（%2 / %3 字节）")
+                                .arg(core::toUserPath(m_filePath))
+                                .arg(write.written)
+                                .arg(write.expected));
+            return false;
+        case core::JsonWriteStatus::CommitFailed:
+            setError(
+                error,
+                QStringLiteral("启动台条目配置提交失败：%1").arg(core::toUserPath(m_filePath)));
+            return false;
     }
     return true;
 }

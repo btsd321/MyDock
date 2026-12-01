@@ -217,41 +217,6 @@ WidgetWindow* SysMonWidget::create(WidgetContext* context)
     return new SysMonWidget(context);
 }
 
-#ifdef MYDOCK_TESTING
-QList<SysMonLine> SysMonWidget::linesForTesting() const
-{
-    return m_lines;
-}
-
-bool SysMonWidget::timerActiveForTesting() const
-{
-    return m_timerId != 0;
-}
-
-qsizetype SysMonWidget::iconCountForTesting() const
-{
-    qsizetype count = 0;
-    for (const QPixmap& icon : m_icons)
-    {
-        if (!icon.isNull())
-        {
-            count += 1;
-        }
-    }
-    return count;
-}
-
-bool SysMonWidget::layoutReadyForTesting(SysMonRow row) const
-{
-    return !m_layouts[static_cast<qsizetype>(row)].textRect.isEmpty();
-}
-
-void SysMonWidget::refreshForTesting()
-{
-    refreshSample();
-}
-#endif
-
 void SysMonWidget::applySettings(const QJsonObject& settings)
 {
     m_settings = SysMonSettings::fromJson(settings);

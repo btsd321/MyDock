@@ -12,7 +12,7 @@
  * - 图标来自系统 shell，不打包任何第三方皮肤素材。
  * - 配色、内边距与运行点样式来自 render::SkinManager，绘制交给 render::SkinPainter：
  *   paintEvent 只贴 SkinPainter 预合成的背景位图，绘制路径里不读图、不合成。
- * - 小部件宿主（`widgets::HostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
+ * - 小部件宿主（`widgets::WidgetHostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
  *   菜单 / 快捷键槽驱动，`paintEvent`、悬停与布局路径一律不调用它们的命令入口，
  *   否则会在绘制回调里排队等套接字响应或引发事件风暴。
  * - 窗口预览的存续由保活带 + 预览条自身矩形判定（见 `cursorOverPreview()`），
@@ -57,6 +57,8 @@
 #include "core/ItemClassTraits.hpp"
 #include "core/RunningMatch.hpp"
 #include "dock/AutoHide.hpp"
+#include "dock/MagnifyCursor.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
@@ -76,11 +78,50 @@ Q_LOGGING_CATEGORY(lcDock, "mydock.dock")
 
 namespace my_dock::ui
 {
-DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoader)
+DockWindow::DockWindow(QWidget* parent)
+    : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
 {
     initWindowFlags();
 
-    // 小部件宿主与全局热键：构造只建对象（HostSupervisor 由 m_widgetHost 持有，
+    // 拖放控制器：布局几何、重绘与自动隐藏状态机都通过回调交给窗口，控制器本身不依赖窗口
+    m_drop.configure({[this]()
+                      {
+                          return itemCount();
+                      },
+                      [this]()
+                      {
+                          return dropSlotStride();
+                      },
+                      [this]()
+                      {
+                          update();
+                      },
+                      [this]()
+                      {
+                          updateScreenGeometry();
+                      },
+                      [this](bool active)
+                      {
+                          m_visibility.setExternalDragActive(active);
+                      }});
+
+    // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率；
+    // 节拍变化时要同时下发给让位动画、悬停放大与启动台，否则它们还按旧节拍推进。
+    // 必须装在 applySkin() 之前：它内部的几何重算会走 updateMagnifyFrame() → 请求重绘
+    m_frames.configure(
+        [this]()
+        {
+            update();
+        },
+        [this](qint32 fps, qint32 intervalMs)
+        {
+            m_drop.animation().timer().setInterval(intervalMs);
+            // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时仍按 5ms 重画
+            m_magnify.setFrameIntervalMs(intervalMs);
+            // 启动台窗口可能还没建：控制器先存下，建窗时补下发
+            m_launchPad.setRenderFps(fps);
+        });
+    // 小部件宿主与全局热键：构造只建对象（WidgetHostSupervisor 由 m_widgetHost 持有，
     // 它不读文件、不起进程），真正的 start() / RegisterHotKey 推迟到首次 showEvent，
     // 避免构造期占用系统级资源
     connectHostSignals();
@@ -178,15 +219,8 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
 
     // 让位动画的步进跟随「绘制帧率」设置（30/60/90/120），只在有拖入状态或动画没收敛时运行
     applyFrameRate(m_model.settings().renderFps);
-    // 帧节奏：动画期间的重绘请求合并到单次定时器上，绘制频率才等于所选帧率
-    m_framePacer.setSingleShot(true);
-    connect(&m_framePacer, &QTimer::timeout, this,
-            [this]()
-            {
-                m_lastPaintClock.restart();
-                update();
-            });
-    connect(&m_dropAnimTimer, &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
+    m_drop.animation().timer().setSingleShot(false);
+    connect(&m_drop.animation().timer(), &QTimer::timeout, this, &DockWindow::advanceDropAnimation);
 
     // 悬停放大的弹簧动画：光标位置与放大强度任一未收敛时，动画器每 5ms 发一次 updated()，
     // 这里重算本帧布局与窗口几何；静止时它自己停表，不占 CPU
@@ -277,9 +311,8 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
         }
     }
 
-    // 回收站双帧：只有配置里放了回收站条目才注册外壳通知，避免无谓的系统资源占用
-    connect(&m_recycleBin, &win::RecycleBinMonitor::fullChanged, this,
-            &DockWindow::onRecycleBinFullChanged);
+    // 回收站监听：只有配置里放了回收站条目才注册外壳通知，避免无谓的系统资源占用。
+    // 空 / 满状态只影响右键菜单项（清空可用性），图标不再双帧切换。
     const bool hasRecycle =
         std::any_of(m_model.items().cbegin(), m_model.items().cend(),
                     [](const core::DockItem& item)
@@ -385,7 +418,7 @@ void DockWindow::updateScreenGeometry()
     const qint32 thickness = m_layout.contentHeight();
     // 外部拖入期间多留一个槽给插入位：dock 条必须先长出这一格，占位块与让开的邻居
     // 才有地方放，否则最后一个图标会被窗口边缘裁掉
-    const qint32 preferredLength = m_layout.contentWidth(count + m_dropExtraSlots);
+    const qint32 preferredLength = m_layout.contentWidth(count + m_drop.extraSlots());
 
     // 屏幕来源：优先「dock 所属屏幕」这个记忆值。
     // 不能直接用 windowHandle()->screen()——自动隐藏时窗口被移到屏幕外（可能落在相邻屏），
@@ -407,7 +440,7 @@ void DockWindow::updateScreenGeometry()
     }
     if (screen == nullptr)
     {
-        const QSize fallback = m_layout.contentSize(count + m_dropExtraSlots);
+        const QSize fallback = m_layout.contentSize(count + m_drop.extraSlots());
         m_visibleRect = QRect(QPoint(0, 0), fallback);
         m_screenArea = m_visibleRect;
         m_revealArea = m_visibleRect;
@@ -445,7 +478,7 @@ void DockWindow::updateScreenGeometry()
     }
     m_visibleRect = dock::DockLayout::centeredBarRect(m_screenArea, preferredLength, thickness,
                                                       kScreenMargin, edge);
-    if (m_dropExtraSlots > 0)
+    if (m_drop.extraSlots() > 0)
     {
         // 外部拖入期间按主轴**起点**对齐到「没长格子」的位置：居中会让整条向两侧各挪
         // 半格，光标下的图标在拖入开始时跳一下，插入下标也会与看到的让位错半格
@@ -500,7 +533,9 @@ void DockWindow::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton)
     {
         // 命中用**变换后**的矩形：放大后视觉中心与尺寸都变了，静止矩形会把点击判给邻居
-        const qsizetype index = hitIndexAt(event->position().toPoint());
+        const qsizetype index =
+            dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+                             event->position().toPoint(), itemCount(), isDragGeometry());
         // 分隔符也允许按住拖动：它同样参与排序，不能成为拖不动的死块
         if (index >= 0 && index < itemCount())
         {
@@ -526,7 +561,8 @@ void DockWindow::mouseMoveEvent(QMouseEvent* event)
     // leading，并与绘制 / 命中的坐标系不一致（见 magnifyCursorValue）
     m_lastPointerGlobal = mapToGlobal(localPosition);
     m_magnifyPointerValid = true;
-    updateHover(hitIndexAt(localPosition));
+    updateHover(dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, localPosition,
+                                 itemCount(), isDragGeometry()));
     if (!magnifyBlocked())
     {
         // 逐帧跟随光标：弹簧平滑后的位置喂给放大内核，相邻图标的倍率因此连续变化。
@@ -590,7 +626,9 @@ void DockWindow::mouseReleaseEvent(QMouseEvent* event)
     endPress();
 
     const qsizetype count = itemCount();
-    const qsizetype index = hitIndexAt(event->position().toPoint());
+    const qsizetype index =
+        dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, event->position().toPoint(),
+                         itemCount(), isDragGeometry());
     if (index >= 0 && index < count)
     {
         const core::DockItem& item = m_model.items().at(index);
@@ -667,78 +705,18 @@ void DockWindow::revealIfAutoHideTurnedOff(bool autoHideBefore)
 
 void DockWindow::applyFrameRate(qint32 fps)
 {
-    // 档位表与吸附规则只在 core 里维护一份：手改配置的越界值也收敛到四档
-    m_effectiveRenderFps = core::snapRenderFps(fps);
-    m_slowPaintFrames = 0;
-    const qint32 intervalMs = 1000 / m_effectiveRenderFps;
-    m_frameIntervalMs = intervalMs;
-    m_dropAnimTimer.setInterval(intervalMs);
-    // 悬停放大同样是软件绘制：节拍一起跟随，否则选 30 帧时悬停仍按 5ms 重画
-    m_magnify.setFrameIntervalMs(intervalMs);
-    // 启动台窗口可能还没建：控制器先存下，建窗时补下发
-    m_launchPad.setRenderFps(m_effectiveRenderFps);
+    m_frames.applyUserFrameRate(fps);
 }
 
 void DockWindow::notePaintCost(qint32 costMs)
 {
     // 只在 dock 可见时统计：自动隐藏 / 免打扰期间不绘制，没有渲染压力可言
-    if (!isVisible())
-    {
-        m_slowPaintFrames = 0;
-        return;
-    }
-    recordPaintCost(costMs);
-}
-
-void DockWindow::recordPaintCost(qint32 costMs)
-{
-    if (m_effectiveRenderFps <= core::kMinRenderFps)
-    {
-        m_slowPaintFrames = 0;
-        return;
-    }
-    // 超过预算 80% 记为慢帧（留 20% 余量，避免把计时抖动当成压力）；
-    // 中间夹一帧快帧就清零，只有持续超预算才会降档
-    const qint32 budget = qMax<qint32>(1, 1000 / m_effectiveRenderFps);
-    if (costMs * 5 <= budget * 4)
-    {
-        m_slowPaintFrames = 0;
-        return;
-    }
-    if (++m_slowPaintFrames < kSlowFramesBeforeDowngrade)
-    {
-        return;
-    }
-    m_slowPaintFrames = 0;
-    // 已在最低档时上面已提前返回，这里必然能降一档（120→90→60→30）
-    m_effectiveRenderFps = (m_effectiveRenderFps > 90) ? 90 : (m_effectiveRenderFps > 60) ? 60 : 30;
-    const qint32 intervalMs = 1000 / m_effectiveRenderFps;
-    m_frameIntervalMs = intervalMs;
-    m_dropAnimTimer.setInterval(intervalMs);
-    m_magnify.setFrameIntervalMs(intervalMs);
-    m_launchPad.setRenderFps(m_effectiveRenderFps);
-    qCInfo(lcDock) << "render fps downgraded to" << m_effectiveRenderFps;
+    m_frames.notePaintCost(costMs, isVisible());
 }
 
 void DockWindow::requestFrameRepaint()
 {
-    // 已经排定一帧：这次请求把它带走，不重复安排，靠合并把绘制压到帧率上限
-    if (m_framePacer.isActive())
-    {
-        return;
-    }
-    // 还没画过任何一帧时按「已到期」处理，立即画出第一帧
-    const qint64 elapsed =
-        m_lastPaintClock.isValid() ? m_lastPaintClock.elapsed() : m_frameIntervalMs;
-    const qint64 remaining = static_cast<qint64>(m_frameIntervalMs) - elapsed;
-    // 已经到期（或只差调度抖动）：立即重绘，并把节拍起点对齐到这一帧
-    if (remaining <= kFramePaceToleranceMs)
-    {
-        m_lastPaintClock.restart();
-        update();
-        return;
-    }
-    m_framePacer.start(static_cast<qint32>(remaining));
+    m_frames.requestRepaint();
 }
 
 void DockWindow::applySettings()
@@ -910,7 +888,8 @@ void DockWindow::updateHover(qsizetype index)
             // 停靠边一并传下去：预览条要放到 dock 外侧，否则会挡住相邻图标 / 跑出屏幕
             // 锚点取**变换后**的图标矩形：预览条要跟着放大后的图标走，否则悬停放大时
             // 预览条会明显偏到邻居那一侧
-            const QRect anchorRect = m_layout.previewAnchorRect(frameItemRect(index));
+            const QRect anchorRect = m_layout.previewAnchorRect(dock::frameItemRect(
+                m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount()));
             const QRect anchor(mapToGlobal(anchorRect.topLeft()), anchorRect.size());
             m_thumbnail.show(handles, anchor, dockEdge());
             if (m_thumbnail.isVisible())
@@ -1032,7 +1011,7 @@ void DockWindow::pollPreviewHover()
 void DockWindow::showHoverTip()
 {
     const qsizetype count = itemCount();
-    if (m_hoverIndex < 0 || m_hoverIndex >= count || m_dragging || m_externalDragActive ||
+    if (m_hoverIndex < 0 || m_hoverIndex >= count || m_dragging || m_drop.externalDragActive() ||
         m_visibility.isContextMenuOpen() || m_model.settings().hideItemNames)
     {
         return;
@@ -1040,7 +1019,8 @@ void DockWindow::showHoverTip()
 
     // 锚点取**变换后**的矩形：放大后图标中心外移，用静止矩形会让提示框挂在邻居头上。
     // 交叉轴仍按整条厚度计算（预览 / 提示都摆在条外，不能压住放大后的图标顶部）
-    const QRect iconRect = frameItemRect(m_hoverIndex);
+    const QRect iconRect = dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift,
+                                               m_hoverIndex, itemCount());
     const QString& name = m_model.items().at(m_hoverIndex).name;
     // 右边停靠时按文字宽度估算提示框大小，由 DockLayout 把锚点整体左移：
     // 提示框只能从锚点向右下展开，贴着屏幕右边缘会被夹回并盖住图标与光标
@@ -1066,7 +1046,8 @@ void DockWindow::enterEvent(QEnterEvent* event)
         m_lastPointerGlobal = mapToGlobal(local);
         m_magnifyPointerValid = true;
         m_cursorMain = m_layout.mainAxis(local);
-        const qreal cursor = magnifyCursorValue();
+        const qreal cursor =
+            dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
         if (cursor >= 0.0)
         {
             m_magnify.snapTo(cursor, m_magnify.amount());
@@ -1170,7 +1151,13 @@ void DockWindow::closeEvent(QCloseEvent* event)
     // 宿主若真卡住，析构里的有界 waitForFinished() 会兜底结束进程，不会留下孤儿
     m_hotkeys->unregisterAll();
     m_widgetHost.supervisor().shutdownHost();
+    // 壁纸辅助进程同理（只在启动台用过动态背景时才存在；没启动过为空操作）
+    m_launchPad.shutdownWallpaperHost();
     saveItems();
+
+    // 正常退出时把 dock 藏起来的桌面图标还回去；资源管理器会持久记住隐藏状态，
+    // 不在这里恢复的话桌面会一直是空的。失败时标记保留，下次启动再试
+    restoreHiddenDesktopIcons(u"close");
 
     QWidget::closeEvent(event);
     // dock 是 Qt::Tool 窗口，Qt 的「最后一个窗口关闭即退出」不统计 Tool 窗口：
@@ -1184,9 +1171,24 @@ bool DockWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
 {
     Q_UNUSED(eventType)
     Q_UNUSED(result)
+    const auto* msg = static_cast<const MSG*>(message);
+
+    // 注销 / 关机：本程序的 Qt 未启用会话管理（QT_NO_SESSIONMANAGER），commitDataRequest 不可用，
+    // 只能在这里接会话结束消息。QUERYENDSESSION 时资源管理器一定还活着，先恢复；
+    // 会话若被其他程序否决，桌面图标只是提前显示，代价可以接受。
+    // ENDSESSION（wParam 非 0 才是真的结束）再补一次，恢复是幂等的，重复触发不会再切换桌面。
+    // 不拦截消息：返回值仍交给 Qt 与系统处理
+    if (msg->message == WM_QUERYENDSESSION)
+    {
+        restoreHiddenDesktopIcons(u"queryEndSession");
+    }
+    else if (msg->message == WM_ENDSESSION && msg->wParam != 0)
+    {
+        restoreHiddenDesktopIcons(u"endSession");
+    }
+
     if (m_appBar.isAttached() && m_appBar.callbackMessage() != 0)
     {
-        const auto* msg = static_cast<const MSG*>(message);
         if (msg->message == m_appBar.callbackMessage())
         {
             // ABN_POSCHANGED: 任务栏移动或屏幕工作区变化，重新申请 AppBar 位置
@@ -1325,7 +1327,8 @@ void DockWindow::showDock()
     {
         resize(m_visibleRect.size());
     }
-    // 外壳通知不保证送达：唤出时主动校正一次回收站图标
+
+    // 外壳通知不保证送达：唤出时主动校正一次空 / 满状态（右键菜单的清空可用性）
     m_recycleBin.refresh();
 
     m_slide.stop();
@@ -1346,131 +1349,4 @@ void DockWindow::showDock()
 
 // ---- 小部件宿主与全局快捷键 ----
 
-#ifdef MYDOCK_TESTING
-void DockWindow::setHostAutoStartForTesting(bool enable)
-{
-    m_widgetHost.setAutoStart(enable);
-}
-
-void DockWindow::applySkinForTesting()
-{
-    applySkin();
-}
-
-void DockWindow::setSettingsForTesting(const core::DockSettings& settings)
-{
-    m_model.setSettings(settings);
-    applySettings();
-}
-
-bool DockWindow::dockHiddenForTesting() const
-{
-    return m_visibility.isHidden();
-}
-
-void DockWindow::hideDockForTesting()
-{
-    m_visibility.setUserHidden(false);
-    hideDock();
-}
-
-void DockWindow::showDockForTesting()
-{
-    showDock();
-}
-
-void DockWindow::toggleDockForTesting()
-{
-    toggleDockVisibility();
-}
-
-core::DockSettings DockWindow::settingsForTesting() const
-{
-    return m_model.settings();
-}
-
-qint32 DockWindow::effectiveRenderFpsForTesting() const
-{
-    return m_effectiveRenderFps;
-}
-
-qint32 DockWindow::dropAnimIntervalForTesting() const
-{
-    return m_dropAnimTimer.interval();
-}
-
-void DockWindow::notePaintCostForTesting(qint32 costMs)
-{
-    // 用例里 dock 通常不可见，绕过 notePaintCost() 的可见性前置条件，逻辑仍是同一份
-    recordPaintCost(costMs);
-}
-
-void DockWindow::setItemsForTesting(const QList<core::DockItem>& items)
-{
-    // 与「加载配置后」走同一条几何/重绘路径：菜单用例只关心条目内容，不写盘
-    m_model.setItems(items);
-    updateScreenGeometry();
-    warmIconCache();
-    update();
-}
-
-QList<core::DockItem> DockWindow::itemsForTesting() const
-{
-    return m_model.items();
-}
-
-QRect DockWindow::iconRectForTesting(qsizetype index) const
-{
-    // 不叠加让位偏移：拖放用例要的正是「格子本身的中心」，用来合成落点
-    return m_layout.iconRect(index, itemCount());
-}
-
-bool DockWindow::externalDragActiveForTesting() const
-{
-    return m_externalDragActive;
-}
-
-qsizetype DockWindow::externalDropInsertIndexForTesting() const
-{
-    return m_dropInsertMode ? m_dropInsertIndex : -1;
-}
-
-qsizetype DockWindow::externalDropFolderIndexForTesting() const
-{
-    return m_dropFolderIndex;
-}
-
-qsizetype DockWindow::externalDropLaunchPadIndexForTesting() const
-{
-    return m_dropLaunchpadIndex;
-}
-
-bool DockWindow::externalDropIndicatorActiveForTesting() const
-{
-    return m_dropIndicatorActive;
-}
-
-qreal DockWindow::externalDropOpenForTesting() const
-{
-    return m_dropOpen;
-}
-
-qreal DockWindow::externalDropOffsetForTesting(qsizetype index) const
-{
-    return (index >= 0 && index < m_dropOffsets.size()) ? m_dropOffsets.at(index) : 0.0;
-}
-
-qreal DockWindow::dropSlotStrideForTesting() const
-{
-    return dropSlotStride();
-}
-
-QMenu* DockWindow::createContextMenuForTesting(qsizetype index)
-{
-    // 父对象是本窗口：用例用 QScopedPointer 管生命周期，窗口析构时也不会重复释放
-    auto* menu = new QMenu(this);
-    buildContextMenu(*menu, index);
-    return menu;
-}
-#endif
 }  // namespace my_dock::ui

@@ -23,10 +23,15 @@
 
 #include "dock/DockLayout.hpp"
 #include "ui/common/MagnifyAnimator.hpp"
+#include "ui/common/MagnifyAnimatorTestApi.hpp"
 #include "ui/dock/ThumbnailView.hpp"
+#include "ui/dock/ThumbnailViewTestApi.hpp"
+
+using my_dock::ui::MagnifyAnimatorTestApi;
 
 using my_dock::ui::MagnifyAnimator;
 using my_dock::ui::ThumbnailView;
+using my_dock::ui::ThumbnailViewTestApi;
 
 namespace
 {
@@ -139,9 +144,9 @@ QPoint centerOf(const QRect& rect)
  */
 MagnifyAnimator* takeOverAnimation(ThumbnailView& view)
 {
-    MagnifyAnimator* animator = view.animatorForTesting();
+    MagnifyAnimator* animator = ThumbnailViewTestApi::animator(view);
     animator->setActive(false);
-    view.setCommitIntervalForTesting(0);
+    ThumbnailViewTestApi::setCommitInterval(view, 0);
     return animator;
 }
 
@@ -155,7 +160,7 @@ void advanceFrames(ThumbnailView& view, qsizetype steps)
 {
     for (qsizetype step = 0; step < steps; ++step)
     {
-        view.animatorForTesting()->advanceForTesting(kStepSeconds);
+        MagnifyAnimatorTestApi::advance(*ThumbnailViewTestApi::animator(view), kStepSeconds);
     }
 }
 
@@ -280,20 +285,20 @@ void ThumbnailViewTest::initTestCase()
 void ThumbnailViewTest::show_buildsStaticLayout()
 {
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     // 隐藏状态下没有槽矩形，也没有悬停槽
-    QVERIFY(view.slotRectsForTesting().isEmpty());
-    QCOMPARE(view.hoverSlotForTesting(), qsizetype(-1));
+    QVERIFY(ThumbnailViewTestApi::slotRects(view).isEmpty());
+    QCOMPARE(ThumbnailViewTestApi::hoverSlot(view), qsizetype(-1));
 
     const QRect anchor(900, 500, 48, 48);
     view.show(makeHandles(3), anchor, Qt::BottomEdge);
     QVERIFY(view.isVisible());
-    QCOMPARE(view.hoverSlotForTesting(), qsizetype(-1));
+    QCOMPARE(ThumbnailViewTestApi::hoverSlot(view), qsizetype(-1));
 
     // 静止布局与固定槽宽的旧布局一致：3 个 200×120 槽 + 2 段间距 + 两侧内边距
     QCOMPARE(view.size(),
              QSize(3 * kBaseWidth + 2 * kSpacing + 2 * kPadding, kBaseHeight + 2 * kPadding));
-    const QList<QRect> slotRects = view.slotRectsForTesting();
+    const QList<QRect> slotRects = ThumbnailViewTestApi::slotRects(view);
     QCOMPARE(slotRects.size(), qsizetype(3));
     QVERIFY2(slotsAreSane(slotRects, view.size()), "static slots must be sane");
     for (qsizetype index = 0; index < slotRects.size(); ++index)
@@ -303,7 +308,7 @@ void ThumbnailViewTest::show_buildsStaticLayout()
                        kBaseWidth, kBaseHeight));
     }
     // 静止时整条预览条就是内核「倍率 1.0、零增长」的结果：没有任何多余的位移
-    QCOMPARE(view.animatorForTesting()->amount(), 0.0);
+    QCOMPARE(ThumbnailViewTestApi::animator(view)->amount(), 0.0);
 
     // 底边停靠：底边贴住图标上方一个间隙，且不压住触发图标
     QCOMPARE(view.pos().y() + view.size().height() + my_dock::dock::kPreviewPanelGap, anchor.top());
@@ -314,13 +319,13 @@ void ThumbnailViewTest::show_buildsStaticLayout()
     const QList<QPair<quintptr, QString>> none;
     view.show(none, anchor, Qt::BottomEdge);
     QVERIFY(!view.isVisible());
-    QVERIFY(view.slotRectsForTesting().isEmpty());
+    QVERIFY(ThumbnailViewTestApi::slotRects(view).isEmpty());
 }
 
 void ThumbnailViewTest::hover_growsSlotAndPushesNeighbours()
 {
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     const QRect anchor(900, 500, 48, 48);
     const QList<QPair<quintptr, QString>> handles = makeHandles(3);
 
@@ -329,19 +334,19 @@ void ThumbnailViewTest::hover_growsSlotAndPushesNeighbours()
     {
         view.show(handles, anchor, edge);
         MagnifyAnimator* animator = takeOverAnimation(view);
-        const QList<QRect> staticSlots = view.slotRectsForTesting();
+        const QList<QRect> staticSlots = ThumbnailViewTestApi::slotRects(view);
         QCOMPARE(staticSlots.size(), qsizetype(3));
         const QRect staticFrame = view.geometry();
         // 静止布局里悬停槽中心对应的屏幕点：放大过程中光标始终停在这里
         const QPoint staticCursor = view.mapToGlobal(centerOf(staticSlots.at(0)));
 
         sendMouseMove(view, centerOf(staticSlots.at(0)));
-        QCOMPARE(view.hoverSlotForTesting(), qsizetype(0));
+        QCOMPARE(ThumbnailViewTestApi::hoverSlot(view), qsizetype(0));
         settleAnimation(view);
         // 强度收敛到 1：倍率上界等于 kPreviewHoverScale
         QCOMPARE(animator->amount(), 1.0);
 
-        const QList<QRect> grownSlots = view.slotRectsForTesting();
+        const QList<QRect> grownSlots = ThumbnailViewTestApi::slotRects(view);
         QCOMPARE(grownSlots.size(), qsizetype(3));
         QVERIFY2(slotsAreSane(grownSlots, view.size()), "magnified slots must be sane");
 
@@ -400,11 +405,11 @@ void ThumbnailViewTest::hover_growsSlotAndPushesNeighbours()
 
         // 8. 离开：强度回到 0，窗口位置、尺寸与槽矩形逐像素回到静止布局
         sendMouseLeave(view);
-        QCOMPARE(view.hoverSlotForTesting(), qsizetype(-1));
+        QCOMPARE(ThumbnailViewTestApi::hoverSlot(view), qsizetype(-1));
         settleAnimation(view);
         QCOMPARE(animator->amount(), 0.0);
         QCOMPARE(view.geometry(), staticFrame);
-        QCOMPARE(view.slotRectsForTesting(), staticSlots);
+        QCOMPARE(ThumbnailViewTestApi::slotRects(view), staticSlots);
     }
 }
 
@@ -415,12 +420,12 @@ void ThumbnailViewTest::hover_limitsGrowthNearScreenEdge()
     // 右侧只剩 68px。内核会先按侧夹取、把增长全导向右侧，再不够就压低倍率，
     // 而不是让槽重叠或把窗口顶出可用区
     const QRect narrow(0, 0, 700, 1080);
-    view.setScreenAreaForTesting(narrow);
+    ThumbnailViewTestApi::setScreenArea(view, narrow);
     const QRect anchor(60, 900, 48, 48);
     view.show(makeHandles(3), anchor, Qt::BottomEdge);
     MagnifyAnimator* animator = takeOverAnimation(view);
 
-    const QList<QRect> staticSlots = view.slotRectsForTesting();
+    const QList<QRect> staticSlots = ThumbnailViewTestApi::slotRects(view);
     const QRect staticFrame = view.geometry();
     QCOMPARE(staticFrame.left(), narrow.left());
 
@@ -428,7 +433,7 @@ void ThumbnailViewTest::hover_limitsGrowthNearScreenEdge()
     settleAnimation(view);
     QCOMPARE(animator->amount(), 1.0);
 
-    const QList<QRect> grownSlots = view.slotRectsForTesting();
+    const QList<QRect> grownSlots = ThumbnailViewTestApi::slotRects(view);
     QVERIFY2(slotsAreSane(grownSlots, view.size()), "magnified slots must be sane");
     // 仍然放大：单侧余量为 0 只限制方向，不禁止放大
     QVERIFY2(grownSlots.at(0).width() > staticSlots.at(0).width(), "hovered slot must widen");
@@ -441,7 +446,7 @@ void ThumbnailViewTest::hover_limitsGrowthNearScreenEdge()
 void ThumbnailViewTest::click_hitsCurrentSlotRects()
 {
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     const QRect anchor(900, 500, 48, 48);
     const QList<QPair<quintptr, QString>> handles = makeHandles(3);
     view.show(handles, anchor, Qt::BottomEdge);
@@ -450,10 +455,10 @@ void ThumbnailViewTest::click_hitsCurrentSlotRects()
     QSignalSpy spy(&view, &ThumbnailView::slotActivated);
 
     // 悬停最后一个槽并等动画收敛：槽被放大，右下角已经落在静止布局的槽外
-    const QList<QRect> staticSlots = view.slotRectsForTesting();
+    const QList<QRect> staticSlots = ThumbnailViewTestApi::slotRects(view);
     sendMouseMove(view, centerOf(staticSlots.at(2)));
     settleAnimation(view);
-    const QList<QRect> grownSlots = view.slotRectsForTesting();
+    const QList<QRect> grownSlots = ThumbnailViewTestApi::slotRects(view);
     const QRect grown = grownSlots.at(2);
     QVERIFY(grown.width() > staticSlots.at(2).width());
 
@@ -468,10 +473,10 @@ void ThumbnailViewTest::click_hitsCurrentSlotRects()
     // 动画进行中就点：只推进几帧，槽已经长大但还没到峰值，命中仍要读当前帧矩形
     sendMouseLeave(view);
     settleAnimation(view);
-    QCOMPARE(view.animatorForTesting()->amount(), 0.0);
-    sendMouseMove(view, centerOf(view.slotRectsForTesting().at(1)));
+    QCOMPARE(ThumbnailViewTestApi::animator(view)->amount(), 0.0);
+    sendMouseMove(view, centerOf(ThumbnailViewTestApi::slotRects(view).at(1)));
     advanceFrames(view, 6);
-    const QRect middle = view.slotRectsForTesting().at(1);
+    const QRect middle = ThumbnailViewTestApi::slotRects(view).at(1);
     QVERIFY2(middle.width() > staticSlots.at(1).width() + 4,
              "mid-animation slot must already be wider than the static one");
     const QPoint midProbe(middle.x() + middle.width() - 2, centerOf(middle).y());
@@ -485,12 +490,12 @@ void ThumbnailViewTest::click_hitsCurrentSlotRects()
 void ThumbnailViewTest::cursorSpring_keepsMagnifyWhenOvershootingLeftPadding()
 {
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     const QRect anchor(900, 500, 48, 48);
     view.show(makeHandles(3), anchor, Qt::BottomEdge);
     MagnifyAnimator* animator = takeOverAnimation(view);
 
-    const QList<QRect> staticSlots = view.slotRectsForTesting();
+    const QList<QRect> staticSlots = ThumbnailViewTestApi::slotRects(view);
     const QRect staticFrame = view.geometry();
 
     // 先在最后一个槽上放大到收敛
@@ -507,33 +512,34 @@ void ThumbnailViewTest::cursorSpring_keepsMagnifyWhenOvershootingLeftPadding()
         advanceFrames(view, 1);
         QVERIFY2(view.width() > staticFrame.width(),
                  "magnify must not collapse while the cursor spring overshoots");
-        QVERIFY2(view.slotRectsForTesting().at(0).width() >= staticSlots.at(0).width(),
+        QVERIFY2(ThumbnailViewTestApi::slotRects(view).at(0).width() >= staticSlots.at(0).width(),
                  "slot must not shrink below the base width on an overshoot frame");
     }
 
     settleAnimation(view);
     QCOMPARE(animator->amount(), 1.0);
     QVERIFY2(view.width() > staticFrame.width(), "panel must stay grown at the end");
-    QVERIFY2(slotsAreSane(view.slotRectsForTesting(), view.size()), "magnified slots must be sane");
+    QVERIFY2(slotsAreSane(ThumbnailViewTestApi::slotRects(view), view.size()),
+             "magnified slots must be sane");
 }
 
 void ThumbnailViewTest::enterEvent_feedsCursorWithoutMouseMove()
 {
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     const QRect anchor(900, 500, 48, 48);
     view.show(makeHandles(3), anchor, Qt::BottomEdge);
     MagnifyAnimator* animator = takeOverAnimation(view);
 
-    const QList<QRect> staticSlots = view.slotRectsForTesting();
+    const QList<QRect> staticSlots = ThumbnailViewTestApi::slotRects(view);
     // 只发 Enter、不发 mouseMove：面板在静止光标下「长」出来的那条路径
     sendMouseEnter(view, centerOf(staticSlots.at(2)));
-    QCOMPARE(view.hoverSlotForTesting(), qsizetype(2));
+    QCOMPARE(ThumbnailViewTestApi::hoverSlot(view), qsizetype(2));
 
     settleAnimation(view);
     QCOMPARE(animator->amount(), 1.0);
 
-    const QList<QRect> grownSlots = view.slotRectsForTesting();
+    const QList<QRect> grownSlots = ThumbnailViewTestApi::slotRects(view);
     QVERIFY2(slotsAreSane(grownSlots, view.size()), "magnified slots must be sane");
     // 峰值必须落在指针下的槽：Enter 不喂光标的话内核拿默认 0，会放大第 0 槽
     QVERIFY2(grownSlots.at(2).width() > grownSlots.at(1).width(),
@@ -551,44 +557,44 @@ void ThumbnailViewTest::commit_throttlesGeometryAtDwmCadence()
 
     // 参照：关掉节流，逐帧提交，拿到收敛后的几何与槽矩形
     ThumbnailView reference;
-    reference.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(reference, screenArea());
     reference.show(handles, anchor, Qt::BottomEdge);
-    reference.animatorForTesting()->setActive(false);
-    reference.setCommitIntervalForTesting(0);
-    const QPoint hoverPoint = centerOf(reference.slotRectsForTesting().at(2));
+    ThumbnailViewTestApi::animator(reference)->setActive(false);
+    ThumbnailViewTestApi::setCommitInterval(reference, 0);
+    const QPoint hoverPoint = centerOf(ThumbnailViewTestApi::slotRects(reference).at(2));
     sendMouseMove(reference, hoverPoint);
     settleAnimation(reference);
     const QRect grownFrame = reference.geometry();
-    const QList<QRect> grownSlots = reference.slotRectsForTesting();
+    const QList<QRect> grownSlots = ThumbnailViewTestApi::slotRects(reference);
     QVERIFY(grownFrame.width() > kStaticPanelWidth);
     // 亚像素帧不会重复提交：收敛尾段的槽矩形完全相同
-    QVERIFY2(reference.commitCountForTesting() < kSettleSteps,
+    QVERIFY2(ThumbnailViewTestApi::commitCount(reference) < kSettleSteps,
              "sub-pixel frames must not re-commit the geometry");
 
     // 被测：保留默认的 60fps 提交节流，弹簧仍按固定步长跑满 180 帧
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     view.show(handles, anchor, Qt::BottomEdge);
-    view.animatorForTesting()->setActive(false);
+    ThumbnailViewTestApi::animator(view)->setActive(false);
     sendMouseMove(view, hoverPoint);
     settleAnimation(view);
     // 提交次数远小于弹簧帧数：几何没有逐拍 SetWindowPos、DWM 也没有逐拍刷新
-    QVERIFY2(view.commitCountForTesting() < 20,
+    QVERIFY2(ThumbnailViewTestApi::commitCount(view) < 20,
              "geometry commits must be throttled to the DWM composite cadence");
     // 节流窗口里被丢掉的那一帧由一次性定时器补上：最终几何与逐帧提交完全一致
     QTRY_COMPARE_WITH_TIMEOUT(view.geometry(), grownFrame, 2000);
-    QCOMPARE(view.slotRectsForTesting(), grownSlots);
+    QCOMPARE(ThumbnailViewTestApi::slotRects(view), grownSlots);
 }
 
 void ThumbnailViewTest::hide_resetsAnimatorState()
 {
     ThumbnailView view;
-    view.setScreenAreaForTesting(screenArea());
+    ThumbnailViewTestApi::setScreenArea(view, screenArea());
     const QRect anchor(900, 500, 48, 48);
     view.show(makeHandles(3), anchor, Qt::BottomEdge);
     MagnifyAnimator* animator = takeOverAnimation(view);
 
-    const QList<QRect> staticSlots = view.slotRectsForTesting();
+    const QList<QRect> staticSlots = ThumbnailViewTestApi::slotRects(view);
     sendMouseMove(view, centerOf(staticSlots.at(1)));
     settleAnimation(view);
     QCOMPARE(animator->amount(), 1.0);
@@ -599,7 +605,7 @@ void ThumbnailViewTest::hide_resetsAnimatorState()
     view.hide();
     QCOMPARE(animator->amount(), 0.0);
     QCOMPARE(animator->cursor(), 0.0);
-    QVERIFY(view.slotRectsForTesting().isEmpty());
+    QVERIFY(ThumbnailViewTestApi::slotRects(view).isEmpty());
 }
 
 QTEST_MAIN(ThumbnailViewTest)

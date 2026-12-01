@@ -10,9 +10,17 @@
  * 再次启动时新进程把「reveal」消息发给主实例后立即退出，主实例唤出 dock，
  * 不会出现第二个 dock 窗口。
  *
- * 启动时还会做一次自启动对账：配置里开着「开机自启动」就把 HKCU 的 Run 项改写成当前
- * exe 路径（程序换过目录后旧路径会失效），关着就清掉遗留项；失败只记日志，配置读不到
- * 时整个跳过，避免拿默认值误删用户真实打开的自启动项。
+ * 主实例在窗口显示之前做三件与注册表有关的启动工作，顺序不能乱：
+ * 1. 采纳安装器选项：读 MSI 安装向导留下的一次性 `InstallerAutoStart` 值，写进
+ *    `settings.autoStart` 并落盘，然后删值；
+ * 2. 自启动对账：配置里开着「开机自启动」就把 HKCU 的 Run 项改写成当前 exe 路径（程序换过
+ *    目录后旧路径会失效），关着就清掉遗留项。必须排在第 1 步之后，否则对账会按配置里的旧值
+ *    删掉安装器刚写的 Run 值；
+ * 3. 恢复桌面图标：上次没正常退出（崩溃或被结束进程）时可能留下「由 dock 隐藏」的标记，
+ *    先把图标还回去；事件循环结束时（`aboutToQuit`）再恢复一次，兜住不经 `closeEvent` 的退出。
+ *
+ * 第 1、2 步失败只记日志（没有界面可提示），配置读不到时整个跳过，避免拿默认值误删用户真实
+ * 打开的自启动项。
  *
  * @note 高 DPI 在 Qt 6 默认开启，这里只调整分数缩放的取整策略，
  *       避免 125% / 150% 缩放下出现半像素导致的模糊。
@@ -80,6 +88,13 @@ int main(int argc, char* argv[])
     qCInfo(lcApp) << "starting my_dock" << my_dock::core::appVersion();
 
     my_dock::ui::DockWindow dock;
+    // 安装器选项采纳：MSI 安装向导勾选的「开机自启动」以一次性注册表值交接，必须在下面的
+    // 对账之前写进配置，否则对账会按配置里的默认值删掉安装器刚写的 Run 值
+    QString installerError;
+    if (!dock.adoptInstallerOptions(&installerError))
+    {
+        qCWarning(lcApp).noquote() << "adopt installer options failed:" << installerError;
+    }
     // 自启动对账：配置里开着就确保注册表项指向当前 exe（程序换过目录后旧路径会失效），
     // 配置里关着就清掉遗留项。失败没有界面可提示，只记日志；用户开设置窗口改开关时
     // 才会在对话框里看到具体原因
@@ -88,6 +103,15 @@ int main(int argc, char* argv[])
     {
         qCWarning(lcApp).noquote() << "sync autostart failed:" << autoStartError;
     }
+    // 残留的「由 dock 隐藏」标记说明上次没有正常退出（崩溃或被结束进程）：先把桌面图标还回去。
+    // 失败只记日志并保留标记，退出时还会再试
+    dock.restoreHiddenDesktopIcons(u"startup");
+    // 事件循环不经 closeEvent 结束时的兜底；恢复是幂等的，重复触发不会再切换桌面
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &dock,
+                     [&dock]()
+                     {
+                         dock.restoreHiddenDesktopIcons(u"aboutToQuit");
+                     });
     QObject::connect(&single, &KDSingleApplication::messageReceived, &dock,
                      [&dock](const QByteArray& message)
                      {

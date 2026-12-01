@@ -49,6 +49,7 @@ class QShowEvent;
 
 namespace my_dock::widgets
 {
+struct SysMonWidgetTestApi;  ///< 用例专用入口（tests/support/widgets/items/）
 /// 采样与重绘周期（毫秒）：契约 §7 规定 1 Hz。
 inline constexpr qint32 kSysMonRefreshIntervalMs = 1000;
 
@@ -333,28 +334,8 @@ public:
     static WidgetWindow* create(WidgetContext* context);
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 取当前缓存的行（测试用）。
-     * @return 已启用行的副本。
-     */
-    QList<SysMonLine> linesForTesting() const;
-
-    /// @brief 1 Hz 定时器是否在跑（测试用）。
-    bool timerActiveForTesting() const;
-
-    /// @brief 已缓存且非空的图标位图数量（测试用：验证图标缓存真的建起来了）。
-    qsizetype iconCountForTesting() const;
-
-    /**
-     * @brief 某一行的绘制几何是否已经按当前可见行重建过（测试用）。
-     * @param row 行标识。
-     * @return 该行的文本矩形非空时返回 true。
-     * @note 用来抓「行数没变但组合变了、布局没重建」这类回归。
-     */
-    bool layoutReadyForTesting(SysMonRow row) const;
-
-    /// @brief 强制走一次采样 + 重建（测试用，等价于定时器到期）。
-    void refreshForTesting();
+    // 用例专用接口收在 SysMonWidgetTestApi（用例专用入口（tests/support/widgets/items/））。
+    friend struct SysMonWidgetTestApi;
 #endif
 
 protected:

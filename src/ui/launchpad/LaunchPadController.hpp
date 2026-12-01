@@ -29,9 +29,11 @@
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinLoader.hpp"
+#include "wallpaper/client/WallpaperHostSupervisor.hpp"
 
 namespace my_dock::ui
 {
+struct LaunchPadControllerTestApi;  ///< 用例专用入口（tests/support/ui/launchpad/）
 class LaunchPadSettingsDialog;
 class LaunchPadWindow;
 
@@ -97,6 +99,12 @@ public:
     void setRenderFps(qint32 fps);
 
     /**
+     * @brief 正常关闭壁纸辅助进程（发 `host.shutdown`，立即返回）。
+     * @note dock 退出时调用；辅助进程从未拉起过时为空操作。
+     */
+    void shutdownWallpaperHost();
+
+    /**
      * @brief 把用户条目写回配置文件。
      * @note 从未成功读取过配置时直接返回，避免用空集合覆盖用户手改的文件。
      */
@@ -151,19 +159,8 @@ public:
     qsizetype itemCount() const;
 
 #ifdef MYDOCK_TESTING
-    /**
-     * @brief 用例专用：换一个条目配置路径（例如 QTemporaryDir 下的文件）。
-     * @param path 配置文件绝对路径；传空串恢复默认路径。
-     * @note 只换读写器，不重新加载：用例接着调 open() 才读文件，避免读到一半的状态。
-     */
-    void setItemsFilePathForTesting(const QString& path);
-
-    /**
-     * @brief 用例专用：启动台窗口当前的动画定时器步进。
-     * @return 窗口已建时返回它的步进（毫秒）；还没打开过启动台（窗口未建）时返回 -1。
-     * @note 用来验证 setRenderFps() 的两条路径：建窗前暂存、建窗时下发。
-     */
-    qint32 animationFrameIntervalForTesting() const;
+    // 用例专用接口收在 LaunchPadControllerTestApi（tests/support/ui/launchpad/）。
+    friend struct LaunchPadControllerTestApi;
 #endif
 
 signals:
@@ -236,8 +233,11 @@ private:
 
     std::unique_ptr<launcher::LaunchPadItems> m_items;  ///< 用户条目模型（身份全程不变）
     launcher::LaunchPadItemsStore m_store;              ///< 条目配置文件读写器
-    std::unique_ptr<LaunchPadWindow> m_window;          ///< 启动台窗口（独占）
-    Qt::Edge m_dockEdge{Qt::BottomEdge};                ///< dock 停靠边（启动台动画方向）
+    /// 壁纸辅助进程监督者：第一次需要视频 / 场景背景时才创建；声明在窗口之前，
+    /// 保证窗口里的远程播放器先于它销毁
+    std::unique_ptr<wallpaper::WallpaperHostSupervisor> m_wallpaperHost;
+    std::unique_ptr<LaunchPadWindow> m_window;  ///< 启动台窗口（独占）
+    Qt::Edge m_dockEdge{Qt::BottomEdge};        ///< dock 停靠边（启动台动画方向）
     /// 软件绘制帧率（30/60/90/120）：建窗时下发给窗口
     qint32 m_renderFps{60};
     /// 设置面板（非模态、贴启动台左侧滑入滑出）；启动台关闭时一并销毁

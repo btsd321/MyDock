@@ -1,11 +1,12 @@
 /**
  * @file   LaunchPadWindow.hpp
- * @brief  LaunchPad 全屏网格启动器窗口：壁纸背景、实时搜索、流式网格与键盘导航。
+ * @brief  LaunchPad 全屏网格启动器窗口：壁纸背景、流式网格与键盘导航。
  *
  * @details
  * 窗口层只依赖 `launcher::LaunchPadSource` 接口（见 src/launcher/LaunchPadModel.hpp）：
  * 条目、过滤结果与外观设置全部来自数据源，本窗口不扫描开始菜单、不落盘。
- * 因此它可以脱离数据层实现单独编译与测试（tests/LaunchPadWindow_test.cpp 用纯内存假数据源）。
+ * 因此它可以脱离数据层实现单独编译与测试（tests/auto/ui/widget/tst_launchpadwindow.cpp
+ * 用纯内存假数据源）。
  *
  * 布局是「流式自动换行 + 竖向滚动」的单页网格：列数由
  * `放置区域宽度 ÷ 槽位宽度` 自动算出，行数随条目内容增长，没有行列数配置。
@@ -17,8 +18,8 @@
  *   末格），上下键按整行移动；没有相邻格子时保持选中项不动，不回跳到首尾；
  * - Enter / 空格启动选中项，鼠标单击条目同样启动；启动前调用 `source->recordLaunch()`，
  *   启动后发出 entryLaunched()；
- * - 搜索框获得焦点时，上下方向键、滚动键、回车与 Esc 仍用于结果导航（事件过滤器转发），
- *   左右方向键留给光标移动；搜索框为空时左右键也用于选格。
+ * - 没有搜索框：上下方向键、PageUp / PageDown、回车与 Esc 都用于结果导航与启动，
+ *   左右方向键在网格里左右移动选格。
  *
  * 右键菜单与批量编辑（实现见 LaunchPadWindowActions.cpp）：
  * - 空白处菜单：「设置面板」「批量编辑」「添加图标」，分别发出 settingsRequested()、
@@ -61,6 +62,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QImage>
 #include <QList>
 #include <QLoggingCategory>
 #include <QMetaType>
@@ -72,13 +74,19 @@
 #include <QStringList>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include <memory>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "launcher/LaunchPadSlide.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinLoader.hpp"
 #include "ui/common/IconWarmCache.hpp"
 #include "ui/common/UrlDropHandler.hpp"
+#include "ui/launchpad/LaunchPadBackdrop.hpp"
+#include "wallpaper/BackdropPlayer.hpp"
+#include "wallpaper/BackdropResolver.hpp"
+#include "wallpaper/WallpaperTypes.hpp"
 #include "win/shell/IconLoader.hpp"
 
 class QCloseEvent;
@@ -103,6 +111,7 @@ Q_DECLARE_METATYPE(my_dock::launcher::LaunchEntry)
 
 namespace my_dock::ui
 {
+struct LaunchPadWindowTestApi;  ///< 用例专用入口（tests/support/ui/launchpad/）
 /**
  * @brief LaunchPad 全屏网格启动器窗口。
  *
@@ -146,7 +155,7 @@ public:
     qsizetype itemCount() const;
 
     /**
-     * @brief 应用皮肤：替换配色并立即重绘，搜索框占位文字颜色一并更新。
+     * @brief 应用皮肤：替换配色并立即重绘。
      * @param skin 当前生效的皮肤（已叠加用户透明度 / 圆角覆盖）。
      * @note 只取 `colors` 里的配色，网格与滚动条的尺寸仍由本类的布局常量决定，
      *       换肤不会改变布局，因此不需要重算几何或重新预热图标。
@@ -167,209 +176,32 @@ public:
      */
     void setRenderFps(qint32 fps);
 
+    /// 动态背景（视频 / 场景）播放器的创建函数：返回空指针表示该来源当前不可播放。
+    using BackdropPlayerFactory =
+        std::function<wallpaper::BackdropPlayerPtr(const wallpaper::WallpaperDescriptor&)>;
+
+    /**
+     * @brief 设置动态背景播放器的创建函数。
+     * @param factory 创建函数；默认只认静态图片（视频 / 场景返回空指针，回退到系统壁纸）。
+     * @note 上层控制器在这里接入壁纸辅助进程；静态图片不经过它，仍走 `LaunchPadBackdrop`。
+     */
+    void setBackdropPlayerFactory(BackdropPlayerFactory factory);
+
 #if defined(MYDOCK_TESTING)
-    // ---- 测试观察接口：只在定义了 MYDOCK_TESTING 的测试目标里可见 ----
-
-    /**
-     * @brief 获取选中项在过滤结果中的下标。
-     * @return 全局下标；没有选中项时为 -1。
-     */
-    qsizetype selectedIndex() const;
-
-    /**
-     * @brief 用内存条目替换数据源（测试用：不碰真实索引与配置文件）。
-     * @param entries 全量条目列表。
-     * @note 内部建一个只存在于测试目标里的假数据源并 `setSource()` 到它；
-     *       窗口不拥有条目列表之外的任何资源，用例结束时随窗口一起销毁。
-     */
-    void setEntriesForTesting(const QList<launcher::LaunchEntry>& entries);
-
-    /**
-     * @brief 改写假数据源里的外观设置（测试用：不影响真实配置文件）。
-     * @param settings 新设置。
-     * @note 只写设置、不触发额外刷新（数据源尚未绑定时会顺带绑定）；用例自己决定何时
-     *       调用 refresh()，才能断言「改设置后刷新会重绘背景 / 重算放置区域」。
-     */
-    void setSettingsForTesting(const launcher::LaunchPadSettings& settings);
-
-    /**
-     * @brief 当前是否处于批量编辑模式。
-     * @return 批量编辑态返回 true。
-     */
-    bool isBatchEditing() const;
-
-    /**
-     * @brief 构建与 contextMenuEvent 相同内容的右键菜单，但不 exec()。
-     * @param globalIndex 右键命中的条目全局下标；-1（或越界）表示空白处。
-     * @return 新建的菜单，父对象是本窗口；调用方负责释放。
-     * @note 空白处菜单会顺带退出批量编辑（与真实右键一致），因此可以直接
-     *       用 `createContextMenuForTesting(-1)` 断言「空白处右键退出批量编辑」。
-     */
-    QMenu* createContextMenuForTesting(qsizetype globalIndex);
-
-    /**
-     * @brief 窗口坐标命中测试（等价于单击时用的那套判断）。
-     * @param position 窗口坐标。
-     * @return 命中的条目全局下标；未命中返回 -1。
-     */
-    qsizetype hitTestForTesting(const QPoint& position) const;
-
-    /**
-     * @brief 取某个格子（条目下标）的中心点。
-     * @param pageLocalIndex 条目下标（单页布局下与全局下标等价），从 0 开始。
-     * @return 窗口坐标下的格子中心；没有该格子时返回空点。
-     */
-    QPoint cellCenterForTesting(qsizetype pageLocalIndex) const;
-
-    /**
-     * @brief 用例专用：当前竖向滚动偏移（像素，向下滚为正）。
-     */
-    qint32 scrollOffsetForTesting() const;
-
-    /**
-     * @brief 用例专用：最大可滚动偏移（0 表示一屏放得下）。
-     */
-    qint32 maxScrollForTesting() const;
-
-    /**
-     * @brief 用例专用：直接设置滚动偏移（走与滚轮相同的夹取逻辑）。
-     */
-    void setScrollOffsetForTesting(qint32 offset);
-
-    /**
-     * @brief 用例专用：直接开关批量编辑模式（等价于点空白处菜单里的「批量编辑」）。
-     */
-    void setBatchEditingForTesting(bool enabled);
-
-    /**
-     * @brief 用例专用：网格列数（只由放置区域宽度与格子宽度决定，与条目数无关）。
-     */
-    qsizetype gridColumnsForTesting() const;
-
-    /**
-     * @brief 用例专用：放置区域的矩形（窗口坐标）。
-     */
-    QRect gridAreaForTesting() const;
-
-    /**
-     * @brief 用例专用：模拟「右键菜单刚收起」的空白单击屏蔽窗口。
-     * @param milliseconds 从现在起屏蔽多久（0 = 立即恢复）。
-     */
-    void suppressBlankClickForTesting(qint64 milliseconds);
-
-    /**
-     * @brief 取某个条目的批量编辑角标中心点。
-     * @param globalIndex 条目全局下标。
-     * @param editBadge true 取 ✎（编辑）角标，false 取 ✕（删除）角标。
-     * @return 窗口坐标下的角标中心；批量编辑未开启时角标矩形为空，返回 (0, 0)。
-     * @note 调用前先用 isBatchEditing() 确认已进入批量编辑模式。
-     */
-    QPoint badgeCenterForTesting(qsizetype globalIndex, bool editBadge) const;
-
-    /**
-     * @brief 取某个条目的批量编辑角标矩形。
-     * @param globalIndex 条目全局下标。
-     * @param editBadge true 取 ✎（编辑）角标，false 取 ✕（删除）角标。
-     * @return 窗口坐标下的角标矩形；批量编辑未开启或下标越界时返回空矩形。
-     * @note 用例据此在格子里找「不在角标上」的点，从而验证批量编辑只接管角标区域。
-     */
-    QRect badgeRectForTesting(qsizetype globalIndex, bool editBadge) const;
-
-    /**
-     * @brief 用例专用：背景位图的重载次数。
-     * @return reloadBackground() 真正重新生成背景位图的累计次数。
-     * @note 只在 MYDOCK_TESTING 目标里可见：用来断言「设置变化后背景会按新参数重绘」，
-     *       无头平台上壁纸可能取不到，因此也不该用像素颜色做断言。
-     */
-    qint32 backgroundReloadCountForTesting() const;
-
-    /**
-     * @brief 用例专用：当前背景位图的生成键。
-     * @return 缓存键；背景尚未成功生成时为置空串。
-     * @note 键里包含路径、窗口尺寸、像素比与模糊强度（不透明度只在绘制时叠加，
-     *       不进键），用例据此断言「改模糊后键会变、改不透明度后键不变」。
-     */
-    QString backgroundKeyForTesting() const;
-
-    /**
-     * @brief 用例专用：最近一次绘制壁纸时用的背景不透明度。
-     * @return 0–100 的百分比；最近一次绘制走的是「无壁纸 → 深色渐变」兜底时返回 -1。
-     * @note 只在 MYDOCK_TESTING 目标里可见，供用例在 `grab()` 后断言「绘制确实用了新
-     *       不透明度」；生产代码不读它。
-     */
-    qint32 lastPaintedBackgroundOpacityForTesting() const;
-
-    /**
-     * @brief 用例专用：右侧滚动条轨道矩形（窗口坐标）。
-     * @return 轨道矩形；内容一屏放得下时为空矩形。
-     */
-    QRect scrollBarRectForTesting() const;
-
-    /**
-     * @brief 取网格区内一个确定不属于任何格子与角标的空白点。
-     * @return 窗口坐标下的空白点；找不到时退回网格区中心。
-     */
-    QPoint blankPointForTesting() const;
-
-    /**
-     * @brief 用例专用：外部拖动当前的插入下标。
-     * @return 插入下标（0..条目数）；没有外部拖拽或占位已收回时返回 -1。
-     */
-    qint32 dropInsertionIndexForTesting() const;
-
-    /**
-     * @brief 用例专用：让位动画进度。
-     * @return 0（未让位）..1（条目已整体后移一格）。
-     */
-    qreal dropAnimationProgressForTesting() const;
-
-    /**
-     * @brief 用例专用：动画定时器的当前步进间隔。
-     * @return 入场 / 拖入让位定时器共用的间隔（毫秒）；两者本应一致。
-     * @note setRenderFps() 只改间隔，用例据此断言 30/60/90/120 映射到 33/16/11/8ms。
-     */
-    qint32 animationFrameIntervalForTesting() const;
-
-    /**
-     * @brief 用例专用：当前虚线占位格的矩形。
-     * @return 窗口坐标下的占位格；没有预览态时为空矩形。
-     */
-    QRect dropPreviewCellRectForTesting() const;
-
-    /**
-     * @brief 用例专用：某个条目当前的绘制矩形（含让位插值）。
-     * @param index 条目下标。
-     * @return 绘制矩形；越界或没有该格子时为空矩形。
-     */
-    QRect drawnCellRectForTesting(qsizetype index) const;
-
-    /**
-     * @brief 用例专用：当前绘制裁剪区（预览期间比放置区域向下多一格）。
-     * @return 窗口坐标下的绘制范围。
-     */
-    QRect dropPaintAreaForTesting() const;
-
-    /// 用例专用：显式打开波浪动画（测试构建默认关闭，避免干扰鼠标坐标用例）
-    void setSlideAnimationEnabledForTesting(bool enabled);
-    /// 用例专用：当前是否在播放入场 / 退场动画
-    bool slideAnimationActiveForTesting() const;
-    /// 用例专用：冻结动画进度后读取某格可见度（1 = 在位，0 = 完全滑出）
-    qreal cellSlideVisibilityForTesting(qsizetype index) const;
-    /// 用例专用：把动画时间推进到指定毫秒（不依赖真实等待）
-    void setSlideElapsedForTesting(qint64 ms);
-    /// 用例专用：某一格当前的滑入/滑出位移
-    QPoint cellSlideOffsetForTesting(qsizetype index) const;
+    // 用例专用接口全部收在 LaunchPadWindowTestApi（tests/support/ui/launchpad/）：这里只保留
+    // 友元，生产构建没有 MYDOCK_TESTING，连这一行也不编译。
+    friend struct LaunchPadWindowTestApi;
 #endif  // MYDOCK_TESTING
 
 public slots:
     /**
      * @brief 按光标所在屏幕铺满显示启动台。
-     * @note 与直接 show() 等价，只是额外保证焦点落在搜索框上。
+     * @note 与直接 show() 等价，只是额外保证窗口拿到键盘焦点。
      */
     void showOnCursorScreen();
 
     /**
-     * @brief 按全量索引重建视图：清空搜索、回到顶部、重新预热图标，并按新设置刷新背景。
+     * @brief 按全量索引重建视图：回到顶部、重新预热图标，并按新设置刷新背景。
      */
     void refresh();
 
@@ -408,7 +240,7 @@ signals:
      * @brief 用户把外部文件 / 快捷方式拖进启动台并松手。
      * @param paths 去重后的本地路径（保持拖拽里的顺序），由 UrlDropHandler 判定过存在性。
      * @param insertionIndex 插入下标（0..当前条目数）：新条目出现在该下标处，
-     *        等于条目数表示追加到末尾。按窗口当前展示顺序给出（搜索过滤生效时是过滤结果下标）。
+     *        等于条目数表示追加到末尾。按窗口当前展示顺序给出（即当前过滤结果里的下标）。
      * @note 窗口不改数据：接收方负责建条目、去重与落盘，然后 refresh()。
      */
     void entriesDropped(const QStringList& paths, qint32 insertionIndex);
@@ -447,7 +279,7 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
     /**
-     * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并把焦点交给搜索框。
+     * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并让窗口拿到键盘焦点。
      * @param event 显示事件。
      */
     void showEvent(QShowEvent* event) override;
@@ -477,15 +309,15 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
 
     /**
-     * @brief 更新悬停高亮。
-     * @param event 鼠标移动事件。
-     */
-    /**
      * @brief 左键按下：记下拖动起点，超过阈值后进入拖动排序。
      * @param event 鼠标事件。
      */
     void mousePressEvent(QMouseEvent* event) override;
 
+    /**
+     * @brief 更新悬停高亮；按住左键移动时更新拖动落点并重绘拖动脏区。
+     * @param event 鼠标移动事件。
+     */
     void mouseMoveEvent(QMouseEvent* event) override;
 
     /**
@@ -505,13 +337,6 @@ protected:
      * @param event 滚轮事件。
      */
     void wheelEvent(QWheelEvent* event) override;
-
-    /**
-     * @brief 搜索框的键盘事件转发：方向键 / PageUp / PageDown / 回车 / Esc 交给窗口处理。
-     * @param watched 事件目标，只处理搜索框。
-     * @param event 事件对象。
-     * @return 已处理返回 true，其余交回默认实现。
-     */
 
 private:
     /**
@@ -553,8 +378,20 @@ private:
      * @brief 按条目数（外部拖入预览期间再多一格）重算内容高度、可滚动范围、排版原点与滚动条。
      * @note 条目数或预览插入下标变化后调用；预览期间多算的一格保证被让位的末行与
      *       末尾追加位的占位格都在可绘制、可滚动范围内。
+     * @note 开头会重建槽位缓存（见 `rebuildSlotCache()`）：`indexAt()` / `insertionIndexAt()`
+     *       依赖它，因此条目集合变化后必须调用本函数。
      */
     void updateContentExtent();
+
+    /**
+     * @brief 重建「槽位 → 条目下标」缓存与已占槽位列表。
+     * @note 命中测试与拖入落点都按槽位查表：条目可以占用不连续的槽位（中间留空），
+     *       但每次鼠标移动都扫一遍全表会让命中退化成 O(n)。
+     * @note 缓存内容只依赖条目集合，但调用点在每次 `updateContentExtent()` 开头：该函数由
+     *       `updateLayout()`（每次 resize）与拖入预览路径反复触发，重建是 O(n) 的列表写入，
+     *       换来命中与落点的 O(1)。
+     */
+    void rebuildSlotCache();
 
     /**
      * @brief 当前绘制裁剪区：放置区域，外部拖入预览期间向下多一格。
@@ -582,6 +419,45 @@ private:
     void reloadBackground();
 
     /**
+     * @brief 刷新静态背景位图（路径为空时清掉位图）。
+     * @param path 图片路径。
+     * @param blur 模糊强度（已夹到合法区间）。
+     */
+    void refreshStaticBackdrop(const QString& path, qint32 blur);
+
+    /**
+     * @brief 启动或更新动态背景播放器。
+     * @param descriptor 视频或场景描述。
+     * @param key 描述的身份键（同一来源只建一次播放器）。
+     * @param blur 模糊强度。
+     * @return 播放器在工作（或正在等首帧）返回 true；创建 / 启动失败返回 false。
+     */
+    bool startDynamicBackdrop(const wallpaper::WallpaperDescriptor& descriptor, const QString& key,
+                              qint32 blur);
+
+    /// @brief 释放动态背景播放器与它的最新帧。
+    void stopDynamicBackdrop();
+
+    /**
+     * @brief 帧轮询：取播放器的最新帧；播放器失败时回退到系统壁纸。
+     * @note 入场动画期间只接收第一帧，动画结束后才连续更新。
+     */
+    void pollBackdropFrame();
+
+    /**
+     * @brief 当前窗口对应的播放参数。
+     * @param blur 模糊强度。
+     * @return 逻辑尺寸、像素比、模糊与帧率上限。
+     */
+    wallpaper::PlaybackSpec backdropSpec(qint32 blur) const;
+
+    /**
+     * @brief 启动台所在显示器在 Windows 枚举顺序里的序号（选 Wallpaper Engine 的对应显示器）。
+     * @return 序号；取不到屏幕时为 0。
+     */
+    qint32 backdropMonitorIndex() const;
+
+    /**
      * @brief 排入一次分帧图标预热：从第一个条目开始，每轮最多解析一批。
      * @note 会在开始新一轮预热前做两件事：把解析失败留下的空位图剔除（给失败条目
      *       一次重试机会，频率受用户动作限制而不是每帧重试）、检查缓存上限，
@@ -596,13 +472,6 @@ private:
      *       下一轮预热时被剔除重试；缓存达到上限就结束本轮，剩余格子保持占位。
      */
     void warmIconBatch();
-
-    /**
-     * @brief 计算某个格子的矩形。
-     * @param pageLocalIndex 条目下标（单页布局下与全局下标等价），从 0 开始。
-     * @return 格子矩形（窗口坐标）。
-     */
-    QRect cellRect(qsizetype pageLocalIndex) const;
 
     /**
      * @brief 按当前绘制范围与滚动偏移，把条目排成「自动换行」的流式布局。
@@ -644,7 +513,7 @@ private:
      * @brief 命中测试：给出窗口坐标下的条目全局下标。
      * @param position 窗口坐标。
      * @return 全局下标；未命中或落在网格外返回 -1。
-     * @note 动画期间格子在平移，绘制坐标与 cellRect() 不一致，因此一律判为未命中。
+     * @note 动画期间格子在平移，绘制坐标与静止矩形不一致，因此一律判为未命中。
      */
     qsizetype indexAt(const QPoint& position) const;
 
@@ -763,7 +632,7 @@ private:
     void repaintDragArea();
 
     /**
-     * @brief 应用搜索词：调用数据源过滤、清空选中并刷新视图。
+     * @brief 应用过滤词（当前只以空串调用，等价于展示全量）：调用数据源过滤、清空选中并刷新视图。
      * @param query 查询词；空串表示全部条目。
      */
     void applyFilter(const QString& query);
@@ -893,15 +762,9 @@ private:
      */
     void launchEntry(const launcher::LaunchEntry& entry);
 
-    /**
-     * @brief 取网格区内一个不属于任何格子与角标的空白点。
-     * @return 窗口坐标；网格铺满找不到空白时退回网格区中心。
-     */
-    QPoint blankAreaPoint() const;
-
     launcher::LaunchPadSource* m_source{nullptr};  ///< 数据源；不拥有所有权
 #if defined(MYDOCK_TESTING)
-    /// 注入条目的内存数据源（仅测试目标）：setEntriesForTesting() 用它顶替真实数据源
+    /// 注入条目的内存数据源（仅测试目标）：setEntries() 用它顶替真实数据源
     std::unique_ptr<launcher::LaunchPadSource> m_testSource;
     qint32 m_backgroundReloadCount{0};  ///< 背景真正重新生成过几次（仅测试目标读）
     /// 最近一次绘制壁纸时叠加的不透明度（仅测试目标读；-1 表示最近一次绘制没有壁纸）
@@ -912,17 +775,36 @@ private:
     IconWarmCache m_iconCache;
     /// 用户从系统多图标里选定的那一个（按条目 id 索引；仅 iconIndex >= 0 且无自定义图标时使用）
     QHash<QString, QPixmap> m_indexedIcons;
-    QPixmap m_background;     ///< 壁纸背景位图（按窗口尺寸与像素比生成）
-    QString m_backgroundKey;  ///< 背景位图的生成键，用于判断缓存是否失效
+    /// 壁纸背景位图与其生成键（缓存规则见 LaunchPadBackdrop.hpp）
+    LaunchPadBackdrop m_backdrop;
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
+    /// 背景来源判定用的探测函数（自定义背景 → Wallpaper Engine → 系统壁纸）
+    wallpaper::BackdropProbes m_backdropProbes;
+    /// 动态背景播放器的创建函数（见 setBackdropPlayerFactory）
+    BackdropPlayerFactory m_playerFactory;
+    /// 动态背景播放器（视频 / 场景）；静态图片时为空
+    wallpaper::BackdropPlayerPtr m_player;
+    QString m_playerKey;         ///< 当前播放器对应来源的身份键
+    QString m_failedDynamicKey;  ///< 播放失败过的来源键：同一来源不再重试，直接用系统壁纸
+    /// 动态背景的最新帧（降采样尺寸，绘制时平滑放大到窗口）；首帧到达前为空
+    QImage m_backdropFrame;
+    /// 动态背景帧轮询定时器（间隔 = 1000 / 帧率上限）
+    QTimer m_framePollTimer;
+    /// 动态背景帧率上限：不超过绘制帧率与 kDefaultBackdropMaxFps
+    qint32 m_backdropMaxFps{wallpaper::kDefaultBackdropMaxFps};
     QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
+    /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
+    QHash<qint32, qsizetype> m_slotToIndex;
+    /// 已被占用的槽位，升序；拖入落点计算直接用它，不再逐次扫描条目
+    QList<qint32> m_occupiedSlots;
+    qint32 m_maxSlot{-1};  ///< 最大已占槽位；内容高度按它算（-1 表示没有条目）
 
-    qsizetype m_warmCursor{0};              ///< 分帧预热游标：下一个待预热的条目下标
-    bool m_warmScheduled{false};            ///< 是否已经排入下一批预热，避免重复排队
-    bool m_backgroundFailureLogged{false};  ///< 本轮壁纸失败是否已记过警告，避免重试刷屏
-    qsizetype m_selected{-1};               ///< 选中项在过滤结果中的下标，-1 表示无
-    qsizetype m_hoverIndex{-1};             ///< 悬停项在过滤结果中的下标，-1 表示无
+    qsizetype m_warmCursor{0};    ///< 分帧预热游标：下一个待预热的条目下标
+    bool m_warmScheduled{false};  ///< 是否已经排入下一批预热，避免重复排队
+
+    qsizetype m_selected{-1};    ///< 选中项在过滤结果中的下标，-1 表示无
+    qsizetype m_hoverIndex{-1};  ///< 悬停项在过滤结果中的下标，-1 表示无
     /// 是否处于批量编辑模式：图标右上角画 ✕ / ✎ 角标，角标优先于图标本体命中
     bool m_batchEditing{false};
     /// 数据源的全量索引是否非空：决定空态文案是「右键空白处添加图标」还是「没有匹配的应用」
@@ -971,13 +853,8 @@ private:
     QElapsedTimer m_dropAnimationClock;
     qint64 m_dropLastTickMs{0};  ///< 上一帧的时间戳（毫秒，相对 m_dropAnimationClock）
 
-    /// 入场 / 退场波浪动画的阶段
-    enum class SlidePhase
-    {
-        Idle,     ///< 没有动画
-        Opening,  ///< 正在滑入
-        Closing,  ///< 正在滑出，结束后才真正 hide
-    };
+    /// 入场 / 退场波浪动画的阶段（定义在 launcher/LaunchPadSlide.hpp，与纯计算共用一份）
+    using SlidePhase = launcher::SlidePhase;
 
     /// 启动滑入或滑出：opening=true 入场，false 退场（先快照当前可见度再反向）
     void startSlideAnimation(bool opening);
@@ -1004,7 +881,7 @@ private:
     bool m_slidePending{false};
     Qt::Edge m_dockEdge{Qt::BottomEdge};  ///< dock 停靠边，决定滑动方向
 #ifdef MYDOCK_TESTING
-    bool m_slideAnimationEnabledForTesting{false};  ///< 测试里显式打开波浪动画
+    bool m_testSlideAnimationEnabled{false};  ///< 测试里显式打开波浪动画
 #endif
 
     /// 按下时是否落在空白处：只有空白按下、空白松开才算「点空白」
@@ -1015,9 +892,7 @@ private:
     QElapsedTimer m_blankClickGuard;
     qint64 m_blankClickSuppressMs{0};
     QSize m_cellSize;               ///< 单个格子的尺寸
-    QSize m_gridGap;                ///< 格子之间的横纵间距
     QPoint m_gridOrigin;            ///< 第一个格子的左上角
-    QSize m_gridSize;               ///< 整个网格的尺寸
     qint32 m_effectiveIconSize{0};  ///< 布局阶段按可用区缩小后的图标边长
 
     /// 当前皮肤（只用配色）；默认取内置 Default，避免默认构造的无效色导致整屏不绘制
@@ -1058,13 +933,8 @@ private:
     static constexpr qint32 kDropShiftDurationMs = 140;
     /// 让位动画帧间隔（毫秒）：约 60fps，和现有拖动重绘同一量级。
     static constexpr qint32 kDropAnimationFrameMs = 16;
-    /// 启动台滑入/滑出：单格动画时长 350ms、逐格延迟 25ms（延迟总量封顶 400ms）
-    static constexpr qint32 kSlideCellDurationMs = 350;
-    static constexpr qint32 kSlideCellStaggerMs = 25;
-    /// 波浪动画帧间隔（毫秒）
+    /// 波浪动画帧间隔（毫秒）。单格时长 / 逐格延迟 / 延迟上限见 launcher/LaunchPadSlide.hpp
     static constexpr qint32 kSlideFrameMs = 16;
-    /// 逐格延迟总量上限（毫秒）：条目很多时也把整段入场控制在 ~0.75 秒
-    static constexpr qint32 kMaxSlideStaggerMs = 400;
     /// 外部拖入预览比真实条目多占的格子数：让位要整体后移一格，末尾还要留一格放占位。
     static constexpr qsizetype kPreviewExtraCells = 1;
 };

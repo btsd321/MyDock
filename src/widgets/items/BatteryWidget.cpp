@@ -167,24 +167,6 @@ WidgetWindow* BatteryWidget::create(WidgetContext* context)
     return new BatteryWidget(context);
 }
 
-#ifdef MYDOCK_TESTING
-bool BatteryWidget::isWatchingPower() const
-{
-    return m_watcher.isActive();
-}
-
-void BatteryWidget::applySampleForTesting(const win::PowerStatusSample& sample)
-{
-    // 直接走真实刷新链路：用例因此验证的就是线上路径，而不是另写一份排版
-    refreshDisplay(sample);
-}
-
-BatteryDisplay BatteryWidget::displayForTesting() const
-{
-    return m_display;
-}
-#endif
-
 void BatteryWidget::applySettings(const QJsonObject& settings)
 {
     if (isDisposed())

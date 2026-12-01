@@ -24,7 +24,6 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileInfo>
 #include <QIcon>
 #include <QMenu>
@@ -36,6 +35,8 @@
 #include <memory>
 #include <utility>
 
+#include "core/LaunchTarget.hpp"
+#include "core/PathText.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
@@ -61,12 +62,12 @@ constexpr qint32 kBadgeGlyphAlpha = 240;
  * @brief 判断启动目标是不是可以「在资源管理器里定位」的本地路径。
  * @param target 条目启动目标。
  * @return 是本地绝对路径（盘符或 UNC）返回 true；URI（http / steam / mailto 等）返回 false。
- * @note 判据与 `activateEntry()` 打开目标时用的同一套（QFileInfo::isAbsolute），
+ * @note 判据与 `launchEntry()` 打开目标时共用 `core::analyzeLaunchTarget()`，
  *       这样「打开的」和「定位的」不会出现一个能用一个不能用的偏差。
  */
 bool isLocalTarget(const QString& target)
 {
-    return !target.isEmpty() && QFileInfo(target).isAbsolute();
+    return core::analyzeLaunchTarget(target).kind == core::LaunchTargetKind::LocalPath;
 }
 
 /**
@@ -82,7 +83,7 @@ void revealInExplorer(const QString& target)
     {
         return;
     }
-    const QString nativePath = QDir::toNativeSeparators(QFileInfo(target).absoluteFilePath());
+    const QString nativePath = core::toUserPath(QFileInfo(target).absoluteFilePath());
     if (!QProcess::startDetached(QStringLiteral("explorer.exe"),
                                  QStringList{QStringLiteral("/select,"), nativePath}))
     {
@@ -175,8 +176,9 @@ void LaunchPadWindow::contextMenuEvent(QContextMenuEvent* event)
 QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
 {
     // 空白处弹菜单视为「结束批量编辑」：用户点了空白处就是要收工，角标随之消失。
-    // 放在这里而不是 contextMenuEvent 里，测试就可以直接用 createContextMenuForTesting(-1)
-    // 覆盖这条规则，不必真的 exec() 一个会阻塞事件循环的菜单
+    // 放在这里而不是 contextMenuEvent 里，用例就可以直接用
+    // LaunchPadWindowTestApi::createContextMenu(window, -1) 覆盖这条规则，不必真的 exec()
+    // 一个会阻塞事件循环的菜单
     const bool blankArea = globalIndex < 0 || globalIndex >= m_filtered.size();
     if (blankArea)
     {
@@ -184,11 +186,8 @@ QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
     }
 
     auto* menu = new QMenu(this);
-    // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，与 DockWindow 的处理一致：
-    // 缺这两个标志时 Windows 会用窗口底色填满圆角，alpha 也不参与合成
-    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint |
-                         Qt::NoDropShadowWindowHint);
-    menu->setAttribute(Qt::WA_TranslucentBackground);
+    // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，外壳统一由 MenuTheme 设置
+    applyMenuChrome(*menu);
     menu->setStyleSheet(menuStyleSheet(m_skin));
     menu->setMinimumWidth(menuMinimumWidth());
 
@@ -303,7 +302,7 @@ qint32 LaunchPadWindow::badgeExtent() const
 
 QRect LaunchPadWindow::entryIconRect(qsizetype pageLocalIndex) const
 {
-    // 走 drawnCellRect 而不是 cellRect：拖动时图标要跟着格子一起平移
+    // 走 drawnCellRect 而不是 flowCellRect：拖动 / 让位时图标要跟着格子一起平移
     const QRect cell = drawnCellRect(pageLocalIndex);
     if (cell.isEmpty())
     {
@@ -410,9 +409,10 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     }
 
     // 本地绝对路径用 fromLocalFile（走 shell 的默认打开方式），URI 原样交给 QUrl
-    const QFileInfo info(entry.target);
-    const QUrl url =
-        info.isAbsolute() ? QUrl::fromLocalFile(info.absoluteFilePath()) : QUrl(entry.target);
+    const core::LaunchTarget target = core::analyzeLaunchTarget(entry.target);
+    const QUrl url = target.kind == core::LaunchTargetKind::LocalPath
+                         ? QUrl::fromLocalFile(QFileInfo(target.text).absoluteFilePath())
+                         : QUrl(target.text);
     qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
     if (!QDesktopServices::openUrl(url))
     {
@@ -427,177 +427,4 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     close();
 }
 
-QPoint LaunchPadWindow::blankAreaPoint() const
-{
-    // 网格整体在可用区居中，条目不满一页时左上角一定是空白；
-    // 先试这个点，命中不到（极端布局：网格铺满）再按 8px 步长扫描整个网格区
-    const QPoint preferred = m_gridArea.topLeft() + QPoint(2, 2);
-    const auto isEmptyAt = [this](const QPoint& candidate)
-    {
-        return indexAt(candidate) < 0 && badgeAt(candidate).globalIndex < 0;
-    };
-    if (m_gridArea.contains(preferred) && isEmptyAt(preferred))
-    {
-        return preferred;
-    }
-
-    for (qint32 y = m_gridArea.top(); y <= m_gridArea.bottom(); y += 8)
-    {
-        for (qint32 x = m_gridArea.left(); x <= m_gridArea.right(); x += 8)
-        {
-            const QPoint candidate(x, y);
-            if (isEmptyAt(candidate))
-            {
-                return candidate;
-            }
-        }
-    }
-    return m_gridArea.center();
-}
-
-#if defined(MYDOCK_TESTING)
-namespace
-{
-/**
- * @brief 测试用内存数据源：把注入的条目列表当作全量索引。
- *
- * @details 窗口层只认 `launcher::LaunchPadSource` 接口，因此用例可以完全不碰真实数据层
- *          （不做开始菜单扫描、不写配置文件）就把条目塞进窗口。
- * @note 只在定义了 MYDOCK_TESTING 的测试目标里编译；生产目标没有该宏。
- */
-class StubLaunchPadSource final : public launcher::LaunchPadSource
-{
-public:
-    /**
-     * @brief 替换全量条目。
-     * @param entries 新条目列表。
-     */
-    void setEntries(const QList<launcher::LaunchEntry>& entries)
-    {
-        m_entries = entries;
-    }
-
-    QList<launcher::LaunchEntry> entries() const override
-    {
-        return m_entries;
-    }
-
-    QList<launcher::LaunchEntry> filter(const QString& query) const override
-    {
-        const QString keyword = query.trimmed();
-        if (keyword.isEmpty())
-        {
-            return m_entries;
-        }
-        QList<launcher::LaunchEntry> matched;
-        for (const launcher::LaunchEntry& entry : m_entries)
-        {
-            if (entry.name.contains(keyword, Qt::CaseInsensitive))
-            {
-                matched.append(entry);
-            }
-        }
-        return matched;
-    }
-
-    const launcher::LaunchPadSettings& settings() const override
-    {
-        return m_settings;
-    }
-
-    /**
-     * @brief 替换外观设置（用例改背景 / 放置区域后调用 refresh() 生效）。
-     * @param settings 新设置。
-     */
-    void setSettings(const launcher::LaunchPadSettings& settings)
-    {
-        m_settings = settings;
-    }
-
-    void recordLaunch(const QString& id) override
-    {
-        m_launchedIds.append(id);
-    }
-
-private:
-    launcher::LaunchPadSettings m_settings;  ///< 外观设置（默认图标 72、放置区域 80%）
-    QList<launcher::LaunchEntry> m_entries;  ///< 注入的条目
-    QStringList m_launchedIds;               ///< recordLaunch 依次记录的条目 id
-};
-}  // namespace
-
-void LaunchPadWindow::setEntriesForTesting(const QList<launcher::LaunchEntry>& entries)
-{
-    if (m_testSource == nullptr)
-    {
-        m_testSource = std::make_unique<StubLaunchPadSource>();
-    }
-    static_cast<StubLaunchPadSource*>(m_testSource.get())->setEntries(entries);
-    setSource(m_testSource.get());
-}
-
-void LaunchPadWindow::setSettingsForTesting(const launcher::LaunchPadSettings& settings)
-{
-    // 只改假数据源里的设置、不主动刷新：用例自己决定何时调 refresh()，
-    // 才能断言「设置变化后刷新会重绘背景 / 重算版面」这条路径。
-    // 若调用方还没注入条目，这里补建 stub 并立即绑定；已经绑定了别的数据源时
-    // 明确拒绝，避免把真实模型 / 用例自己的 FakeSource 替换成一个空 stub、把条目丢掉
-    if (m_source != nullptr && m_source != m_testSource.get())
-    {
-        qCWarning(lcLaunchpad)
-            << "setSettingsForTesting ignored: window is bound to another source";
-        return;
-    }
-    if (m_testSource == nullptr)
-    {
-        m_testSource = std::make_unique<StubLaunchPadSource>();
-    }
-    static_cast<StubLaunchPadSource*>(m_testSource.get())->setSettings(settings);
-    if (m_source == nullptr)
-    {
-        setSource(m_testSource.get());
-    }
-}
-
-bool LaunchPadWindow::isBatchEditing() const
-{
-    return m_batchEditing;
-}
-
-QMenu* LaunchPadWindow::createContextMenuForTesting(qsizetype globalIndex)
-{
-    return createContextMenu(globalIndex);
-}
-
-qsizetype LaunchPadWindow::hitTestForTesting(const QPoint& position) const
-{
-    return indexAt(position);
-}
-
-QPoint LaunchPadWindow::cellCenterForTesting(qsizetype pageLocalIndex) const
-{
-    return cellRect(pageLocalIndex).center();
-}
-
-QPoint LaunchPadWindow::badgeCenterForTesting(qsizetype globalIndex, bool editBadge) const
-{
-    return badgeRectForTesting(globalIndex, editBadge).center();
-}
-
-QRect LaunchPadWindow::badgeRectForTesting(qsizetype globalIndex, bool editBadge) const
-{
-    // 单页布局：全局下标就是页内下标
-    const qsizetype local = globalIndex;
-    if (local < 0)
-    {
-        return {};
-    }
-    return badgeRect(local, editBadge ? BadgeKind::Edit : BadgeKind::Delete);
-}
-
-QPoint LaunchPadWindow::blankPointForTesting() const
-{
-    return blankAreaPoint();
-}
-#endif  // MYDOCK_TESTING
 }  // namespace my_dock::ui

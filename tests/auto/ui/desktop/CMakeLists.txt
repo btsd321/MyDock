@@ -13,8 +13,12 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/render/SkinPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockAction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockVisibilityController.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/ModalScope.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWidgetHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockAppearanceSync.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockFramePacer.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDropAnimation.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDropController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp
@@ -24,6 +28,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystem.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DropIndicatorPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FrameTimingProbe.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp
@@ -45,6 +50,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadItemJson.cpp
                ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadGrid.cpp
@@ -58,13 +64,13 @@ mydock_add_test(
                # ThumbnailView 的悬停放大走统一动画器：本目标不链 my_dock_ui，
                # 必须自己重编 MagnifyAnimator.cpp（也是 MYDOCK_TESTING 版本）
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp
-               ${CMAKE_SOURCE_DIR}/src/widgets/host/HostSupervisor.cpp
-               ${CMAKE_SOURCE_DIR}/src/widgets/host/HostProtocolChannel.cpp
-               ${CMAKE_SOURCE_DIR}/src/widgets/host/HostConnection.cpp
-               ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetCodec.cpp
+               ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostSupervisor.cpp
+               ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostConnection.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+               ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/AppBar.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/DesktopIcons.cpp
+               ${CMAKE_SOURCE_DIR}/src/win/shell/DesktopIconsGuard.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/DesktopWallpaper.cpp
                ${CMAKE_SOURCE_DIR}/src/win/input/GlobalHotkey.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/IconLoader.cpp

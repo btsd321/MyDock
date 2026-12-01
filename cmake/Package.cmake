@@ -1,7 +1,7 @@
 # 打包：ZIP 便携包与 MSI 安装包（CPack）。
 #
 # 取舍与产物约定见 docs/packaging.md。要点：
-# - 运行时文件（两个 exe、Qt/VC DLL、插件目录）由 scripts/package.ps1 先整理到
+# - 运行时文件（三个 exe、Qt/VC DLL、插件目录）由 scripts/package.ps1 先整理到
 #   build/<preset>/package/，这里只声明「把这个目录整体装进包」。CPack 的 WIX
 #   generator 据此自动生成组件与文件表，不手写 .wxs、也不维护文件清单；
 # - 安装范围 perUser：默认 %LOCALAPPDATA%\my_dock，不需要管理员；安装向导仍然带
@@ -50,11 +50,20 @@ set(CPACK_WIX_INSTALL_SCOPE "perUser")
 # WiX 4 的 Scope="perUser" 生成的组件 keypath 已经是 HKCU；再手写这两个属性会让
 # Windows Installer 在启动时按「双作用域包」处理，反而把 ALLUSERS 折叠掉、按机器
 # 上下文安装（ARP 写 HKLM、卸载清不掉文件）。纯 per-user 包不需要这两个属性。
-set(CPACK_WIX_UI_REF "WixUI_InstallDir")
+# 安装向导：在 WixUI_InstallDir 的流程上，于「目标文件夹」页之后插入「安装选项」页
+# （桌面快捷方式、开机自启动）。界面、条件组件与卸载自定义动作都在
+# cmake/wix-installer-options.wxs.in 里，经 CPACK_WIX_EXTRA_SOURCES 编进 MSI。
+set(CPACK_WIX_UI_REF "MyDockUI_InstallDir")
+# 卸载自定义动作 DLL 嵌进 MSI 的 Binary 表：Ninja 单配置生成器下产物位置固定
+# （src/installer/CMakeLists.txt），打包前由 scripts/package.ps1 断言它存在。
+set(MYDOCK_UNINSTALL_DLL "${CMAKE_BINARY_DIR}/installer/my_dock_uninstall.dll")
+configure_file("${CMAKE_SOURCE_DIR}/cmake/wix-installer-options.wxs.in"
+               "${CMAKE_BINARY_DIR}/generated/my_dock/wix-installer-options.wxs" @ONLY)
+set(CPACK_WIX_EXTRA_SOURCES "${CMAKE_BINARY_DIR}/generated/my_dock/wix-installer-options.wxs")
 set(CPACK_WIX_PROGRAM_MENU_FOLDER "my_dock")
-# MSI 产品图标由 scripts/package.ps1 在打包前从 assets/icons/app/app-launcher.png 生成
-# （WiX 的 Icon 只接受 .ico，仓库里不再单独保存一份 .ico）
-set(CPACK_WIX_PRODUCT_ICON "${CMAKE_BINARY_DIR}/package-icon.ico")
+# MSI 产品图标（「设置 → 应用」里的图标）复用 exe 嵌入的同一份多尺寸 ICO：构建时由
+# cmake/AppIcon.cmake 生成，不入库。WiX 的 Icon 只接受 .ico
+set(CPACK_WIX_PRODUCT_ICON "${MYDOCK_APP_ICON}")
 # 安装界面语言：取第一个存在的翻译；zh-CN 不可用时回落到 en-US。
 set(CPACK_WIX_CULTURES "zh-CN;en-US")
 set(CPACK_WIX_PROPERTY_ARPCOMMENTS "Windows 桌面 Dock")

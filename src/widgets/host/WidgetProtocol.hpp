@@ -1,33 +1,36 @@
 /**
  * @file   WidgetProtocol.hpp
- * @brief  小部件宿主 IPC 协议：版本、方法名、错误码、消息结构与编解码器接口。
+ * @brief  小部件宿主的业务协议：版本、方法表、业务错误码、管道与令牌约定。
  *
  * @details
- * dock（`my_dock.exe`）与小部件宿主（`my_dock_widgets.exe`）经 `QLocalSocket`
- * （Windows 上即命名管道）通信，帧格式为「8 字节固定头 + UTF-8 紧凑 JSON 负载」：
- * magic `MD`(2) + 协议版本(1) + flags(1) + 负载长度小端 uint32(4)。
- * 本文件只放协议常量、方法枚举、错误码、消息结构与 `WidgetCodec` 的接口声明，
- * 实现见 `WidgetCodec.cpp`。契约全文见 [docs/widget-host.md]
- * §2、§3、§4，两边必须同步修改。
+ * dock（`my_dock.exe`）与小部件宿主（`my_dock_widgets.exe`）之间的帧格式、信封、握手、
+ * 心跳与重启策略都由公共库 `src/ipc` 实现（契约见 [docs/ipc.md]）。本文件只放小部件
+ * 专属的部分（契约见 [docs/widget-host.md]）：
+ * - 协议版本、插件 API 版本与单帧负载上限；
+ * - 方法枚举 `WidgetMethod` 与线上方法名的双向映射、方向判定；
+ * - 错误码枚举 `ErrorCode`：通用部分（`unknown_method` / `invalid_params` / `internal`）
+ *   与 `ipc::IpcMessage.hpp` 的线上取值一致，业务部分（`unknown_type` /
+ *   `unknown_instance` / `already_exists`）只在这里定义；
+ * - 管道名前缀与令牌环境变量名；
+ * - 交给 `ipc::FrameCodec` 的编解码参数。
  *
  * @note
  * - 本文件只依赖 QtCore：协议层不感知窗口、皮肤与 Win32，可直接无 GUI 单测。
  * - 字符串常量一律经 inline 函数返回 `QStringLiteral`，不定义命名空间级 `QString`
  *   常量（静态初始化顺序问题，见 [docs/cpp-typle.md] 第三章）。
- * - 单帧上限 `kMaxFrameBytes`；超限、JSON 损坏或信封不合法时**调用方必须断开连接**，
- *   由监督者按崩溃处理（[docs/widget-host.md] §3）。编解码器只报告原因，不做断开。
- * - `v` 不一致时不兼容旧版本：dock 记日志并结束宿主（[docs/widget-host.md] §3）。
+ * - 方法名与错误码字符串是线上协议，改名即与已发布的宿主不兼容。
  */
 
 #pragma once
 
-#include <QByteArray>
-#include <QJsonObject>
-#include <QJsonValue>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QStringView>
 #include <QtGlobal>
+
+#include "ipc/FrameCodec.hpp"
+#include "ipc/IpcMessage.hpp"
 
 namespace my_dock::widgets
 {
@@ -37,23 +40,8 @@ inline constexpr qint32 kProtocolVersion = 1;
 /// 插件 API 版本：写入 `host.hello` 参数，也是 `widget.json` 里 `engines.mydock` 的比对基准。
 inline constexpr qint32 kWidgetApiVersion = 1;
 
-/// 帧头 magic 首字节（`'M'`）：用于一眼识别「这是不是我们的帧」，并让错位立刻暴露。
-inline constexpr quint8 kFrameMagicFirst = 0x4DU;
-
-/// 帧头 magic 次字节（`'D'`）。
-inline constexpr quint8 kFrameMagicSecond = 0x44U;
-
-/// 单帧**负载**上限（字节）：不含 8 字节帧头。超限即断开（契约 §3）。
-inline constexpr qsizetype kMaxFrameBytes = 1024 * 1024;
-
-/// 帧头长度（字节）：magic(2) + ver(1) + flags(1) + payloadLen 小端(4)。
-inline constexpr qsizetype kFrameHeaderBytes = 8;
-
-/// 帧头 `flags` 的已定义位：bit0 = 负载用 zlib 压缩。当前不压缩，发送方必须写 0。
-inline constexpr quint8 kFrameFlagCompressed = 0x01U;
-
-/// 帧头 `flags` 允许的全部位；出现任何未定义位都按协议错误断开。
-inline constexpr quint8 kFrameFlagKnownMask = kFrameFlagCompressed;
+/// 单帧**负载**上限（字节）：不含 8 字节帧头。超限即断开。
+inline constexpr qsizetype kMaxFrameBytes = ipc::kDefaultMaxPayloadBytes;
 
 /// 心跳间隔（毫秒）：dock 每 5 秒发一次 `host.ping`。
 inline constexpr qint32 kPingIntervalMs = 5000;
@@ -64,21 +52,20 @@ inline constexpr qint32 kPingTimeoutMs = 3000;
 /// 连续心跳超时次数：达到即结束宿主并计入崩溃次数。
 inline constexpr qint32 kMaxPingTimeouts = 3;
 
+/// 握手超时（毫秒）：宿主连上后这么久还没完成 `host.hello` 就按失败处理（两端共用）。
+inline constexpr qint32 kHostHandshakeTimeoutMs = ipc::kDefaultHandshakeTimeoutMs;
+
 /// 承载令牌的环境变量名：每次拉起宿主前由 dock 生成 128 位随机令牌写入。
 inline QString tokenEnvironmentVariable()
 {
     return QStringLiteral("MYDOCK_WIDGET_TOKEN");
 }
 
-/**
- * @brief 消息类型：信封的 `type` 字段。
- */
-enum class MessageType : qint32
+/// 管道名前缀：完整名为 `my_dock-widgets-<用户名>-<会话号>`（见 `ipc::sessionScopedPipeName()`）。
+inline QString widgetHostPipePrefix()
 {
-    Request = 0,   ///< 请求，带发送方自增 id
-    Response = 1,  ///< 响应，原样带回请求的 id
-    Event = 2      ///< 事件，没有 id
-};
+    return QStringLiteral("my_dock-widgets");
+}
 
 /**
  * @brief 协议方法：信封的 `method` 字段。
@@ -107,11 +94,11 @@ enum class WidgetMethod : qint32
  */
 enum class ErrorCode : qint32
 {
-    UnknownMethod = 0,    ///< `unknown_method`：不认识的方法名
+    UnknownMethod = 0,    ///< `unknown_method`：不认识的方法名（通用）
     UnknownType = 1,      ///< `unknown_type`：不认识的小部件类型
     UnknownInstance = 2,  ///< `unknown_instance`：实例 id 不存在
-    InvalidParams = 3,    ///< `invalid_params`：参数缺失或类型错误
-    Internal = 4,         ///< `internal`：宿主内部错误
+    InvalidParams = 3,    ///< `invalid_params`：参数缺失或类型错误（通用）
+    Internal = 4,         ///< `internal`：宿主内部错误（通用）
     AlreadyExists = 5     ///< `already_exists`：单实例类型已存在
 };
 
@@ -172,7 +159,6 @@ inline QList<WidgetMethod> allWidgetMethods()
  * @param text 信封里的 `method` 原文。
  * @param method 解析成功时写入方法枚举。
  * @return 认识该方法返回 true；否则返回 false，调用方回 `unknown_method`。
- * @note 协议层保留原文而不丢弃：不认识的方法要能回错误码，而不是静默断开。
  */
 inline bool parseMethod(QStringView text, WidgetMethod* method)
 {
@@ -194,8 +180,7 @@ inline bool parseMethod(QStringView text, WidgetMethod* method)
  * @brief 判断方法的方向是否合法。
  * @param method 协议方法。
  * @return dock → 宿主的方法返回 true，宿主 → dock 的方法返回 false。
- * @note 握手完成前收到其他帧、或收到反方向的请求，都按协议错误断开
- *       （[docs/widget-host.md] §3）。
+ * @note 握手完成前收到其他帧、或收到反方向的请求，都按协议错误断开。
  */
 inline bool isDockToHost(WidgetMethod method)
 {
@@ -206,28 +191,82 @@ inline bool isDockToHost(WidgetMethod method)
 }
 
 /**
+ * @brief dock → 宿主方向全部方法的线上名称。
+ * @return 名称列表，供 `ipc` 通道与连接做方向校验。
+ */
+inline QStringList dockToHostMethodNames()
+{
+    QStringList names;
+    for (const WidgetMethod method : allWidgetMethods())
+    {
+        if (isDockToHost(method))
+        {
+            names.append(methodName(method));
+        }
+    }
+    return names;
+}
+
+/**
+ * @brief 宿主 → dock 方向全部方法的线上名称（握手与事件）。
+ * @return 名称列表。
+ */
+inline QStringList hostToDockMethodNames()
+{
+    QStringList names;
+    for (const WidgetMethod method : allWidgetMethods())
+    {
+        if (!isDockToHost(method))
+        {
+            names.append(methodName(method));
+        }
+    }
+    return names;
+}
+
+/**
+ * @brief 宿主允许推给 dock 的事件方法名。
+ * @return `widget.changed` / `widget.quarantined` / `host.error`。
+ */
+inline QStringList hostEventNames()
+{
+    return {methodName(WidgetMethod::WidgetChanged), methodName(WidgetMethod::WidgetQuarantined),
+            methodName(WidgetMethod::HostError)};
+}
+
+/**
  * @brief 取错误码的线上名称。
  * @param code 错误码。
- * @return 形如 `unknown_type` 的字符串。
+ * @return 形如 `unknown_type` 的字符串；通用错误码与 `ipc` 的取值相同。
  */
 inline QString errorCodeName(ErrorCode code)
 {
     switch (code)
     {
         case ErrorCode::UnknownMethod:
-            return QStringLiteral("unknown_method");
+            return ipc::errorUnknownMethod();
         case ErrorCode::UnknownType:
             return QStringLiteral("unknown_type");
         case ErrorCode::UnknownInstance:
             return QStringLiteral("unknown_instance");
         case ErrorCode::InvalidParams:
-            return QStringLiteral("invalid_params");
+            return ipc::errorInvalidParams();
         case ErrorCode::Internal:
-            return QStringLiteral("internal");
+            return ipc::errorInternal();
         case ErrorCode::AlreadyExists:
             return QStringLiteral("already_exists");
     }
     return QString();
+}
+
+/**
+ * @brief 全部错误码，顺序即枚举声明顺序。
+ * @return 6 个错误码的列表。
+ */
+inline QList<ErrorCode> allErrorCodes()
+{
+    return {ErrorCode::UnknownMethod, ErrorCode::UnknownType, ErrorCode::UnknownInstance,
+            ErrorCode::InvalidParams, ErrorCode::Internal,    ErrorCode::AlreadyExists};
 }
 
 /**
@@ -239,9 +278,7 @@ inline QString errorCodeName(ErrorCode code)
  */
 inline bool parseErrorCode(QStringView text, ErrorCode* code)
 {
-    for (const ErrorCode candidate :
-         {ErrorCode::UnknownMethod, ErrorCode::UnknownType, ErrorCode::UnknownInstance,
-          ErrorCode::InvalidParams, ErrorCode::Internal, ErrorCode::AlreadyExists})
+    for (const ErrorCode candidate : allErrorCodes())
     {
         if (errorCodeName(candidate) == text)
         {
@@ -256,106 +293,29 @@ inline bool parseErrorCode(QStringView text, ErrorCode* code)
 }
 
 /**
- * @brief 一条解出 / 待编码的协议消息。
- *
- * @details
- * 请求、响应、事件共用一个结构，用 `type` 区分哪些字段有效：
- * - 请求：`id`、`method`、`params` 有效；
- * - 响应：`id`、`ok`、`result`（成功）或 `errorCode` / `errorMessage`（失败）有效；
- * - 事件：`method`、`params` 有效，`id` 恒为 0。
- *
- * @note `method` 保存线上原文而非枚举：解析失败时仍能回 `unknown_method`，
- *       需要枚举时用 `parseMethod()` 转换。
+ * @brief 全部错误码的线上名称。
+ * @return 名称列表；解码时不在表里的 `error.code` 按 `internal` 接受。
  */
-struct Message
+inline QStringList knownErrorCodeNames()
 {
-    MessageType type{MessageType::Request};    ///< 消息类型
-    qint32 id{0};                              ///< 请求 id（正自增）；响应原样带回；事件为 0
-    QString method;                            ///< 请求 / 事件的方法名（线上原文）
-    QJsonObject params;                        ///< 请求 / 事件的参数
-    bool ok{false};                            ///< 仅响应有效
-    QJsonValue result;                         ///< 仅成功响应的结果
-    ErrorCode errorCode{ErrorCode::Internal};  ///< 仅失败响应的错误码
-    QString errorMessage;                      ///< 仅失败响应的可读说明（只用于日志，不展示给用户）
-};
+    QStringList names;
+    for (const ErrorCode code : allErrorCodes())
+    {
+        names.append(errorCodeName(code));
+    }
+    return names;
+}
 
 /**
- * @brief 帧编解码器：把 `Message` 与字节流互相转换。
- *
- * @details
- * 编码：8 字节固定头 + 紧凑 JSON；
- * 解码：从缓冲区头部解一帧，成功后把该帧字节从缓冲区消费掉。
- *
- * @note
- * 只处理单帧，不做连接管理、握手顺序与超时判定——那些属于监督者与宿主的职责。
- * 所有函数都是静态的、无状态的，可在任意线程调用（缓冲区由调用方独占）。
+ * @brief 小部件协议交给 `ipc::FrameCodec` 的编解码参数。
+ * @return 协议版本 `kProtocolVersion`、负载上限 `kMaxFrameBytes`、认识的错误码表。
  */
-class WidgetCodec
+inline ipc::FrameCodec::Options widgetCodecOptions()
 {
-public:
-    /**
-     * @brief 解码结果。
-     */
-    enum class Result : qint32
-    {
-        Ok = 0,             ///< 解出一帧，`buffer` 已消费该帧
-        NeedMoreData = 1,   ///< 数据不足，`buffer` 保持不变，等下一次 readyRead
-        BadHeader = 2,      ///< magic、版本或 flags 不合法（含未定义标志位），必须断开
-        FrameTooLarge = 3,  ///< 长度字段超过 `kMaxFrameBytes`（负载上限），调用方必须断开
-        BadJson = 4,        ///< JSON 解析失败，调用方必须断开
-        BadEnvelope = 5     ///< 信封字段缺失或类型错误，调用方必须断开
-    };
-
-    /**
-     * @brief 编码一条消息。
-     * @param message 待编码消息。
-     * @return 完整帧字节（8 字节帧头 + JSON 负载）。
-     * @note 不检查大小：内部消息都是小消息，超限判定在接收侧做。
-     */
-    static QByteArray encode(const Message& message);
-
-    /**
-     * @brief 从缓冲区头部解码一帧。
-     * @param buffer 接收缓冲区；成功时从头部消费掉该帧。
-     * @param message 解码成功时写入消息内容。
-     * @return 解码结果；除 `Ok` 外 `message` 不被修改。
-     * @note 需要处理半包（帧头或负载不完整）与粘包（缓冲区里有多帧）。
-     *       长度字段为 0 或信封不合法时返回 `BadEnvelope`，不返回 `Ok`。
-     */
-    static Result decode(QByteArray& buffer, Message* message);
-
-    /**
-     * @brief 构造一条请求消息。
-     * @param method 协议方法。
-     * @param id 发送方自增 id（正整数）。
-     * @param params 参数对象，缺省为空。
-     * @return 可直接交给 `encode()` 的消息。
-     */
-    static Message request(WidgetMethod method, qint32 id, const QJsonObject& params = {});
-
-    /**
-     * @brief 构造一条成功响应。
-     * @param id 对应请求的 id。
-     * @param result 结果值，缺省为 null。
-     * @return 可直接交给 `encode()` 的消息。
-     */
-    static Message response(qint32 id, const QJsonValue& result = QJsonValue());
-
-    /**
-     * @brief 构造一条失败响应。
-     * @param id 对应请求的 id。
-     * @param code 错误码。
-     * @param errorMessage 可读说明（只进日志）。
-     * @return 可直接交给 `encode()` 的消息。
-     */
-    static Message errorResponse(qint32 id, ErrorCode code, QStringView errorMessage);
-
-    /**
-     * @brief 构造一条事件消息。
-     * @param method 协议方法（必须是宿主 → dock 方向）。
-     * @param params 事件参数，缺省为空。
-     * @return 可直接交给 `encode()` 的消息。
-     */
-    static Message event(WidgetMethod method, const QJsonObject& params = {});
-};
+    ipc::FrameCodec::Options options;
+    options.protocolVersion = kProtocolVersion;
+    options.maxPayloadBytes = kMaxFrameBytes;
+    options.knownErrorCodes = knownErrorCodeNames();
+    return options;
+}
 }  // namespace my_dock::widgets

@@ -6,7 +6,7 @@
  * `DockWindow` 的成员函数按职责拆成多个编译单元（单文件 600 行上限，见 docs/cpp-typle.md）：
  * - `DockWindow.cpp`：生命周期、几何、鼠标与隐藏动画（窗口本体）；
  * - 本文件：悬停放大的逐帧几何 —— 组装 `dock::MagnifyInput`、跑 `computeMagnifyLayout`、
- *   按两端增长改窗口几何、给绘制 / 命中提供变换后的条目矩形；
+ *   按两端增长改窗口几何；条目矩形与命中映射见 `dock/MagnifyFrame.hpp`；
  * - `DockWindowPaint.cpp`：`applySkin()`、`paintEvent()`、`drawItem()` 与 `warmIconCache()`；
  * - `DockWindowDrop.cpp` / `DockWindowMenu.cpp` / `DockWindowSystem.cpp` / `DockWindowHost.cpp`。
  *
@@ -33,6 +33,8 @@
 #include <cmath>
 
 #include "dock/DockLayout.hpp"
+#include "dock/MagnifyCursor.hpp"
+#include "dock/MagnifyFrame.hpp"
 #include "dock/MagnifyLayout.hpp"
 #include "ui/dock/DockWindow.hpp"
 
@@ -144,7 +146,9 @@ void DockWindow::updateMagnifyFrame()
     // 弹簧的 0.9 阻尼会过冲：光标停在条首 / 左内边距附近、目标接近 0 时，值可能变成亚像素负值。
     // 内核把 `cursor < 0` 当「无光标」→ 整条塌回静止布局、下一帧再弹回（肉眼是闪缩）。
     // 所以喂进去之前必须把**值**也夹到条范围内，不能只夹目标
-    m_magnifyInput.cursor = hasCursor ? std::clamp(springCursor, 0.0, magnifyCursorSpan()) : -1.0;
+    m_magnifyInput.cursor =
+        hasCursor ? std::clamp(springCursor, 0.0, dock::magnifyCursorSpan(m_layout, itemCount()))
+                  : -1.0;
 
     // slack = 静止条到屏幕可用区的余量（换算到主轴）。条通常居中，两侧都有余量；
     // dock 贴屏幕边缘时那一侧为 0，内核的处理是「增长全部导向另一侧」而不是禁止放大
@@ -244,54 +248,23 @@ void DockWindow::updateMagnifyFrame()
     requestFrameRepaint();
 }
 
-qreal DockWindow::magnifyCursorValue() const
-{
-    const qsizetype count = itemCount();
-    if (count <= 0 || !m_magnifyPointerValid || m_visibleRect.isEmpty())
-    {
-        return -1.0;
-    }
-
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    const QRect first = m_layout.iconRect(0, count);
-    const qreal firstStart =
-        horizontal ? static_cast<qreal>(first.x()) : static_cast<qreal>(first.y());
-    // 指针与静止矩形都用**屏幕坐标**：窗口悬停变长后局部坐标会整体漂移
-    // m_frameLeadingShift，用局部坐标反推会让峰值偏一个 leading，并与绘制 / 命中
-    // （都按变换后的矩形算）对不上。静止矩形不受窗口增长影响，这条路径没有反馈
-    const qreal pointerMain = static_cast<qreal>(m_layout.mainAxis(m_lastPointerGlobal));
-    const qreal restMain = static_cast<qreal>(m_layout.mainAxis(m_visibleRect.topLeft()));
-    const qreal span = magnifyCursorSpan();
-    // 与 setCursor 的夹取同一口径：扫出条外时峰值停在最近的一端，不会突然消失
-    return std::clamp(pointerMain - restMain - firstStart, 0.0, span);
-}
-
-qreal DockWindow::magnifyCursorSpan() const
-{
-    const qsizetype count = itemCount();
-    if (count <= 0)
-    {
-        return 0.0;
-    }
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    const QRect first = m_layout.iconRect(0, count);
-    const QRect last = m_layout.iconRect(count - 1, count);
-    const qreal start = horizontal ? static_cast<qreal>(first.x()) : static_cast<qreal>(first.y());
-    const qreal end = horizontal ? static_cast<qreal>(last.x() + last.width())
-                                 : static_cast<qreal>(last.y() + last.height());
-    return std::max<qreal>(0.0, end - start);
-}
-
 void DockWindow::updateMagnifyCursor()
 {
-    const qreal value = magnifyCursorValue();
-    if (value < 0.0)
+    // 指针有效性由窗口判断：dock 层的换算只认坐标，无法表达「还没收到过鼠标事件」
+    if (!m_magnifyPointerValid)
     {
-        // 空 dock 或光标未知：把强度压到 0，动画器随即停表
         m_magnify.setAmount(0.0);
         return;
     }
-    m_magnify.setCursor(value, 0.0, magnifyCursorSpan());
+    const qreal value =
+        dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
+    if (value < 0.0)
+    {
+        // 空 dock 或几何未就绪：把强度压到 0，动画器随即停表
+        m_magnify.setAmount(0.0);
+        return;
+    }
+    m_magnify.setCursor(value, 0.0, dock::magnifyCursorSpan(m_layout, itemCount()));
 }
 
 void DockWindow::suppressMagnifyForDrag()
@@ -314,79 +287,17 @@ void DockWindow::resumeMagnify()
     updateMagnifyFrame();
 }
 
+bool DockWindow::isDragGeometry() const
+{
+    return m_dragging || m_drop.externalDragActive();
+}
+
 bool DockWindow::magnifyBlocked() const
 {
     // m_resumeMagnifyAfterDrop：外部拖入刚结束、让位偏移还在收回途中也算「禁止放大」，
     // 否则这期间一次鼠标移动就会把强度拉起来，与还没归零的 dropShift 叠成双倍位移
-    return m_dragging || m_externalDragActive || m_resumeMagnifyAfterDrop ||
+    return isDragGeometry() || m_resumeMagnifyAfterDrop ||
            m_slide.state() == QAbstractAnimation::Running;
 }
 
-QRect DockWindow::frameItemRect(qsizetype index) const
-{
-    const qsizetype count = itemCount();
-    QRect rest = m_layout.iconRect(index, count);
-    if (rest.isEmpty())
-    {
-        return {};
-    }
-
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    if (m_frameLeadingShift != 0)
-    {
-        rest.translate(horizontal ? QPoint(m_frameLeadingShift, 0)
-                                  : QPoint(0, m_frameLeadingShift));
-    }
-    const qreal scale = m_frameLayout.scales.value(index, 1.0);
-    const qreal offset = m_frameLayout.offsets.value(index, 0.0);
-    return dock::magnifiedItemRect(rest, scale, offset, m_layout.orientation());
-}
-
-qsizetype DockWindow::hitIndexAt(const QPoint& localPosition) const
-{
-    const qsizetype count = itemCount();
-    if (count <= 0)
-    {
-        return -1;
-    }
-    if (m_dragging || m_externalDragActive)
-    {
-        // 拖拽期间放大强度为 0：命中必须回到静止布局，与让位 / 插入位的几何同源
-        return m_layout.indexAt(localPosition, count);
-    }
-    return m_layout.indexAtMagnified(localPosition, count, m_frameLayout.scales,
-                                     m_frameLayout.offsets, m_frameLeadingShift);
-}
-
-#ifdef MYDOCK_TESTING
-QRect DockWindow::frameItemRectForTesting(qsizetype index) const
-{
-    return frameItemRect(index);
-}
-
-qsizetype DockWindow::hitIndexForTesting(const QPoint& localPosition) const
-{
-    return hitIndexAt(localPosition);
-}
-
-qreal DockWindow::frameLeadingGrowthForTesting() const
-{
-    return m_frameLayout.leadingGrowth;
-}
-
-qreal DockWindow::frameTrailingGrowthForTesting() const
-{
-    return m_frameLayout.trailingGrowth;
-}
-
-void DockWindow::forceMagnifyCursorForTesting(qreal cursor)
-{
-    // 冻结定时器后直接写弹簧状态：模拟「指针有效、但光标弹簧过冲到负值」的那一帧，
-    // 再走生产用的 updateMagnifyFrame()，用来断言喂给内核的光标已被夹回条范围
-    m_magnifyPointerValid = true;
-    m_magnify.setActive(false);
-    m_magnify.snapTo(cursor, 1.0);
-    updateMagnifyFrame();
-}
-#endif
 }  // namespace my_dock::ui

@@ -1,14 +1,14 @@
 # 打包与发布（ZIP 便携包 / MSI 安装包）
 
 本文是打包产物的契约：产物怎么命名、装到哪里、升级与卸载靠什么、以及为什么打包脚本里
-有两处「补丁」。实现入口是 `scripts/package.ps1` 与 `cmake/Package.cmake`。
+有几处补丁与自定义动作。实现入口是 `scripts/package.ps1` 与 `cmake/Package.cmake`。
 
 ## 1 产物
 
 | 产物 | 命名 | 说明 |
 |---|---|---|
 | 便携包 | `my_dock-<version>-win64.zip` | 解压得到一个 `my_dock-<version>-win64/` 目录，直接运行 `my_dock.exe`；不写注册表、不改系统 |
-| 安装包 | `my_dock-<version>-win64.msi` | 当前用户安装（per-user），默认 `%LOCALAPPDATA%\my_dock`，安装向导可改目录；开始菜单快捷方式 + 卸载项 |
+| 安装包 | `my_dock-<version>-win64.msi` | 当前用户安装（per-user），默认 `%LOCALAPPDATA%\my_dock`，安装向导可改目录；开始菜单快捷方式 + 卸载项，可选桌面快捷方式与开机自启动 |
 | 校验和 | `SHA256SUMS.txt` | 与上两个文件同目录，格式 `sha256  文件名` |
 
 产物默认落在仓库根的 `dist/`（`.gitignore` 已忽略）。版本号唯一来源是根
@@ -46,12 +46,27 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
 
 `build/<preset>/package/` 只放发布需要的文件，白名单：
 
-- `my_dock.exe`、`my_dock_widgets.exe`（宿主必须与 dock 同级，否则小部件无法拉起）；
+- `my_dock.exe`、`my_dock_widgets.exe`、`my_dock_wallpaper.exe`（两个辅助进程都必须与 dock
+  同级，否则小部件 / 动态壁纸无法拉起）；
 - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只在测试里用的 `Qt6Test.dll`；
+  其中 FFmpeg 的 `avcodec-*.dll` / `avformat-*.dll` / `avutil-*.dll` / `swscale-*.dll`
+  （LGPL-2.1+ 动态链接）与 `lz4.dll` 只被壁纸辅助进程加载，脚本按前缀断言四个 FFmpeg DLL 都在；
+  `vcpkg.json` 的 ffmpeg 只开 `avcodec` / `avformat` / `swscale` 三个特性，不产出 swresample
+  DLL（`avcodec-*.dll` 的导入表里也只有 `avutil`）；
+  Vulkan 走 volk 运行时加载系统的 `vulkan-1.dll`，volk / VMA / glslang 静态链接进
+  `my_dock_wallpaper.exe`，不产生额外 DLL；
 - Qt 插件目录 `platforms` / `styles` / `imageformats` / `iconengines` / `tls`；
 - `LICENSE` 与 `THIRD_PARTY_NOTICES.md`（MIT 许可要求随分发保留声明）。
 
-测试可执行文件（`tst_*.exe`、`FakeWidgetHost.exe`）一律不进包，脚本会断言。
+测试可执行文件（`tst_*.exe`、`FakeWidgetHost.exe`）一律不进包，脚本会断言。卸载自定义动作
+`my_dock_uninstall.dll` 输出在 `build/<preset>/installer/`，只嵌进 MSI 的 Binary 表，不进安装
+目录与 ZIP；运行时目录里出现它同样直接失败，运行时目录里的 exe 必须恰好是上面三个。
+ZIP 校验同样检查三个 exe 与四个 FFmpeg DLL。
+
+三个 exe 都嵌入了应用图标与版本信息：构建时 `scripts/make-app-icon.ps1` 从
+`assets/icons/app/app-launcher.png` 生成 16/24/32/48/64/256 六个条目的 ICO
+（`build/<preset>/generated/my_dock/app.ico`，不入库），经 `cmake/AppResource.rc.in` 编进 exe；
+MSI 的产品图标复用同一份 ICO。构建需要 PowerShell 7（`pwsh`），CMake 配置时找不到会直接报错。
 
 ## 4 MSI 的语义
 
@@ -60,10 +75,10 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
 - **升级**：`UpgradeCode` 固定为 `273E17AB-B73B-404E-94F0-6E29E062A1B5`，`MajorUpgrade`
   + `AllowSameVersionUpgrades`：同版本可重装、新版本覆盖旧版。ProductCode 每次构建由
   CPack 自动生成（不要手写固定 ProductCode，否则两个构建会互相判定为同一产品）。
-- **卸载**：开始菜单 `my_dock` 组里有「Uninstall my_dock」，或按 ProductCode 走
-  `msiexec /x`；卸载删除程序文件与注册表标记，保留 `%LOCALAPPDATA%\my_dock\my_dock\`
-  下的用户配置（dock.json 等），与便携版共用同一份配置。
-- **快捷方式**：开始菜单 → `my_dock` 组（程序 + 卸载项），不建桌面快捷方式。
+- **快捷方式**：开始菜单 → `my_dock` 组（程序 + 卸载项），以及可选的桌面快捷方式。两者都
+  指向 `my_dock.exe`，图标取 exe 嵌入的图标。
+- **卸载**：开始菜单「Uninstall my_dock」、「设置 → 应用」或 `msiexec /x <ProductCode>`；
+  清理范围见 4.3。
 
 ### 4.1 两处关键点
 
@@ -77,16 +92,112 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
    `HKCU\Software\btsd321\my_dock\InstallLocation`，卸载/修复时 `RegistrySearch` 读回
    并在 `CostFinalize` 前赋给 `INSTALL_ROOT`（命令行显式指定时以命令行为准）。
 
+### 4.2 安装选项页与开机自启动
+
+`cmake/wix-installer-options.wxs.in`（`CPACK_WIX_EXTRA_SOURCES`）定义了 `MyDockUI_InstallDir`：
+沿用 WixUI_InstallDir 的流程，在「目标文件夹」页与「准备安装」页之间插入「安装选项」页
+（`MyDockOptionsDlg`），两个复选框：
+
+| 复选框 | 属性 | 默认 | 对应组件 |
+|---|---|---|---|
+| 创建桌面快捷方式 | `MYDOCK_DESKTOP_SHORTCUT` | 勾选 | `MyDockDesktopShortcut` |
+| 开机自启动 | `MYDOCK_AUTOSTART` | 不勾；HKCU Run 值 `my_dock` 已存在时为勾 | `MyDockAutoStartOn` / `MyDockAutoStartOff` |
+
+自启动复选框的初值来自 `RegistrySearch`：升级或重装时 Run 值还在，复选框保持勾选。
+静默安装用命令行属性控制：`MYDOCK_DESKTOP_SHORTCUT=""` 不建桌面快捷方式，
+`MYDOCK_AUTOSTART=1` 打开自启动。
+
+勾选结果写进注册表（全部在 HKCU）：
+
+- 勾选：Run 值 `my_dock="<安装目录>\my_dock.exe"`（带引号）与
+  `Software\btsd321\my_dock\InstallerAutoStart=1`。该组件是 Permanent：卸载时 MSI 不删
+  Run 值，由卸载自定义动作判断归属后再删（见 4.3）；
+- 不勾：`InstallerAutoStart=0`。
+
+**采纳流程**：dock 的真实设置是 `dock.json` 的 `settings.autoStart`，启动时
+`syncAutoStart()` 按它对账 Run 值。`main.cpp` 在对账之前调用
+`DockWindow::adoptInstallerOptions()`（`src/win/system/InstallerOptions.*`）：
+
+1. 读 `InstallerAutoStart`，没有该值时什么都不做；
+2. 配置读失败（`DockModel::loadFailed()`）时既不采纳也不删值，留给下次成功加载；
+3. 否则把值写进 `settings.autoStart` 并落盘，落盘成功后删除 `InstallerAutoStart`；
+   落盘失败时保留该值，下次启动再采纳；
+4. 值类型不是 REG_DWORD 时直接删除，配置不变。
+
+之后的对账按采纳后的设置写或删 Run 值。用户之后在「Dock 设置」里改的开关不会被安装器的
+值覆盖，因为一次性值已经删除。
+
+### 4.3 卸载清理
+
+卸载自定义动作在 `src/installer/`（`my_dock_uninstall.dll`，只链接 Win32 与 msi.lib，CRT
+静态链接）。条件都是 `REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE`：只在真正卸载时运行，
+升级时旧版本的卸载阶段不清理。
+
+1. **`MyDockUninstallPrompt`（立即阶段，`InstallInitialize` 之前）**：`UILevel >= 3` 时
+   （完整界面，以及从「设置 → 应用」卸载时的基本界面）弹「是 / 否」询问框，默认「否」：
+   「是否同时删除 my_dock 的用户数据（dock 配置、启动台、小部件数据；便携版也共用这份
+   数据）？」。静默卸载（`/qn`）一律保留数据。结果与 `INSTALL_ROOT` 经 CustomActionData
+   交给 commit 阶段的清理动作。
+2. **`MyDockUninstallCleanup`（commit 阶段、以当前用户身份运行）**：
+   这是一个 commit 自定义动作：在 `InstallExecuteSequence` 里排在 `InstallInitialize` 之后、
+   `InstallFinalize` 之前（MSI 的 ICE77 要求），实际由 Windows Installer 在 `InstallFinalize`
+   成功、安装事务提交之后才执行（[Commit Custom Actions](https://learn.microsoft.com/windows/win32/msi/commit-custom-actions)）。
+   因此用户在进度页取消、或后续标准动作失败触发回滚时，下面这些删除一条都不会发生，
+   程序文件回滚回来时配置与 Run 值仍然在。
+   - Run 值 `my_dock`：只有命令行指向 `<安装目录>\my_dock.exe`（不区分大小写、去引号比较）
+     时才删除；指向便携版或其他目录时保留；
+   - `DesktopIconsHiddenByDock` 标记存在时，先恢复桌面图标显示；
+   - 删除整个 `HKCU\Software\btsd321\my_dock` 子树（含 `Components` 子键），父键
+     `Software\btsd321` 为空时一并删除。此时 MSI 自己的文件与注册表值已经删完，组件登记
+     在 Windows Installer 自己的存储里，不受影响；
+   - 用户选「是」时删除 `%LOCALAPPDATA%\my_dock\my_dock\`：路径由
+     `SHGetKnownFolderPath(FOLDERID_LocalAppData)` 推出，不可信时为空串、直接放弃删除；
+     路径只有这一个来源，所以不再拿同一个推导结果做「二次校验」（那样比较必然为真）。
+     真正独立的把关在文件系统层：目标必须是普通目录（不是文件、不是重解析点），递归删除
+     不进入目录型重解析点（只删链接本身）；
+   - 安装目录与 `%LOCALAPPDATA%\my_dock` 为空时删除，非空时保留。
+
+所有失败只写 MSI 日志（`msiexec /x ... /l*v log.txt` 里以 `my_dock uninstall:` 开头），
+动作始终返回成功，清理失败不会让安装会话失败或触发回滚；动作开头还会检查
+`MsiGetMode(MSIRUNMODE_ROLLBACK)`，万一它被当作回滚动作执行就整体跳过、什么都不删。
+没有用 `util:RemoveFolderEx`（WiX v4 有回归，wixtoolset/issues#8199）。
+
+| 位置 | 卸载后 |
+|---|---|
+| 安装目录里的程序文件、开始菜单 / 桌面快捷方式 | 删除（MSI） |
+| `HKCU\...\CurrentVersion\Run` 的 `my_dock` | 指向本安装目录时删除，否则保留 |
+| `HKCU\Software\btsd321\my_dock` | 整棵删除 |
+| `%LOCALAPPDATA%\my_dock\my_dock\`（dock.json、launchpad-items.json、widgets.json、widget-data\ 等） | 询问框选「是」才删除；默认与静默卸载保留 |
+| 安装目录、`%LOCALAPPDATA%\my_dock` | 为空时删除 |
+
 ## 5 已知限制
 
 - **ARP 注册位置**：当前包在「Windows 设置 → 应用」里的卸载项写在
   `HKLM\...\Uninstall`，而程序文件装在当前用户目录。这是 Windows Installer 对
   「不要求提权 + 未在 UI 里发布 ALLUSERS」的包的实际行为；卸载与升级都按记录的安装
-  目录工作，单用户机器上无感。若要严格 HKCU 注册，需要自定义 WixUI 对话框发布
-  `ALLUSERS=2` + `MSIINSTALLPERUSER=1`，属于后续工作。
+  目录工作，单用户机器上无感。若要严格 HKCU 注册，需要在安装界面发布
+  `ALLUSERS=2` + `MSIINSTALLPERUSER=1`，当前没有这样做。
 - **未签名**：MSI 与 exe 都没有数字签名，首次运行会触发 SmartScreen 提示。签名需要
   代码签名证书，当前不在项目范围内；发布页应保留 SHA256SUMS 供校验。
 - **不含 Qt 翻译/调试符号**：产物只带运行所需文件，便于体积控制。
+- **自启动依赖首次启动采纳**：安装向导勾了自启动但装完从未运行 dock 时，`dock.json` 里还是
+  旧值；下次登录时 Run 值会拉起 dock，dock 启动时先采纳再对账，结果一致。
+- **桌面图标恢复依赖资源管理器**：卸载时资源管理器没有运行（或桌面视图拿不到）时恢复失败，
+  只记日志；用户可在桌面右键「查看 → 显示桌面图标」手动恢复。
+- **关闭回滚时卸载清理整体跳过**：清理是 commit 自定义动作，Windows Installer 只在
+  `InstallFinalize` 成功之后执行它。用 `msiexec /x ... DISABLEROLLBACK=1`（或组策略关闭回滚）
+  时 rollback / commit 动作都不执行，Run 值、`HKCU\Software\btsd321\my_dock` 与用户数据都会
+  留在原处，只能手工清理。默认卸载不受影响。
+- **清理中途被打断会留下部分残留**：动作逐项删除，某一项失败（文件被占用，例如 dock 或
+  壁纸辅助进程还在运行）只写日志、其余项继续；如果进程在删除途中被结束，已完成的部分不会
+  恢复（提交之后没有回滚），残余需要手工清理。这与「用户数据只在询问框选『是』时删除」是
+  两件事：没选「是」时数据不碰。
+- **安装选项页只有 x64 界面**：CPack 固定以 `-arch x64` 调用 `wix build`，wxs 只定义了
+  `MyDockUI_InstallDir_X64`。
+- **询问框文案只有中文**：`MsiProcessMessage` 的文本写在 DLL 里，不随 MSI 语言切换。
+- **`wix msi validate` 的已知告警**：ICE91（per-user 目录，纯 per-user 包的预期结果）、ICE61、
+  ICE90，以及开始菜单 / 桌面快捷方式与 Run 值引用 `my_dock.exe` 所在组件产生的 ICE69
+  （同一 Feature 内，无害）。
 
 ## 6 CI
 

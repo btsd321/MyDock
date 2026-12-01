@@ -15,6 +15,7 @@
 #include "ui/launchpad/LaunchPadIconSettingsDialog.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "wallpaper/client/BackdropPlayerFactory.hpp"
 #include "win/shell/Shortcut.hpp"
 
 namespace my_dock::ui
@@ -88,6 +89,17 @@ void LaunchPadController::ensureWindow()
     m_window->setDockEdge(m_dockEdge);
     // 帧率在建窗时下发：窗口自己建定时器，晚于构造设置才能覆盖默认 16ms
     m_window->setRenderFps(m_renderFps);
+    // 动态背景（视频 / 场景）的播放器：辅助进程在第一次需要时才创建并懒启动，
+    // 静态图片不经过这里（窗口内的 LaunchPadBackdrop 直接解码）
+    m_window->setBackdropPlayerFactory(
+        [this](const wallpaper::WallpaperDescriptor& descriptor) -> wallpaper::BackdropPlayerPtr
+        {
+            if (m_wallpaperHost == nullptr)
+            {
+                m_wallpaperHost = std::make_unique<wallpaper::WallpaperHostSupervisor>();
+            }
+            return wallpaper::createBackdropPlayer(descriptor, m_wallpaperHost.get());
+        });
 }
 
 void LaunchPadController::connectWindow()
@@ -297,6 +309,14 @@ void LaunchPadController::setRenderFps(qint32 fps)
     }
 }
 
+void LaunchPadController::shutdownWallpaperHost()
+{
+    if (m_wallpaperHost != nullptr)
+    {
+        m_wallpaperHost->shutdown();
+    }
+}
+
 void LaunchPadController::setSkin(const render::SkinSpec& skin)
 {
     // 先存下来：窗口还没建时（还没打开过启动台）只能靠这份副本，建窗时补下发
@@ -456,29 +476,6 @@ bool LaunchPadController::addPaths(const QStringList& paths, qint32 insertionInd
                                   << paths.size();
     return true;
 }
-
-#ifdef MYDOCK_TESTING
-void LaunchPadController::setItemsFilePathForTesting(const QString& path)
-{
-    m_store = launcher::LaunchPadItemsStore(
-        path.isEmpty() ? launcher::LaunchPadItemsStore::defaultFilePath() : path);
-    // 路径变了等于「还没读过配置」：让 save() 重新走一次读盘后的判定。
-    // 窗口持有 m_items 的裸指针（LaunchPadSource*），模型一销毁就必须先丢掉窗口，
-    // 否则下次 open() 会拿悬垂指针去读条目
-    if (m_window != nullptr)
-    {
-        m_window->hide();
-        m_window.reset();
-    }
-    m_items.reset();
-    m_loaded = false;
-}
-
-qint32 LaunchPadController::animationFrameIntervalForTesting() const
-{
-    return m_window != nullptr ? m_window->animationFrameIntervalForTesting() : -1;
-}
-#endif
 
 qsizetype LaunchPadController::itemCount() const
 {

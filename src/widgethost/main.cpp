@@ -7,7 +7,7 @@
  * 拉起，全部小部件跑在这一个进程里；它没有自己的配置入口，双击 exe 拿不到令牌时直接退出。
  * 启动顺序：
  * 1. 校验环境变量 `MYDOCK_WIDGET_TOKEN` 存在，否则退出（用户双击 exe 的路径）；
- * 2. `HostConnection` 读令牌（读后立刻从环境删除）、连管道、发 `host.hello`；
+ * 2. `WidgetHostConnection` 读令牌（读后立刻从环境删除）、连管道、发 `host.hello`；
  * 3. 握手成功后才建 `HostSession`（`WidgetStore` + 实例窗口），对应契约的
  *    「连管道 → 握手 → 建实例」；
  * 4. 收到 `host.shutdown`、握手失败或管道断开时落盘并退出。
@@ -26,9 +26,9 @@
 #include <QtGlobal>
 
 #include "core/AppInfo.hpp"
-#include "widgets/host/HostConnection.hpp"
 #include "widgets/host/HostSession.hpp"
 #include "widgets/host/WidgetContext.hpp"
+#include "widgets/host/WidgetHostConnection.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
@@ -79,7 +79,7 @@ int main(int argc, char* argv[])
         return 0;
     }
 
-    widgets::HostConnection::Options options;
+    widgets::WidgetHostConnection::Options options;
     options.hostVersion = my_dock::core::appVersion();
     options.widgetTypes = registeredWidgetTypes();
 
@@ -89,17 +89,17 @@ int main(int argc, char* argv[])
         // 静态注册表为空通常是链接期把 items/*.cpp 当无用目标文件丢了（需 whole-archive）
         qCCritical(lcHostMain) << "no widget types registered; static registration was dropped";
     }
-    widgets::HostConnection connection(options);
+    widgets::WidgetHostConnection connection(options);
     widgets::HostSession session;
     session.attach(&connection);
 
     // 握手成功后才建实例：契约要求「连管道 → 握手 → 建 widgets.json 里的实例」
-    QObject::connect(&connection, &widgets::HostConnection::ready, &app,
+    QObject::connect(&connection, &widgets::WidgetHostConnection::ready, &app,
                      [&session]()
                      {
                          session.start();
                      });
-    QObject::connect(&connection, &widgets::HostConnection::exitRequested, &app,
+    QObject::connect(&connection, &widgets::WidgetHostConnection::exitRequested, &app,
                      [&session](qint32 exitCode, const QString& reason)
                      {
                          session.shutdown();

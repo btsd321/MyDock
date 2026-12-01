@@ -23,6 +23,7 @@
 #include <QLoggingCategory>
 #include <QString>
 
+#include "core/ErrorReport.hpp"
 #include "render/Skin.hpp"
 
 /// 皮肤数据层的统一日志 category，定义在 SkinLoader.cpp。
@@ -32,19 +33,6 @@ namespace my_dock::render::detail
 {
 /// 皮肤标识与显示名的字符上限（docs/skin-format.md §2）。
 constexpr qint32 kMaxIdLength = 64;
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述；传空串表示清空上一次的错误。
- */
-inline void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 统一 skin.json 里的显示名写法。

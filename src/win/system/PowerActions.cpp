@@ -14,6 +14,7 @@
 #include <QProcess>
 #include <QStringList>
 
+#include "core/ErrorReport.hpp"
 #include "win/system/PowerActions.hpp"
 
 // clang-format off
@@ -30,21 +31,10 @@
 
 namespace my_dock::win
 {
+using my_dock::core::setError;
+
 namespace
 {
-/**
- * @brief 记录错误描述。
- * @param error 可选输出参数。
- * @param message 错误文本。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
-
 /**
  * @brief 通过 shutdown.exe 发起重启或关机。
  * @param arguments 传给 shutdown.exe 的参数。

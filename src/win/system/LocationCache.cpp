@@ -13,10 +13,8 @@
  */
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QJsonValue>
 #include <QLoggingCategory>
 #include <QSaveFile>
@@ -24,6 +22,7 @@
 #include <QtGlobal>
 #include <utility>
 
+#include "core/JsonFile.hpp"
 #include "win/system/LocationCache.hpp"
 
 Q_LOGGING_CATEGORY(lcLocationCache, "mydock.location")
@@ -163,32 +162,36 @@ QJsonObject LocationCache::readObject() const
     {
         return {};
     }
-    QFile file(m_filePath);
-    if (!file.exists())
+    const core::JsonFileResult read = core::readJsonObjectFile(m_filePath, kLocationCacheMaxBytes);
+    switch (read.status)
     {
-        return {};
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            return {};
+        case core::JsonFileStatus::OpenFailed:
+            qCWarning(lcLocationCache) << "无法打开定位缓存" << m_filePath << read.detail;
+            return {};
+        case core::JsonFileStatus::ReadFailed:
+            qCWarning(lcLocationCache) << "无法读取定位缓存" << m_filePath << read.detail;
+            return {};
+        case core::JsonFileStatus::TooLarge:
+            qCWarning(lcLocationCache) << "定位缓存大小异常，按无缓存处理" << read.size;
+            return {};
+        case core::JsonFileStatus::ParseFailed:
+            // 空文件读不出任何 JSON 值：按大小异常记日志，不说成 JSON 损坏
+            if (read.size <= 0)
+            {
+                qCWarning(lcLocationCache) << "定位缓存大小异常，按无缓存处理" << read.size;
+                return {};
+            }
+            qCWarning(lcLocationCache) << "定位缓存 JSON 损坏，按无缓存处理" << read.detail;
+            return {};
+        case core::JsonFileStatus::NotObject:
+            qCWarning(lcLocationCache) << "定位缓存根节点不是对象，按无缓存处理";
+            return {};
     }
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        qCWarning(lcLocationCache) << "无法打开定位缓存" << m_filePath << file.errorString();
-        return {};
-    }
-    const qint64 size = file.size();
-    if (size <= 0 || size > kLocationCacheMaxBytes)
-    {
-        qCWarning(lcLocationCache) << "定位缓存大小异常，按无缓存处理" << size;
-        return {};
-    }
-    const QByteArray payload = file.readAll();
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject())
-    {
-        qCWarning(lcLocationCache)
-            << "定位缓存 JSON 损坏，按无缓存处理" << parseError.errorString();
-        return {};
-    }
-    return document.object();
+    return read.object;
 }
 
 bool LocationCache::writeObject(const QJsonObject& object) const

@@ -23,7 +23,6 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QJsonParseError>
 #include <QLoggingCategory>
 #include <QRandomGenerator>
 #include <QSaveFile>
@@ -33,12 +32,18 @@
 #include <QtMath>
 #include <utility>
 
+#include "core/ErrorReport.hpp"
+#include "core/JsonFile.hpp"
+#include "core/PathText.hpp"
+#include "widgets/host/JsonPayloadIO.hpp"
 #include "widgets/host/WidgetStore.hpp"
 
 Q_LOGGING_CATEGORY(lcWidgetStore, "mydock.widgets.store")
 
 namespace my_dock::widgets
 {
+using my_dock::core::setError;
+
 namespace
 {
 // ---- JSON 键名：写入与读取共用，避免同一个键名在四处各写一遍 ----
@@ -151,19 +156,6 @@ QString hostStateFileName()
  *       Windows 路径长度限制，也保证文件名不会长到无法定位。
  */
 constexpr qint32 kMaxDataFileNameLength = 64;
-
-/**
- * @brief 写入错误描述（调用方未请求错误文本时静默忽略）。
- * @param error 可选的错误输出参数。
- * @param message 错误描述。
- */
-void setError(QString* error, const QString& message)
-{
-    if (error != nullptr)
-    {
-        *error = message;
-    }
-}
 
 /**
  * @brief 把一维坐标夹进「整窗可见」的合法区间。
@@ -282,43 +274,6 @@ bool isReservedWindowsName(const QString& name)
 }
 
 /**
- * @brief 原子写一段字节到指定路径（按需创建父目录）。
- * @param path 目标文件绝对路径。
- * @param payload 已序列化的内容。
- * @param error 可选错误输出。
- * @return 成功返回 true。
- */
-bool writeJsonPayload(const QString& path, const QByteArray& payload, QString* error)
-{
-    const QFileInfo info(path);
-    if (!info.dir().exists() && !QDir().mkpath(info.absolutePath()))
-    {
-        setError(error, QStringLiteral("无法创建目录：%1").arg(info.absolutePath()));
-        return false;
-    }
-
-    // QSaveFile：写临时文件后原子替换，断电或崩溃不会留下半个 JSON
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-    {
-        setError(error, QStringLiteral("无法写入文件：%1").arg(path));
-        return false;
-    }
-    if (file.write(payload) != payload.size())
-    {
-        setError(error, QStringLiteral("写入不完整：%1").arg(path));
-        file.cancelWriting();
-        return false;
-    }
-    if (!file.commit())
-    {
-        setError(error, QStringLiteral("文件提交失败：%1").arg(path));
-        return false;
-    }
-    return true;
-}
-
-/**
  * @brief 原子写一个 JSON 对象到指定路径（按需创建父目录）。
  * @param path 目标文件绝对路径。
  * @param root 待写入对象。
@@ -344,9 +299,9 @@ QString defaultDataDirectoryFor(const QString& configDirectory)
  * @brief 读一个 JSON 对象文件。
  * @param path 目标文件绝对路径。
  * @param error 可选错误输出；文件不存在不算错误，`root` 保持空对象。
- * @return 文件不存在返回 true；打不开、超限或解析失败返回 false。
- * @note 先用 `QFileDevice::size()` 判上限再读：坏文件或手改的超大文件不应该先被读进内存。
- *       上限是 `kWidgetStoreFileMaxBytes`（1 MiB），与单实例数据文件的
+ * @return 文件不存在返回 true；打不开、读取失败、超限或解析失败返回 false，error 里写明原因。
+ * @note 打开、限额、读取、解析都交给 `core::readJsonObjectFile()`，本函数只把状态翻成
+ *       这里的错误文案；上限是 `kWidgetStoreFileMaxBytes`（1 MiB），与单实例数据文件的
  *       `kWidgetStorageMaxBytes` 是两套配额。
  */
 bool readJsonFile(const QString& path, QJsonObject* root, QString* error)
@@ -358,38 +313,35 @@ bool readJsonFile(const QString& path, QJsonObject* root, QString* error)
     }
     *root = QJsonObject();
 
-    const QFileInfo info(path);
-    if (!info.exists())
+    const core::JsonFileResult read = core::readJsonObjectFile(path, kWidgetStoreFileMaxBytes);
+    switch (read.status)
     {
-        return true;
+        case core::JsonFileStatus::Ok:
+            break;
+        case core::JsonFileStatus::Missing:
+            return true;
+        case core::JsonFileStatus::OpenFailed:
+            setError(error, QStringLiteral("无法打开文件：%1").arg(core::toUserPath(path)));
+            return false;
+        case core::JsonFileStatus::ReadFailed:
+            setError(error, QStringLiteral("无法读取文件：%1").arg(core::toUserPath(path)));
+            return false;
+        case core::JsonFileStatus::TooLarge:
+            setError(error, QStringLiteral("文件超过读取上限（%1 字节）：%2")
+                                .arg(kWidgetStoreFileMaxBytes)
+                                .arg(core::toUserPath(path)));
+            return false;
+        case core::JsonFileStatus::ParseFailed:
+            setError(error, QStringLiteral("JSON 解析失败：%1（%2，偏移 %3）")
+                                .arg(core::toUserPath(path), read.detail)
+                                .arg(read.offset));
+            return false;
+        case core::JsonFileStatus::NotObject:
+            setError(error, QStringLiteral("JSON 根节点不是对象：%1").arg(core::toUserPath(path)));
+            return false;
     }
 
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        setError(error, QStringLiteral("无法打开文件：%1").arg(path));
-        return false;
-    }
-
-    if (file.size() > static_cast<qint64>(kWidgetStoreFileMaxBytes))
-    {
-        setError(error, QStringLiteral("文件超过读取上限（%1 字节）：%2")
-                            .arg(static_cast<qint32>(kWidgetStoreFileMaxBytes))
-                            .arg(path));
-        return false;
-    }
-
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject())
-    {
-        setError(error, QStringLiteral("JSON 解析失败：%1（%2，偏移 %3）")
-                            .arg(path, parseError.errorString())
-                            .arg(parseError.offset));
-        return false;
-    }
-
-    *root = document.object();
+    *root = read.object;
     return true;
 }
 
@@ -433,14 +385,6 @@ QList<WidgetInstance> checkedInstances(const QList<WidgetInstance>& input,
 }
 }  // namespace
 
-qint32 normalizedScalePercent(qint32 percent)
-{
-    // 先夹到区间再对齐档位：越界值截断到边界档位，不回落默认值
-    const qint32 clamped = qBound(kMinWidgetScale, percent, kMaxWidgetScale);
-    const qint32 snapped = ((clamped + kWidgetScaleStep / 2) / kWidgetScaleStep) * kWidgetScaleStep;
-    return qBound(kMinWidgetScale, snapped, kMaxWidgetScale);
-}
-
 QJsonObject normalizedWidgetSettings(WidgetType type, const QJsonObject& settings)
 {
     // 经结构体的 fromJson / toJson 往返一次：缺字段补默认、类型不符取默认、未知键丢弃
@@ -472,6 +416,10 @@ QJsonObject normalizedWidgetSettings(WidgetType type, const QJsonObject& setting
         case WidgetType::Notes:
             // 待办与便签没有设置项：正文在 widget-data 里，不落在 widgets.json
             return {};
+        case WidgetType::Count:
+            // 哨兵与非法值：没有设置可归一化。
+            // 显式列 Count 而不是 default，保留 -Wswitch 对「漏掉的新变体」的告警
+            break;
     }
     return {};
 }
@@ -551,127 +499,6 @@ bool WidgetInstance::fromJson(const QJsonObject& object, WidgetInstance* instanc
     return true;
 }
 
-WidgetDataStorage::WidgetDataStorage(QString filePath, qint32 debounceMs)
-    : m_filePath(std::move(filePath))
-{
-    // 单次触发：每次 write() 重新计时，连续编辑只在最后一次之后落盘
-    m_timer.setSingleShot(true);
-    m_timer.setInterval(qMax<qint32>(0, debounceMs));
-    // 上下文对象用 m_timer 本身：连接的生命周期与定时器一致，不需要手工 disconnect
-    QObject::connect(&m_timer, &QTimer::timeout, &m_timer,
-                     [this]()
-                     {
-                         QString error;
-                         if (!flush(&error))
-                         {
-                             qCWarning(lcWidgetStore) << "widget data flush failed:" << error;
-                         }
-                     });
-}
-
-WidgetDataStorage::~WidgetDataStorage()
-{
-    // 兜底：正常情况下宿主卸载时会显式 flush()，这里只处理「忘了 flush」的路径
-    QString error;
-    if (m_dirty && !flush(&error))
-    {
-        qCWarning(lcWidgetStore) << "widget data lost on destroy:" << error;
-    }
-}
-
-QJsonObject WidgetDataStorage::read()
-{
-    // 防抖窗口内磁盘还是旧内容：按「读取当前内容」的约定返回内存里的最新副本
-    if (m_dirty)
-    {
-        return m_pending;
-    }
-
-    const QFileInfo info(m_filePath);
-    if (!info.exists())
-    {
-        return {};
-    }
-
-    QFile file(m_filePath);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        qCWarning(lcWidgetStore) << "cannot read widget data:" << m_filePath;
-        return {};
-    }
-
-    // 先看大小再读：坏文件或手改的超大文件不该被整个读进内存
-    if (file.size() > static_cast<qint64>(kWidgetStorageMaxBytes))
-    {
-        qCWarning(lcWidgetStore) << "widget data file exceeds limit, ignored:" << m_filePath
-                                 << file.size();
-        return {};
-    }
-
-    QJsonParseError parseError{};
-    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject())
-    {
-        qCWarning(lcWidgetStore) << "widget data is not valid json:" << m_filePath;
-        return {};
-    }
-    return document.object();
-}
-
-bool WidgetDataStorage::write(const QJsonObject& data)
-{
-    QByteArray payload = QJsonDocument(data).toJson(QJsonDocument::Compact);
-    if (payload.size() > static_cast<qsizetype>(kWidgetStorageMaxBytes))
-    {
-        // 拒绝而不是截断：静默丢弃内容再返回 true 会让用户的数据无声消失
-        qCWarning(lcWidgetStore) << "widget data rejected, exceeds limit:" << m_filePath
-                                 << payload.size() << static_cast<qint32>(kWidgetStorageMaxBytes);
-        return false;
-    }
-
-    m_pending = data;
-    m_payload = std::move(payload);
-    m_dirty = true;
-    m_timer.start();
-    return true;
-}
-
-bool WidgetDataStorage::flush(QString* error)
-{
-    m_timer.stop();
-    if (!m_dirty)
-    {
-        return true;
-    }
-
-    if (!writeJsonPayload(m_filePath, m_payload, error))
-    {
-        return false;
-    }
-    m_dirty = false;
-    // 落盘后磁盘内容与内存副本一致：清掉副本，让后续 read() 回落到磁盘
-    m_pending = QJsonObject();
-    return true;
-}
-
-QString WidgetDataStorage::filePath() const
-{
-    return m_filePath;
-}
-
-bool WidgetDataStorage::hasPendingWrite() const
-{
-    return m_dirty;
-}
-
-void WidgetDataStorage::discardPendingWrite()
-{
-    m_timer.stop();
-    m_dirty = false;
-    m_pending = QJsonObject();
-    m_payload.clear();
-}
-
 WidgetStore::WidgetStore(QString configDirectory, QString dataDirectory)
     : m_filePath(QDir(configDirectory).absoluteFilePath(widgetStoreFileName())),
       m_dataDirectory(QDir(dataDirectory).absolutePath()),
@@ -689,16 +516,6 @@ WidgetStore::WidgetStore(QString configDirectory)
 QString WidgetStore::defaultConfigDirectory()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-}
-
-QString WidgetStore::defaultFilePath()
-{
-    return QDir(defaultConfigDirectory()).absoluteFilePath(widgetStoreFileName());
-}
-
-QString WidgetStore::defaultDataDirectory()
-{
-    return defaultDataDirectoryFor(defaultConfigDirectory());
 }
 
 QList<WidgetScreen> WidgetStore::screensFromGui()
@@ -848,11 +665,6 @@ void WidgetStore::setScreens(const QList<WidgetScreen>& screens)
     m_screens = screens;
 }
 
-QList<WidgetScreen> WidgetStore::screens() const
-{
-    return m_screens;
-}
-
 bool WidgetStore::load(QString* error)
 {
     // 首次运行：没有文件就是「没有实例」，不是错误，也不能因此写出一个空文件
@@ -877,13 +689,14 @@ bool WidgetStore::load(QString* error)
     {
         setError(error, QStringLiteral("widgets.json 版本不受支持（期望 %1）：%2")
                             .arg(kWidgetStoreVersion)
-                            .arg(m_filePath));
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
     const QJsonValue instancesValue = root.value(keyInstances());
     if (!instancesValue.isArray())
     {
-        setError(error, QStringLiteral("widgets.json 缺少 instances 数组：%1").arg(m_filePath));
+        setError(error, QStringLiteral("widgets.json 缺少 instances 数组：%1")
+                            .arg(core::toUserPath(m_filePath)));
         return false;
     }
 
@@ -1122,7 +935,8 @@ bool WidgetStore::endInstanceLoad(QString* error)
     {
         return true;
     }
-    setError(error, QStringLiteral("无法清除隔离标记：%1").arg(m_hostStateFilePath));
+    setError(error,
+             QStringLiteral("无法清除隔离标记：%1").arg(core::toUserPath(m_hostStateFilePath)));
     return false;
 }
 

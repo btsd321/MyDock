@@ -27,6 +27,8 @@
 #include <QStandardPaths>
 #include <QtGlobal>
 
+#include "core/ErrorReport.hpp"
+#include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinJson.hpp"
 #include "render/SkinLoader.hpp"
@@ -35,6 +37,11 @@ Q_LOGGING_CATEGORY(lcSkin, "mydock.skin")
 
 namespace my_dock::render
 {
+namespace detail
+{
+using my_dock::core::setError;
+}
+
 namespace
 {
 /**
@@ -236,7 +243,7 @@ SkinSpec SkinLoader::loadFromDirectory(const QString& directory, QString* error)
     if (directoryName.isEmpty())
     {
         const QString message =
-            QStringLiteral("皮肤目录路径非法：%1").arg(QDir::toNativeSeparators(directory));
+            QStringLiteral("皮肤目录路径非法：%1").arg(core::toUserPath(directory));
         qCWarning(lcSkin) << message;
         detail::setError(error, message);
         return defaults;

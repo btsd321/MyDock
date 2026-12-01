@@ -4,7 +4,7 @@
  *
  * @details
  * `DockWindow` 按职责拆成多个编译单元，本文件覆盖「dock 与外部进程 / 系统热键」的边界：
- * `HostSupervisor` 的信号接线与状态映射、皮肤转发、小部件的新建与显隐、
+ * `WidgetHostSupervisor` 的信号接线与状态映射、皮肤转发、小部件的新建与显隐、
  * `GlobalHotkey` 的注册与动作分派（Alt+D / Alt+Q / Alt+W / Alt+I / Alt+T）。
  *
  * @warning `paintEvent`、悬停与布局路径一律不得调用这里的命令入口，
@@ -25,23 +25,23 @@ namespace my_dock::ui
 
 void DockWindow::connectHostSignals()
 {
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::hostStateChanged, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostStateChanged, this,
             &DockWindow::onHostStateChanged);
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::hostReady, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostReady, this,
             &DockWindow::onHostReady);
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::instancesChanged, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::instancesChanged, this,
             &DockWindow::onWidgetInstancesChanged);
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::instanceQuarantined, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::instanceQuarantined, this,
             &DockWindow::onInstanceQuarantined);
 
     // 其余四类默认只写日志：dock 正在被使用，弹窗会打断操作（契约 §4「dock 始终可用」）。
     // 唯一例外是 widget.add 失败：用非模态提示条告诉用户原因，否则点小部件像没反应
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::hostError, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostError, this,
             [](const QString& message)
             {
                 qCWarning(lcDock).noquote() << "widget host error:" << message;
             });
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::commandFailed, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::commandFailed, this,
             [this](const QString& method, const QString& errorCode, const QString& message)
             {
                 // widget.add 失败时清掉在途标记：该类型下一次点击要能重试，
@@ -60,7 +60,7 @@ void DockWindow::connectHostSignals()
                 }
             });
     connect(
-        &m_widgetHost.supervisor(), &widgets::HostSupervisor::widgetAdded, this,
+        &m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::widgetAdded, this,
         [this](widgets::WidgetType type, const QString& instanceId)
         {
             m_widgetHost.finishAdd(type);
@@ -68,7 +68,7 @@ void DockWindow::connectHostSignals()
             // 新窗口在桌面最底层，可能被前台窗口挡住：至少给一条成功提示
             showTransientHint(tr("已添加「%1」小部件").arg(widgets::widgetTypeDisplayName(type)));
         });
-    connect(&m_widgetHost.supervisor(), &widgets::HostSupervisor::widgetConfigured, this,
+    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::widgetConfigured, this,
             [](const QString& instanceId, const QJsonObject& settings)
             {
                 qCDebug(lcDock) << "widget configured" << instanceId << settings;
@@ -131,7 +131,7 @@ void DockWindow::pushSkinToHost()
 
     if (!m_widgetHost.isReady())
     {
-        // 未就绪时发命令只会换回一条 not_ready（HostProtocolChannel 对每条请求都回失败）；
+        // 未就绪时发命令只会换回一条 not_ready（ipc::ProtocolChannel 对每条请求都回失败）；
         // 握手完成后由 onHostReady() 补发一次，宿主起来拿到的就是当前皮肤
         return;
     }
@@ -143,34 +143,34 @@ namespace
 {
 /**
  * @brief 把监督者的状态映射成缓存自己的状态枚举。
- * @param state `HostSupervisor` 的状态。
+ * @param state `WidgetHostSupervisor` 的状态。
  * @return 缓存侧状态。
  */
-DockWidgetHost::HostState toHostCacheState(widgets::HostSupervisor::HostState state)
+DockWidgetHost::HostState toHostCacheState(widgets::WidgetHostSupervisor::HostState state)
 {
     switch (state)
     {
-        case widgets::HostSupervisor::HostState::Stopped:
+        case widgets::WidgetHostSupervisor::HostState::Stopped:
             return DockWidgetHost::HostState::Stopped;
-        case widgets::HostSupervisor::HostState::Starting:
+        case widgets::WidgetHostSupervisor::HostState::Starting:
             return DockWidgetHost::HostState::Starting;
-        case widgets::HostSupervisor::HostState::Ready:
+        case widgets::WidgetHostSupervisor::HostState::Ready:
             return DockWidgetHost::HostState::Ready;
-        case widgets::HostSupervisor::HostState::Restarting:
+        case widgets::WidgetHostSupervisor::HostState::Restarting:
             return DockWidgetHost::HostState::Restarting;
-        case widgets::HostSupervisor::HostState::GaveUp:
+        case widgets::WidgetHostSupervisor::HostState::GaveUp:
             return DockWidgetHost::HostState::GaveUp;
     }
     return DockWidgetHost::HostState::Stopped;
 }
 }  // namespace
 
-void DockWindow::onHostStateChanged(widgets::HostSupervisor::HostState state)
+void DockWindow::onHostStateChanged(widgets::WidgetHostSupervisor::HostState state)
 {
     m_widgetHost.setState(toHostCacheState(state));
     qCInfo(lcDock) << "widget host state" << widgets::hostStateName(state);
 
-    if (state != widgets::HostSupervisor::HostState::GaveUp)
+    if (state != widgets::WidgetHostSupervisor::HostState::GaveUp)
     {
         return;
     }

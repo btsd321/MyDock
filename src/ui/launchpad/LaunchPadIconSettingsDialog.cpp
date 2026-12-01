@@ -27,9 +27,10 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QShowEvent>
-#include <QUrl>
 #include <QVBoxLayout>
 
+#include "core/LaunchTarget.hpp"
+#include "core/PathText.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
 #include "ui/dialogs/IconPickerDialog.hpp"
@@ -94,26 +95,13 @@ qint32 previewSideFor(qint32 contentWidth)
  * @brief 判断目标是否可以作为启动台条目保存。
  * @param target 输入框里的文本（允许首尾空白）。
  * @return 存在的绝对路径、或带 scheme 的网址返回 true；空串与不存在的路径返回 false。
- * @note 判据与落盘层的 `LaunchPadItemsStore` 保持一致（存在的绝对路径 + scheme 长度 > 1）：
- *       否则会出现「对话框不让保存，但存储层本来认这条」的死角（例如目标是目录的条目）。
- * @note 网址判定用 `QUrl(target)` 而不是 `QUrl::fromUserInput()`：后者会把不存在的本地路径
- *       归一成 `file://` URL，于是打错的盘符路径也被判成合法网址，保存按钮永远可点；
- *       盘符 `C:` 会被 `QUrl` 解析成长度 1 的 scheme，因此再要求 scheme 长度 > 1。
+ * @note 分类（绝对路径 / 网址 / 不可用）与落盘层的 `LaunchPadItemsStore` 共用
+ *       `core::analyzeLaunchTarget()`，不会出现「对话框不让保存、存储层却认这条」的死角。
  */
 bool isAcceptableTarget(const QString& target)
 {
-    const QString trimmed = target.trimmed();
-    if (trimmed.isEmpty())
-    {
-        return false;
-    }
-    const QFileInfo info(trimmed);
-    if (info.isAbsolute() && info.exists())
-    {
-        return true;
-    }
-    const QUrl url(trimmed);
-    return url.isValid() && url.scheme().size() > 1;
+    const core::LaunchTarget parsed = core::analyzeLaunchTarget(target);
+    return parsed.kind == core::LaunchTargetKind::Url || core::launchTargetExists(parsed);
 }
 
 /**
@@ -395,7 +383,10 @@ LaunchPadIconSettingsDialog::LaunchPadIconSettingsDialog(const launcher::LaunchP
     layout->addLayout(buttons);
 
     m_name->setText(m_item.name);
-    m_path->setText(m_item.target);
+    // 只有本地绝对路径才转成 Windows 写法：这个输入框也接受网址，
+    // 把 https:// 改成 https:\\ 会让 URL 失效
+    m_path->setText(QFileInfo(m_item.target).isAbsolute() ? core::toUserPath(m_item.target)
+                                                          : m_item.target);
     // setText 会把光标移到末尾：长路径要在这里把它拨回起点，否则右侧截断看不到盘符/目录开头
     m_path->setCursorPosition(0);
     // 手输、粘贴、文件选择框最终都走这一条：一个入口同步目标、校验与预览
@@ -454,7 +445,7 @@ void LaunchPadIconSettingsDialog::chooseTarget()
         return;
     }
     // 只写回输入框：textChanged 是唯一的同步入口，预览与校验都挂在它上面
-    m_path->setText(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()));
+    m_path->setText(core::toUserPath(QFileInfo(path).absoluteFilePath()));
 }
 
 void LaunchPadIconSettingsDialog::fixIcon()

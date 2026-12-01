@@ -4,12 +4,21 @@
 # 谁要用这一层，链接 my_dock_win 即可。
 
 add_library(my_dock_win STATIC
+    # 公共小工具：COM 套间守卫、Win32 错误码与 HRESULT 文本
+    common/ComApartment.cpp
+    common/ComApartment.hpp
+    common/Win32ErrorText.cpp
+    common/Win32ErrorText.hpp
     system/AppBar.cpp
     system/AppBar.hpp
     system/AutoStart.cpp
     system/AutoStart.hpp
+    system/InstallerOptions.cpp
+    system/InstallerOptions.hpp
     shell/DesktopIcons.cpp
     shell/DesktopIcons.hpp
+    shell/DesktopIconsGuard.cpp
+    shell/DesktopIconsGuard.hpp
     system/DesktopWallpaper.cpp
     system/DesktopWallpaper.hpp
     input/GlobalHotkey.cpp
@@ -29,6 +38,8 @@ add_library(my_dock_win STATIC
     shell/Taskbar.cpp
     shell/Taskbar.hpp
     input/StartMenu.cpp
+    system/WallpaperEngineProbe.cpp
+    system/WallpaperEngineProbe.hpp
     system/WindowBackdrop.cpp
     system/WindowBackdrop.hpp
     # 宿主进程用的系统数据源：电池、系统统计、定位、音频回环。
@@ -57,6 +68,8 @@ target_include_directories(my_dock_win PUBLIC
 target_link_libraries(my_dock_win PUBLIC
     my_dock_core
     my_dock_render
+    # WallpaperEngineProbe 组装 wallpaper::BackdropProbes（client 只依赖 QtCore / QtGui，无环）
+    my_dock_wallpaper_client
     Qt6::Gui
     Qt6::Widgets
     # DesktopIcons 用 COM（IShellWindows / IFolderView）切换桌面图标显隐

@@ -16,7 +16,7 @@
  * - 没有令牌的宿主要立刻退出（用户双击 exe 的路径）。
  *
  * @note
- * - 全部超时都通过 `HostSupervisor::Options`（`MYDOCK_TESTING` 门控）注入成毫秒级小值，
+ * - 全部超时都通过 `WidgetHostSupervisor::Options`（`MYDOCK_TESTING` 门控）注入成毫秒级小值，
  *   否则单条崩溃用例要等 16 秒退避。
  * - 用例不写真实的 `AppConfigLocation`：假宿主不落盘实例数据，临时文件只放在 `QTemporaryDir`。
  * - 无 GUI 依赖（`QTEST_GUILESS_MAIN`），因此不加 `QT_QPA_PLATFORM`、不进沙盒 GUI 用例。
@@ -42,16 +42,16 @@
 #include <memory>
 
 #include "fakes/FakeWidgetHost.hpp"
-#include "widgets/host/HostSupervisor.hpp"
+#include "widgets/host/WidgetHostSupervisor.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
-Q_LOGGING_CATEGORY(lcTestHostSupervisor, "mydock.test.hostsupervisor")
+Q_LOGGING_CATEGORY(lcTestHostSupervisor, "mydock.test.WidgetHostSupervisor")
 
 using my_dock::test::FakeHostMode;
 using my_dock::test::fakeHostModeName;
-using my_dock::widgets::HostSupervisor;
 using my_dock::widgets::tokenEnvironmentVariable;
+using my_dock::widgets::WidgetHostSupervisor;
 
 namespace
 {
@@ -85,13 +85,13 @@ qint32 s_pipeCounter = 0;
  */
 struct Fixture
 {
-    QTemporaryDir directory;                     ///< 日志与临时文件的落脚点
-    QString pipeName;                            ///< 本次用例专用的管道名
-    QString logPath;                             ///< 假宿主日志文件
-    std::unique_ptr<HostSupervisor> supervisor;  ///< 被测对象
-    qint32 readyCount{0};                        ///< 收到 `hostReady` 的次数
-    qint32 errorCount{0};                        ///< 收到 `hostError` 的次数
-    qint32 restartingCount{0};                   ///< 进入 `Restarting` 的次数
+    QTemporaryDir directory;                           ///< 日志与临时文件的落脚点
+    QString pipeName;                                  ///< 本次用例专用的管道名
+    QString logPath;                                   ///< 假宿主日志文件
+    std::unique_ptr<WidgetHostSupervisor> supervisor;  ///< 被测对象
+    qint32 readyCount{0};                              ///< 收到 `hostReady` 的次数
+    qint32 errorCount{0};                              ///< 收到 `hostError` 的次数
+    qint32 restartingCount{0};                         ///< 进入 `Restarting` 的次数
 
     /**
      * @brief 按模式搭好监督者与假宿主环境。
@@ -106,7 +106,7 @@ struct Fixture
      * @param timeoutMs 超时（毫秒）。
      * @return 达到目标状态返回 true。
      */
-    bool waitForState(HostSupervisor::HostState wanted, qint32 timeoutMs = 5000);
+    bool waitForState(WidgetHostSupervisor::HostState wanted, qint32 timeoutMs = 5000);
 
     /**
      * @brief 等某个条件成立（期间转动事件循环）。
@@ -139,7 +139,7 @@ void Fixture::build(FakeHostMode mode, qint32 budgetCount)
     qputenv("MYDOCK_FAKE_PIPE", pipeName.toUtf8());
     qputenv("MYDOCK_FAKE_LOG", logPath.toUtf8());
 
-    HostSupervisor::Options options;
+    WidgetHostSupervisor::Options options;
     options.hostExecutablePath = QStringLiteral(MYDOCK_FAKE_HOST_PATH);
     options.pipeName = pipeName;
     options.handshakeTimeoutMs = kTestHandshakeTimeoutMs;
@@ -152,29 +152,29 @@ void Fixture::build(FakeHostMode mode, qint32 budgetCount)
     options.crashBudgetWindowMs = kTestBudgetWindowMs;
     options.crashBudgetCount = budgetCount;
 
-    supervisor = std::make_unique<HostSupervisor>(options);
+    supervisor = std::make_unique<WidgetHostSupervisor>(options);
     // 用 lambda 计数而不是 QSignalSpy：枚举参数走 QVariant 取值的写法既脆弱又难读
-    QObject::connect(supervisor.get(), &HostSupervisor::hostReady, supervisor.get(),
+    QObject::connect(supervisor.get(), &WidgetHostSupervisor::hostReady, supervisor.get(),
                      [this](qint32, QStringList)
                      {
                          readyCount += 1;
                      });
-    QObject::connect(supervisor.get(), &HostSupervisor::hostError, supervisor.get(),
+    QObject::connect(supervisor.get(), &WidgetHostSupervisor::hostError, supervisor.get(),
                      [this](QString)
                      {
                          errorCount += 1;
                      });
-    QObject::connect(supervisor.get(), &HostSupervisor::hostStateChanged, supervisor.get(),
-                     [this](HostSupervisor::HostState state)
+    QObject::connect(supervisor.get(), &WidgetHostSupervisor::hostStateChanged, supervisor.get(),
+                     [this](WidgetHostSupervisor::HostState state)
                      {
-                         if (state == HostSupervisor::HostState::Restarting)
+                         if (state == WidgetHostSupervisor::HostState::Restarting)
                          {
                              restartingCount += 1;
                          }
                      });
 }
 
-bool Fixture::waitForState(HostSupervisor::HostState wanted, qint32 timeoutMs)
+bool Fixture::waitForState(WidgetHostSupervisor::HostState wanted, qint32 timeoutMs)
 {
     return waitFor(
         [this, wanted]()
@@ -289,11 +289,11 @@ void HostSupervisorTest::handshakeAndList_roundTrip()
 {
     Fixture fixture;
     fixture.build(FakeHostMode::Normal, 5);
-    QSignalSpy failed(fixture.supervisor.get(), &HostSupervisor::commandFailed);
-    QSignalSpy instances(fixture.supervisor.get(), &HostSupervisor::instancesChanged);
+    QSignalSpy failed(fixture.supervisor.get(), &WidgetHostSupervisor::commandFailed);
+    QSignalSpy instances(fixture.supervisor.get(), &WidgetHostSupervisor::instancesChanged);
 
     fixture.supervisor->start();
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Ready));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready));
     QCOMPARE(fixture.readyCount, 1);
     QVERIFY(fixture.supervisor->isHostRunning());
     QVERIFY(fixture.supervisor->hostProcessId() > 0);
@@ -325,7 +325,7 @@ void HostSupervisorTest::badToken_rejected()
     fixture.supervisor->start();
 
     // 令牌不符：不进入 Ready，并按预算（超过 2 次）停止重启
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::GaveUp, 8000));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::GaveUp, 8000));
     QCOMPARE(fixture.readyCount, 0);
     QVERIFY(fixture.restartingCount >= 1);
     QVERIFY(fixture.errorCount >= 1);
@@ -338,7 +338,7 @@ void HostSupervisorTest::badProtocol_rejected()
     fixture.build(FakeHostMode::BadProtocol, 2);
     fixture.supervisor->start();
 
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::GaveUp, 8000));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::GaveUp, 8000));
     QCOMPARE(fixture.readyCount, 0);
     QVERIFY(!fixture.supervisor->isHostRunning());
 }
@@ -350,7 +350,7 @@ void HostSupervisorTest::crashOnStart_restartsThenGivesUp()
     fixture.supervisor->start();
 
     // 预算 2 表示窗口内崩溃超过 2 次（第 3 次）即停止
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::GaveUp, 8000));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::GaveUp, 8000));
     QCOMPARE(fixture.readyCount, 0);
     QVERIFY2(fixture.restartingCount >= 2,
              qPrintable(QStringLiteral("restarting=%1").arg(fixture.restartingCount)));
@@ -363,7 +363,7 @@ void HostSupervisorTest::crashWhileRunning_restarts()
     Fixture fixture;
     fixture.build(FakeHostMode::Normal, 50);
     fixture.supervisor->start();
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Ready));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready));
     const qint64 firstPid = fixture.supervisor->hostProcessId();
     QVERIFY(firstPid > 0);
 
@@ -380,7 +380,7 @@ void HostSupervisorTest::crashWhileRunning_restarts()
             return current > 0 && current != firstPid;
         },
         8000));
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Ready, 8000));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready, 8000));
     QCOMPARE(fixture.readyCount, 2);
     QVERIFY(fixture.restartingCount >= 1);
 }
@@ -408,7 +408,7 @@ void HostSupervisorTest::noHeartbeat_killedAndRestarted()
     // 预算放宽：本用例关心的是「被杀 + 重启」，不是预算耗尽
     fixture.build(FakeHostMode::NoHeartbeat, 50);
     fixture.supervisor->start();
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Ready));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready));
     const qint64 firstPid = fixture.supervisor->hostProcessId();
     QVERIFY(firstPid > 0);
 
@@ -429,11 +429,11 @@ void HostSupervisorTest::shutdown_sendsHostShutdownFirst()
     Fixture fixture;
     fixture.build(FakeHostMode::Normal, 50);
     fixture.supervisor->start();
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Ready));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready));
 
     fixture.supervisor->shutdownHost();
     // 正常关闭：进程退出后状态是 Stopped（不是 Restarting/GaveUp），说明没记成崩溃
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Stopped, 8000));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Stopped, 8000));
     QVERIFY(!fixture.supervisor->isHostRunning());
     QVERIFY(fixture.restartingCount == 0);
 
@@ -450,8 +450,8 @@ void HostSupervisorTest::setAllVisible_sendsWildcard()
     Fixture fixture;
     fixture.build(FakeHostMode::Normal, 50);
     fixture.supervisor->start();
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::Ready));
-    QSignalSpy failed(fixture.supervisor.get(), &HostSupervisor::commandFailed);
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready));
+    QSignalSpy failed(fixture.supervisor.get(), &WidgetHostSupervisor::commandFailed);
 
     fixture.supervisor->setAllVisible(false);
     QVERIFY(fixture.waitFor(
@@ -477,7 +477,7 @@ void HostSupervisorTest::reverseRequest_disconnectsAndRestarts()
             return fixture.readyCount >= 1;
         }));
     // 反方向请求被判为协议错误：宿主被杀，并在预算耗尽后停止重启
-    QVERIFY(fixture.waitForState(HostSupervisor::HostState::GaveUp, 8000));
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::GaveUp, 8000));
     QVERIFY(!fixture.supervisor->isHostRunning());
     QVERIFY(fixture.logContains(QStringLiteral("send:reverse-request")));
 }

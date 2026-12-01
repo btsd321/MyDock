@@ -11,10 +11,11 @@
  *       后者说明注册表被策略/安全软件挡住，上层不能当成「没开」。
  */
 #include <QCoreApplication>
-#include <QDir>
 #include <QLoggingCategory>
 #include <QString>
 
+#include "core/PathText.hpp"
+#include "win/common/Win32ErrorText.hpp"
 #include "win/system/AutoStart.hpp"
 
 // clang-format off
@@ -46,34 +47,6 @@ const char* translateContext()
 }
 
 /**
- * @brief 把 Win32 错误码转成可读的中文提示。
- * @param code Win32 错误码（注册表 API 的 `LSTATUS`）。
- * @return `系统错误文本（错误码 N）`；系统没有对应文本时只给错误码。
- */
-QString systemErrorText(DWORD code)
-{
-    wchar_t* buffer = nullptr;
-    const DWORD length = FormatMessageW(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), reinterpret_cast<LPWSTR>(&buffer),
-        0, nullptr);
-    QString text;
-    if (length > 0 && buffer != nullptr)
-    {
-        text = QString::fromWCharArray(buffer, static_cast<qsizetype>(length)).trimmed();
-    }
-    if (buffer != nullptr)
-    {
-        LocalFree(buffer);
-    }
-    if (text.isEmpty())
-    {
-        return QCoreApplication::translate(translateContext(), "错误码 %1").arg(code);
-    }
-    return QCoreApplication::translate(translateContext(), "%1（错误码 %2）").arg(text).arg(code);
-}
-
-/**
  * @brief 给路径加双引号，作为 Run 项的命令行。
  * @param path exe 绝对路径。
  * @return 首尾各一个双引号；路径分隔符统一成 Windows 原生反斜杠。
@@ -81,7 +54,7 @@ QString systemErrorText(DWORD code)
  */
 QString quotedCommand(const QString& path)
 {
-    return QStringLiteral("\"") + QDir::toNativeSeparators(path) + QStringLiteral("\"");
+    return QStringLiteral("\"") + core::toUserPath(path) + QStringLiteral("\"");
 }
 
 /**
