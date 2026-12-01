@@ -68,8 +68,8 @@ public:
 
     /**
      * @brief 渲染器输出的帧是否随时间变化。
-     * @return 有图层使用 GIF 动画纹理（按帧表时长循环）时返回 true；否则返回 false。
-     *         判据只看渲染器会执行的内容：effect 链不执行，场景对象挂了 effect 不使返回值为 true。
+     * @return 有图层使用 GIF 动画纹理（按帧表时长循环），或至少一个成功规划并引用 `g_Time` 的
+     *         effect 时返回 true；否则返回 false。规划失败的 effect 不参与判据。
      *         未打开时返回 false。
      */
     bool isAnimated() const;

@@ -11,7 +11,8 @@
  * - 混合模式取材质第一个 pass 的 `blending`；
  * - 场景坐标以像素为单位、y 轴朝上（原点在构图左下角），与 WE 编辑器一致。
  * 粒子、文字、光源、音频与未识别对象跳过并记日志；全屏 / 直通模型（后处理层）与引用
- * `_rt_` 渲染目标纹理的材质跳过；effect 链不执行，图层只按基础纹理绘制。
+ * `_rt_` 渲染目标纹理的材质跳过；对象上启用的 effect 原样带到 `SceneLayer::effects`，
+ * 由渲染器规划执行。
  *
  * @note 纯 CPU 逻辑，只依赖 QtCore / QtGui 值类型与格式层，不需要渲染设备即可单测。
  */
@@ -55,8 +56,8 @@ struct SceneLayer
     QColor color{Qt::white};  ///< 颜色乘子（rgb）
     qreal alpha{1.0};         ///< 透明度 0..1
     rhi::BlendMode blend{rhi::BlendMode::Translucent};  ///< 混合模式
-    bool hasEffects{false};                             ///< 对象上是否挂了可见的 effect（不执行）
-    QList<format::SceneEffect> effects;  ///< 对象上可见的 effect（按文档顺序），供渲染器规划执行
+    bool hasEffects{false};                             ///< 对象上是否挂了启用的 effect
+    QList<format::SceneEffect> effects;  ///< 对象上启用的 effect（按文档顺序），供渲染器规划执行
 };
 
 /**
