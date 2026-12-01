@@ -30,8 +30,8 @@ inline constexpr qint32 kMaxConditionalDepth = 64;
  * @param source 已展开 #include 的源码。
  * @param defines 预先定义的整数宏（combo 取值等）。
  * @param error 失败原因，可为 nullptr。
- * @return 处理后的源码；指令不成对、嵌套超过 `kMaxConditionalDepth`、表达式语法错误或
- *         除以零时返回 nullopt。
+ * @return 处理后的源码；指令不成对、嵌套超过 `kMaxConditionalDepth`、表达式语法错误、
+ *         除以零、宏展开超过深度上限、条件里出现函数宏或表达式记号超过上限时返回 nullopt。
  */
 std::optional<QByteArray> preprocessConditionals(const QByteArray& source,
                                                  const QHash<QString, qint32>& defines,

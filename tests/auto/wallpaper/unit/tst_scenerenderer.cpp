@@ -203,6 +203,89 @@ bool writeFile(const QString& root, const QString& path, const QByteArray& bytes
 }
 
 /**
+ * @brief effect 的材质 json。
+ * @param shader 着色器名。
+ * @return 字节。
+ */
+QByteArray effectMaterial(const QString& shader)
+{
+    return QStringLiteral(R"({"passes":[{"shader":"%1"}]})").arg(shader).toUtf8();
+}
+
+/**
+ * @brief effect 的顶点着色器：把全屏四边形交给顶点属性。
+ * @return 源码。
+ */
+QByteArray effectVertexShader()
+{
+    return QByteArrayLiteral(
+        "attribute vec2 a_Position;\n"
+        "attribute vec2 a_TexCoord;\n"
+        "varying vec2 v_TexCoord;\n"
+        "void main()\n"
+        "{\n"
+        "    gl_Position = vec4(a_Position, 0.0, 1.0);\n"
+        "    v_TexCoord = a_TexCoord;\n"
+        "}\n");
+}
+
+/**
+ * @brief 生成 effect.json。
+ * @param passes pass 数组的 JSON 文本。
+ * @param fbos FBO 数组的 JSON 文本，可为空。
+ * @return 字节。
+ */
+QByteArray effectDocument(const QByteArray& passes, const QByteArray& fbos = QByteArray())
+{
+    return QByteArrayLiteral("{\"name\":\"test\",\"passes\":[") + passes +
+           QByteArrayLiteral("],\"fbos\":[") + fbos + QByteArrayLiteral("]}");
+}
+
+/**
+ * @brief 生成 effect 的一个 pass。
+ * @param material 材质 json 路径。
+ * @param bind `bind` 数组的 JSON 文本，可为空。
+ * @param target 输出目标的 FBO 名，可为空。
+ * @return JSON 文本。
+ */
+QByteArray effectPass(const QString& material, const QByteArray& bind = QByteArray(),
+                      const QString& target = QString())
+{
+    QByteArray pass = QByteArrayLiteral("{\"material\":\"") + material.toUtf8() + '"';
+    if (!bind.isEmpty())
+    {
+        pass += QByteArrayLiteral(",\"bind\":[") + bind + ']';
+    }
+    if (!target.isEmpty())
+    {
+        pass += QByteArrayLiteral(",\"target\":\"") + target.toUtf8() + '"';
+    }
+    pass += '}';
+    return pass;
+}
+
+/**
+ * @brief 场景对象上挂的 effect 数组字段。
+ * @param entries effect 条目（`{"id":…,"file":…}` 的 JSON 文本）。
+ * @return 以逗号开头的 JSON 片段。
+ */
+QString effectAttachment(const QStringList& entries)
+{
+    return QStringLiteral(R"(,"effects":[%1])").arg(entries.join(QLatin1Char(',')));
+}
+
+/**
+ * @brief 一个 effect 条目。
+ * @param id effect id。
+ * @param file effect.json 的包内路径。
+ * @return JSON 文本。
+ */
+QString effectEntry(qint32 id, const QString& file)
+{
+    return QStringLiteral(R"({"id":%1,"file":"%2"})").arg(id).arg(file);
+}
+
+/**
  * @brief 判断图像是不是纯色。
  * @param image 图像。
  * @return 每隔若干像素采样，全部相同时返回 true。
@@ -261,6 +344,18 @@ private slots:
     /// @brief effect 无法规划时只跳过该 effect：图层仍按基础纹理绘制，动态判据不变。
     void effect_failure_isSkipped();
 
+    /// @brief effect 链把图层原图铺满中间目标，方向与主 pass 一致。
+    void effect_chainCoversFullFrame();
+
+    /// @brief `previous` 指向本 effect 的输入，而不是它自己刚写出的目标。
+    void effect_previousIsEffectInput();
+
+    /// @brief `g_TextureNResolution` 按实际绑定的纹理写入。
+    void effect_textureResolutionBuiltin();
+
+    /// @brief 不同 effect 的同下标 FBO 是两个独立目标。
+    void effect_fboTargetsAreUniquePerName();
+
     /// @brief 渲染非法尺寸返回空；改变输出尺寸后照常渲染。
     void render_sizeHandling();
 
@@ -307,7 +402,7 @@ bool SceneRendererTest::openPkg(const QList<PkgFile>& files, SceneRenderer* rend
 
 void SceneRendererTest::initTestCase()
 {
-    QVERIFY(m_dir.isValid());
+    QVERIFY2(m_dir.isValid(), qPrintable(m_dir.errorString()));
     const auto device =
         my_dock::wallpaper::rhi::createRenderDevice(RenderBackendKind::Vulkan, &m_vulkanError);
     m_hasVulkan = device != nullptr;
@@ -601,6 +696,190 @@ void SceneRendererTest::effect_failure_isSkipped()
     QVERIFY2(frame.has_value(), qPrintable(error));
     QVERIFY2(isNearColor(frame->pixel(3, 3), Qt::white), qPrintable(describe(frame->pixel(3, 3))));
     QVERIFY2(isNearColor(frame->pixel(0, 0), Qt::white), qPrintable(describe(frame->pixel(0, 0))));
+}
+
+void SceneRendererTest::effect_chainCoversFullFrame()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 图层原图上半红、下半蓝，effect 直通：链输出的每一处都必须是图层内容
+    QByteArray pixels;
+    for (qint32 row = 0; row < 4; ++row)
+    {
+        pixels += solidRgba(8, 1, Qt::red);
+    }
+    for (qint32 row = 0; row < 4; ++row)
+    {
+        pixels += solidRgba(8, 1, Qt::blue);
+    }
+    const QStringList objects{imageObject(
+        1, QStringLiteral("fx"), "4 4 0", "8 8",
+        effectAttachment({effectEntry(3, QStringLiteral("effects/pass/effect.json"))}))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 8, objects)},
+         {"models/fx.json", modelJson(QStringLiteral("fx"))},
+         {"materials/fx.json", materialJson(QStringLiteral("fx"), QStringLiteral("normal"))},
+         {"materials/fx.tex", rgbaTex(pixels, {8, 8}, {8, 8})},
+         {"effects/pass/effect.json",
+          effectDocument(effectPass(QStringLiteral("materials/pass.json"),
+                                    QByteArrayLiteral(R"({"name":"previous","index":0})")))},
+         {"effects/pass/materials/pass.json", effectMaterial(QStringLiteral("pass"))},
+         {"effects/pass/shaders/pass.vert", effectVertexShader()},
+         {"effects/pass/shaders/pass.frag",
+          QByteArrayLiteral("uniform sampler2D g_Texture0; // {\"material\": \"previous\"}\n"
+                            "varying vec2 v_TexCoord;\n"
+                            "void main()\n"
+                            "{\n"
+                            "    gl_FragColor = texSample2D(g_Texture0, v_TexCoord);\n"
+                            "}\n")}},
+        &renderer));
+    QVERIFY(renderer.isOpen());
+    // effect 不引用 g_Time，场景不算动态
+    QVERIFY(!renderer.isAnimated());
+
+    QString error;
+    const std::optional<QImage> frame = renderer.render(QSize(16, 16), 0, &error);
+    QVERIFY2(frame.has_value(), qPrintable(error));
+    QVERIFY2(isNearColor(frame->pixel(0, 0), Qt::red), qPrintable(describe(frame->pixel(0, 0))));
+    QVERIFY2(isNearColor(frame->pixel(8, 2), Qt::red), qPrintable(describe(frame->pixel(8, 2))));
+    QVERIFY2(isNearColor(frame->pixel(8, 13), Qt::blue), qPrintable(describe(frame->pixel(8, 13))));
+    QVERIFY2(isNearColor(frame->pixel(15, 15), Qt::blue),
+             qPrintable(describe(frame->pixel(15, 15))));
+}
+
+void SceneRendererTest::effect_previousIsEffectInput()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // pass 0 把图层原图换成红色写进 _rt_Used；pass 1 输出 previous（本 effect 的输入）
+    const QStringList objects{imageObject(
+        1, QStringLiteral("fx"), "4 4 0", "8 8",
+        effectAttachment({effectEntry(3, QStringLiteral("effects/pass/effect.json"))}))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 8, objects)},
+         {"models/fx.json", modelJson(QStringLiteral("fx"))},
+         {"materials/fx.json", materialJson(QStringLiteral("fx"), QStringLiteral("normal"))},
+         {"materials/fx.tex", rgbaTex(solidRgba(8, 8, Qt::green), {8, 8}, {8, 8})},
+         {"effects/pass/effect.json",
+          effectDocument(effectPass(QStringLiteral("materials/red.json"), QByteArray(),
+                                    QStringLiteral("_rt_Used")) +
+                             QByteArrayLiteral(",") +
+                             effectPass(QStringLiteral("materials/pass.json"),
+                                        QByteArrayLiteral(R"({"name":"previous","index":0})")),
+                         QByteArrayLiteral(R"({"name":"_rt_Used"})"))},
+         {"effects/pass/materials/red.json", effectMaterial(QStringLiteral("red"))},
+         {"effects/pass/materials/pass.json", effectMaterial(QStringLiteral("pass"))},
+         {"effects/pass/shaders/red.vert", effectVertexShader()},
+         {"effects/pass/shaders/red.frag",
+          QByteArrayLiteral("void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n")},
+         {"effects/pass/shaders/pass.vert", effectVertexShader()},
+         {"effects/pass/shaders/pass.frag",
+          QByteArrayLiteral("uniform sampler2D g_Texture0; // {\"material\": \"previous\"}\n"
+                            "varying vec2 v_TexCoord;\n"
+                            "void main()\n"
+                            "{\n"
+                            "    gl_FragColor = texSample2D(g_Texture0, v_TexCoord);\n"
+                            "}\n")}},
+        &renderer));
+    QVERIFY(renderer.isOpen());
+    QString error;
+    const std::optional<QImage> frame = renderer.render(QSize(8, 8), 0, &error);
+    QVERIFY2(frame.has_value(), qPrintable(error));
+    // previous 是本 effect 的输入（图层原图），不是 pass 0 刚写出的红色
+    QVERIFY2(isNearColor(frame->pixel(4, 4), Qt::green), qPrintable(describe(frame->pixel(4, 4))));
+}
+
+void SceneRendererTest::effect_textureResolutionBuiltin()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 8×8 图层：g_Texture0Resolution.z = 1/8，乘 8 得 1，输出满红
+    const QStringList objects{imageObject(
+        1, QStringLiteral("fx"), "4 4 0", "8 8",
+        effectAttachment({effectEntry(3, QStringLiteral("effects/pass/effect.json"))}))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 8, objects)},
+         {"models/fx.json", modelJson(QStringLiteral("fx"))},
+         {"materials/fx.json", materialJson(QStringLiteral("fx"), QStringLiteral("normal"))},
+         {"materials/fx.tex", rgbaTex(solidRgba(8, 8, Qt::white), {8, 8}, {8, 8})},
+         {"effects/pass/effect.json",
+          effectDocument(effectPass(QStringLiteral("materials/pass.json"),
+                                    QByteArrayLiteral(R"({"name":"previous","index":0})")))},
+         {"effects/pass/materials/pass.json", effectMaterial(QStringLiteral("pass"))},
+         {"effects/pass/shaders/pass.vert", effectVertexShader()},
+         {"effects/pass/shaders/pass.frag",
+          QByteArrayLiteral("uniform sampler2D g_Texture0; // {\"material\": \"previous\"}\n"
+                            "uniform vec4 g_Texture0Resolution;\n"
+                            "varying vec2 v_TexCoord;\n"
+                            "void main()\n"
+                            "{\n"
+                            "    gl_FragColor = vec4(g_Texture0Resolution.z * 8.0, 0.0, 0.0, "
+                            "1.0);\n"
+                            "}\n")}},
+        &renderer));
+    QVERIFY(renderer.isOpen());
+    QString error;
+    const std::optional<QImage> frame = renderer.render(QSize(8, 8), 0, &error);
+    QVERIFY2(frame.has_value(), qPrintable(error));
+    QVERIFY2(isNearColor(frame->pixel(4, 4), Qt::red), qPrintable(describe(frame->pixel(4, 4))));
+}
+
+void SceneRendererTest::effect_fboTargetsAreUniquePerName()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 两个 effect 各声明一个 FBO：第二个 effect 写自己的目标，不能与第一个共用
+    const QString objects = QStringLiteral(
+        R"({"id":1,"name":"fx","image":"models/fx.json","origin":"4 4 0","size":"8 8","effects":[)"
+        R"({"id":1,"file":"effects/a/effect.json"},{"id":2,"file":"effects/b/effect.json"}]})");
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 8, {objects})},
+         {"models/fx.json", modelJson(QStringLiteral("fx"))},
+         {"materials/fx.json", materialJson(QStringLiteral("fx"), QStringLiteral("normal"))},
+         {"materials/fx.tex", rgbaTex(solidRgba(8, 8, Qt::white), {8, 8}, {8, 8})},
+         // effect A：写红色到 _rt_A
+         {"effects/a/effect.json", effectDocument(effectPass(QStringLiteral("materials/a.json"),
+                                                             QByteArray(), QStringLiteral("_rt_A")),
+                                                  QByteArrayLiteral(R"({"name":"_rt_A"})"))},
+         {"effects/a/materials/a.json", effectMaterial(QStringLiteral("a"))},
+         {"effects/a/shaders/a.vert", effectVertexShader()},
+         {"effects/a/shaders/a.frag",
+          QByteArrayLiteral("void main()\n{\n    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n")},
+         // effect B：采样 previous 但写蓝色到 _rt_B
+         {"effects/b/effect.json",
+          effectDocument(effectPass(QStringLiteral("materials/b.json"),
+                                    QByteArrayLiteral(R"({"name":"previous","index":0})"),
+                                    QStringLiteral("_rt_B")),
+                         QByteArrayLiteral(R"({"name":"_rt_B"})"))},
+         {"effects/b/materials/b.json", effectMaterial(QStringLiteral("b"))},
+         {"effects/b/shaders/b.vert", effectVertexShader()},
+         {"effects/b/shaders/b.frag",
+          QByteArrayLiteral("uniform sampler2D g_Texture0; // {\"material\": \"previous\"}\n"
+                            "varying vec2 v_TexCoord;\n"
+                            "void main()\n"
+                            "{\n"
+                            "    gl_FragColor = vec4(0.0, 0.0, 1.0, 1.0) + "
+                            "texSample2D(g_Texture0, v_TexCoord) * 0.0;\n"
+                            "}\n")}},
+        &renderer));
+    QVERIFY(renderer.isOpen());
+    QString error;
+    const std::optional<QImage> frame = renderer.render(QSize(8, 8), 0, &error);
+    QVERIFY2(frame.has_value(), qPrintable(error));
+    // 第二个 effect 的结果是蓝：它的目标与第一个 effect 的 _rt_A 不是同一个
+    QVERIFY2(isNearColor(frame->pixel(4, 4), Qt::blue), qPrintable(describe(frame->pixel(4, 4))));
 }
 
 void SceneRendererTest::render_sizeHandling()

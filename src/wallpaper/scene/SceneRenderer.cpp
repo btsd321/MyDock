@@ -348,6 +348,22 @@ void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, QSize targetSi
 }
 
 /**
+ * @brief 写一个纹理槽的分辨率内置量。
+ * @param program 改写结果。
+ * @param slot 纹理槽号。
+ * @param size 该槽实际绑定的纹理像素尺寸。
+ * @param block uniform 块。
+ * @note WE 的 `g_TextureNResolution` 是 (宽, 高, 1/宽, 1/高)，effect 用它把像素偏移换算成 uv。
+ */
+void writeTextureResolution(const WeProgram& program, qint32 slot, QSize size, QByteArray* block)
+{
+    const qreal width = qMax(1, size.width());
+    const qreal height = qMax(1, size.height());
+    writeWeUniformByName(program, QStringLiteral("g_Texture%1Resolution").arg(slot),
+                         {width, height, 1.0 / width, 1.0 / height}, block);
+}
+
+/**
  * @brief 计算 FBO 尺寸。
  * @param base 图层 effect 目标尺寸。
  * @param scale 缩小倍数（至少 1）。
@@ -890,6 +906,13 @@ struct SceneRenderer::Impl
                             break;
                         }
                     }
+                    if (preparedPass.assets[static_cast<size_t>(slot)] == nullptr)
+                    {
+                        // 纹理缺失不丢弃整个 effect：该槽按默认纹理绘制，但要让日志能查到
+                        qCWarning(lcSceneRenderer).noquote()
+                            << "effect" << effect.file << "的纹理槽" << slot << "找不到资源："
+                            << input.assetPaths.join(QStringLiteral(", "));
+                    }
                 }
                 effectOut.passes.append(preparedPass);
             }
@@ -940,7 +963,10 @@ struct SceneRenderer::Impl
                 uv = frameUv(frame, *image);
             }
         }
+        // 内置图层着色器把四边形映射到 NDC ±0.5，并让纹理第 0 行落在 y = -1 一侧
+        // （见 `layerProgram()`）；拷贝 pass 要把它铺满整个目标：x 放大 2 倍、y 反向放大 2 倍。
         QMatrix4x4 mvp;
+        mvp.scale(2.0F, -2.0F, 1.0F);
         const std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
         rhi::DrawCall call;
         call.pipeline = copyPipeline.get();
@@ -971,14 +997,26 @@ struct SceneRenderer::Impl
     bool runEffects(qint32 layerIndex, const PreparedLayer& prepared, QSize baseSize, qint64 timeMs,
                     LayerDrawInput* out, QString* error)
     {
+        // FBO 目标按名字分槽：不同 effect 里同下标的 FBO 是两个不同的目标，池键不能只看下标
+        QHash<QString, qint32> fboSlots;
+        for (const PreparedEffect& effect : std::as_const(prepared.effects))
+        {
+            for (const EffectFboPlan& fbo : effect.fbos)
+            {
+                if (!fboSlots.contains(fbo.name))
+                {
+                    fboSlots.insert(fbo.name, static_cast<qint32>(fboSlots.size()));
+                }
+            }
+        }
         qint32 currentSlot = 0;
-        qint32 inputSlot = 0;
         if (!drawLayerInto(*prepared.asset, EffectTargetKey{layerIndex, 0}, baseSize, timeMs,
                            error))
         {
             return false;
         }
         TextureHandle currentTexture{};
+        QSize currentSize = baseSize;
         {
             const auto found = effectTargets.find(EffectTargetKey{layerIndex, 0});
             if (found == effectTargets.end())
@@ -1000,6 +1038,10 @@ struct SceneRenderer::Impl
                 }
                 return -1;
             };
+            // `previous` 在整个 effect 内固定指向进入该 effect 时的链输出
+            const TextureHandle effectInputTexture = currentTexture;
+            const QSize effectInputSize = currentSize;
+            const qint32 effectInputSlot = currentSlot;
             for (const PreparedEffectPass& pass : std::as_const(effect.passes))
             {
                 qint32 targetSlot = -1;
@@ -1008,7 +1050,7 @@ struct SceneRenderer::Impl
                 {
                     for (qint32 slot = 0; slot < kPingTargetCount; ++slot)
                     {
-                        if (slot != currentSlot && slot != inputSlot)
+                        if (slot != currentSlot && slot != effectInputSlot)
                         {
                             targetSlot = slot;
                             break;
@@ -1027,7 +1069,7 @@ struct SceneRenderer::Impl
                     {
                         continue;
                     }
-                    targetSlot = kFboPoolSlotBase + index;
+                    targetSlot = kFboPoolSlotBase + fboSlots.value(pass.plan.target);
                     passTargetSize = fboSize(baseSize, effect.fbos.at(index).scale);
                 }
                 PooledTarget* pooled =
@@ -1046,13 +1088,16 @@ struct SceneRenderer::Impl
                 {
                     const EffectInput& input = pass.plan.inputs.at(static_cast<size_t>(slot));
                     TextureHandle texture{};
+                    QSize textureSize;
                     switch (input.kind)
                     {
                         case EffectInputKind::Previous:
-                            texture = currentTexture;
+                            texture = effectInputTexture;
+                            textureSize = effectInputSize;
                             break;
                         case EffectInputKind::Current:
                             texture = currentTexture;
+                            textureSize = currentSize;
                             break;
                         case EffectInputKind::Asset:
                         {
@@ -1060,6 +1105,7 @@ struct SceneRenderer::Impl
                             if (asset != nullptr && !asset->images.empty())
                             {
                                 texture = asset->images.front().texture.get();
+                                textureSize = asset->images.front().textureSize;
                             }
                             break;
                         }
@@ -1068,11 +1114,14 @@ struct SceneRenderer::Impl
                             const qint32 boundIndex = fboIndex(input.fbo);
                             if (boundIndex >= 0)
                             {
-                                const auto found = effectTargets.find(
-                                    EffectTargetKey{layerIndex, kFboPoolSlotBase + boundIndex});
+                                const qint32 boundSlot =
+                                    kFboPoolSlotBase + fboSlots.value(input.fbo);
+                                const auto found =
+                                    effectTargets.find(EffectTargetKey{layerIndex, boundSlot});
                                 if (found != effectTargets.end())
                                 {
                                     texture = device->targetTexture(found->second.target.get());
+                                    textureSize = found->second.size;
                                 }
                             }
                             break;
@@ -1082,11 +1131,16 @@ struct SceneRenderer::Impl
                             break;
                     }
                     call.textures[static_cast<size_t>(slot)] = texture;
+                    if (texture.isValid() && textureSize.isValid())
+                    {
+                        writeTextureResolution(pass.plan.program, slot, textureSize,
+                                               &call.uniformData);
+                    }
                 }
                 device->draw(call);
                 device->endPass();
                 currentSlot = targetSlot;
-                inputSlot = currentSlot;
+                currentSize = passTargetSize;
                 const auto found = effectTargets.find(EffectTargetKey{layerIndex, targetSlot});
                 if (found != effectTargets.end())
                 {
@@ -1310,7 +1364,11 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
         if (!impl.runEffects(static_cast<qint32>(layerIndex), prepared,
                              effectTargetSize(prepared.layer.size), timeMs, &input, error))
         {
-            return std::nullopt;
+            // 运行期失败只影响该图层的 effect：这一帧按基础纹理绘制，不丢掉整帧
+            qCWarning(lcSceneRenderer).noquote()
+                << "图层" << prepared.layer.objectId << "的 effect 链执行失败，按基础纹理绘制："
+                << (error != nullptr ? *error : QString());
+            continue;
         }
         effectInputs.insert(layerIndex, input);
     }

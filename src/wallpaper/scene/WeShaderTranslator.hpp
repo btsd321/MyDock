@@ -57,12 +57,12 @@ enum class WeValueType : qint32
  */
 struct WeUniform
 {
-    QString name;                          ///< uniform 名（如 `g_Speed`）
-    QString materialKey;                   ///< 注解里的 `material` 名（`constantshadervalues` 的键）
+    QString name;         ///< uniform 名（如 `g_Speed`）
+    QString materialKey;  ///< 注解里的 `material` 名（`constantshadervalues` 的键）
     WeValueType type{WeValueType::Float};  ///< 值类型
     qint32 arrayLength{0};                 ///< 数组长度；0 表示不是数组
     qint32 offset{0};                      ///< std140 偏移
-    qint32 size{0};                        ///< 占用字节数（数组按 16 字节步长）
+    qint32 size{0};                        ///< 占用字节数（数组按 std140 元素步长累加）
     QList<qreal> defaults;                 ///< 注解里的默认值（分量展开）；没有默认值为空
 };
 
@@ -80,7 +80,7 @@ struct WeSamplerInfo
  */
 struct WeShaderAnnotations
 {
-    QHash<QString, qint32> comboDefaults;  ///< `[COMBO]` 声明的 combo 默认值
+    QHash<QString, qint32> comboDefaults;   ///< `[COMBO]` 声明的 combo 默认值
     QHash<qint32, WeSamplerInfo> samplers;  ///< 纹理槽 → 采样器注解
 };
 
@@ -89,10 +89,10 @@ struct WeShaderAnnotations
  */
 struct WeProgram
 {
-    rhi::ShaderProgram program;  ///< 规范化后的着色器程序（含反射信息）
-    QList<WeUniform> uniforms;   ///< uniform 块成员（含类型与默认值）
+    rhi::ShaderProgram program;     ///< 规范化后的着色器程序（含反射信息）
+    QList<WeUniform> uniforms;      ///< uniform 块成员（含类型与默认值）
     QHash<QString, qint32> combos;  ///< 实际使用的 combo 取值
-    bool usesTime{false};        ///< 生效代码里是否引用了 `g_Time`
+    bool usesTime{false};           ///< 生效代码里是否引用了 `g_Time`
 };
 
 /**
@@ -128,7 +128,8 @@ QList<qreal> parseShaderValue(const QJsonValue& value);
 /**
  * @brief 按 uniform 的类型把分量写进 uniform 块。
  * @param uniform 成员（偏移与类型）。
- * @param values 分量；只给一个分量时广播到全部分量，不足的分量保留块里原值。
+ * @param values 分量；只给一个分量时广播到标量与向量的全部分量，矩阵与数组按分量依次写入，
+ *        不足的分量保留块里原值。
  * @param block uniform 块。
  * @note 越出块的写入被忽略。
  */
@@ -142,6 +143,6 @@ void writeWeUniform(const WeUniform& uniform, const QList<qreal>& values, QByteA
  * @param block uniform 块。
  * @return 程序里有该成员时返回 true。
  */
-bool writeWeUniformByName(const WeProgram& program, const QString& name,
-                          const QList<qreal>& values, QByteArray* block);
+bool writeWeUniformByName(const WeProgram& program, const QString& name, const QList<qreal>& values,
+                          QByteArray* block);
 }  // namespace my_dock::wallpaper::scene
