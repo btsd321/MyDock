@@ -108,6 +108,12 @@ public:
      */
     explicit WidgetHostConnection(const Options& options, QObject* parent = nullptr);
 
+    /**
+     * @brief 断开与宿主进程的连接。
+     * @note 析构内部 `ipc::ChildConnection`：释放管道 / 套接字并停止监视 dock 进程，
+     *       注入的请求与关闭回调随之失效。它只负责连接，宿主进程由 dock 侧的进程监督者结束，
+     *       这里不发 `host.shutdown`（正常退出走监督者的 `shutdownHost()`）。
+     */
     ~WidgetHostConnection() override;
 
     Q_DISABLE_COPY(WidgetHostConnection)

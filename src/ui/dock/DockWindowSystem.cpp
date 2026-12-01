@@ -9,6 +9,10 @@
  * 回收站清空、桌面图标切换、系统设置页入口，以及把 `dock.json` 里的
  * 开机自启动设置对账到注册表（`syncAutoStart()`）。
  *
+ * 桌面图标的「由 dock 隐藏」标记按登录会话隔离：dock 读写值名带会话号的标记
+ * （`sessionScopedDesktopIconsOps()`），同用户的另一个会话不会清掉本会话的标记；同时维护
+ * 一份不带后缀的契约值供卸载自定义动作使用。
+ *
  * @note 类型能力（能不能启动、要不要 target）仍然只由 `core/ItemClassTraits.hpp` 决定，
  *       本文件不重复判断，只做「点了做什么」的分派。
  */
@@ -45,8 +49,82 @@
 #include "win/system/InstallerOptions.hpp"
 #include "win/system/PowerActions.hpp"
 
+// clang-format off
+// windows.h 只用来取会话号（ProcessIdToSessionId），桌面图标标记要按登录会话隔离
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
+
 namespace my_dock::ui
 {
+namespace
+{
+/**
+ * @brief 当前进程所在的登录会话号。
+ * @return 十进制会话号；`ProcessIdToSessionId` 失败时返回空串。
+ */
+QString currentSessionNumber()
+{
+    DWORD session = 0;
+    if (::ProcessIdToSessionId(::GetCurrentProcessId(), &session) == FALSE)
+    {
+        return QString();
+    }
+    return QString::number(static_cast<qint64>(session));
+}
+
+/**
+ * @brief 本会话的桌面图标标记值名。
+ * @param session 会话号字符串；空串表示取不到会话号。
+ * @return `DesktopIconsHiddenByDock-<会话号>`；取不到会话号时返回契约值本身（不做隔离）。
+ */
+QString sessionDesktopIconsMarkerValueName(const QString& session)
+{
+    if (session.isEmpty())
+    {
+        return win::desktopIconsMarkerValueName();
+    }
+    return win::desktopIconsMarkerValueName() + QLatin1Char('-') + session;
+}
+}  // namespace
+
+win::DesktopIconsOps sessionScopedDesktopIconsOps()
+{
+    const QString session = currentSessionNumber();
+    win::DesktopIconsMarkerTarget scoped;
+    scoped.valueName = sessionDesktopIconsMarkerValueName(session);
+    win::DesktopIconsOps ops = win::systemDesktopIconsOps(scoped);
+    if (session.isEmpty())
+    {
+        // 取不到会话号就没法隔离：直接读写契约值，行为与按会话隔离之前一致
+        return ops;
+    }
+
+    // 卸载自定义动作只认不带后缀的契约值（它按这个值判断退出前要不要恢复桌面图标），
+    // 因此写标记时顺带维护那份镜像；删除时一起删，否则卸载会留下过期标记
+    const auto writeScopedMarker = ops.writeMarker;
+    ops.writeMarker = [writeScopedMarker](bool set, QString* error)
+    {
+        if (!writeScopedMarker(set, error))
+        {
+            return false;
+        }
+        QString legacyError;
+        if (!win::writeDesktopIconsMarker(set, win::DesktopIconsMarkerTarget{}, &legacyError))
+        {
+            // 会话值已经写好：桌面图标的恢复只依赖它，这里只留痕，不让切换整体报失败
+            qCWarning(lcDock).noquote()
+                << "sync legacy desktop icons marker failed:" << legacyError;
+        }
+        return true;
+    };
+    return ops;
+}
 
 void DockWindow::openItem(qsizetype index)
 {
@@ -471,8 +549,13 @@ bool DockWindow::restoreHiddenDesktopIcons(QStringView trigger)
         case win::DesktopIconsRestore::NotNeeded:
             return true;
         case win::DesktopIconsRestore::Restored:
-        case win::DesktopIconsRestore::AlreadyVisible:
             qCInfo(lcDock).noquote() << "desktop icons restored at" << trigger;
+            return true;
+        case win::DesktopIconsRestore::AlreadyVisible:
+            // 图标本来就可见（dock 运行期间用户自己从右键菜单显示过）：只删了残留标记，
+            // 不能报成「已恢复」，否则排查时看不出这次到底动没动桌面
+            qCInfo(lcDock).noquote()
+                << "desktop icons already visible, stale marker cleared at" << trigger;
             return true;
         case win::DesktopIconsRestore::Failed:
             break;

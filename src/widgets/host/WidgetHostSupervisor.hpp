@@ -143,6 +143,14 @@ public:
     explicit WidgetHostSupervisor(const Options& options, QObject* parent = nullptr);
 #endif
 
+    /**
+     * @brief 析构监督者：宿主还活着时会被强制结束。
+     * @note 销毁内部的 `ipc::ProcessSupervisor` 会 `kill()` 仍在运行的宿主进程并等它退出，
+     *       不经过 `host.shutdown`，宿主没有落盘机会——这是「不留孤儿进程」的兜底，
+     *       正常退出应先用 `shutdownHost()`（发 `host.shutdown`，超时才 kill）。
+     *       结束过程中状态变化仍会经 `hostStateChanged()` 发出，因此本对象在信号转发
+     *       再次进入时仍然是完整的。
+     */
     ~WidgetHostSupervisor() override;
 
     Q_DISABLE_COPY(WidgetHostSupervisor)
@@ -279,9 +287,12 @@ signals:
     /**
      * @brief 某条命令失败：宿主回了错误响应、命令超时，或宿主当时不可用。
      * @param method 线上方法名（如 `widget.add`）。
-     * @param errorCode 错误码：协议错误码（`unknown_type` 等）、`timeout` 或 `not_ready`。
+     * @param errorCode 错误码，取自 `ipc::ProtocolChannel::requestFailed()`，可能是：
+     *        `not_ready`（宿主未握手）、`io`（写管道失败）、`disconnected`（管道断开）、
+     *        `timeout`（响应超时），或宿主错误响应里的协议错误码（`unknown_type` 等）。
      * @param message 可读说明，可直接展示给用户。
-     * @note 定时器与套接字都不做静默丢弃：调用方一定能看到失败。
+     * @note 定时器与套接字都不做静默丢弃：调用方一定能看到失败；`method` 与 `errorCode`
+     *       合起来才是判据，不要只按错误码假设「命令已送达宿主」。
      */
     void commandFailed(QString method, QString errorCode, QString message);
 

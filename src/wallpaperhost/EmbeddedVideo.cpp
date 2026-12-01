@@ -7,7 +7,11 @@
  * `format::parseTexFile()`，只有 `isVideoMp4` 且 `embeddedVideo` 非空才采用。
  * 缓存文件名是 MP4 内容的 SHA-256（十六进制）加 `.mp4`，写入用 `QSaveFile` 原子落盘。
  *
- * @note 松散目录的递归查找有文件数上限 `kMaxLooseFilesScanned`，防止超大目录拖慢打开。
+ * @note 扫描与读取都有上限，避免场景内容拖慢首帧：
+ * - 松散目录的递归查找每遍历到一个文件就计数（不只看通过 `*.tex` 过滤的那些），
+ *   计到 `kMaxLooseFilesScanned` 就停止遍历；
+ * - 候选的整条读取按累计字节记账，超过 `kMaxEmbeddedVideoBytesRead` 就停止尝试：
+ *   单个候选最大 `format::kMaxPkgEntryBytes`，不限总量时最坏会读满 8 个候选。
  */
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -32,8 +36,12 @@ namespace
 {
 namespace format = wallpaper::format;
 
-/// 松散目录里最多检查的文件数。
+/// 松散目录里最多检查的文件数：遍历到的每个文件都计数，不只是 `.tex`。
 constexpr qint32 kMaxLooseFilesScanned = 20000;
+
+/// 探测内嵌视频时允许累计读取的字节数：单个候选最大 `format::kMaxPkgEntryBytes`，
+/// 不限总量时最坏会读满 `kMaxEmbeddedVideoCandidates` 个（约 4 GiB）。
+constexpr qint64 kMaxEmbeddedVideoBytesRead = 1024LL * 1024 * 1024;
 
 /**
  * @brief 一个 `.tex` 候选。
@@ -129,8 +137,15 @@ std::optional<QByteArray> findInPackage(const QString& pkgPath, QString* diagnos
             candidates.append(TexCandidate{entry.path, entry.length});
         }
     }
+    qint64 readBytes = 0;
     for (const TexCandidate& candidate : largestCandidates(candidates))
     {
+        if (readBytes + candidate.length > kMaxEmbeddedVideoBytesRead)
+        {
+            // 提前结束：后面的候选只会更大，继续读就成了无上限的内存与首帧开销
+            note(diagnostics, QStringLiteral("候选累计超过读取上限，停止查找"));
+            return std::nullopt;
+        }
         const std::optional<format::PkgEntry> entry = archive->find(candidate.path);
         if (!entry.has_value())
         {
@@ -141,6 +156,7 @@ std::optional<QByteArray> findInPackage(const QString& pkgPath, QString* diagnos
         {
             continue;
         }
+        readBytes += bytes->size();
         std::optional<QByteArray> video = videoFromTex(*bytes);
         if (video.has_value())
         {
@@ -161,28 +177,46 @@ std::optional<QByteArray> findInPackage(const QString& pkgPath, QString* diagnos
 std::optional<QByteArray> findInDirectory(const QString& projectDir, QString* diagnostics)
 {
     QList<TexCandidate> candidates;
-    QDirIterator iterator(projectDir, {QStringLiteral("*.tex")}, QDir::Files,
-                          QDirIterator::Subdirectories);
+    // 不用 QDirIterator 的名字过滤器：那样只有通过 *.tex 过滤的条目会被计数，
+    // 非 tex 文件照样被遍历。这里遍历全部文件、自己判断扩展名，计数才等于实际遍历量
+    QDirIterator iterator(projectDir, QDir::Files, QDirIterator::Subdirectories);
     qint32 scanned = 0;
     while (iterator.hasNext() && scanned < kMaxLooseFilesScanned)
     {
         iterator.next();
         ++scanned;
         const QFileInfo info = iterator.fileInfo();
+        if (!isTexPath(info.fileName()))
+        {
+            continue;
+        }
         if (info.size() > format::kMaxPkgEntryBytes)
         {
             continue;
         }
         candidates.append(TexCandidate{info.absoluteFilePath(), info.size()});
     }
+    if (scanned >= kMaxLooseFilesScanned && iterator.hasNext())
+    {
+        note(diagnostics, QStringLiteral("项目目录文件过多，只扫描了前 %1 个").arg(scanned));
+    }
+    qint64 readBytes = 0;
     for (const TexCandidate& candidate : largestCandidates(candidates))
     {
+        if (readBytes + candidate.length > kMaxEmbeddedVideoBytesRead)
+        {
+            // 提前结束：后面的候选只会更大，继续读就成了无上限的内存与首帧开销
+            note(diagnostics, QStringLiteral("候选累计超过读取上限，停止查找"));
+            return std::nullopt;
+        }
         QFile file(candidate.path);
         if (!file.open(QIODevice::ReadOnly))
         {
             continue;
         }
-        std::optional<QByteArray> video = videoFromTex(file.readAll());
+        const QByteArray bytes = file.readAll();
+        readBytes += bytes.size();
+        std::optional<QByteArray> video = videoFromTex(bytes);
         if (video.has_value())
         {
             note(diagnostics, QStringLiteral("内嵌视频：%1").arg(candidate.path));

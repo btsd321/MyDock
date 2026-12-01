@@ -116,6 +116,15 @@ class UrlDropHandler;
 namespace my_dock::ui
 {
 /**
+ * @brief 本会话用的桌面图标操作集（真实桌面 + 按登录会话隔离的「由 dock 隐藏」标记）。
+ * @return 标记值名带当前会话号的操作集；写标记时同时维护不带后缀的契约值，供卸载自定义动作读取。
+ * @note 同用户的多个登录会话共用一份 HKCU，值名不带会话号时后启动的会话会清掉前一个会话的标记，
+ *       前一个会话退出就不再恢复自己的桌面图标。取不到会话号时退回契约值（不做隔离）。
+ *       只在 GUI 线程调用（桌面操作走 STA COM）。
+ */
+win::DesktopIconsOps sessionScopedDesktopIconsOps();
+
+/**
  * @brief Dock 主窗口。
  *
  * 负责把 DockModel 的条目画出来，并把鼠标交互转成启动动作；
@@ -151,14 +160,18 @@ public:
     bool syncAutoStart(QString* error = nullptr);
 
     /**
-     * @brief 桌面图标若是 dock 隐藏的（注册表标记还在），把它恢复显示。
-     * @param trigger 触发时机（`startup` / `close` / `aboutToQuit` / `endSession`
-     * 等），只用于日志。
+     * @brief 桌面图标若是 dock 隐藏的（本会话的注册表标记还在），把它恢复显示。
+     * @param trigger 触发时机（`startup` / `close` / `queryEndSession` / `endSession` /
+     * `aboutToQuit` 之一），只用于日志。
      * @return 无需恢复、已恢复或图标本来可见时返回 true；恢复失败返回 false（标记保留，
      *         下一个时机再试，原因已写日志）。
      * @note 幂等：成功一次后标记被删除，后续时机只读一次注册表就返回，不再切换桌面。
-     *       启动时由 main.cpp 调用（残留标记说明上次没有正常退出）；关闭窗口、`aboutToQuit`
-     *       与注销 / 关机（`WM_QUERYENDSESSION` / `WM_ENDSESSION`）由本窗口自己调用。
+     *       标记按登录会话隔离（值名带会话号），所以只恢复本会话藏的图标。
+     *       调用方：`startup` 由 main.cpp 在窗口显示前调用（残留标记说明上次没有正常退出）；
+     *       `close` 由本窗口的 closeEvent 调用；`queryEndSession` / `endSession` 由本窗口的
+     *       nativeEvent（`WM_QUERYENDSESSION` / `WM_ENDSESSION`）调用；`aboutToQuit` 由 main.cpp
+     *       接的 `QCoreApplication::aboutToQuit` 连接调用，兜住不经 closeEvent 的退出——
+     *       本窗口自己不接这个信号。
      *       **不放进构造函数**：桌面用例构造 DockWindow 时不应去碰真实桌面。
      */
     bool restoreHiddenDesktopIcons(QStringView trigger);
