@@ -240,7 +240,12 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
         layer.blend = blendModeFromMaterial(pass.blending);
         for (const format::SceneEffect& effect : object.effects)
         {
-            layer.hasEffects = layer.hasEffects || effect.visible;
+            if (!effect.visible)
+            {
+                continue;
+            }
+            layer.hasEffects = true;
+            layer.effects.append(effect);
         }
         graph.layers.append(layer);
     }

@@ -56,6 +56,7 @@ struct SceneLayer
     qreal alpha{1.0};         ///< 透明度 0..1
     rhi::BlendMode blend{rhi::BlendMode::Translucent};  ///< 混合模式
     bool hasEffects{false};                             ///< 对象上是否挂了可见的 effect（不执行）
+    QList<format::SceneEffect> effects;  ///< 对象上可见的 effect（按文档顺序），供渲染器规划执行
 };
 
 /**

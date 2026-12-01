@@ -264,6 +264,9 @@ private slots:
     /// @brief 真实样本：渲染本机 scene.pkg 到 2560×1440，结果写到临时目录。
     void realSample_renders();
 
+    /// @brief 真实样本：挂着时间相关 effect 的场景要判为动态，且 t=0 与 t=2000ms 两帧不同。
+    void realSample_animatesWithEffects();
+
 private:
     /**
      * @brief 把文件拼成 pkg 写进临时目录并打开渲染器。
@@ -648,6 +651,67 @@ void SceneRendererTest::realSample_renders()
     qInfo().noquote() << "输出 PNG：" << QDir::toNativeSeparators(output);
 }
 
+void SceneRendererTest::realSample_animatesWithEffects()
+{
+    const QString pkgPath = qEnvironmentVariable("MYDOCK_WE_SAMPLE_PKG");
+    if (pkgPath.isEmpty())
+    {
+        QSKIP("未设置 MYDOCK_WE_SAMPLE_PKG");
+    }
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    SceneSource source;
+    source.pkgPath = pkgPath;
+    source.projectDir = QFileInfo(pkgPath).absolutePath();
+    source.weAssetsDir = qEnvironmentVariable("MYDOCK_WE_ASSETS");
+
+    SceneRenderer renderer;
+    QString error;
+    QVERIFY2(renderer.open(source, RenderBackendPreference::Auto, &error), qPrintable(error));
+    // 样本里挂着随 g_Time 变化的 effect，场景必须被判为动态
+    QVERIFY2(renderer.isAnimated(), "挂着时间相关 effect 的场景没有被判为动态");
+
+    const QSize target(1280, 720);
+    const std::optional<QImage> first = renderer.render(target, 0, &error);
+    QVERIFY2(first.has_value(), qPrintable(error));
+    const std::optional<QImage> later = renderer.render(target, 2000, &error);
+    QVERIFY2(later.has_value(), qPrintable(error));
+    QCOMPARE(later->size(), target);
+
+    // 逐像素比较：effect 生效时两帧必须有明显差异
+    const QImage a = first->convertToFormat(QImage::Format_ARGB32);
+    const QImage b = later->convertToFormat(QImage::Format_ARGB32);
+    qint64 differing = 0;
+    for (qint32 y = 0; y < a.height(); ++y)
+    {
+        const QRgb* rowA = reinterpret_cast<const QRgb*>(a.constScanLine(y));
+        const QRgb* rowB = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        for (qint32 x = 0; x < a.width(); ++x)
+        {
+            if (rowA[x] != rowB[x])
+            {
+                ++differing;
+            }
+        }
+    }
+    const qreal ratio =
+        static_cast<qreal>(differing) / (static_cast<qreal>(a.width()) * a.height());
+    qInfo().noquote() << "t=0 与 t=2000ms 的差异像素比例" << ratio;
+    QVERIFY2(ratio > 0.001,
+             qPrintable(QStringLiteral("两帧几乎相同，effect 可能没有生效：%1").arg(ratio)));
+
+    // 同一时刻重复渲染必须逐像素一致：确认差异来自时间，不是渲染噪声
+    const std::optional<QImage> repeat = renderer.render(target, 0, &error);
+    QVERIFY2(repeat.has_value(), qPrintable(error));
+    QCOMPARE(repeat->convertToFormat(QImage::Format_ARGB32), a);
+
+    const QString output =
+        QDir(QDir::tempPath()).filePath(QStringLiteral("mydock_scene_t2000.png"));
+    QVERIFY2(later->save(output, "PNG"), qPrintable(output));
+    qInfo().noquote() << "输出 PNG：" << QDir::toNativeSeparators(output);
+}
 QTEST_GUILESS_MAIN(SceneRendererTest)
 
 #include "tst_scenerenderer.moc"
