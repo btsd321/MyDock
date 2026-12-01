@@ -310,6 +310,36 @@ qint32 FolderMenu::pillWidth(qsizetype index) const
     return textWidth + kPillPadH * 2;
 }
 
+QRect FolderMenu::pillRect(qsizetype index) const
+{
+    const qint32 pill = pillWidth(index);
+    if (pill <= 0)
+    {
+        return {};
+    }
+    const QRect row = entryRect(index);
+    if (row.isEmpty())
+    {
+        return {};
+    }
+    // 药丸紧贴图标左侧、间距固定；名字长短只让它向左伸长，
+    // 于是竖排时各行药丸右边缘对齐，图标排成一列
+    const qint32 pillRight = row.right() + 1 - kIconSize - kPillGap;
+    return QRect(pillRight - pill + 1, row.center().y() - kPillHeight / 2, pill, kPillHeight);
+}
+
+QRect FolderMenu::iconRect(qsizetype index) const
+{
+    const QRect row = entryRect(index);
+    if (row.isEmpty() || index < 0 || index >= m_entries.size() || m_entries.at(index).isSeparator)
+    {
+        return {};
+    }
+    // 贴条目右边缘：竖排时整列对齐（滚动条宽度已经算进内宽，不会压住图标）
+    return QRect(row.right() + 1 - kIconSize, row.center().y() - kIconSize / 2, kIconSize,
+                 kIconSize);
+}
+
 qint32 FolderMenu::contentExtent(qsizetype index) const
 {
     if (index < 0 || index >= m_entries.size())
@@ -402,11 +432,15 @@ void FolderMenu::doLayout(const QRect& anchorRect, Qt::Edge anchorEdge)
     // 按弹出方向定位；交叉轴方向与锚点图标居中对齐
     qint32 x = 0;
     qint32 y = 0;
+    // 竖排时子图标要与 dock 上的锚点图标**同列**：图标列贴窗口右边缘（内边距 + 图标），
+    // 因此窗口左边 = 锚点中心 - 窗口宽 + 右边距 + 半个图标，图标中心正好落在锚点中心上。
+    // 名字长短只改变窗口向左伸出的长度，图标列不动
+    const qint32 anchoredX = anchorRect.center().x() - w + kPadding + kIconSize / 2;
     switch (anchorEdge)
     {
         case Qt::TopEdge:
             // 向下弹出
-            x = anchorRect.center().x() - w / 2;
+            x = anchoredX;
             y = anchorRect.bottom() + kGap;
             break;
         case Qt::LeftEdge:
@@ -422,12 +456,12 @@ void FolderMenu::doLayout(const QRect& anchorRect, Qt::Edge anchorEdge)
         case Qt::BottomEdge:
         default:
             // 向上弹出（默认：底部 dock）
-            x = anchorRect.center().x() - w / 2;
+            x = anchoredX;
             y = anchorRect.top() - h - kGap;
             break;
     }
 
-    // 夹紧到屏幕可用区域
+    // 夹紧到屏幕可用区域：贴边时对齐会让位（宁可偏一点也不能跑到屏幕外）
     x = std::clamp(x, avail.left(), std::max(avail.left(), avail.right() - w + 1));
     y = std::clamp(y, avail.top(), std::max(avail.top(), avail.bottom() - h + 1));
     move(x, y);
@@ -592,7 +626,6 @@ void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
     }
 
     const bool hovered = (index == m_hoverIndex) && !m_dropActive;
-    const qint32 centerY = r.top() + r.height() / 2;
 
     // 悬停高亮：药丸之间没有面板底，只给整行一层很淡的白色圆角，避免「点了没反馈」
     if (hovered)
@@ -602,29 +635,31 @@ void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
         painter.drawRoundedRect(r.adjusted(0, 2, 0, -2), kEntryRadius, kEntryRadius);
     }
 
-    // 名称药丸：深色底 + 白字，不跟皮肤走（截图的样式，任何壁纸上都可读）
-    const qint32 pill = pillWidth(index);
-    if (pill > 0)
+    // 名称药丸：深色底 + 白字，不跟皮肤走（截图的样式，任何壁纸上都可读）。
+    // 位置由 pillRect() 统一算：右边缘与图标保持固定间距，名字长短只向左伸长
+    const QRect pill = pillRect(index);
+    if (!pill.isEmpty())
     {
-        const QRect pillRect(r.left(), centerY - kPillHeight / 2, pill, kPillHeight);
         painter.setPen(Qt::NoPen);
         painter.setBrush(
             hovered ? QColor(kPillFillHoverR, kPillFillHoverG, kPillFillHoverB, kPillFillAlpha)
                     : QColor(kPillFillR, kPillFillG, kPillFillB, kPillFillAlpha));
-        painter.drawRoundedRect(pillRect, kPillRadius, kPillRadius);
+        painter.drawRoundedRect(pill, kPillRadius, kPillRadius);
 
         const QString text =
             fontMetrics().elidedText(entry.name, Qt::ElideRight, kPillMaxTextWidth);
         painter.setPen(QColor(kPillTextR, kPillTextG, kPillTextB, kPillTextAlpha));
-        painter.drawText(pillRect, Qt::AlignCenter, text);
+        painter.drawText(pill, Qt::AlignCenter, text);
     }
 
     // 图标贴右边缘（竖排时因此对齐成一列）；已在 loadEntries 预取，无 IO
     if (!entry.icon.isNull())
     {
-        const QRect iconRect(r.right() + 1 - kIconSize, centerY - kIconSize / 2, kIconSize,
-                             kIconSize);
-        entry.icon.paint(&painter, iconRect, Qt::AlignCenter);
+        const QRect icon = iconRect(index);
+        if (!icon.isEmpty())
+        {
+            entry.icon.paint(&painter, icon, Qt::AlignCenter);
+        }
     }
 }
 

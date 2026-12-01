@@ -85,6 +85,24 @@ struct FolderMenuTestApi
         return menu.pillWidth(index);
     }
 
+    /// @brief 名称药丸矩形（窗口坐标）。
+    static QRect pillRect(const FolderMenu& menu, qsizetype index)
+    {
+        return menu.pillRect(index);
+    }
+
+    /// @brief 子图标矩形（窗口坐标）。
+    static QRect iconRect(const FolderMenu& menu, qsizetype index)
+    {
+        return menu.iconRect(index);
+    }
+
+    /// @brief 名称药丸与图标之间的固定间距。
+    static qint32 pillGap()
+    {
+        return FolderMenu::kPillGap;
+    }
+
     /**
      * @brief 按本地坐标构建右键菜单（不 exec）。
      * @param menu 目标菜单。

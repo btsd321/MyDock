@@ -32,6 +32,7 @@
 #include <QUrl>
 #include <QWheelEvent>
 #include <QWidget>
+#include <algorithm>
 #include <utility>
 
 #include <QtTest/QtTest>
@@ -119,6 +120,9 @@ private slots:
 
     /// 开合信号：展开发 true、收起发 false，重复收起不再发。
     void stateChanged_followsVisibility();
+
+    /// 子图标与锚点图标同列；名称药丸右对齐、与图标保持固定间距。
+    void iconsAlignWithAnchorAndNamesHugIcons();
 };
 
 namespace
@@ -490,10 +494,12 @@ void FolderMenuTest::panel_hasNoBackgroundOnlyInvisibleFloor()
     const QColor corner = pixelAt(QPoint(1, 1));
     QVERIFY2(corner.alpha() <= 8, "面板不再画底色，只保留隐形命中层");
 
-    // 名称药丸是实心深色底：行内靠左（药丸左内边距内）必须取到不透明深色
+    // 名称药丸是实心深色底：药丸左内边距内必须取到不透明深色
     const QRect first = FolderMenuTestApi::entryRect(menu, 0);
     QVERIFY(!first.isEmpty());
-    const QColor pill = pixelAt(QPoint(first.left() + 4, first.center().y()));
+    const QRect pillRect = FolderMenuTestApi::pillRect(menu, 0);
+    QVERIFY(!pillRect.isEmpty());
+    const QColor pill = pixelAt(QPoint(pillRect.left() + 4, pillRect.center().y()));
     QVERIFY2(pill.alpha() > 128, "名称药丸必须是实心底色");
     QVERIFY2(pill.lightness() < 96, "名称药丸用的是深色底 + 白字");
 }
@@ -604,6 +610,68 @@ void FolderMenuTest::stateChanged_followsVisibility()
     menu.openAt(makeChildren(2), anchor, Qt::BottomEdge);
     QCOMPARE(spy.count(), 3);
     QCOMPARE(spy.at(2).at(0).toBool(), true);
+}
+
+void FolderMenuTest::iconsAlignWithAnchorAndNamesHugIcons()
+{
+    my_dock::win::IconLoader loader;
+    my_dock::ui::FolderMenu menu(loader, nullptr);
+
+    // 横排与竖排都断言「药丸右边缘 ↔ 图标左边缘」的固定间距；
+    // 竖排额外断言图标列与锚点图标同列。锚点要放在「刚好不被屏幕边缘夹紧」的位置，
+    // 否则菜单会让位、同列自然被破坏——这里先量一次宽度再反推锚点，避免依赖固定屏幕尺寸
+    QList<my_dock::core::DockChildItem> children = makeChildren(3);
+    children[0].name = QStringLiteral("短");
+    children[1].name = QStringLiteral("一个长一些的名称");
+    children[2].name = QStringLiteral("中");
+
+    menu.openAt(children, QRect(120, 160, 40, 40), Qt::BottomEdge);
+    QVERIFY(menu.isVisible());
+    const QRect avail =
+        menu.screen() != nullptr ? menu.screen()->availableGeometry() : menu.geometry();
+    const qint32 halfIcon = FolderMenuTestApi::iconSize() / 2;
+    // 不夹紧的锚点中心范围：左边 >= 窗口宽 - 内边距 - 半个图标；右边对称
+    const qint32 minCenter = menu.width() - FolderMenuTestApi::padding() - halfIcon;
+    const qint32 maxCenter = avail.right() + 1 - FolderMenuTestApi::padding() - halfIcon;
+    if (minCenter > maxCenter)
+    {
+        QSKIP("屏幕太窄：放不下一个不被夹紧的菜单");
+    }
+    const qint32 center = std::clamp(avail.center().x(), minCenter, maxCenter);
+    const QRect anchor(center - 20, avail.bottom() - 80, 40, 40);
+    menu.openAt(children, anchor, Qt::BottomEdge);
+    QVERIFY(menu.isVisible());
+
+    for (qsizetype i = 0; i < 3; ++i)
+    {
+        const QRect icon = FolderMenuTestApi::iconRect(menu, i);
+        const QRect pill = FolderMenuTestApi::pillRect(menu, i);
+        QVERIFY2(!icon.isEmpty(), "每个条目都要有子图标");
+        QVERIFY2(!pill.isEmpty(), "每个条目都要有名称药丸");
+        // 子图标与 dock 上的锚点图标同列（屏幕坐标的中心对齐）
+        QCOMPARE(menu.x() + icon.center().x(), anchor.center().x());
+        // 名称在左侧、与图标保持固定间距
+        QCOMPARE(icon.left() - pill.right(), FolderMenuTestApi::pillGap());
+    }
+
+    // 右对齐：长短名称的药丸右边缘相同，左边缘随名称变长而左移
+    const QRect shortPill = FolderMenuTestApi::pillRect(menu, 0);
+    const QRect longPill = FolderMenuTestApi::pillRect(menu, 1);
+    QCOMPARE(shortPill.right(), longPill.right());
+    QVERIFY2(longPill.left() < shortPill.left(), "名称越长药丸越往左伸");
+
+    // 横排（左右 dock）：同样保持固定间距
+    my_dock::ui::FolderMenu horizontal(loader, nullptr);
+    horizontal.openAt(children, QRect(40, 160, 40, 40), Qt::LeftEdge);
+    QVERIFY(horizontal.isVisible());
+    for (qsizetype i = 0; i < FolderMenuTestApi::visibleCount(horizontal); ++i)
+    {
+        const QRect icon = FolderMenuTestApi::iconRect(horizontal, i);
+        const QRect pill = FolderMenuTestApi::pillRect(horizontal, i);
+        QVERIFY(!icon.isEmpty());
+        QVERIFY(!pill.isEmpty());
+        QCOMPARE(icon.left() - pill.right(), FolderMenuTestApi::pillGap());
+    }
 }
 
 QTEST_MAIN(FolderMenuTest)

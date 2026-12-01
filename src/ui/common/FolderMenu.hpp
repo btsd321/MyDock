@@ -259,6 +259,24 @@ private:
     void activate(qsizetype index);
 
     /**
+     * @brief 名称药丸的矩形（窗口坐标）。
+     * @param index 绝对下标。
+     * @return 药丸矩形；分隔线或越界为空。
+     * @note 右边缘与图标保持固定间距 kPillGap：竖排时各行药丸右对齐、图标排成一列，
+     *       名字长短只影响药丸向左伸出的长度。
+     */
+    QRect pillRect(qsizetype index) const;
+
+    /**
+     * @brief 子图标在窗口里的矩形。
+     * @param index 绝对下标。
+     * @return 图标矩形；分隔线或越界为空。
+     * @note 图标贴条目矩形右边缘，因此竖排时整列对齐，并与 dock 上的锚点图标同列
+     *       （窗口横向位置由 doLayout() 反推，见那里的说明）。
+     */
+    QRect iconRect(qsizetype index) const;
+
+    /**
      * @brief 名称药丸的宽度（已按上限截断文本）。
      * @param index 绝对下标。
      * @return 逻辑像素宽度；分隔线返回 0。
@@ -328,14 +346,14 @@ private:
     static constexpr qint32 kPillRadius = 12;         ///< 名称药丸圆角
     static constexpr qint32 kPillPadH = 10;           ///< 名称药丸左右内边距
     static constexpr qint32 kPillMaxTextWidth = 168;  ///< 名称文字最大宽度（超出省略号）
-    static constexpr qint32 kPillGap = 8;             ///< 名称药丸与图标之间的间距
-    static constexpr qint32 kEntryRadius = 8;         ///< 悬停高亮圆角
-    static constexpr qint32 kSeparatorExtent = 9;     ///< 分隔线在主轴上的厚度
-    static constexpr qint32 kPadding = 8;             ///< 面板内边距
-    static constexpr qint32 kGap = 6;                 ///< 菜单与锚点之间的间距
-    static constexpr qint32 kScrollBarWidth = 3;      ///< 滚动条粗细
-    static constexpr qint32 kMaxItems = 50;           ///< 单层最多显示条目数
-    static constexpr qint32 kPollIntervalMs = 50;     ///< 自动关闭轮询间隔
+    static constexpr qint32 kPillGap = 8;          ///< 药丸右边缘与图标左边缘之间的距离（逻辑像素）
+    static constexpr qint32 kEntryRadius = 8;      ///< 悬停高亮圆角
+    static constexpr qint32 kSeparatorExtent = 9;  ///< 分隔线在主轴上的厚度
+    static constexpr qint32 kPadding = 8;          ///< 面板内边距
+    static constexpr qint32 kGap = 6;              ///< 菜单与锚点之间的间距
+    static constexpr qint32 kScrollBarWidth = 3;   ///< 滚动条粗细
+    static constexpr qint32 kMaxItems = 50;        ///< 单层最多显示条目数
+    static constexpr qint32 kPollIntervalMs = 50;  ///< 自动关闭轮询间隔
     static constexpr qint32 kAutoCloseDelayMs = 350;  ///< 离开保活区域后的关闭延迟
     /// 输入不透明底的最低 alpha：透明顶层的透明像素会把点击漏给桌面，
     /// 药丸之间的空隙也必须能吃住点击与悬停。1 是能保持命中又能肉眼不可见的最小值
