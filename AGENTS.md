@@ -85,6 +85,7 @@ assets/    图标与内置皮肤（skins/<id>/skin.json + 背景 PNG，PNG 由 s
 
 - 生成器 Ninja，产物在 `build/<preset>/`；依赖由 vcpkg manifest（`vcpkg.json`，triplet `x64-windows` 动态链接）安装。
 - 运行中的 `my_dock.exe` / `my_dock_widgets.exe` 会锁住自己的输出文件，链接阶段报 `LNK1168`。`build.ps1` 会先检测并给出提示；要就地构建加 `-StopRunning`，由脚本结束进程后再构建。
+- **用 `Copy-Item` / `robocopy` 恢复源文件会保留旧的修改时间**：Ninja 按「产物比源码新」判定无需重编，于是构建"成功"但产物仍是旧代码（实测：恢复备份后 `my_dock.exe` 还在跑上一版逻辑，新增用例也根本没编进测试程序，ctest 照样全绿）。恢复备份后要么逐个 `(Get-Item <文件>).LastWriteTime = Get-Date`，要么用 `build.ps1 -Clean` 重建；怀疑产物不新时用字符串特征（如新函数名、临时日志标记）直接搜二进制核对。
 - 编译选项 `/W4 /WX /permissive- /utf-8`：**警告即失败**，提交前 Debug 必须零警告。
 - 新增依赖要同时改 `vcpkg.json` 与 `CMakeLists.txt`（主程序和需要它的测试目标），并确认 windeployqt / pack-runtime 把 DLL 带进产物目录。
 
