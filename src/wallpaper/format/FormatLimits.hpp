@@ -44,4 +44,8 @@ inline constexpr qint32 kMaxSceneObjects = 4096;
 
 /// 一个材质文件最多的 pass 数；effect 的 pass 另有上限（`scene::kMaxEffectPasses`）。
 inline constexpr qint32 kMaxMaterialPasses = 64;
+
+/// 一个 effect 文件解析时最多接受的 pass 数：解析期挡住恶意文件，实际可用的 pass 数由 `EffectChain`
+/// 判定。
+inline constexpr qint32 kMaxParsedEffectPasses = 64;
 }  // namespace my_dock::wallpaper::format

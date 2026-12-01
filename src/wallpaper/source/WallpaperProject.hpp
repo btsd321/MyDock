@@ -2,8 +2,9 @@
  * @file   WallpaperProject.hpp
  * @brief  读取创意工坊项目的 `project.json`：类型、主文件与预览图。
  *
- * @details `type` 字段缺失或不认识时按主文件扩展名推断（`.mp4/.webm/...` → video，
- *          `.html` → web，其余 → scene），与 dsh-wallpaper-engine 的推断口径一致。
+ * @details `type` 字段缺失、不是字符串或为空时按主文件扩展名推断（`.mp4/.webm/...` → video，
+ *          `.html` → web，其余 → scene），与 dsh-wallpaper-engine 的推断口径一致；
+ *          `type` 是非空但不认识的值（如 `preset`）时按 scene 处理，不参与扩展名推断。
  */
 #pragma once
 
@@ -39,7 +40,7 @@ struct WallpaperProject
  * @brief 解析 `project.json`。
  * @param json 文件字节。
  * @param error 失败原因，可为 nullptr。
- * @return 项目描述；JSON 无效或缺 `file` 字段返回 `nullopt`。
+ * @return 项目描述；JSON 无效，或 `file` 缺失 / 不是非空字符串时返回 `nullopt`。
  */
 std::optional<WallpaperProject> parseWallpaperProject(const QByteArray& json, QString* error);
 }  // namespace my_dock::wallpaper::source

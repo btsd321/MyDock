@@ -60,6 +60,13 @@ std::optional<qreal> readNumber(const QJsonValue& value);
 qreal toReal(const QJsonValue& value, qreal fallback);
 
 /**
+ * @brief 读 32 位整数（四舍五入）。
+ * @param value 数字、数字字符串、布尔或它们的用户属性包装。
+ * @return 整数；无法转换、不是有限值或超出 qint32 范围时返回 `nullopt`。
+ */
+std::optional<qint32> readInt32(const QJsonValue& value);
+
+/**
  * @brief 读 32 位整数（四舍五入），失败或越界取默认值。
  * @param value 原始值。
  * @param fallback 默认值。
@@ -115,10 +122,10 @@ QVector2D toVector2(const QJsonValue& value, const QVector2D& fallback);
 QColor toColor(const QJsonValue& value, const QColor& fallback);
 
 /**
- * @brief 拷贝对象并去掉已建模的键，剩余部分放进 `extra`。
+ * @brief 拷贝对象并去掉已建模的键。
  * @param object 原对象。
  * @param modeledKeys 已建模的键。
- * @return 去掉这些键后的对象。
+ * @return 去掉这些键后的对象，由调用方自行保存为 `extra`。
  */
 QJsonObject withoutKeys(const QJsonObject& object, const QStringList& modeledKeys);
 }  // namespace my_dock::wallpaper::format::detail

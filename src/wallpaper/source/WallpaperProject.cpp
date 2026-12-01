@@ -129,7 +129,7 @@ std::optional<WallpaperProject> parseWallpaperProject(const QByteArray& json, QS
     project.file = stringField(root, QStringLiteral("file"));
     if (project.file.isEmpty())
     {
-        writeError(error, QStringLiteral("project.json 缺少 file 字段"));
+        writeError(error, QStringLiteral("project.json 的 file 字段缺失、不是字符串或为空"));
         return std::nullopt;
     }
     project.title = stringField(root, QStringLiteral("title"));

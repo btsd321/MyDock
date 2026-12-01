@@ -59,13 +59,8 @@ std::optional<QByteArray> decompressLz4Block(const QByteArray& compressed, qint6
         return std::nullopt;
     }
 
+    // 解压后大小已在上面按上限校验：没抛异常就说明缓冲整块拿到了
     QByteArray output(static_cast<qsizetype>(decompressedSize), Qt::Uninitialized);
-    if (output.size() != static_cast<qsizetype>(decompressedSize))
-    {
-        setFormatError(error,
-                       QStringLiteral("LZ4 输出缓冲分配失败：%1 字节").arg(decompressedSize));
-        return std::nullopt;
-    }
 
     // C 接口边界：lz4 以 32 位有符号整数传长度，上面已校验两者都在范围内
     const qint32 produced = LZ4_decompress_safe(compressed.constData(), output.data(),

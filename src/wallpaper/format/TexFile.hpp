@@ -11,8 +11,8 @@
  * - 标志位 bit2 表示 GIF，随后有 TEXS 帧表。
  *
  * @note
- * - 本模块只解析与解压，不解码 BC 块：桌面 GPU 原生支持 BC1/BC3，直接交给 rhi 上传；
- *   不支持时由 `decodeBlockCompressed()`（实现方提供）在 CPU 侧解成 RGBA8。
+ * - 块压缩数据（BC1 / BC2 / BC3）解析成按块行排列的字节后可直接交给 rhi 上传；
+ *   桌面 GPU 不支持块压缩时用 `decodeBlockCompressed()` 在 CPU 侧解成 RGBA8。
  * - FreeImage 封装的图像（PNG / JPEG 数据嵌在 TEX 里）以 `encodedImage` 形式交出，
  *   由调用方用 `QImage::loadFromData()` 解码。
  */
@@ -108,8 +108,8 @@ struct TexFile
 std::optional<TexFile> parseTexFile(const QByteArray& bytes, QString* error);
 
 /**
- * @brief 在 CPU 侧把 BC1 / BC3 块数据解成 RGBA8（GPU 不支持块压缩时的回退）。
- * @param format `TexPixelFormat::Dxt1` 或 `TexPixelFormat::Dxt5`。
+ * @brief 在 CPU 侧把 BC1 / BC2 / BC3 块数据解成 RGBA8（GPU 不支持块压缩时的回退）。
+ * @param format `TexPixelFormat::Dxt1`、`TexPixelFormat::Dxt3` 或 `TexPixelFormat::Dxt5`。
  * @param size 像素尺寸。
  * @param blocks 块数据。
  * @param error 失败原因，可为 nullptr。

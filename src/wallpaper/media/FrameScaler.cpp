@@ -82,6 +82,7 @@ void freeOutputBuffer(void* buffer)
  * @return 图像（缓冲由 QImage 在最后一个副本析构时释放）；分配失败返回空图像。
  * @note swscale 的无缩放 YUV→RGB 路径按 SIMD 块写满整块，宽度不是块大小整数倍时会写出行尾，
  *       QImage 默认的紧凑行宽装不下，因此行宽按 kOutputRowAlignPixels 对齐并多留一行。
+ *       可见像素全部由 swscale 写入，行尾与末行余量不会被读，所以不预清零：每帧省一次 memset。
  */
 QImage allocateOutput(const QSize& size, QImage::Format format)
 {
@@ -89,7 +90,7 @@ QImage allocateOutput(const QSize& size, QImage::Format format)
         (qint64{size.width()} + kOutputRowAlignPixels - 1) & ~(kOutputRowAlignPixels - 1);
     const qint64 stride = paddedWidth * kBytesPerPixel;
     const qint64 bytes = stride * (qint64{size.height()} + kOutputTailRows);
-    auto* buffer = static_cast<uchar*>(av_mallocz(static_cast<size_t>(bytes)));
+    auto* buffer = static_cast<uchar*>(av_malloc(static_cast<size_t>(bytes)));
     if (buffer == nullptr)
     {
         return {};
@@ -180,6 +181,13 @@ bool FrameScaler::convert(AVFrame* frame, const QSize& target, QImage* image, QS
     if (rc <= 0)
     {
         setError(error, QStringLiteral("缩放帧失败：%1").arg(avErrorString(rc)));
+        return false;
+    }
+    if (rc != target.height())
+    {
+        // 输出缓冲不清零：写出的行数不足时末尾会留下未初始化的字节，不能交出
+        setError(error,
+                 QStringLiteral("缩放帧只写出 %1 行，应为 %2 行").arg(rc).arg(target.height()));
         return false;
     }
     if (hasAlpha)

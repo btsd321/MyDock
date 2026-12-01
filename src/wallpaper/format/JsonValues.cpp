@@ -216,21 +216,26 @@ qreal toReal(const QJsonValue& value, qreal fallback)
     return readNumber(value).value_or(fallback);
 }
 
-qint32 toInt32(const QJsonValue& value, qint32 fallback)
+std::optional<qint32> readInt32(const QJsonValue& value)
 {
     const std::optional<qreal> number = readNumber(value);
     if (!number.has_value())
     {
-        return fallback;
+        return std::nullopt;
     }
     const qreal rounded = std::round(*number);
     constexpr qreal kMin = static_cast<qreal>(std::numeric_limits<qint32>::min());
     constexpr qreal kMax = static_cast<qreal>(std::numeric_limits<qint32>::max());
     if (rounded < kMin || rounded > kMax)
     {
-        return fallback;
+        return std::nullopt;
     }
     return static_cast<qint32>(rounded);
+}
+
+qint32 toInt32(const QJsonValue& value, qint32 fallback)
+{
+    return readInt32(value).value_or(fallback);
 }
 
 bool toBool(const QJsonValue& value, bool fallback)

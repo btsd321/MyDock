@@ -4,7 +4,8 @@
  *
  * @details
  * - `WallpaperSource` 是三种来源的 `std::variant`：静态图片、视频、Wallpaper Engine 场景。
- *   消费方一律用 `std::visit` 分派，新增来源类型时漏写的分支会直接编译失败；
+ *   消费方用 `std::visit` 分派；多数分支按类型精确匹配，`FrameProducer::openSource()` 与
+ *   启动台计算身份键的地方留了兜底 `else`，新增来源类型时要逐个检查这些兜底分支；
  * - `WallpaperDescriptor` 再带上来源出处（自定义 / Wallpaper Engine / 系统）与显示器键，
  *   出处只用于日志与回退决策，不影响解码；
  * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限与渲染后端偏好。

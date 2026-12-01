@@ -11,8 +11,8 @@
  * 1. 安装目录非空且壁纸进程在运行；
  * 2. 读 `<安装目录>/config.json`，按当前用户名取选中项，再按显示器序号取 `MonitorN`；
  * 3. 选中项的 `file` 是图片 → `ImageSource`；否则读同目录的 `project.json` 判定类型：
- *    video → `VideoSource`（主文件必须存在），scene → `SceneSource`
- *    （`scene.pkg` 存在才填 pkgPath），web / application → 跳过。
+ *    video → `VideoSource`，scene → `SceneSource`（两者的主文件都必须存在；
+ *    `scene.pkg` 存在才填 pkgPath），web / application → 跳过。
  *
  * @note
  * - 读文件前不判断大小：`readFile` 返回的字节交给解析器，解析器按 `kMaxJsonDocumentBytes` 拒绝。
@@ -254,6 +254,13 @@ std::optional<WallpaperSource> sourceOfSelection(const source::SelectedWallpaper
         }
         case source::ProjectType::Scene:
         {
+            // 与 video 一致：选中的主文件必须存在，否则把「项目已被删除 /
+            // 目录被移走」的判断留给宿主
+            if (!probeIsFile(probes, file))
+            {
+                log->add(QStringLiteral("Wallpaper Engine：场景主文件不存在，跳过"));
+                return std::nullopt;
+            }
             SceneSource scene;
             scene.projectDir = projectDir;
             const QString pkgPath = joinPath(projectDir, kScenePkgFileName);
