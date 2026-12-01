@@ -341,6 +341,9 @@ DockWindow::~DockWindow()
     m_thumbnail.hide();
     if (m_folderMenu != nullptr)
     {
+        // 析构期间不再走 stateChanged 的恢复逻辑：那时自动隐藏与放大都不再需要，
+        // 而槽里会碰已经在析构的成员
+        m_folderMenu->blockSignals(true);
         m_folderMenu->dismiss();
         delete m_folderMenu;
         m_folderMenu = nullptr;
@@ -1226,6 +1229,13 @@ void DockWindow::hideDock()
     if (m_visibility.isHidden() || m_visibleRect.isEmpty())
     {
         return;
+    }
+
+    // 先收起列表菜单：dock 滑走后菜单不能独自留在屏幕上，
+    // 顺便经 stateChanged(false) 退出「选择状态」（恢复放大与自动隐藏的口径）
+    if (m_folderMenu != nullptr)
+    {
+        closeFolderMenu();
     }
 
     // 收放大：悬停可能正让窗口变长，先把强度归零并缩回静止矩形，

@@ -116,6 +116,9 @@ private slots:
 
     /// 空白处右键：只有「添加子条目…」。
     void contextMenu_blankOffersAddChild();
+
+    /// 开合信号：展开发 true、收起发 false，重复收起不再发。
+    void stateChanged_followsVisibility();
 };
 
 namespace
@@ -577,6 +580,30 @@ void FolderMenuTest::contextMenu_blankOffersAddChild()
     QSignalSpy addSpy(&menu, &my_dock::ui::FolderMenu::childAddRequested);
     context->actions().first()->trigger();
     QCOMPARE(addSpy.count(), 1);
+}
+
+void FolderMenuTest::stateChanged_followsVisibility()
+{
+    my_dock::win::IconLoader loader;
+    my_dock::ui::FolderMenu menu(loader, nullptr);
+    QSignalSpy spy(&menu, &my_dock::ui::FolderMenu::stateChanged);
+
+    const QRect anchor(300, 900, 40, 40);
+    menu.openAt(makeChildren(2), anchor, Qt::BottomEdge);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toBool(), true);
+
+    // 收起只发一次：持有者据此退出「选择状态」，重复收起不该反复恢复
+    menu.dismiss();
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(spy.at(1).at(0).toBool(), false);
+    menu.dismiss();
+    QCOMPARE(spy.count(), 2);
+
+    // 再次打开又被通知一次
+    menu.openAt(makeChildren(2), anchor, Qt::BottomEdge);
+    QCOMPARE(spy.count(), 3);
+    QCOMPARE(spy.at(2).at(0).toBool(), true);
 }
 
 QTEST_MAIN(FolderMenuTest)

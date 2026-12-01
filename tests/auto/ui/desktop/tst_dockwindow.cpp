@@ -2279,6 +2279,13 @@ void DockWindowTest::folderMenu_togglesAndFreezesMagnify()
     // 退出后放大恢复：移到别的图标上重新放大
     sendMouseMove(window, DockWindowTestApi::iconRect(window, 1).center());
     QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.5, 2000);
+
+    // 再打开一次，然后直接隐藏 dock：菜单必须跟着收起（不留在屏幕上）
+    clickIcon(0);
+    QVERIFY2(findFolderMenu() != nullptr, "再次点击仍应展开列表菜单");
+    DockWindowTestApi::hideDock(window);
+    QVERIFY2(findFolderMenu() == nullptr, "隐藏 dock 必须顺带收起列表菜单");
+    QVERIFY(DockWindowTestApi::dockHidden(window));
 }
 
 namespace

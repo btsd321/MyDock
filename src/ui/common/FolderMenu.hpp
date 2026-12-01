@@ -121,6 +121,16 @@ signals:
     void closeRequested();
 
     /**
+     * @brief 菜单的显示状态变了（打开 / 收起）。
+     * @param active true 表示刚展开、false 表示已收起。
+     * @note 持有者据此进入 / 退出「选择状态」（冻结放大、暂时不自动隐藏），
+     *       不要再自己成对记住「我打开过菜单」：收起可能由菜单自身触发（Esc / 点外面 /
+     *       离开保活区），也可能由持有者触发（收起列表、隐藏 dock、销毁窗口），
+     *       只有一处出口才不会漏恢复。
+     */
+    void stateChanged(bool active);
+
+    /**
      * @brief 有本地路径被拖到菜单上并释放。
      * @param paths 去重后的本地路径，保持拖拽里的顺序。
      * @note 持有者负责把它们追加成该 Folder 的子项并落盘，然后调 `refresh()`；

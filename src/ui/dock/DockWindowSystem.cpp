@@ -528,13 +528,15 @@ void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
     m_folderMenuId = item.id;
     // 子菜单跟随当前皮肤（面板配色由主 dock 传入，未传时用内置 Default）
     m_folderMenu->setSkin(m_skinManager.skin());
-    // 子菜单打开期间抑制自动隐藏（与 contextMenuEvent 路径一致），并且通知可见性控制器
-    cancelHide();
-    m_visibility.setFolderMenuOpen(true);
+    // 子菜单打开期间抑制自动隐藏（与 contextMenuEvent 路径一致）：
+    // 这一步改由 openAt() 的 stateChanged(true) 在槽里做，见 onFolderMenuStateChanged()
     // 拖入菜单的路径只负责交回来：写 DockModel 的地方仍然只有本类
     connect(m_folderMenu, &FolderMenu::childPathsDropped, this,
             &DockWindow::onFolderMenuPathsDropped);
     connect(m_folderMenu, &FolderMenu::closeRequested, this, &DockWindow::closeFolderMenu);
+    // 「选择状态」由菜单自己的开合信号驱动：进入 / 退出各只有一处，
+    // 收起路径再多（Esc / 点外面 / 离开保活区 / 收起列表 / 隐藏 dock）也不会漏恢复
+    connect(m_folderMenu, &FolderMenu::stateChanged, this, &DockWindow::onFolderMenuStateChanged);
     // 右键菜单的动作同样只发信号：增删改与落盘都在本类里做
     connect(m_folderMenu, &FolderMenu::childEditRequested, this,
             &DockWindow::onFolderMenuChildEdit);
@@ -547,8 +549,28 @@ void DockWindow::openFolderEntry(const core::DockItem& item, qsizetype index)
     connect(m_folderMenu, &FolderMenu::childAddRequested, this, &DockWindow::onFolderMenuChildAdd);
     // 一次显示多少个图标来自 Dock 设置（默认 5，1–20），超出部分在菜单里滚动
     m_folderMenu->setMaxVisibleItems(m_model.settings().folderMenuVisibleItems);
-    // 弹出方向由 dock 停靠边推导：底边向上、顶边向下、左边向右、右边向左
+    // 弹出方向由 dock 停靠边推导：底边向上、顶边向下、左边向右、右边向左。
+    // openAt() 会发 stateChanged(true)：冻结放大与「菜单开着不自动隐藏」都在槽里做
     m_folderMenu->openAt(item.children, screenAnchor, dockEdge(), dockRect);
+}
+
+void DockWindow::onFolderMenuStateChanged(bool active)
+{
+    if (active)
+    {
+        // 进入选择状态：图标位置固定（放大归零）、dock 留在屏幕上
+        freezeMagnify();
+        cancelHide();
+        m_visibility.setFolderMenuOpen(true);
+        return;
+    }
+    // 退出选择状态：恢复自动隐藏与悬停放大
+    m_visibility.setFolderMenuOpen(false);
+    resumeMagnify();
+    if (!cursorOverDock())
+    {
+        scheduleHide();
+    }
 }
 
 void DockWindow::onFolderMenuChildAdd()

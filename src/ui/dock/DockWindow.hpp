@@ -753,6 +753,17 @@ private:
     void onFolderMenuChildAdd();
 
     /**
+     * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
+     * @param active true 表示菜单刚展开，false 表示已收起。
+     * @note 进入：放大瞬间归零（图标位置固定、菜单锚点不漂）、取消待执行的隐藏、
+     *       通知可见性控制器「菜单开着不自动隐藏」。
+     *       退出：恢复自动隐藏与悬停放大，指针已不在 dock 上就重新排一次隐藏。
+     * @note 收起可能由菜单自身（Esc / 点外面 / 离开保活区）或本类（收起列表、隐藏 dock、
+     *       销毁窗口）触发，状态恢复只挂在这里，避免某条路径漏恢复。
+     */
+    void onFolderMenuStateChanged(bool active);
+
+    /**
      * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
      * @param childId 子条目 id。
      */

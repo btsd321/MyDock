@@ -161,7 +161,8 @@ void FolderEditDialogTest::separator_needsNoNameOrTarget()
 
     auto* combo = dialog.findChild<QComboBox*>();
     QVERIFY(combo != nullptr);
-    const int separatorIndex = combo->findData(QVariant::fromValue(my_dock::core::ItemClass::Separator));
+    const int separatorIndex =
+        combo->findData(QVariant::fromValue(my_dock::core::ItemClass::Separator));
     QVERIFY(separatorIndex >= 0);
     combo->setCurrentIndex(separatorIndex);
 

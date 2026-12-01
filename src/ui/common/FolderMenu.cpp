@@ -215,6 +215,8 @@ void FolderMenu::openAt(const QList<core::DockChildItem>& children, const QRect&
     QCoreApplication::instance()->installEventFilter(this);
     m_outsideTracking = false;
     m_autoCloseTimer.start();
+    // 通知持有者进入「选择状态」：冻结放大、暂不自动隐藏都在它的槽里做
+    emit stateChanged(true);
 }
 
 void FolderMenu::dismiss()
@@ -228,7 +230,14 @@ void FolderMenu::dismiss()
     m_dropActive = false;
     m_outsideTracking = false;
     m_hoverIndex = -1;
+    const bool wasVisible = isVisible();
     QWidget::hide();
+    // 唯一的「收起」出口：Esc / 点外面 / 离开保活区 / 持有者主动收起都走这里，
+    // 因此退出选择状态只需要接这一个信号，不会漏恢复（悬停放大、自动隐藏）
+    if (wasVisible)
+    {
+        emit stateChanged(false);
+    }
 }
 
 void FolderMenu::loadEntries(const QList<core::DockChildItem>& children)
