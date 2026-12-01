@@ -875,6 +875,8 @@ private:
     bool slideAnimationEnabled() const;
     /// 动画期间忽略输入：命中测试仍按静止网格，放行会点到已经滑走的格子
     bool slideAnimationBlocksInput() const;
+    /// 立刻收起窗口、不播退场波浪（启动条目时用：点了图标就要马上看到应用）
+    void closeWithoutSlide();
 
     SlidePhase m_slidePhase{SlidePhase::Idle};
     QTimer m_slideTimer;            ///< 波浪动画帧定时器（步进由 setRenderFps() 决定）
@@ -886,7 +888,7 @@ private:
     /// 否则总时长会先到头（退场提前 close、入场提前放行输入）
     qint32 m_slideFirstColumn{0};
     qint32 m_slideColumns{1};
-    bool m_allowClose{false};  ///< 退场完成后的第二次 close 才真正接受
+    bool m_allowClose{false};  ///< 已放行的关闭：退场播完的第二次 close，或要求立刻收起
     /// 入场等待首帧：窗口还没画出来时不推进动画时钟（退场 / 停表时必须清掉）
     bool m_slidePending{false};
     Qt::Edge m_dockEdge{Qt::BottomEdge};  ///< dock 停靠边，决定滑动方向

@@ -233,6 +233,11 @@ private slots:
     void slideAnimation_waveStaggersColumns();
 
     /**
+     * @brief 点图标启动时立即收起：不播退场波浪，点击结束窗口就已隐藏。
+     */
+    void launchingEntry_closesWithoutExitWave();
+
+    /**
      * @brief 绘制帧率四档映射到动画步进：30→33ms、60→16ms、90→11ms、120→8ms，越界值吸附。
      */
     void renderFps_updatesAnimationTimerInterval();
@@ -1684,6 +1689,28 @@ void LaunchPadWindowTest::slideAnimation_waveStaggersColumns()
     LaunchPadWindowTestApi::setSlideElapsed(window, my_dock::launcher::slideTotalMs(span));
     QCOMPARE(LaunchPadWindowTestApi::cellSlideVisibility(window, kEntryCount - 1), qreal(1));
     window.hide();
+}
+
+void LaunchPadWindowTest::launchingEntry_closesWithoutExitWave()
+{
+    FakeSource source(4);
+    my_dock::ui::LaunchPadWindow window;
+    window.setSource(&source);
+    LaunchPadWindowTestApi::setSlideAnimationEnabled(window, true);
+    QSignalSpy closedSpy(&window, &my_dock::ui::LaunchPadWindow::closed);
+    QSignalSpy launchedSpy(&window, &my_dock::ui::LaunchPadWindow::entryLaunched);
+    window.show();
+    QVERIFY(LaunchPadWindowTestApi::slideAnimationActive(window));
+    // 入场波浪期间输入被屏蔽：先等它播完再点
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::slideAnimationActive(window), 3000);
+
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                      LaunchPadWindowTestApi::cellCenter(window, 0));
+    // 立即收起：不进入退场相位、不等波浪播完，点击返回时窗口已隐藏、closed 只发一次
+    QCOMPARE(launchedSpy.count(), 1);
+    QCOMPARE(closedSpy.count(), 1);
+    QVERIFY(!window.isVisible());
+    QVERIFY(!LaunchPadWindowTestApi::slideAnimationActive(window));
 }
 
 void LaunchPadWindowTest::renderFps_updatesAnimationTimerInterval()

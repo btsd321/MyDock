@@ -423,8 +423,9 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     // 接收方只需要刷新统计或常用排序，不要再累加一次计数
     emit entryLaunched(entry);
 
-    // 启动后收起窗口；关闭路径不结束进程（见 LaunchPadWindow::closeEvent 注释）
-    close();
+    // 立刻收起、不播退场波浪：点了图标就是要马上切到应用，等一段滑出动画只会挡在前面。
+    // 关闭路径不结束进程（见 LaunchPadWindow::closeEvent 注释）
+    closeWithoutSlide();
 }
 
 }  // namespace my_dock::ui

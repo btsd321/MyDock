@@ -678,6 +678,23 @@ void LaunchPadWindow::closeEvent(QCloseEvent* event)
     emit closed();
 }
 
+void LaunchPadWindow::closeWithoutSlide()
+{
+    // 启动条目时用：用户点了图标就是要马上看到应用，不再花几百毫秒播退场波浪。
+    // 已经收起时直接返回——Qt 的 close() 不看可见性、照样先送 QCloseEvent，
+    // 再进来一次会让 closed() 发第二遍
+    if (!isVisible())
+    {
+        return;
+    }
+    // 先停表复位——退场进行中残留的 Closing 相位会让 closeEvent 忽略这次关闭；
+    // 再打开「已放行」标记，让 closeEvent 走真正的关闭分支（closed() 只发一次）
+    stopSlideAnimation();
+    m_allowClose = true;
+    close();
+    // close() 会同步走完 hideEvent → stopSlideAnimation()，放行标记不会留到下一次打开
+}
+
 void LaunchPadWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
