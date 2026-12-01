@@ -40,6 +40,7 @@
 #include <utility>
 
 #include "win/audio/AudioLoopbackWorker.hpp"
+#include "win/common/ComApartment.hpp"
 
 // clang-format off
 // windows.h 必须先于 mmreg.h / audioclient.h / avrt.h，且不能被 clang-format 重排
@@ -196,8 +197,9 @@ void AudioLoopbackWorker::run()
 {
     // 采集线程自建 MTA 公寓：Qt 主线程通常已按 STA 初始化 COM，而 COM 对象有公寓亲和性，
     // 不能在主线程创建后拿到本线程直接使用
-    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(comResult))
+    // RPC_E_CHANGED_MODE 也按失败处理：采集线程必须是 MTA
+    const ComApartment apartment(ComApartment::Model::MultiThreaded);
+    if (!apartment.initialized())
     {
         setInitResult(false, QStringLiteral("音频采集线程 COM 初始化失败"));
         return;
@@ -214,7 +216,7 @@ void AudioLoopbackWorker::run()
     {
         AvRevertMmThreadCharacteristics(mmcss);
     }
-    CoUninitialize();
+    // apartment 析构时 CoUninitialize，顺序在恢复线程优先级之后
 }
 
 void AudioLoopbackWorker::startCapture()

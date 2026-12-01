@@ -18,42 +18,22 @@
 
 ## 2. 管道与安全
 
-- 传输：`QLocalServer` / `QLocalSocket`（Windows 上即命名管道），用 qtbase 已有的 `network` 特性，不新增依赖。
-- 角色：dock 是服务端，宿主是客户端。
-- 管道名：`my_dock-widgets-<用户名>-<会话号>`，与单实例的命名方式一致。
-- 访问控制：`QLocalServer::UserAccessOption`，只允许当前用户连接。
-- 令牌：每次拉起前 dock 用 `QRandomGenerator::system()` 生成 128 位随机令牌，经环境变量 `MYDOCK_WIDGET_TOKEN` 传给宿主；宿主读取后立即从自身环境中删除。握手令牌不匹配即断开。威胁模型：防止同一用户的其他进程冒充宿主，不防同用户的调试器。
+通用规则（`QLocalServer` 服务端、`UserAccessOption`、会话范围管道名、128 位令牌经环境变量传递且读后即删）见 [ipc.md](ipc.md) §2。小部件宿主的取值：
+
+| 项 | 取值 |
+|---|---|
+| 角色 | dock 是服务端，宿主是客户端 |
+| 管道名 | `my_dock-widgets-<用户名>-<会话号>`（前缀 `my_dock-widgets`） |
+| 令牌环境变量 | `MYDOCK_WIDGET_TOKEN` |
+| 威胁模型 | 防止同一用户的其他进程冒充宿主，不防同用户的调试器 |
 
 ## 3. 帧格式与消息
 
-**帧**：8 字节固定头 + UTF-8 紧凑 JSON 负载。
+帧格式（8 字节帧头 + 紧凑 JSON）、信封字段、请求 / 响应 / 事件的规则与断开条件见 [ipc.md](ipc.md) §3、§4。小部件宿主的取值：协议版本 `kProtocolVersion = 1`，单帧负载上限 1 MiB。
 
-| 偏移 | 长度 | 字段 | 说明 |
-|---|---|---|---|
-| 0 | 2 | `magic` | 固定 `'M'` `'D'`（0x4D 0x44）；不符即断开，让「读错位」一眼可见 |
-| 2 | 1 | `ver` | 协议版本，必须等于 `kProtocolVersion`；不一致直接断开，不必先解 JSON |
-| 3 | 1 | `flags` | 已定义位只有 bit0 = 负载 zlib 压缩；当前不压缩，发送方必须写 0，出现未定义位即断开 |
-| 4 | 4 | `payloadLen` | 负载长度，小端 `uint32`；只计 JSON 负载，不含帧头 |
-| 8 | `payloadLen` | `payload` | UTF-8 紧凑 JSON 信封 |
+**错误码**：通用的 `unknown_method`、`invalid_params`、`internal`，加上业务的 `unknown_type`（不认识的小部件类型）、`unknown_instance`（实例 id 不存在）、`already_exists`（单实例类型已有存活实例）。不在这张表里的错误码按 `internal` 接受。
 
-负载上限 1 MiB（整帧最大 1 MiB + 8 字节）。magic / 版本 / flags 不合法、超限、JSON 损坏或信封不合法时**直接断开**，由监督者按崩溃处理（不做重同步：断开后按 §4 退避重启宿主，比在字节流里找边界可靠得多）。
-
-**信封**：
-
-```json
-{"v":1,"type":"request","id":7,"method":"widget.add","params":{"type":"clock"}}
-{"v":1,"type":"response","id":7,"ok":true,"result":{"instanceId":"w-3f2a"}}
-{"v":1,"type":"response","id":8,"ok":false,"error":{"code":"unknown_type","message":"..."}}
-{"v":1,"type":"event","method":"widget.changed","params":{"instances":[]}}
-```
-
-- `id` 为请求方自增的正整数，响应原样带回；事件没有 `id`。
-- 不认识的字段一律忽略；不认识的 method 返回错误码 `unknown_method`。
-- `v` 不一致时 dock 记日志并结束宿主，不兼容旧版本。
-
-**错误码**：`unknown_method`、`unknown_type`、`unknown_instance`、`invalid_params`、`internal`、`already_exists`（单实例类型已有存活实例）。
-
-**握手**：宿主连上后第一帧必须是请求 `host.hello`，参数 `{protocol, token, hostVersion, pid, widgetTypes}`；dock 校验通过回 `ok:true`，否则断开并结束宿主。握手完成前收到其他帧也按失败处理。
+**握手**：宿主连上后第一帧必须是请求 `host.hello`，参数 `{protocol, token, hostVersion, pid, widgetTypes}`；其中 `protocol` / `token` / `pid` 是通用字段（[ipc.md](ipc.md) §5），`hostVersion` 与 `widgetTypes` 是小部件业务字段。
 
 **方法**：
 
@@ -65,7 +45,7 @@
 | | `widget.setVisible` | `{instanceId \| "*", visible}` | `*` 表示全部；Alt+W 由 dock 根据最近一次 `widget.changed` 取反后发送 |
 | | `widget.configure` | `{instanceId, settings}` | 合并修改实例设置，返回归一化后的设置 |
 | | `host.setSkin` | `{id, cornerRadius, opacity}` | dock 切换皮肤后转发 |
-| | `host.ping` | — | 心跳 |
+| | `host.ping` | — | 心跳（[ipc.md](ipc.md) §5） |
 | | `host.shutdown` | — | 正常退出（宿主先落盘再回响应） |
 | 宿主 → dock | `widget.changed` | `{instances}` | 增删、移动、改设置后推送全量实例列表 |
 | | `widget.quarantined` | `{instanceId, reason}` | 实例被隔离（§4） |
@@ -73,11 +53,9 @@
 
 ## 4. 监督策略
 
-- **崩溃**：宿主异常退出后按 1、2、4、8、16 秒退避重启。10 分钟内崩溃超过 5 次停止重启，此后进入终态（重启 dock 才恢复）。
-- **卡死**：dock 每 5 秒发 `host.ping`，3 秒内未响应记一次超时，连续 3 次即结束宿主并计入崩溃次数。
+- **崩溃与卡死**：心跳、退避重启与崩溃预算按 [ipc.md](ipc.md) §5、§6 的默认值：每 5 秒 `host.ping`，3 秒未响应记一次超时，连续 3 次结束宿主；按 1、1、2、4、8、16 秒退避重启，10 分钟内崩溃超过 5 次进入终态（重启 dock 才恢复）。
 - **崩溃隔离**：宿主创建每个实例前，在 `widget-host-state.json` 写入「正在加载的 instanceId」，创建完成后清除。启动时若发现残留标记，跳过该实例并发 `widget.quarantined`。运行中途的崩溃无法归到具体实例，只消耗重启预算。被隔离的实例保留在 `widgets.json` 中，`quarantined: true`，用户可在菜单里重试或移除。
 - dock 侧监督与管道读写都在 GUI 线程事件循环中异步进行，不阻塞绘制。
-
 ## 5. 持久化
 
 - `widgets.json`：与 `dock.json` 同目录（`AppConfigLocation`），**只由宿主读写**，`QSaveFile` 原子写。dock 不读，只通过 `widget.list` / `widget.changed` 获取状态。
@@ -160,7 +138,7 @@
 
 - 默认键位只保留与功能一一对应的绑定：隐藏 dock 已有 Alt+D，不再绑定重复的 Alt+H；截图、取色、搜索 my_dock 没有对应功能，不做。
 - Alt+D 在浏览器和资源管理器里是「定位地址栏」，全局注册后这些程序收不到，可改键或清空。
-- 显示/隐藏桌面图标：向桌面 `SHELLDLL_DefView` 发送与右键「查看 → 显示桌面图标」相同的命令，状态由资源管理器自己保存。
+- 显示/隐藏桌面图标：经桌面视图 `IFolderView2` 读写 `FWF_NOICONS`（与右键「查看 → 显示桌面图标」同一标志），状态由资源管理器持久保存。dock 隐藏成功后在 `HKCU\Software\btsd321\my_dock` 写 `DesktopIconsHiddenByDock=1`（REG_DWORD），经 Alt+I 显示成功后删除；只有该标记存在时，dock 才在退出（关闭窗口、`aboutToQuit`、注销 / 关机）与下次启动（上次崩溃）时恢复显示，恢复失败保留标记下次再试。恢复前若图标已可见（用户自己从右键菜单显示过）只删标记。
 
 ## 10. 第三方接口（结构已定义，当前不加载）
 

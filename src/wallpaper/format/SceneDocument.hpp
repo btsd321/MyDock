@@ -18,6 +18,7 @@
 
 #include <QByteArray>
 #include <QColor>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QSize>
@@ -74,6 +75,9 @@ struct SceneEffect
     qint32 id{0};        ///< 效果 id
     bool visible{true};  ///< 是否启用
     QJsonObject passes;  ///< 每个 pass 的覆盖参数（combos / constantshadervalues / textures）原文
+    QJsonArray
+        passesList;  ///< 同一份 pass 覆盖参数按文件顺序排列（数组原文），按下标访问时优先用它
+    QList<QJsonObject> passList;  ///< 同一份覆盖参数按文件里的数组顺序排列，下标即 pass 序号
 };
 
 /**

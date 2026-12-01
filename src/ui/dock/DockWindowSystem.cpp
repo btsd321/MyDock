@@ -38,10 +38,11 @@
 #include "ui/dock/ModalScope.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/StartMenu.hpp"
-#include "win/shell/DesktopIcons.hpp"
+#include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/RecycleBin.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/AutoStart.hpp"
+#include "win/system/InstallerOptions.hpp"
 #include "win/system/PowerActions.hpp"
 
 namespace my_dock::ui
@@ -437,7 +438,7 @@ void DockWindow::openTarget(const core::DockItem& item)
 void DockWindow::toggleDesktopIcons()
 {
     QString error;
-    const std::optional<bool> visible = win::DesktopIcons::isVisible(&error);
+    const std::optional<bool> visible = m_desktopIcons.isVisible(&error);
     if (!visible.has_value())
     {
         // nullopt = 查询失败（资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事：
@@ -446,13 +447,39 @@ void DockWindow::toggleDesktopIcons()
         showTransientHint(tr("读取桌面图标状态失败：%1").arg(error));
         return;
     }
-    if (!win::DesktopIcons::setVisible(!visible.value(), &error))
+    const win::DesktopIconsSetResult result = m_desktopIcons.setVisible(!visible.value(), &error);
+    if (result == win::DesktopIconsSetResult::Failed)
     {
         qCWarning(lcDock).noquote() << "toggle desktop icons failed:" << error;
         showTransientHint(tr("切换桌面图标失败：%1").arg(error));
         return;
     }
     qCInfo(lcDock) << "desktop icons visible:" << !visible.value();
+    if (result == win::DesktopIconsSetResult::AppliedMarkerFailed)
+    {
+        // 桌面已切换但标记没同步：隐藏时没写上标记意味着退出后不会自动恢复，必须让用户知道
+        qCWarning(lcDock).noquote() << "desktop icons marker not updated:" << error;
+        showTransientHint(tr("桌面图标已切换，但未能记录状态：%1").arg(error));
+    }
+}
+
+bool DockWindow::restoreHiddenDesktopIcons(QStringView trigger)
+{
+    QString error;
+    switch (m_desktopIcons.restoreIfHiddenByDock(&error))
+    {
+        case win::DesktopIconsRestore::NotNeeded:
+            return true;
+        case win::DesktopIconsRestore::Restored:
+        case win::DesktopIconsRestore::AlreadyVisible:
+            qCInfo(lcDock).noquote() << "desktop icons restored at" << trigger;
+            return true;
+        case win::DesktopIconsRestore::Failed:
+            break;
+    }
+    // 失败时标记仍在：下一个恢复时机（退出、下次启动）会再试
+    qCWarning(lcDock).noquote() << "restore desktop icons failed at" << trigger << ":" << error;
+    return false;
 }
 
 void DockWindow::openSystemSettings()
@@ -514,5 +541,32 @@ bool DockWindow::syncAutoStart(QString* error)
     // 只做一次「配置 → 注册表」的对账：开着的配置要保证值指向当前 exe（换过目录后旧
     // 路径失效），关着的配置要清掉遗留值。失败由调用方决定怎么提示（启动时只有日志）
     return win::applyAutoStart(m_model.settings().autoStart, error);
+}
+
+bool DockWindow::adoptInstallerOptions(QString* error)
+{
+    // 安装向导的选择以一次性注册表值交接：先写进 dock.json 再对账，Run 值才不会被误删。
+    // 配置读失败时 adoptInstallerAutoStart() 不采纳也不删值，留给下次成功加载后再处理
+    QString adoptError;
+    switch (win::adoptInstallerAutoStart(m_model, win::InstallerOptionsTarget{}, &adoptError))
+    {
+        case win::InstallerAdoptResult::NotPresent:
+        case win::InstallerAdoptResult::Adopted:
+        case win::InstallerAdoptResult::DiscardedInvalid:
+            return true;
+        case win::InstallerAdoptResult::SkippedLoadFailed:
+            if (error != nullptr)
+            {
+                *error = tr("配置文件未加载，已跳过安装器自启动选项");
+            }
+            return false;
+        case win::InstallerAdoptResult::Failed:
+            if (error != nullptr)
+            {
+                *error = adoptError;
+            }
+            return false;
+    }
+    return false;
 }
 }  // namespace my_dock::ui

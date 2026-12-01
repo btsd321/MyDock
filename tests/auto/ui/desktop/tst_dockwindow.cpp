@@ -50,8 +50,9 @@
 
 using my_dock::ui::DockWindowTestApi;
 #include "ui/launchpad/LaunchPadWindow.hpp"
-#include "widgets/host/HostSupervisor.hpp"
+#include "widgets/host/WidgetHostSupervisor.hpp"
 #include "widgets/host/WidgetTypes.hpp"
+#include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/IconLoader.hpp"
 #include "win/shell/Taskbar.hpp"
 
@@ -579,6 +580,16 @@ private slots:
      * @brief 菜单开着时 dock 顶层插入新条目，菜单落子项仍按 id 落到原 Folder。
      */
     void folderMenuDrop_targetsFolderById();
+
+    /**
+     * @brief Alt+I 经假桌面操作切换：隐藏写标记、显示删标记，不碰真实桌面与注册表。
+     */
+    void toggleDesktopIcons_tracksMarkerWithFakeOps();
+
+    /**
+     * @brief 有标记时恢复一次，重复触发不再切换；无标记时不动用户自己藏的图标。
+     */
+    void restoreHiddenDesktopIcons_isIdempotent();
 };
 
 void DockWindowTest::initTestCase()
@@ -2194,5 +2205,87 @@ void DockWindowTest::folderMenuDrop_targetsFolderById()
     QCOMPARE(childCountOf(QStringLiteral("folder-c")), qsizetype(0));
     QCOMPARE(childCountOf(QStringLiteral("folder-b")), qsizetype(0));
 }
+namespace
+{
+/**
+ * @brief 用例用的内存假桌面：可见性与标记都只存在内存里，并记录切换次数。
+ */
+struct FakeDesktopIcons
+{
+    bool visible{true};         ///< 当前桌面图标是否可见
+    bool marker{false};         ///< 「由 dock 隐藏」标记是否存在
+    qint32 setVisibleCalls{0};  ///< setVisible 被调用的次数
+
+    /**
+     * @brief 生成指向本对象的操作集。
+     * @return 操作集；本对象必须比使用它的窗口活得久。
+     */
+    my_dock::win::DesktopIconsOps ops()
+    {
+        my_dock::win::DesktopIconsOps result;
+        result.isVisible = [this](QString*) -> std::optional<bool>
+        {
+            return visible;
+        };
+        result.setVisible = [this](bool target, QString*)
+        {
+            ++setVisibleCalls;
+            visible = target;
+            return true;
+        };
+        result.queryMarker = [this](QString*) -> std::optional<bool>
+        {
+            return marker;
+        };
+        result.writeMarker = [this](bool set, QString*)
+        {
+            marker = set;
+            return true;
+        };
+        return result;
+    }
+};
+}  // namespace
+
+void DockWindowTest::toggleDesktopIcons_tracksMarkerWithFakeOps()
+{
+    FakeDesktopIcons desktop;
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setDesktopIconsOps(window, desktop.ops());
+
+    DockWindowTestApi::toggleDesktopIcons(window);
+    QVERIFY(!desktop.visible);
+    QVERIFY2(desktop.marker, "hiding through Alt+I must set the hidden-by-dock marker");
+
+    DockWindowTestApi::toggleDesktopIcons(window);
+    QVERIFY(desktop.visible);
+    QVERIFY2(!desktop.marker, "showing through Alt+I must clear the marker");
+    QCOMPARE(desktop.setVisibleCalls, 2);
+}
+
+void DockWindowTest::restoreHiddenDesktopIcons_isIdempotent()
+{
+    FakeDesktopIcons desktop;
+    desktop.visible = false;
+    desktop.marker = true;
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setDesktopIconsOps(window, desktop.ops());
+
+    QVERIFY(window.restoreHiddenDesktopIcons(u"close"));
+    QVERIFY(window.restoreHiddenDesktopIcons(u"aboutToQuit"));
+    QVERIFY(window.restoreHiddenDesktopIcons(u"endSession"));
+    QVERIFY(desktop.visible);
+    QVERIFY(!desktop.marker);
+    QCOMPARE(desktop.setVisibleCalls, 1);
+
+    // 没有标记：用户自己藏的图标不动
+    desktop.visible = false;
+    QVERIFY(window.restoreHiddenDesktopIcons(u"startup"));
+    QVERIFY(!desktop.visible);
+    QCOMPARE(desktop.setVisibleCalls, 1);
+}
+
 QTEST_MAIN(DockWindowTest)
 #include "tst_dockwindow.moc"

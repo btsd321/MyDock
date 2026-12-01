@@ -80,6 +80,13 @@ int main(int argc, char* argv[])
     qCInfo(lcApp) << "starting my_dock" << my_dock::core::appVersion();
 
     my_dock::ui::DockWindow dock;
+    // 安装器选项采纳：MSI 安装向导勾选的「开机自启动」以一次性注册表值交接，必须在下面的
+    // 对账之前写进配置，否则对账会按配置里的默认值删掉安装器刚写的 Run 值
+    QString installerError;
+    if (!dock.adoptInstallerOptions(&installerError))
+    {
+        qCWarning(lcApp).noquote() << "adopt installer options failed:" << installerError;
+    }
     // 自启动对账：配置里开着就确保注册表项指向当前 exe（程序换过目录后旧路径会失效），
     // 配置里关着就清掉遗留项。失败没有界面可提示，只记日志；用户开设置窗口改开关时
     // 才会在对话框里看到具体原因
@@ -88,6 +95,15 @@ int main(int argc, char* argv[])
     {
         qCWarning(lcApp).noquote() << "sync autostart failed:" << autoStartError;
     }
+    // 残留的「由 dock 隐藏」标记说明上次没有正常退出（崩溃或被结束进程）：先把桌面图标还回去。
+    // 失败只记日志并保留标记，退出时还会再试
+    dock.restoreHiddenDesktopIcons(u"startup");
+    // 事件循环不经 closeEvent 结束时的兜底；恢复是幂等的，重复触发不会再切换桌面
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &dock,
+                     [&dock]()
+                     {
+                         dock.restoreHiddenDesktopIcons(u"aboutToQuit");
+                     });
     QObject::connect(&single, &KDSingleApplication::messageReceived, &dock,
                      [&dock](const QByteArray& message)
                      {

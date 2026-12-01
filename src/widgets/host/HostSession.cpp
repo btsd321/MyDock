@@ -30,10 +30,10 @@
 
 #include "render/Skin.hpp"
 #include "render/SkinLoader.hpp"
-#include "widgets/host/HostConnection.hpp"
 #include "widgets/host/HostSession.hpp"
 #include "widgets/host/WidgetContext.hpp"
 #include "widgets/host/WidgetContextImpl.hpp"
+#include "widgets/host/WidgetHostConnection.hpp"
 #include "widgets/host/WidgetStore.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "widgets/host/WidgetWindow.hpp"
@@ -48,7 +48,7 @@ HostSession::~HostSession()
     shutdown();
 }
 
-void HostSession::attach(HostConnection* connection)
+void HostSession::attach(WidgetHostConnection* connection)
 {
     m_connection = connection;
     if (m_connection == nullptr)

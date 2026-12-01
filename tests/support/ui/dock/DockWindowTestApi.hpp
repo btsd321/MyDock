@@ -22,8 +22,11 @@
 #error "DockWindowTestApi 只在测试目标里用：请通过 mydock_add_test(...) 编译"
 #endif
 
+#include <utility>
+
 #include "dock/MagnifyFrame.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "win/shell/DesktopIconsGuard.hpp"
 
 namespace my_dock::ui
 {
@@ -37,13 +40,33 @@ struct DockWindowTestApi
     /**
      * @brief 关掉「首次显示自动拉起宿主」。
      * @param window 目标窗口。
-     * @param enable false 表示 showEvent 不再调 `HostSupervisor::start()`。
+     * @param enable false 表示 showEvent 不再调 `WidgetHostSupervisor::start()`。
      * @note 必须在 `show()` **之前**调用：测试机上不一定有 `my_dock_widgets.exe`，
      *       而 `start()` 会真的 `QProcess` 起一个进程。
      */
     static void setHostAutoStart(DockWindow& window, bool enable)
     {
         window.m_widgetHost.setAutoStart(enable);
+    }
+
+    /**
+     * @brief 替换桌面图标显隐与标记读写的操作集。
+     * @param window 目标窗口。
+     * @param ops 假实现；用例借此驱动 Alt+I 与退出恢复，不碰真实桌面与注册表。
+     * @note 必须在 `toggleDesktopIcons()` / `close()` 之前调用。
+     */
+    static void setDesktopIconsOps(DockWindow& window, win::DesktopIconsOps ops)
+    {
+        window.m_desktopIcons = win::DesktopIconsGuard(std::move(ops));
+    }
+
+    /**
+     * @brief 执行一次 Alt+I 的动作。
+     * @param window 目标窗口。
+     */
+    static void toggleDesktopIcons(DockWindow& window)
+    {
+        window.toggleDesktopIcons();
     }
 
     /**

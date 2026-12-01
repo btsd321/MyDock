@@ -3,8 +3,8 @@
  * @brief  测试用假宿主：按模式复现正常、崩溃、不响应心跳与协议违规的宿主行为。
  *
  * @details
- * `HostSupervisor` 的用例需要一个**真实进程**当宿主（崩溃与心跳都依赖进程边界），
- * 因此假宿主是一个独立可执行文件，用 `WidgetCodec` 组帧，与真实宿主的协议完全一致：
+ * `WidgetHostSupervisor` 的用例需要一个**真实进程**当宿主（崩溃与心跳都依赖进程边界），
+ * 因此假宿主是一个独立可执行文件，用 `ipc::FrameCodec` 组帧，与真实宿主的协议完全一致：
  * - `normal`：正确握手、回心跳、响应 `widget.*` 与 `host.setSkin`；
  * - `crash-on-start`：进程启动即退出（退出码 1）；
  * - `crash-after-hello`：握手成功后立即退出；
@@ -16,10 +16,10 @@
  * @note
  * - 模式与参数都从**环境变量**读（`MYDOCK_FAKE_MODE` / `MYDOCK_FAKE_PIPE` /
  *   `MYDOCK_FAKE_LOG`），因为 `QProcess` 会继承父进程环境，用例不需要给生产代码
- *   `HostSupervisor` 加"传参"这条只给测试用的通道；命令行参数同名覆盖环境变量。
+ *   `WidgetHostSupervisor` 加"传参"这条只给测试用的通道；命令行参数同名覆盖环境变量。
  * - 收到的每条方法都追加到日志文件：用例靠它断言「关闭时先 `host.shutdown` 再退出」。
  * - 本文件编译进两个目标：`my_dock_FakeWidgetHost`（定义 `MYDOCK_FAKE_HOST_MAIN`，
- *   带 `main`）与 `my_dock_HostSupervisor_test`（不带 `main`，只为主代码可见）。
+ *   带 `main`）与 `tst_hostsupervisor`（不带 `main`，只为主代码可见）。
  */
 
 #pragma once
@@ -33,6 +33,8 @@
 #include <functional>
 #include <memory>
 
+#include "ipc/FrameCodec.hpp"
+#include "ipc/IpcMessage.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 
 class QLocalSocket;
@@ -123,20 +125,20 @@ private:
      * @brief 分发一帧。
      * @param message 消息。
      */
-    void dispatch(const my_dock::widgets::Message& message);
+    void dispatch(const my_dock::ipc::Message& message);
 
     /**
      * @brief 按模式响应一条 dock 请求（normal 模式下全部成功）。
      * @param message 请求。
      */
-    void answerRequest(const my_dock::widgets::Message& message);
+    void answerRequest(const my_dock::ipc::Message& message);
 
     /**
      * @brief 写一帧。
      * @param message 消息。
      * @return 已写出返回 true。
      */
-    bool writeMessage(const my_dock::widgets::Message& message);
+    bool writeMessage(const my_dock::ipc::Message& message);
 
     /**
      * @brief 追加一行日志。
@@ -151,6 +153,7 @@ private:
     void exitWith(qint32 exitCode);
 
     Options m_options;                          ///< 运行参数
+    my_dock::ipc::FrameCodec m_codec;           ///< 小部件协议参数下的编解码器
     std::unique_ptr<QLocalSocket> m_socket;     ///< 与 dock 的连接
     QByteArray m_receiveBuffer;                 ///< 接收缓冲
     QString m_token;                            ///< 从环境变量读到的令牌

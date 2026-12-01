@@ -27,8 +27,8 @@
 #include "widgets/host/WidgetProtocol.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
+using my_dock::ipc::MessageType;
 using my_dock::widgets::ErrorCode;
-using my_dock::widgets::MessageType;
 using my_dock::widgets::WidgetMethod;
 using my_dock::widgets::WidgetType;
 
@@ -68,14 +68,14 @@ void WidgetContractTest::protocolConstants()
     QCOMPARE(my_dock::widgets::tokenEnvironmentVariable(), QStringLiteral("MYDOCK_WIDGET_TOKEN"));
 
     // 帧头：magic 'M' 'D' + ver(1) + flags(1) + 负载长度小端(4) = 8 字节
-    QCOMPARE(my_dock::widgets::kFrameHeaderBytes, static_cast<qsizetype>(8));
-    QCOMPARE(int(my_dock::widgets::kFrameMagicFirst), int('M'));
-    QCOMPARE(int(my_dock::widgets::kFrameMagicSecond), int('D'));
-    QCOMPARE(int(my_dock::widgets::kFrameFlagCompressed), 0x01);
-    QCOMPARE(int(my_dock::widgets::kFrameFlagKnownMask), 0x01);
+    QCOMPARE(my_dock::ipc::kFrameHeaderBytes, static_cast<qsizetype>(8));
+    QCOMPARE(int(my_dock::ipc::kFrameMagicFirst), int('M'));
+    QCOMPARE(int(my_dock::ipc::kFrameMagicSecond), int('D'));
+    QCOMPARE(int(my_dock::ipc::kFrameFlagCompressed), 0x01);
+    QCOMPARE(int(my_dock::ipc::kFrameFlagKnownMask), 0x01);
 
     // 负载上限不含帧头：整帧最大 kMaxFrameBytes + kFrameHeaderBytes
-    QVERIFY(my_dock::widgets::kMaxFrameBytes > my_dock::widgets::kFrameHeaderBytes);
+    QVERIFY(my_dock::widgets::kMaxFrameBytes > my_dock::ipc::kFrameHeaderBytes);
 
     // 三种消息类型的枚举值不参与传输，但必须互不相同，便于 switch 分派
     QVERIFY(MessageType::Request != MessageType::Response);

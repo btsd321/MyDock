@@ -3,8 +3,9 @@
  * @brief  显示/隐藏桌面图标：等价于资源管理器右键「查看 → 显示桌面图标」。
  *
  * @details
- * 契约见 [docs/widget-host.md] §9：状态由资源管理器自己保存，本模块只负责切换，
- * 不写配置文件、不持久化、不在退出时恢复。
+ * 契约见 [docs/widget-host.md] §9：状态由资源管理器自己保存，本模块只负责读写这个状态，
+ * 不记录是谁改的。「由 dock 隐藏」的标记与退出 / 启动时的恢复在 `DesktopIconsGuard.hpp`，
+ * dock 的切换入口应经过它，而不是直接调用本类的 `setVisible()`。
  *
  * 实现走桌面视图的 `IFolderView2`：`FWF_NOICONS` 就是资源管理器那个菜单项对应的标志位。
  * 读状态用 `GetCurrentFolderFlags()`（只读），写状态用 `SetCurrentFolderFlags()`，

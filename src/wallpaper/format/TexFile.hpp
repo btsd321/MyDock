@@ -60,6 +60,23 @@ struct TexImage
 };
 
 /**
+ * @brief GIF 动画纹理的一帧（来自 TEXS 帧表）。
+ * @note 坐标单位是像素，指向 `images[imageId]` 第 0 级 mip 里的子矩形；
+ *       width / height 可以为负，表示该方向翻转采样（与文件原值一致，不做规范化）。
+ */
+struct TexFrame
+{
+    qint32 imageId{0};    ///< 帧所在图像下标（`TexFile::images`）
+    qreal durationMs{0};  ///< 帧显示时长（毫秒，文件里是秒，解析时换算）
+    qreal x{0};           ///< 子矩形左上角 x
+    qreal y{0};           ///< 子矩形左上角 y
+    qreal width{0};       ///< 子矩形宽（可为负）
+    qreal widthY{0};      ///< 宽向量的 y 分量（旋转帧，通常为 0）
+    qreal heightX{0};     ///< 高向量的 x 分量（旋转帧，通常为 0）
+    qreal height{0};      ///< 子矩形高（可为负）
+};
+
+/**
  * @brief 解析后的纹理。
  */
 struct TexFile
@@ -73,6 +90,7 @@ struct TexFile
     QList<TexImage> images;                          ///< 图像列表
     bool isVideoMp4{false};                          ///< TEXB0004 标出的内嵌 MP4
     QByteArray embeddedVideo;                        ///< `isVideoMp4` 时的 MP4 原始字节
+    QList<TexFrame> frames;                          ///< GIF 动画的帧表（TEXS）；非动画纹理为空
 
     /// @brief 是否是 GIF 动画纹理。
     bool isAnimated() const

@@ -4,7 +4,7 @@
  *
  * @details
  * 用例覆盖契约 [docs/widget-host.md](../../../../docs/widget-host.md) §3 与
- * `src/widgets/host/WidgetProtocol.hpp` 里 `WidgetCodec` 的全部行为：
+ * `src/ipc/FrameCodec.hpp` 在小部件协议参数（`widgetCodecOptions()`）下的全部行为：
  * - 帧布局（magic `MD` + 版本 + flags + 负载长度小端，长度只计负载）与逐字节喂入、
  *   两帧粘连、帧头 / 负载不完整；
  * - 数据不足时不消费缓冲区、不修改输出消息；
@@ -26,24 +26,38 @@
 #include <QtTest>
 #include <limits>
 
-#include "widgets/host/WidgetCodec.hpp"
+#include "ipc/FrameCodec.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 
+using my_dock::ipc::FrameCodec;
+using my_dock::ipc::kFrameFlagCompressed;
+using my_dock::ipc::kFrameFlagKnownMask;
+using my_dock::ipc::kFrameHeaderBytes;
+using my_dock::ipc::kFrameMagicFirst;
+using my_dock::ipc::kFrameMagicSecond;
+using my_dock::ipc::Message;
+using my_dock::ipc::MessageType;
 using my_dock::widgets::ErrorCode;
-using my_dock::widgets::kFrameFlagCompressed;
-using my_dock::widgets::kFrameFlagKnownMask;
-using my_dock::widgets::kFrameHeaderBytes;
-using my_dock::widgets::kFrameMagicFirst;
-using my_dock::widgets::kFrameMagicSecond;
+using my_dock::widgets::errorCodeName;
 using my_dock::widgets::kMaxFrameBytes;
 using my_dock::widgets::kProtocolVersion;
-using my_dock::widgets::Message;
-using my_dock::widgets::MessageType;
-using my_dock::widgets::WidgetCodec;
+using my_dock::widgets::methodName;
 using my_dock::widgets::WidgetMethod;
 
 namespace
 {
+/**
+ * @brief 小部件协议参数下的编解码器。
+ * @return
+ * 进程内唯一实例（无状态，可共享）。
+
+ */
+const FrameCodec& codec()
+{
+    static const FrameCodec instance(my_dock::widgets::widgetCodecOptions());
+    return instance;
+}
+
 /**
  * @brief 8 字节帧头的各字段，便于用例独立拼出各种非法帧头。
  */
@@ -163,7 +177,7 @@ Message sentinelMessage()
     message.params = {{QStringLiteral("key"), QStringLiteral("value")}};
     message.ok = true;
     message.result = QJsonValue(123);
-    message.errorCode = ErrorCode::InvalidParams;
+    message.errorCode = errorCodeName(ErrorCode::InvalidParams);
     message.errorMessage = QStringLiteral("哨兵消息");
     return message;
 }
@@ -249,8 +263,8 @@ private slots:
 void WidgetCodecTest::frameHeaderLayout()
 {
     const QJsonObject params{{QStringLiteral("type"), QStringLiteral("clock")}};
-    const Message message = WidgetCodec::request(WidgetMethod::WidgetAdd, 7, params);
-    const QByteArray frame = WidgetCodec::encode(message);
+    const Message message = FrameCodec::request(methodName(WidgetMethod::WidgetAdd), 7, params);
+    const QByteArray frame = codec().encode(message);
 
     // 8 字节固定头 + 紧凑 JSON；帧头固定 magic 'M' 'D'、ver = kProtocolVersion、flags = 0
     QVERIFY(frame.size() > kFrameHeaderBytes);
@@ -286,13 +300,13 @@ void WidgetCodecTest::factoryShapes()
 {
     const QJsonObject params{{QStringLiteral("type"), QStringLiteral("clock")}};
 
-    const Message request = WidgetCodec::request(WidgetMethod::WidgetAdd, 7, params);
+    const Message request = FrameCodec::request(methodName(WidgetMethod::WidgetAdd), 7, params);
     QCOMPARE(request.type, MessageType::Request);
     QCOMPARE(request.id, 7);
     QCOMPARE(request.method, QStringLiteral("widget.add"));
     QCOMPARE(request.params, params);
 
-    const Message ok = WidgetCodec::response(
+    const Message ok = FrameCodec::response(
         7, QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("w-3f2a")}});
     QCOMPARE(ok.type, MessageType::Response);
     QCOMPARE(ok.id, 7);
@@ -300,31 +314,32 @@ void WidgetCodecTest::factoryShapes()
     QCOMPARE(ok.result.toObject().value(QStringLiteral("instanceId")).toString(),
              QStringLiteral("w-3f2a"));
 
-    const Message failed =
-        WidgetCodec::errorResponse(8, ErrorCode::UnknownType, QStringLiteral("没有这种小部件"));
+    const Message failed = FrameCodec::errorResponse(8, errorCodeName(ErrorCode::UnknownType),
+                                                     QStringLiteral("没有这种小部件"));
     QCOMPARE(failed.type, MessageType::Response);
     QCOMPARE(failed.id, 8);
     QVERIFY(!failed.ok);
-    QCOMPARE(failed.errorCode, ErrorCode::UnknownType);
+    QCOMPARE(failed.errorCode, errorCodeName(ErrorCode::UnknownType));
     QCOMPARE(failed.errorMessage, QStringLiteral("没有这种小部件"));
 
-    const Message event = WidgetCodec::event(WidgetMethod::WidgetChanged, params);
+    const Message event = FrameCodec::event(methodName(WidgetMethod::WidgetChanged), params);
     QCOMPARE(event.type, MessageType::Event);
     QCOMPARE(event.id, 0);
     QCOMPARE(event.method, QStringLiteral("widget.changed"));
     QCOMPARE(event.params, params);
 
     // 默认参数：params 缺省为空对象，result 缺省为 null，错误说明缺省为空
-    QVERIFY(WidgetCodec::request(WidgetMethod::WidgetList, 1).params.isEmpty());
-    QCOMPARE(WidgetCodec::response(1).result, QJsonValue());
-    QVERIFY(WidgetCodec::errorResponse(1, ErrorCode::Internal, {}).errorMessage.isEmpty());
+    QVERIFY(FrameCodec::request(methodName(WidgetMethod::WidgetList), 1).params.isEmpty());
+    QCOMPARE(FrameCodec::response(1).result, QJsonValue());
+    QVERIFY(FrameCodec::errorResponse(1, errorCodeName(ErrorCode::Internal), {})
+                .errorMessage.isEmpty());
 
     // 四种形状都编码再解回来：字段完全一致（编码器不校验、只保证往返）
     for (const Message& original : {request, ok, failed, event})
     {
-        QByteArray buffer = WidgetCodec::encode(original);
+        QByteArray buffer = codec().encode(original);
         Message decoded;
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
         QVERIFY(sameMessage(original, decoded));
         QVERIFY(buffer.isEmpty());
     }
@@ -333,9 +348,9 @@ void WidgetCodecTest::factoryShapes()
 void WidgetCodecTest::decodeByteByByte()
 {
     const Message original =
-        WidgetCodec::request(WidgetMethod::WidgetConfigure, 3,
-                             QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("w-3f2a")}});
-    const QByteArray frame = WidgetCodec::encode(original);
+        FrameCodec::request(methodName(WidgetMethod::WidgetConfigure), 3,
+                            QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("w-3f2a")}});
+    const QByteArray frame = codec().encode(original);
     QVERIFY(frame.size() > kFrameHeaderBytes);
 
     QByteArray buffer;
@@ -343,16 +358,16 @@ void WidgetCodecTest::decodeByteByByte()
     for (qsizetype index = 0; index < frame.size(); ++index)
     {
         buffer.append(frame.at(index));
-        const WidgetCodec::Result result = WidgetCodec::decode(buffer, &decoded);
+        const FrameCodec::Result result = codec().decode(buffer, &decoded);
         if (index + 1 < frame.size())
         {
             // 少任何一个字节都不够，必须等下一次 readyRead
-            QCOMPARE(result, WidgetCodec::Result::NeedMoreData);
+            QCOMPARE(result, FrameCodec::Result::NeedMoreData);
             QCOMPARE(buffer.size(), index + 1);
         }
         else
         {
-            QCOMPARE(result, WidgetCodec::Result::Ok);
+            QCOMPARE(result, FrameCodec::Result::Ok);
         }
     }
     QVERIFY(sameMessage(original, decoded));
@@ -361,39 +376,40 @@ void WidgetCodecTest::decodeByteByByte()
 
 void WidgetCodecTest::decodeTwoFramesInOneBuffer()
 {
-    const Message first = WidgetCodec::request(WidgetMethod::HostPing, 1);
+    const Message first = FrameCodec::request(methodName(WidgetMethod::HostPing), 1);
     const Message second =
-        WidgetCodec::event(WidgetMethod::WidgetQuarantined,
-                           QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("w-0001")},
-                                       {QStringLiteral("reason"), QStringLiteral("load_crash")}});
+        FrameCodec::event(methodName(WidgetMethod::WidgetQuarantined),
+                          QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("w-0001")},
+                                      {QStringLiteral("reason"), QStringLiteral("load_crash")}});
 
-    const QByteArray firstFrame = WidgetCodec::encode(first);
-    const QByteArray secondFrame = WidgetCodec::encode(second);
+    const QByteArray firstFrame = codec().encode(first);
+    const QByteArray secondFrame = codec().encode(second);
     QByteArray buffer = firstFrame + secondFrame;
     const qsizetype totalBytes = buffer.size();
 
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(sameMessage(first, decoded));
     QCOMPARE(buffer.size(), totalBytes - firstFrame.size());
     QVERIFY(buffer.startsWith(secondFrame));
 
     Message secondDecoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &secondDecoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &secondDecoded), FrameCodec::Result::Ok);
     QVERIFY(sameMessage(second, secondDecoded));
     QVERIFY(buffer.isEmpty());
 
     // 缓冲区空了就是 NeedMoreData，而不是继续报告 Ok
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::NeedMoreData);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::NeedMoreData);
 }
 
 void WidgetCodecTest::decodeConsumesExactlyFrameBytes()
 {
-    const Message first = WidgetCodec::request(WidgetMethod::WidgetList, 1);
-    const Message second = WidgetCodec::event(
-        WidgetMethod::HostError, QJsonObject{{QStringLiteral("message"), QStringLiteral("x")}});
-    const QByteArray firstFrame = WidgetCodec::encode(first);
-    const QByteArray secondFrame = WidgetCodec::encode(second);
+    const Message first = FrameCodec::request(methodName(WidgetMethod::WidgetList), 1);
+    const Message second =
+        FrameCodec::event(methodName(WidgetMethod::HostError),
+                          QJsonObject{{QStringLiteral("message"), QStringLiteral("x")}});
+    const QByteArray firstFrame = codec().encode(first);
+    const QByteArray secondFrame = codec().encode(second);
 
     // 单独一帧时必须自洽：帧长 = 8 + 帧头声明的负载长度
     const quint32 declared = headerPayloadLength(firstFrame);
@@ -402,30 +418,31 @@ void WidgetCodecTest::decodeConsumesExactlyFrameBytes()
     // 粘包时消费量必须恰好是这一帧的字节数，不能多吃也不能少吃
     QByteArray buffer = firstFrame + secondFrame;
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QCOMPARE(buffer.size(), secondFrame.size());
     QVERIFY(buffer == secondFrame);
 }
 
 void WidgetCodecTest::incompleteHeaderNeedsMoreData()
 {
-    const QByteArray frame = WidgetCodec::encode(WidgetCodec::request(WidgetMethod::HostPing, 1));
+    const QByteArray frame =
+        codec().encode(FrameCodec::request(methodName(WidgetMethod::HostPing), 1));
 
     QByteArray buffer;
     Message decoded = sentinelMessage();
     // 0 字节与 1…7 字节都属于「帧头不完整」
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::NeedMoreData);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::NeedMoreData);
     for (qsizetype index = 0; index < kFrameHeaderBytes - 1; ++index)
     {
         buffer.append(frame.at(index));
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::NeedMoreData);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::NeedMoreData);
         QCOMPARE(buffer.size(), index + 1);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
     // 补上第 8 个字节后帧头完整，但负载还没来：仍然 NeedMoreData
     buffer.append(frame.at(kFrameHeaderBytes - 1));
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::NeedMoreData);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::NeedMoreData);
     QCOMPARE(buffer.size(), kFrameHeaderBytes);
 }
 
@@ -438,7 +455,7 @@ void WidgetCodecTest::badMagicRejected()
         header.magicFirst = bad;
         QByteArray buffer = makeFrame(header, jsonPayload(validRequestEnvelope()));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadHeader);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadHeader);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -449,7 +466,7 @@ void WidgetCodecTest::badMagicRejected()
         header.magicSecond = bad;
         QByteArray buffer = makeFrame(header, jsonPayload(validRequestEnvelope()));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadHeader);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadHeader);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -459,7 +476,7 @@ void WidgetCodecTest::badMagicRejected()
     badAndHuge.payloadLength = 0xFFFFFFFFU;
     QByteArray badHugeBuffer = makeFrame(badAndHuge, {});
     Message badHugeDecoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(badHugeBuffer, &badHugeDecoded), WidgetCodec::Result::BadHeader);
+    QCOMPARE(codec().decode(badHugeBuffer, &badHugeDecoded), FrameCodec::Result::BadHeader);
     QVERIFY(sameMessage(sentinelMessage(), badHugeDecoded));
 }
 
@@ -472,7 +489,7 @@ void WidgetCodecTest::badHeaderVersionRejected()
         header.version = version;
         QByteArray buffer = makeFrame(header, jsonPayload(validRequestEnvelope()));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadHeader);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadHeader);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -481,7 +498,7 @@ void WidgetCodecTest::badHeaderVersionRejected()
     envelope.insert(QStringLiteral("v"), kProtocolVersion + 1);
     QByteArray buffer = makeFrame(jsonPayload(envelope));
     Message decoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
     QVERIFY(sameMessage(sentinelMessage(), decoded));
 }
 
@@ -499,7 +516,7 @@ void WidgetCodecTest::badFlagsRejected()
         header.flags = flags;
         QByteArray buffer = makeFrame(header, jsonPayload(validRequestEnvelope()));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadHeader);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadHeader);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 }
@@ -507,35 +524,36 @@ void WidgetCodecTest::badFlagsRejected()
 void WidgetCodecTest::incompletePayloadNeedsMoreData()
 {
     const Message original =
-        WidgetCodec::request(WidgetMethod::WidgetSetVisible, 5,
-                             QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("*")},
-                                         {QStringLiteral("visible"), true}});
-    const QByteArray frame = WidgetCodec::encode(original);
+        FrameCodec::request(methodName(WidgetMethod::WidgetSetVisible), 5,
+                            QJsonObject{{QStringLiteral("instanceId"), QStringLiteral("*")},
+                                        {QStringLiteral("visible"), true}});
+    const QByteArray frame = codec().encode(original);
 
     // 只喂到「头部 + 一半负载」：头部声明了完整长度，因此必须继续等
     const qsizetype partialBytes = kFrameHeaderBytes + (frame.size() - kFrameHeaderBytes) / 2;
     QByteArray buffer = frame.left(partialBytes);
     Message decoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::NeedMoreData);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::NeedMoreData);
     QCOMPARE(buffer.size(), partialBytes);
     QVERIFY(sameMessage(sentinelMessage(), decoded));
 
     // 补齐剩余字节后一次解出
     buffer.append(frame.mid(partialBytes));
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(sameMessage(original, decoded));
     QVERIFY(buffer.isEmpty());
 }
 
 void WidgetCodecTest::needMoreDataKeepsState()
 {
-    const QByteArray frame = WidgetCodec::encode(WidgetCodec::event(
-        WidgetMethod::WidgetChanged, QJsonObject{{QStringLiteral("instances"), QJsonArray{}}}));
+    const QByteArray frame =
+        codec().encode(FrameCodec::event(methodName(WidgetMethod::WidgetChanged),
+                                         QJsonObject{{QStringLiteral("instances"), QJsonArray{}}}));
     QByteArray buffer = frame.left(frame.size() - 1);
     const QByteArray before = buffer;
 
     Message decoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::NeedMoreData);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::NeedMoreData);
     // 缓冲区必须一个字节都不动，否则调用方下一次会拼错帧
     QCOMPARE(buffer, before);
     QVERIFY(sameMessage(sentinelMessage(), decoded));
@@ -546,12 +564,12 @@ void WidgetCodecTest::overlongLengthRejected()
     // 恰好 1 MiB + 1：超限。只造长度字段，不必真的分配 1 MiB 负载
     QByteArray tooLarge = makeHeader(static_cast<quint32>(kMaxFrameBytes) + 1U);
     Message decoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(tooLarge, &decoded), WidgetCodec::Result::FrameTooLarge);
+    QCOMPARE(codec().decode(tooLarge, &decoded), FrameCodec::Result::FrameTooLarge);
     QVERIFY(sameMessage(sentinelMessage(), decoded));
 
     // 故意极大的长度字段：先判超限，不去等那 4 GiB 数据
     QByteArray absurd = makeHeader(0xFFFFFFFFU);
-    QCOMPARE(WidgetCodec::decode(absurd, &decoded), WidgetCodec::Result::FrameTooLarge);
+    QCOMPARE(codec().decode(absurd, &decoded), FrameCodec::Result::FrameTooLarge);
     QVERIFY(sameMessage(sentinelMessage(), decoded));
 }
 
@@ -560,7 +578,7 @@ void WidgetCodecTest::zeroLengthRejected()
     QByteArray buffer = makeHeader(0U);
     Message decoded = sentinelMessage();
     // 0 长度不可能装下信封：契约要求返回 BadEnvelope 而不是 Ok
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
     QVERIFY(sameMessage(sentinelMessage(), decoded));
 }
 
@@ -571,15 +589,15 @@ void WidgetCodecTest::badJsonRejected()
     {
         QByteArray buffer = makeFrame(payload);
         Message decoded = sentinelMessage();
-        const WidgetCodec::Result result = WidgetCodec::decode(buffer, &decoded);
-        QCOMPARE(result, WidgetCodec::Result::BadJson);
+        const FrameCodec::Result result = codec().decode(buffer, &decoded);
+        QCOMPARE(result, FrameCodec::Result::BadJson);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
     // 合法 JSON 但顶层不是对象：属于信封不合法，不是解析失败
     QByteArray arrayBuffer = makeFrame(QByteArray("[1,2]"));
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(arrayBuffer, &decoded), WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(arrayBuffer, &decoded), FrameCodec::Result::BadEnvelope);
 }
 
 void WidgetCodecTest::badVersionRejected()
@@ -598,7 +616,7 @@ void WidgetCodecTest::badVersionRejected()
     {
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 }
@@ -616,7 +634,7 @@ void WidgetCodecTest::badTypeRejected()
     {
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 }
@@ -633,7 +651,7 @@ void WidgetCodecTest::requestIdRejected()
         envelope.insert(QStringLiteral("id"), id);
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -642,7 +660,7 @@ void WidgetCodecTest::requestIdRejected()
     absentId.remove(QStringLiteral("id"));
     QByteArray absentBuffer = makeFrame(jsonPayload(absentId));
     Message absentDecoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(absentBuffer, &absentDecoded), WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(absentBuffer, &absentDecoded), FrameCodec::Result::BadEnvelope);
     QVERIFY(sameMessage(sentinelMessage(), absentDecoded));
 
     // 超出 qint32 的正整数：2147483648 与 1e100 必须挡在 readPositiveId 的范围检查里，
@@ -653,7 +671,7 @@ void WidgetCodecTest::requestIdRejected()
         envelope.insert(QStringLiteral("id"), id);
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -664,7 +682,7 @@ void WidgetCodecTest::requestIdRejected()
         envelope.insert(QStringLiteral("id"), id);
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded;
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
         QCOMPARE(decoded.id, id);
     }
 }
@@ -673,10 +691,10 @@ void WidgetCodecTest::responseIdNotCorrelated()
 {
     // 编解码器不持有「待响应请求」表：id 与调用方记的号不一致也照样解出，
     // 由调用方自己比对（契约只要求响应原样带回 id）
-    const Message response = WidgetCodec::response(999, QJsonValue(QStringLiteral("done")));
-    QByteArray buffer = WidgetCodec::encode(response);
+    const Message response = FrameCodec::response(999, QJsonValue(QStringLiteral("done")));
+    QByteArray buffer = codec().encode(response);
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QCOMPARE(decoded.type, MessageType::Response);
     QCOMPARE(decoded.id, 999);
     QCOMPARE(decoded.result.toString(), QStringLiteral("done"));
@@ -687,8 +705,7 @@ void WidgetCodecTest::responseIdNotCorrelated()
                           {QStringLiteral("ok"), true}};
     QByteArray missingIdBuffer = makeFrame(jsonPayload(missingId));
     Message missingIdDecoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(missingIdBuffer, &missingIdDecoded),
-             WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(missingIdBuffer, &missingIdDecoded), FrameCodec::Result::BadEnvelope);
     QVERIFY(sameMessage(sentinelMessage(), missingIdDecoded));
 
     // 成功响应缺 result 时按 null 处理
@@ -697,7 +714,7 @@ void WidgetCodecTest::responseIdNotCorrelated()
                                       {QStringLiteral("id"), 5},
                                       {QStringLiteral("ok"), true}};
     QByteArray okBuffer = makeFrame(jsonPayload(okWithoutResult));
-    QCOMPARE(WidgetCodec::decode(okBuffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(okBuffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(decoded.ok);
     QCOMPARE(decoded.result, QJsonValue());
 }
@@ -730,7 +747,7 @@ void WidgetCodecTest::responseErrorCodeRequired()
     {
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -743,7 +760,7 @@ void WidgetCodecTest::responseErrorCodeRequired()
                              {QStringLiteral("ok"), ok}};
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
@@ -753,7 +770,7 @@ void WidgetCodecTest::responseErrorCodeRequired()
                          {QStringLiteral("id"), 8}};
     QByteArray absentBuffer = makeFrame(jsonPayload(absentOk));
     Message absentDecoded = sentinelMessage();
-    QCOMPARE(WidgetCodec::decode(absentBuffer, &absentDecoded), WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(absentBuffer, &absentDecoded), FrameCodec::Result::BadEnvelope);
     QVERIFY(sameMessage(sentinelMessage(), absentDecoded));
 }
 
@@ -770,9 +787,9 @@ void WidgetCodecTest::unknownErrorCodeAccepted()
     QByteArray buffer = makeFrame(jsonPayload(envelope));
     Message decoded;
     // 不认识的错误码不是信封错误：按 internal 接受，避免因为新增码就断开连接
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(!decoded.ok);
-    QCOMPARE(decoded.errorCode, ErrorCode::Internal);
+    QCOMPARE(decoded.errorCode, errorCodeName(ErrorCode::Internal));
     QCOMPARE(decoded.errorMessage, QStringLiteral("明天再来"));
 }
 
@@ -786,14 +803,14 @@ void WidgetCodecTest::eventWithIdRejected()
         envelope.insert(QStringLiteral("id"), id);
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message decoded = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), decoded));
     }
 
     // 不带 id 的合法事件：id 恒为 0
     QByteArray buffer = makeFrame(jsonPayload(validEventEnvelope()));
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QCOMPARE(decoded.type, MessageType::Event);
     QCOMPARE(decoded.id, 0);
     QCOMPARE(decoded.method, QStringLiteral("host.error"));
@@ -807,7 +824,7 @@ void WidgetCodecTest::unknownMethodKept()
     QByteArray buffer = makeFrame(jsonPayload(envelope));
     Message decoded;
     // 解码阶段不能丢掉未知方法：调用方要靠原文回 unknown_method
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QCOMPARE(decoded.method, QStringLiteral("widget.nope"));
     QVERIFY(!my_dock::widgets::parseMethod(decoded.method, nullptr));
 
@@ -815,7 +832,7 @@ void WidgetCodecTest::unknownMethodKept()
     QJsonObject emptyMethod = validRequestEnvelope();
     emptyMethod.insert(QStringLiteral("method"), QString());
     QByteArray emptyBuffer = makeFrame(jsonPayload(emptyMethod));
-    QCOMPARE(WidgetCodec::decode(emptyBuffer, &decoded), WidgetCodec::Result::BadEnvelope);
+    QCOMPARE(codec().decode(emptyBuffer, &decoded), FrameCodec::Result::BadEnvelope);
 }
 
 void WidgetCodecTest::paramsMustBeObject()
@@ -823,14 +840,14 @@ void WidgetCodecTest::paramsMustBeObject()
     // 缺省 params 视为 {}
     QByteArray absentBuffer = makeFrame(jsonPayload(validRequestEnvelope()));
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(absentBuffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(absentBuffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(decoded.params.isEmpty());
 
     // 显式 {} 也合法
     QJsonObject explicitEmpty = validRequestEnvelope();
     explicitEmpty.insert(QStringLiteral("params"), QJsonObject{});
     QByteArray emptyBuffer = makeFrame(jsonPayload(explicitEmpty));
-    QCOMPARE(WidgetCodec::decode(emptyBuffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(emptyBuffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(decoded.params.isEmpty());
 
     // 存在但不是对象：数组、null、字符串都按信封不合法处理
@@ -841,7 +858,7 @@ void WidgetCodecTest::paramsMustBeObject()
         envelope.insert(QStringLiteral("params"), params);
         QByteArray buffer = makeFrame(jsonPayload(envelope));
         Message invalid = sentinelMessage();
-        QCOMPARE(WidgetCodec::decode(buffer, &invalid), WidgetCodec::Result::BadEnvelope);
+        QCOMPARE(codec().decode(buffer, &invalid), FrameCodec::Result::BadEnvelope);
         QVERIFY(sameMessage(sentinelMessage(), invalid));
     }
 
@@ -851,7 +868,7 @@ void WidgetCodecTest::paramsMustBeObject()
     extra.insert(QStringLiteral("result"), QJsonValue(true));
     extra.insert(QStringLiteral("ok"), QJsonValue(false));
     QByteArray extraBuffer = makeFrame(jsonPayload(extra));
-    QCOMPARE(WidgetCodec::decode(extraBuffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(extraBuffer, &decoded), FrameCodec::Result::Ok);
     QCOMPARE(decoded.type, MessageType::Request);
     QCOMPARE(decoded.method, QStringLiteral("widget.list"));
 }
@@ -862,13 +879,14 @@ void WidgetCodecTest::utf8RoundTrip()
         {QStringLiteral("标题"), QStringLiteral("时钟 ⏰")},
         {QStringLiteral("备注"), QStringLiteral("中文、emoji 🎉 与换行\n结束")},
         {QStringLiteral("嵌套"), QJsonObject{{QStringLiteral("键"), QStringLiteral("值 ✅")}}}};
-    const Message original = WidgetCodec::request(WidgetMethod::WidgetConfigure, 11, params);
-    QByteArray buffer = WidgetCodec::encode(original);
+    const Message original =
+        FrameCodec::request(methodName(WidgetMethod::WidgetConfigure), 11, params);
+    QByteArray buffer = codec().encode(original);
 
     // 负载按 UTF-8 原样携带，不是 \u 转义
     QVERIFY(buffer.contains(QStringLiteral("时钟 ⏰").toUtf8()));
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QCOMPARE(decoded.params.value(QStringLiteral("标题")).toString(),
              params.value(QStringLiteral("标题")).toString());
     QCOMPARE(decoded.params.value(QStringLiteral("备注")).toString(),
@@ -884,8 +902,8 @@ void WidgetCodecTest::maxPayloadRoundTrip()
     const qsizetype target = kMaxFrameBytes;
     QString text(target, QLatin1Char('a'));
     QJsonObject params{{QStringLiteral("text"), text}};
-    Message message = WidgetCodec::request(WidgetMethod::WidgetConfigure, 1, params);
-    QByteArray frame = WidgetCodec::encode(message);
+    Message message = FrameCodec::request(methodName(WidgetMethod::WidgetConfigure), 1, params);
+    QByteArray frame = codec().encode(message);
 
     // 差值必须为负（信封本身占字节，负载一定超过 target）且缩小后仍为正数：
     // kMaxFrameBytes 将来调小或信封变长时，这里先失败，而不是让 resize 收到负长度
@@ -893,8 +911,8 @@ void WidgetCodecTest::maxPayloadRoundTrip()
     QVERIFY(delta < 0 && text.size() + delta > 0);
     text.resize(text.size() + delta);
     params.insert(QStringLiteral("text"), text);
-    message = WidgetCodec::request(WidgetMethod::WidgetConfigure, 1, params);
-    frame = WidgetCodec::encode(message);
+    message = FrameCodec::request(methodName(WidgetMethod::WidgetConfigure), 1, params);
+    frame = codec().encode(message);
 
     // 边界：负载恰好 1 MiB 合法，整帧 = 8 字节帧头 + 1 MiB
     QCOMPARE(kFrameHeaderBytes, static_cast<qsizetype>(8));
@@ -903,7 +921,7 @@ void WidgetCodecTest::maxPayloadRoundTrip()
 
     QByteArray buffer = frame;
     Message decoded;
-    QCOMPARE(WidgetCodec::decode(buffer, &decoded), WidgetCodec::Result::Ok);
+    QCOMPARE(codec().decode(buffer, &decoded), FrameCodec::Result::Ok);
     QVERIFY(buffer.isEmpty());
     const QString decodedText = decoded.params.value(QStringLiteral("text")).toString();
     QCOMPARE(decodedText.size(), text.size());
@@ -912,7 +930,7 @@ void WidgetCodecTest::maxPayloadRoundTrip()
 
     // 边界外一个字节即超限，且不需要真的构造负载
     QByteArray tooLarge = makeHeader(static_cast<quint32>(kMaxFrameBytes) + 1U);
-    QCOMPARE(WidgetCodec::decode(tooLarge, &decoded), WidgetCodec::Result::FrameTooLarge);
+    QCOMPARE(codec().decode(tooLarge, &decoded), FrameCodec::Result::FrameTooLarge);
 }
 
 QTEST_GUILESS_MAIN(WidgetCodecTest)

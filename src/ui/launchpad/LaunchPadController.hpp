@@ -29,6 +29,7 @@
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinLoader.hpp"
+#include "wallpaper/client/WallpaperHostSupervisor.hpp"
 
 namespace my_dock::ui
 {
@@ -96,6 +97,12 @@ public:
      * @param fps 绘制帧率；窗口未建时暂存，建窗后下发。
      */
     void setRenderFps(qint32 fps);
+
+    /**
+     * @brief 正常关闭壁纸辅助进程（发 `host.shutdown`，立即返回）。
+     * @note dock 退出时调用；辅助进程从未拉起过时为空操作。
+     */
+    void shutdownWallpaperHost();
 
     /**
      * @brief 把用户条目写回配置文件。
@@ -226,8 +233,11 @@ private:
 
     std::unique_ptr<launcher::LaunchPadItems> m_items;  ///< 用户条目模型（身份全程不变）
     launcher::LaunchPadItemsStore m_store;              ///< 条目配置文件读写器
-    std::unique_ptr<LaunchPadWindow> m_window;          ///< 启动台窗口（独占）
-    Qt::Edge m_dockEdge{Qt::BottomEdge};                ///< dock 停靠边（启动台动画方向）
+    /// 壁纸辅助进程监督者：第一次需要视频 / 场景背景时才创建；声明在窗口之前，
+    /// 保证窗口里的远程播放器先于它销毁
+    std::unique_ptr<wallpaper::WallpaperHostSupervisor> m_wallpaperHost;
+    std::unique_ptr<LaunchPadWindow> m_window;  ///< 启动台窗口（独占）
+    Qt::Edge m_dockEdge{Qt::BottomEdge};        ///< dock 停靠边（启动台动画方向）
     /// 软件绘制帧率（30/60/90/120）：建窗时下发给窗口
     qint32 m_renderFps{60};
     /// 设置面板（非模态、贴启动台左侧滑入滑出）；启动台关闭时一并销毁

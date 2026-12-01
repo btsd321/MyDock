@@ -12,7 +12,7 @@
  * - 图标来自系统 shell，不打包任何第三方皮肤素材。
  * - 配色、内边距与运行点样式来自 render::SkinManager，绘制交给 render::SkinPainter：
  *   paintEvent 只贴 SkinPainter 预合成的背景位图，绘制路径里不读图、不合成。
- * - 小部件宿主（`widgets::HostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
+ * - 小部件宿主（`widgets::WidgetHostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
  *   菜单 / 快捷键槽驱动，`paintEvent`、悬停与布局路径一律不调用它们的命令入口，
  *   否则会在绘制回调里排队等套接字响应或引发事件风暴。
  * - 窗口预览的存续由保活带 + 预览条自身矩形判定（见 `cursorOverPreview()`），
@@ -120,7 +120,7 @@ DockWindow::DockWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoa
             // 启动台窗口可能还没建：控制器先存下，建窗时补下发
             m_launchPad.setRenderFps(fps);
         });
-    // 小部件宿主与全局热键：构造只建对象（HostSupervisor 由 m_widgetHost 持有，
+    // 小部件宿主与全局热键：构造只建对象（WidgetHostSupervisor 由 m_widgetHost 持有，
     // 它不读文件、不起进程），真正的 start() / RegisterHotKey 推迟到首次 showEvent，
     // 避免构造期占用系统级资源
     connectHostSignals();
@@ -1150,7 +1150,13 @@ void DockWindow::closeEvent(QCloseEvent* event)
     // 宿主若真卡住，析构里的有界 waitForFinished() 会兜底结束进程，不会留下孤儿
     m_hotkeys->unregisterAll();
     m_widgetHost.supervisor().shutdownHost();
+    // 壁纸辅助进程同理（只在启动台用过动态背景时才存在；没启动过为空操作）
+    m_launchPad.shutdownWallpaperHost();
     saveItems();
+
+    // 正常退出时把 dock 藏起来的桌面图标还回去；资源管理器会持久记住隐藏状态，
+    // 不在这里恢复的话桌面会一直是空的。失败时标记保留，下次启动再试
+    restoreHiddenDesktopIcons(u"close");
 
     QWidget::closeEvent(event);
     // dock 是 Qt::Tool 窗口，Qt 的「最后一个窗口关闭即退出」不统计 Tool 窗口：
@@ -1164,9 +1170,24 @@ bool DockWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
 {
     Q_UNUSED(eventType)
     Q_UNUSED(result)
+    const auto* msg = static_cast<const MSG*>(message);
+
+    // 注销 / 关机：本程序的 Qt 未启用会话管理（QT_NO_SESSIONMANAGER），commitDataRequest 不可用，
+    // 只能在这里接会话结束消息。QUERYENDSESSION 时资源管理器一定还活着，先恢复；
+    // 会话若被其他程序否决，桌面图标只是提前显示，代价可以接受。
+    // ENDSESSION（wParam 非 0 才是真的结束）再补一次，恢复是幂等的，重复触发不会再切换桌面。
+    // 不拦截消息：返回值仍交给 Qt 与系统处理
+    if (msg->message == WM_QUERYENDSESSION)
+    {
+        restoreHiddenDesktopIcons(u"queryEndSession");
+    }
+    else if (msg->message == WM_ENDSESSION && msg->wParam != 0)
+    {
+        restoreHiddenDesktopIcons(u"endSession");
+    }
+
     if (m_appBar.isAttached() && m_appBar.callbackMessage() != 0)
     {
-        const auto* msg = static_cast<const MSG*>(message);
         if (msg->message == m_appBar.callbackMessage())
         {
             // ABN_POSCHANGED: 任务栏移动或屏幕工作区变化，重新申请 AppBar 位置

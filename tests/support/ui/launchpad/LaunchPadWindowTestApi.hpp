@@ -181,6 +181,54 @@ struct LaunchPadWindowTestApi
         return window.m_backdrop.key();
     }
 
+    // ---- 动态背景 ----
+
+    /**
+     * @brief 替换背景来源判定用的探测函数（不读本机 Wallpaper Engine 与系统壁纸）。
+     * @param window 目标窗口。
+     * @param probes 探测函数集；用例负责让被捕获的状态比窗口活得久。
+     */
+    static void setBackdropProbes(LaunchPadWindow& window, wallpaper::BackdropProbes probes)
+    {
+        window.m_backdropProbes = std::move(probes);
+    }
+
+    /// @brief 当前动态背景帧（首帧到达前与静态背景时为空图）。
+    static QImage backdropFrame(const LaunchPadWindow& window)
+    {
+        return window.m_backdropFrame;
+    }
+
+    /// @brief 是否有动态背景播放器在工作。
+    static bool hasBackdropPlayer(const LaunchPadWindow& window)
+    {
+        return window.m_player != nullptr;
+    }
+
+    /// @brief 动态背景帧轮询定时器是否在运行。
+    static bool framePollActive(const LaunchPadWindow& window)
+    {
+        return window.m_framePollTimer.isActive();
+    }
+
+    /// @brief 动态背景帧率上限。
+    static qint32 backdropMaxFps(const LaunchPadWindow& window)
+    {
+        return window.m_backdropMaxFps;
+    }
+
+    /// @brief 立即执行一次帧轮询（不等定时器）。
+    static void pollBackdropFrame(LaunchPadWindow& window)
+    {
+        window.pollBackdropFrame();
+    }
+
+    /// @brief 立即执行一次背景刷新（不等去抖定时器）。
+    static void reloadBackground(LaunchPadWindow& window)
+    {
+        window.reloadBackground();
+    }
+
     // ---- 几何与命中 ----
 
     /**

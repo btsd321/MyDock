@@ -34,7 +34,7 @@ src/
 │                   SystemStats / SystemLocation / LocationCache）
 │          input/（GlobalHotkey / StartMenu / RunningApps）
 ├─ widgets/ 小部件宿主，分两个目录：
-│          host/（协议与数据契约 WidgetProtocol / WidgetTypes / WidgetContext、编解码 WidgetCodec、
+│          host/（协议与数据契约 WidgetProtocol / WidgetTypes / WidgetContext、宿主连接与监督 WidgetHostConnection / WidgetHostSupervisor、
 │                 窗口基类与注册表 WidgetWindow / WidgetFactory、上下文与持久化
 │                 WidgetContextImpl / WidgetStore / WidgetDataStorage（单实例数据文件）、
 │                 天气与定位 WeatherClient / IpLocator）

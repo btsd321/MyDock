@@ -15,6 +15,7 @@
 #include "ui/launchpad/LaunchPadIconSettingsDialog.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "wallpaper/client/BackdropPlayerFactory.hpp"
 #include "win/shell/Shortcut.hpp"
 
 namespace my_dock::ui
@@ -88,6 +89,17 @@ void LaunchPadController::ensureWindow()
     m_window->setDockEdge(m_dockEdge);
     // 帧率在建窗时下发：窗口自己建定时器，晚于构造设置才能覆盖默认 16ms
     m_window->setRenderFps(m_renderFps);
+    // 动态背景（视频 / 场景）的播放器：辅助进程在第一次需要时才创建并懒启动，
+    // 静态图片不经过这里（窗口内的 LaunchPadBackdrop 直接解码）
+    m_window->setBackdropPlayerFactory(
+        [this](const wallpaper::WallpaperDescriptor& descriptor) -> wallpaper::BackdropPlayerPtr
+        {
+            if (m_wallpaperHost == nullptr)
+            {
+                m_wallpaperHost = std::make_unique<wallpaper::WallpaperHostSupervisor>();
+            }
+            return wallpaper::createBackdropPlayer(descriptor, m_wallpaperHost.get());
+        });
 }
 
 void LaunchPadController::connectWindow()
@@ -294,6 +306,14 @@ void LaunchPadController::setRenderFps(qint32 fps)
     if (m_window != nullptr)
     {
         m_window->setRenderFps(fps);
+    }
+}
+
+void LaunchPadController::shutdownWallpaperHost()
+{
+    if (m_wallpaperHost != nullptr)
+    {
+        m_wallpaperHost->shutdown();
     }
 }
 

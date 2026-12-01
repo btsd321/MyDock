@@ -43,6 +43,10 @@
 #include <QWheelEvent>
 #include <QtMath>
 #include <algorithm>
+#include <optional>
+#include <type_traits>
+#include <utility>
+#include <variant>
 
 #include "core/DockSettings.hpp"
 #include "launcher/LaunchPadGrid.hpp"
@@ -52,6 +56,7 @@
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/DesktopWallpaper.hpp"
+#include "win/system/WallpaperEngineProbe.hpp"
 
 Q_LOGGING_CATEGORY(lcLaunchpad, "mydock.launcher")
 
@@ -80,6 +85,51 @@ QRect interpolatedCellRect(const QRect& from, const QRect& to, qreal factor)
     const qreal x = static_cast<qreal>(from.x()) + static_cast<qreal>(to.x() - from.x()) * factor;
     const qreal y = static_cast<qreal>(from.y()) + static_cast<qreal>(to.y() - from.y()) * factor;
     return QRect(qRound(x), qRound(y), from.width(), from.height());
+}
+
+/**
+ * @brief 壁纸描述的身份键：同一来源（同一路径 / 项目、同一显示器）只建一次播放器。
+ * @param descriptor 壁纸描述。
+ * @return 形如 `video|<路径>|Monitor0` 的键。
+ */
+QString backdropSourceKey(const wallpaper::WallpaperDescriptor& descriptor)
+{
+    QString key = std::visit(
+        [](const auto& source) -> QString
+        {
+            using Source = std::decay_t<decltype(source)>;
+            if constexpr (std::is_same_v<Source, wallpaper::ImageSource>)
+            {
+                return QStringLiteral("image|") + source.path;
+            }
+            else if constexpr (std::is_same_v<Source, wallpaper::VideoSource>)
+            {
+                return QStringLiteral("video|") + source.path;
+            }
+            else
+            {
+                return QStringLiteral("scene|") + source.projectDir + QLatin1Char('|') +
+                       source.pkgPath;
+            }
+        },
+        descriptor.source);
+    key += QLatin1Char('|');
+    key += descriptor.monitorKey;
+    return key;
+}
+
+/**
+ * @brief 取静态图片来源的路径。
+ * @param descriptor 壁纸描述。
+ * @return 图片路径；不是图片来源时为空。
+ */
+QString staticImagePath(const wallpaper::WallpaperDescriptor& descriptor)
+{
+    if (const auto* image = std::get_if<wallpaper::ImageSource>(&descriptor.source))
+    {
+        return image->path;
+    }
+    return {};
 }
 }  // namespace
 
@@ -132,6 +182,19 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     connect(&m_dropAnimationTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceDropAnimation);
     m_slideTimer.setInterval(kSlideFrameMs);
     connect(&m_slideTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceSlideAnimation);
+
+    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算
+    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_backdropMaxFps));
+    connect(&m_framePollTimer, &QTimer::timeout, this, &LaunchPadWindow::pollBackdropFrame);
+    m_backdropProbes = win::makeBackdropProbes();
+#if defined(MYDOCK_TESTING)
+    // 测试目标默认不读本机 Wallpaper Engine：来源判定退化为「自定义背景 → 系统壁纸」，
+    // 与接入动态背景之前的行为一致；需要 WE 来源的用例经 TestApi 注入探测函数
+    m_backdropProbes.wallpaperEngineInstallDir = []()
+    {
+        return QString();
+    };
+#endif  // MYDOCK_TESTING
 
     updateLayout();
 }
@@ -243,10 +306,12 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
     m_lastPaintedBackgroundOpacity = -1;
 #endif  // MYDOCK_TESTING
 
-    // 背景：壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；
+    // 背景：动态背景帧是降采样尺寸，按窗口逻辑尺寸平滑放大（SmoothPixmapTransform 已开）；
+    // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图。
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
-    // 读取失败时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
-    if (!m_backdrop.isNull())
+    // 两者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
+    const bool hasDynamicFrame = !m_backdropFrame.isNull();
+    if (hasDynamicFrame || !m_backdrop.isNull())
     {
         const qint32 opacity =
             qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
@@ -256,7 +321,14 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         m_lastPaintedBackgroundOpacity = opacity;
 #endif  // MYDOCK_TESTING
         painter.setOpacity(static_cast<qreal>(opacity) / 100.0);
-        painter.drawPixmap(QPointF(0.0, 0.0), m_backdrop.pixmap());
+        if (hasDynamicFrame)
+        {
+            painter.drawImage(QRectF(rect()), m_backdropFrame);
+        }
+        else
+        {
+            painter.drawPixmap(QPointF(0.0, 0.0), m_backdrop.pixmap());
+        }
         // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
         painter.setOpacity(1.0);
     }
@@ -325,9 +397,27 @@ void LaunchPadWindow::setDockEdge(Qt::Edge edge)
 void LaunchPadWindow::setRenderFps(qint32 fps)
 {
     // 档位表与吸附规则由 core 统一维护：手改配置的越界值也收敛到 30/60/90/120
-    const qint32 intervalMs = qMax<qint32>(1, 1000 / core::snapRenderFps(fps));
+    const qint32 snapped = core::snapRenderFps(fps);
+    const qint32 intervalMs = qMax<qint32>(1, 1000 / snapped);
     m_slideTimer.setInterval(intervalMs);
     m_dropAnimationTimer.setInterval(intervalMs);
+    // 动态背景帧率不超过绘制帧率，也不超过默认上限（全屏视频按 30fps 足够，省 CPU / GPU）
+    m_backdropMaxFps = qMin<qint32>(snapped, wallpaper::kDefaultBackdropMaxFps);
+    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_backdropMaxFps));
+    if (m_player != nullptr)
+    {
+        m_player->updateSpec(
+            backdropSpec(qBound<qint32>(launcher::kMinBackgroundBlur, settings().backgroundBlur,
+                                        launcher::kMaxBackgroundBlur)));
+    }
+}
+
+void LaunchPadWindow::setBackdropPlayerFactory(BackdropPlayerFactory factory)
+{
+    m_playerFactory = std::move(factory);
+    // 换了创建函数：旧播放器与失败记录都作废，下次刷新背景时按新函数重建
+    stopDynamicBackdrop();
+    m_failedDynamicKey.clear();
 }
 
 bool LaunchPadWindow::slideAnimationEnabled() const
@@ -464,6 +554,13 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     // 避免「窗口还没出来就已经在解码 4K 壁纸」
     scheduleBackgroundRefresh();
 
+    // 动态背景：恢复出帧并开始轮询；上次的最后一帧仍在，入场期间先显示它
+    if (m_player != nullptr)
+    {
+        m_player->resume();
+        m_framePollTimer.start();
+    }
+
     // 入场波浪：按 dock 所在边整体滑入，格子按编号依次起步
     stopSlideAnimation();
     startSlideAnimation(true);
@@ -487,6 +584,12 @@ void LaunchPadWindow::hideEvent(QHideEvent* event)
         setBatchEditing(false);
     }
     stopSlideAnimation();
+    // 隐藏期间没人看背景：让辅助进程停止出帧，dock 也不再轮询
+    m_framePollTimer.stop();
+    if (m_player != nullptr)
+    {
+        m_player->pause();
+    }
 }
 
 void LaunchPadWindow::closeEvent(QCloseEvent* event)
@@ -927,15 +1030,55 @@ QRect LaunchPadWindow::paintClipRect() const
 
 void LaunchPadWindow::reloadBackground()
 {
-    // 位图缓存与生成在 LaunchPadBackdrop 里；这里只解析壁纸路径并把参数整理好
+    // 来源判定（自定义背景 → Wallpaper Engine → 系统壁纸）在 wallpaper::resolveBackdrop 里；
+    // 静态图片仍由 LaunchPadBackdrop 生成位图（缓存键、模糊、失败重试规则不变），
+    // 视频 / 场景交给播放器，首帧到达前画深色渐变
     const launcher::LaunchPadSettings& current = settings();
+    const qint32 blur = qBound<qint32>(launcher::kMinBackgroundBlur, current.backgroundBlur,
+                                       launcher::kMaxBackgroundBlur);
+    wallpaper::BackdropRequest request;
+    request.customPath = current.backgroundPath;
+    request.monitorIndex = backdropMonitorIndex();
+    QString diagnostics;
+    const std::optional<wallpaper::WallpaperDescriptor> descriptor =
+        wallpaper::resolveBackdrop(request, m_backdropProbes, &diagnostics);
+    qCDebug(lcLaunchpad).noquote() << "backdrop resolve:" << diagnostics;
+
+    if (!descriptor.has_value())
+    {
+        stopDynamicBackdrop();
+        refreshStaticBackdrop(QString(), blur);
+        return;
+    }
+    if (wallpaper::isStaticImageSource(descriptor->source))
+    {
+        stopDynamicBackdrop();
+        refreshStaticBackdrop(staticImagePath(*descriptor), blur);
+        return;
+    }
+
+    const QString key = backdropSourceKey(*descriptor);
+    if (key != m_failedDynamicKey && startDynamicBackdrop(*descriptor, key, blur))
+    {
+        // 动态背景工作中：不保留静态位图，首帧到达前按「没有背景」画深色渐变
+        refreshStaticBackdrop(QString(), blur);
+        return;
+    }
+    // 动态来源不可用（没有创建函数、启动失败或之前播放失败过）：回退到系统壁纸
+    m_failedDynamicKey = key;
+    stopDynamicBackdrop();
+    refreshStaticBackdrop(
+        m_backdropProbes.systemWallpaperPath ? m_backdropProbes.systemWallpaperPath() : QString(),
+        blur);
+}
+
+void LaunchPadWindow::refreshStaticBackdrop(const QString& path, qint32 blur)
+{
     LaunchPadBackdropRequest request;
-    request.path =
-        current.backgroundPath.isEmpty() ? win::systemWallpaperPath() : current.backgroundPath;
+    request.path = path;
     request.logicalSize = size();
     request.devicePixelRatio = devicePixelRatioF();
-    request.blur = qBound<qint32>(launcher::kMinBackgroundBlur, current.backgroundBlur,
-                                  launcher::kMaxBackgroundBlur);
+    request.blur = blur;
 #if defined(MYDOCK_TESTING)
     // 用例据此断言「设置变化后背景确实重绘」：只有真的走了生成路径才计数
     if (m_backdrop.refresh(request))
@@ -945,6 +1088,115 @@ void LaunchPadWindow::reloadBackground()
 #else
     m_backdrop.refresh(request);
 #endif
+}
+
+bool LaunchPadWindow::startDynamicBackdrop(const wallpaper::WallpaperDescriptor& descriptor,
+                                           const QString& key, qint32 blur)
+{
+    const wallpaper::PlaybackSpec spec = backdropSpec(blur);
+    if (m_player != nullptr && m_playerKey == key)
+    {
+        // 同一来源：只下发新的尺寸 / 模糊 / 帧率，播放器自己判断要不要重建共享内存
+        m_player->updateSpec(spec);
+        return !m_player->hasFailed(nullptr);
+    }
+    stopDynamicBackdrop();
+    if (!m_playerFactory)
+    {
+        return false;
+    }
+    m_player = m_playerFactory(descriptor);
+    if (m_player == nullptr)
+    {
+        return false;
+    }
+    QString error;
+    if (!m_player->start(spec, &error))
+    {
+        qCWarning(lcLaunchpad).noquote() << "dynamic backdrop start failed:" << error;
+        m_player.reset();
+        return false;
+    }
+    m_playerKey = key;
+    if (isVisible())
+    {
+        m_framePollTimer.start();
+    }
+    qCInfo(lcLaunchpad).noquote() << "dynamic backdrop started:" << key;
+    return true;
+}
+
+void LaunchPadWindow::stopDynamicBackdrop()
+{
+    m_framePollTimer.stop();
+    m_player.reset();
+    m_playerKey.clear();
+    m_backdropFrame = QImage();
+}
+
+void LaunchPadWindow::pollBackdropFrame()
+{
+    if (m_player == nullptr)
+    {
+        m_framePollTimer.stop();
+        return;
+    }
+    QString error;
+    if (m_player->hasFailed(&error))
+    {
+        // 播放中失败（辅助进程放弃、解码 / 渲染致命错误）：同一来源不再重试，回退到系统壁纸
+        qCWarning(lcLaunchpad).noquote() << "dynamic backdrop failed:" << error;
+        m_failedDynamicKey = m_playerKey;
+        stopDynamicBackdrop();
+        refreshStaticBackdrop(
+            m_backdropProbes.systemWallpaperPath ? m_backdropProbes.systemWallpaperPath()
+                                                 : QString(),
+            qBound<qint32>(launcher::kMinBackgroundBlur, settings().backgroundBlur,
+                           launcher::kMaxBackgroundBlur));
+        applyWindowBlurBackdrop();
+        update();
+        return;
+    }
+    // 入场动画期间只接收第一帧：整屏换帧会和逐格滑入争同一帧的绘制时间
+    if (m_slidePhase == SlidePhase::Opening && !m_backdropFrame.isNull())
+    {
+        return;
+    }
+    std::optional<QImage> frame = m_player->takeFrame();
+    if (!frame.has_value())
+    {
+        return;
+    }
+    const bool first = m_backdropFrame.isNull();
+    m_backdropFrame = std::move(*frame);
+    if (first)
+    {
+        // 有了可用帧：系统模糊兜底不再需要
+        applyWindowBlurBackdrop();
+    }
+    update();
+}
+
+wallpaper::PlaybackSpec LaunchPadWindow::backdropSpec(qint32 blur) const
+{
+    wallpaper::PlaybackSpec spec;
+    spec.logicalSize = size();
+    spec.devicePixelRatio = devicePixelRatioF();
+    spec.blur = blur;
+    spec.maxFps = m_backdropMaxFps;
+    return spec;
+}
+
+qint32 LaunchPadWindow::backdropMonitorIndex() const
+{
+    // Qt 在 Windows 上保留每块屏幕左上角的原生坐标（尺寸按像素比缩放），
+    // 左上角点必然落在该显示器的 rcMonitor 里，可以直接交给按物理像素查找的 monitorIndexAt
+    const QScreen* current = screen();
+    if (current == nullptr)
+    {
+        return 0;
+    }
+    return win::monitorIndexAt(current->geometry().topLeft());
 }
 
 void LaunchPadWindow::scheduleBackgroundRefresh()
@@ -958,7 +1210,9 @@ void LaunchPadWindow::applyWindowBlurBackdrop()
 {
     // 壁纸拿不到（无壁纸或路径失效）且用户要求模糊时用系统模糊兜底；其余情况明确关闭，
     // 避免上一次打开时开启的强调策略残留。失败（系统不支持 / 无头平台）只记调试日志
-    const bool wantBlur = m_backdrop.isNull() && settings().backgroundBlur > 0;
+    // 「没有可用背景帧」= 动态背景还没出首帧且没有静态位图
+    const bool wantBlur =
+        m_backdropFrame.isNull() && m_backdrop.isNull() && settings().backgroundBlur > 0;
     if (!win::setWindowBlurBehind(static_cast<quintptr>(winId()), wantBlur) && wantBlur)
     {
         qCDebug(lcLaunchpad) << "window blur unavailable, using solid backdrop";

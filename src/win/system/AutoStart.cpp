@@ -15,6 +15,7 @@
 #include <QString>
 
 #include "core/PathText.hpp"
+#include "win/common/Win32ErrorText.hpp"
 #include "win/system/AutoStart.hpp"
 
 // clang-format off
@@ -43,34 +44,6 @@ namespace
 const char* translateContext()
 {
     return "my_dock::win::AutoStart";
-}
-
-/**
- * @brief 把 Win32 错误码转成可读的中文提示。
- * @param code Win32 错误码（注册表 API 的 `LSTATUS`）。
- * @return `系统错误文本（错误码 N）`；系统没有对应文本时只给错误码。
- */
-QString systemErrorText(DWORD code)
-{
-    wchar_t* buffer = nullptr;
-    const DWORD length = FormatMessageW(
-        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
-        nullptr, code, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), reinterpret_cast<LPWSTR>(&buffer),
-        0, nullptr);
-    QString text;
-    if (length > 0 && buffer != nullptr)
-    {
-        text = QString::fromWCharArray(buffer, static_cast<qsizetype>(length)).trimmed();
-    }
-    if (buffer != nullptr)
-    {
-        LocalFree(buffer);
-    }
-    if (text.isEmpty())
-    {
-        return QCoreApplication::translate(translateContext(), "错误码 %1").arg(code);
-    }
-    return QCoreApplication::translate(translateContext(), "%1（错误码 %2）").arg(text).arg(code);
 }
 
 /**

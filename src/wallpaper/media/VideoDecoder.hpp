@@ -11,7 +11,8 @@
  * - PIMPL：libav* 头文件只出现在 VideoDecoder.cpp 与内部头 FfmpegHandles.hpp 里，
  *   FFmpeg 的句柄全部用带自定义删除器的 `std::unique_ptr` 管理。
  * - 不是线程安全的：一个实例只在一个工作线程里使用。
- * - 硬解（d3d11va）是可选增强：`Options::preferHardware` 为 true 时尝试，失败静默回退软解。
+ * - 硬解（d3d11va）是可选增强：`Options::preferHardware` 为 true 时尝试（默认
+ * false），失败静默回退软解。
  */
 #pragma once
 
@@ -32,6 +33,7 @@ struct DecodedFrame
     QImage image;               ///< 已缩放到目标尺寸的帧（ARGB32 预乘）
     qint64 durationMs{33};      ///< 本帧应显示的时长（毫秒），由时间戳差推导，至少 1
     bool loopRestarted{false};  ///< 本帧是否是回到开头后的第一帧
+    qint64 timestampMs{0};      ///< 本帧时间戳（毫秒，相对视频起点；每遍从 0 起，同一遍内递增）
 };
 
 /**
@@ -45,9 +47,10 @@ public:
      */
     struct Options
     {
-        QSize targetSize;           ///< 输出尺寸（像素），必须非空
-        bool preferHardware{true};  ///< 是否尝试 d3d11va 硬解
-        bool loop{true};            ///< 播到结尾是否回到开头
+        QSize targetSize;  ///< 输出尺寸（像素），必须非空
+        bool preferHardware{
+            false};       ///< 是否尝试 d3d11va 硬解（每帧要拷回内存，实测比软解慢，默认关）
+        bool loop{true};  ///< 播到结尾是否回到开头
     };
 
     VideoDecoder();
