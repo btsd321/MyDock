@@ -51,6 +51,7 @@ using my_dock::launcher::kMinBackgroundBlur;
 using my_dock::launcher::kMinBackgroundOpacity;
 using my_dock::launcher::kMinCellSizePercent;
 using my_dock::launcher::LaunchEntry;
+using my_dock::launcher::LaunchPadBackgroundSource;
 using my_dock::launcher::LaunchPadItem;
 using my_dock::launcher::LaunchPadItems;
 using my_dock::launcher::LaunchPadItemsStore;
@@ -296,6 +297,11 @@ private slots:
      * @brief 设置段缺失时按默认值返回，越界数值被夹到合法区间。
      */
     void storeSettingsFallBackAndClamp();
+
+    /**
+     * @brief 旧配置没有 backgroundSource 时按路径推断，颜色 / 未知来源按默认值收敛。
+     */
+    void storeSettingsMigratesLegacySource();
 
     /**
      * @brief 内存模型的 setSettings() 也必须走共享钳制，避免越界值进入窗口几何计算。
@@ -768,6 +774,8 @@ void LaunchPadItemsTest::storeSettingsRoundTrip()
     settings.iconSize = 96;
     settings.cellSizePercent = 150;
     settings.showNames = false;
+    settings.backgroundSource = LaunchPadBackgroundSource::SolidColor;
+    settings.backgroundColor = QStringLiteral("#336699");
     settings.backgroundPath = QStringLiteral("C:/Wallpapers/demo.png");
     settings.backgroundBlur = 42;
     settings.backgroundOpacity = 55;
@@ -783,6 +791,8 @@ void LaunchPadItemsTest::storeSettingsRoundTrip()
     QCOMPARE(restored.iconSize, 96);
     QCOMPARE(restored.cellSizePercent, 150);
     QCOMPARE(restored.showNames, false);
+    QCOMPARE(restored.backgroundSource, LaunchPadBackgroundSource::SolidColor);
+    QCOMPARE(restored.backgroundColor, QStringLiteral("#336699"));
     QCOMPARE(restored.backgroundPath, QStringLiteral("C:/Wallpapers/demo.png"));
     QCOMPARE(restored.backgroundBlur, 42);
     QCOMPARE(restored.backgroundOpacity, 55);
@@ -831,6 +841,72 @@ void LaunchPadItemsTest::storeSettingsFallBackAndClamp()
     QCOMPARE(clamped.backgroundBlur, kMaxBackgroundBlur);
 }
 
+void LaunchPadItemsTest::storeSettingsMigratesLegacySource()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString configPath = dir.filePath(QStringLiteral("config/launchpad-items.json"));
+    QVERIFY(QDir().mkpath(QFileInfo(configPath).absolutePath()));
+    const LaunchPadItemsStore store(configPath);
+    QList<LaunchPadItem> loaded;
+    QString error;
+
+    const auto loadJson = [&](const QByteArray& json, LaunchPadSettings* settings) -> bool
+    {
+        QFile file(configPath);
+        if (!file.open(QIODevice::WriteOnly))
+        {
+            return false;
+        }
+        file.write(json);
+        file.close();
+        return store.load(loaded, settings, &error);
+    };
+
+    // 旧配置：没有 backgroundSource，有路径 → 指定图片
+    LaunchPadSettings withPath;
+    QVERIFY2(loadJson(R"({"version":1,"items":[],"settings":{"backgroundPath":"C:/bg.png"}})",
+                      &withPath),
+             qPrintable(error));
+    QCOMPARE(withPath.backgroundSource, LaunchPadBackgroundSource::CustomImage);
+    QCOMPARE(withPath.backgroundPath, QStringLiteral("C:/bg.png"));
+
+    // 旧配置：没有 backgroundSource，空路径 → 新默认系统壁纸
+    LaunchPadSettings noPath;
+    QVERIFY2(loadJson(R"({"version":1,"items":[],"settings":{"backgroundPath":""}})", &noPath),
+             qPrintable(error));
+    QCOMPARE(noPath.backgroundSource, LaunchPadBackgroundSource::SystemWallpaper);
+
+    // 未知来源字符串按缺失处理，仍按路径推断；非法颜色回退默认色
+    LaunchPadSettings broken;
+    QVERIFY2(loadJson(
+                 R"({"version":1,"items":[],"settings":{"backgroundSource":"nonsense",
+                    "backgroundPath":"C:/bg.png","backgroundColor":"#123"}})",
+                 &broken),
+             qPrintable(error));
+    QCOMPARE(broken.backgroundSource, LaunchPadBackgroundSource::CustomImage);
+    QCOMPARE(broken.backgroundColor, my_dock::launcher::defaultBackgroundColor());
+
+    // 纯色 + 大写颜色：读回时规范化成小写
+    LaunchPadSettings solid;
+    QVERIFY2(loadJson(
+                 R"({"version":1,"items":[],"settings":{"backgroundSource":"solid",
+                    "backgroundColor":"#AABBCC"}})",
+                 &solid),
+             qPrintable(error));
+    QCOMPARE(solid.backgroundSource, LaunchPadBackgroundSource::SolidColor);
+    QCOMPARE(solid.backgroundColor, QStringLiteral("#aabbcc"));
+
+    // 数值型来源字段不是字符串：按缺失处理
+    LaunchPadSettings numeric;
+    QVERIFY2(
+        loadJson(
+            R"({"version":1,"items":[],"settings":{"backgroundSource":2,"backgroundPath":""}})",
+            &numeric),
+        qPrintable(error));
+    QCOMPARE(numeric.backgroundSource, LaunchPadBackgroundSource::SystemWallpaper);
+}
+
 void LaunchPadItemsTest::setSettingsClampsToSharedRange()
 {
     LaunchPadItems items;
@@ -840,6 +916,8 @@ void LaunchPadItemsTest::setSettingsClampsToSharedRange()
     raw.cellSizePercent = 1;
     raw.iconSize = 9999;
     raw.backgroundBlur = 1000;
+    raw.backgroundColor = QStringLiteral("#12");
+    raw.backgroundSource = static_cast<LaunchPadBackgroundSource>(99);
     items.setSettings(raw);
 
     // 内存模型与存储层、LaunchPadModel 共用同一份上下限：窗口按 areaPercent / cellSizePercent
@@ -850,6 +928,8 @@ void LaunchPadItemsTest::setSettingsClampsToSharedRange()
     QCOMPARE(clamped.cellSizePercent, kMinCellSizePercent);
     QCOMPARE(clamped.iconSize, kMaxIconSize);
     QCOMPARE(clamped.backgroundBlur, kMaxBackgroundBlur);
+    QCOMPARE(clamped.backgroundSource, LaunchPadBackgroundSource::SystemWallpaper);
+    QCOMPARE(clamped.backgroundColor, my_dock::launcher::defaultBackgroundColor());
 }
 
 void LaunchPadItemsTest::storeSaveItemsKeepsExistingSettings()

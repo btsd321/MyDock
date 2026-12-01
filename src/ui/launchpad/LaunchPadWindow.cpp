@@ -131,6 +131,26 @@ QString staticImagePath(const wallpaper::WallpaperDescriptor& descriptor)
     }
     return {};
 }
+
+/**
+ * @brief 把界面层的背景来源映射成解析器偏好。
+ * @param source 启动台设置里的来源。
+ * @return 对应的解析偏好；纯色不参与壁纸解析，按系统壁纸处理。
+ */
+wallpaper::BackdropPreference backdropPreference(launcher::LaunchPadBackgroundSource source)
+{
+    switch (source)
+    {
+        case launcher::LaunchPadBackgroundSource::WallpaperEngine:
+            return wallpaper::BackdropPreference::WallpaperEngine;
+        case launcher::LaunchPadBackgroundSource::CustomImage:
+            return wallpaper::BackdropPreference::CustomImage;
+        case launcher::LaunchPadBackgroundSource::SolidColor:
+        case launcher::LaunchPadBackgroundSource::SystemWallpaper:
+        default:
+            return wallpaper::BackdropPreference::SystemWallpaper;
+    }
+}
 }  // namespace
 
 LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoader)
@@ -307,11 +327,25 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
 #endif  // MYDOCK_TESTING
 
     // 背景：动态背景帧是降采样尺寸，按窗口逻辑尺寸平滑放大（SmoothPixmapTransform 已开）；
-    // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图。
+    // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
-    // 两者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
+    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
     const bool hasDynamicFrame = !m_backdropFrame.isNull();
-    if (hasDynamicFrame || !m_backdrop.isNull())
+    const bool hasStaticBackdrop = !m_backdrop.isNull();
+    // 纯色不需要读盘：首帧可能在去抖的 reloadBackground() 之前就画了，这里直接按设置取色，
+    // 避免先闪一下深色渐变再变成用户选的纯色
+    QColor solidBackdrop = m_solidBackdrop;
+    if (!solidBackdrop.isValid() &&
+        settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor)
+    {
+        solidBackdrop = QColor(settings().backgroundColor);
+        if (!solidBackdrop.isValid())
+        {
+            solidBackdrop = QColor(launcher::defaultBackgroundColor());
+        }
+    }
+    const bool hasSolidBackdrop = solidBackdrop.isValid();
+    if (hasDynamicFrame || hasStaticBackdrop || hasSolidBackdrop)
     {
         const qint32 opacity =
             qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
@@ -325,9 +359,13 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         {
             painter.drawImage(QRectF(rect()), m_backdropFrame);
         }
-        else
+        else if (hasStaticBackdrop)
         {
             painter.drawPixmap(QPointF(0.0, 0.0), m_backdrop.pixmap());
+        }
+        else
+        {
+            painter.fillRect(rect(), solidBackdrop);
         }
         // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
         painter.setOpacity(1.0);
@@ -1030,13 +1068,32 @@ QRect LaunchPadWindow::paintClipRect() const
 
 void LaunchPadWindow::reloadBackground()
 {
-    // 来源判定（自定义背景 → Wallpaper Engine → 系统壁纸）在 wallpaper::resolveBackdrop 里；
+    // 来源由设置显式给出：纯色直接画，其余交给 wallpaper::resolveBackdrop；
     // 静态图片仍由 LaunchPadBackdrop 生成位图（缓存键、模糊、失败重试规则不变），
     // 视频 / 场景交给播放器，首帧到达前画深色渐变
     const launcher::LaunchPadSettings& current = settings();
     const qint32 blur = qBound<qint32>(launcher::kMinBackgroundBlur, current.backgroundBlur,
                                        launcher::kMaxBackgroundBlur);
+
+    if (current.backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor)
+    {
+        // 纯色不读盘、不解码：停掉动态播放器并清掉静态位图，避免旧背景叠在纯色上
+        stopDynamicBackdrop();
+        m_failedDynamicKey.clear();
+        refreshStaticBackdrop(QString(), blur);
+        m_solidBackdrop = QColor(current.backgroundColor);
+        if (!m_solidBackdrop.isValid())
+        {
+            m_solidBackdrop = QColor(launcher::defaultBackgroundColor());
+        }
+        applyWindowBlurBackdrop();
+        update();
+        return;
+    }
+
+    m_solidBackdrop = QColor();
     wallpaper::BackdropRequest request;
+    request.preference = backdropPreference(current.backgroundSource);
     request.customPath = current.backgroundPath;
     request.monitorIndex = backdropMonitorIndex();
     QString diagnostics;
@@ -1208,11 +1265,14 @@ void LaunchPadWindow::scheduleBackgroundRefresh()
 
 void LaunchPadWindow::applyWindowBlurBackdrop()
 {
-    // 壁纸拿不到（无壁纸或路径失效）且用户要求模糊时用系统模糊兜底；其余情况明确关闭，
-    // 避免上一次打开时开启的强调策略残留。失败（系统不支持 / 无头平台）只记调试日志
-    // 「没有可用背景帧」= 动态背景还没出首帧且没有静态位图
+    // 壁纸拿不到（无壁纸或路径失效）且用户要求模糊时用系统模糊兜底；纯色背景不需要模糊，
+    // 其余情况明确关闭，避免上一次打开时开启的强调策略残留。失败（系统不支持 / 无头平台）
+    // 只记调试日志
+    // 「没有可用背景帧」= 动态背景还没出首帧且没有静态位图与纯色
+    const bool solid =
+        settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor;
     const bool wantBlur =
-        m_backdropFrame.isNull() && m_backdrop.isNull() && settings().backgroundBlur > 0;
+        !solid && m_backdropFrame.isNull() && m_backdrop.isNull() && settings().backgroundBlur > 0;
     if (!win::setWindowBlurBehind(static_cast<quintptr>(winId()), wantBlur) && wantBlur)
     {
         qCDebug(lcLaunchpad) << "window blur unavailable, using solid backdrop";

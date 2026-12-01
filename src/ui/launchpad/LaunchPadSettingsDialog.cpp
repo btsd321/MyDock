@@ -10,30 +10,38 @@
  */
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QEasingCurve>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QImageReader>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMetaType>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QScreen>
 #include <QShowEvent>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
+#include "ui/common/SegmentedControl.hpp"
+#include "ui/common/UiStyle.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
+#include "win/system/DesktopWallpaper.hpp"
 
 namespace my_dock::ui
 {
@@ -59,6 +67,14 @@ constexpr qint32 kPercentLabelWidth = 40;
 /// 「浏览…」按钮宽度与顶部 ✕ 的边长。
 constexpr qint32 kBrowseButtonWidth = 64;
 constexpr qint32 kCloseButtonSide = 22;
+/// 背景来源选择器的高度由 SegmentedControl 自己决定。
+/// 来源详情卡的最小高度：四个页面切换时面板高度不跳。
+constexpr qint32 kBackgroundCardHeight = 64;
+/// 缩略图 / 色块的边长。
+constexpr qint32 kThumbSide = 44;
+/// 纯色十六进制输入框与「选择…」按钮的宽度。
+constexpr qint32 kColorEditWidth = 92;
+constexpr qint32 kColorButtonWidth = 64;
 /// 图标边长 / 槽位倍率 / 模糊强度 / 放置区域的范围一律取数据层共享常量
 /// （LaunchPadModel.hpp 的 kMin* / kMax*），面板放行的区间与落盘钳制口径保持一致。
 constexpr qint32 kIconSizeStep = 4;
@@ -85,28 +101,147 @@ QPushButton* makeButton(QWidget* parent, const QString& text, const QString& obj
 }
 
 /**
+ * @brief 生成圆角缩略图（只按目标尺寸解码，不整图解码）。
+ * @param path 图片路径；空路径返回空位图。
+ * @param side 逻辑边长。
+ * @param devicePixelRatio 目标像素比。
+ * @return 已裁成正方形、带圆角与像素比的位图；读取 / 解码失败返回空位图。
+ */
+QPixmap roundedThumbnail(const QString& path, qint32 side, qreal devicePixelRatio)
+{
+    if (path.isEmpty())
+    {
+        return {};
+    }
+    const qreal dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
+    const qint32 pixelSide = qMax<qint32>(1, qRound(static_cast<qreal>(side) * dpr));
+    const QSize targetPx(pixelSide, pixelSide);
+
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize sourceSize = reader.size();
+    if (sourceSize.isValid() && !sourceSize.isEmpty())
+    {
+        // 按「铺满目标方框」的尺寸解码，再由下面的裁剪取中心，避免整张 4K 壁纸进内存
+        reader.setScaledSize(sourceSize.scaled(targetPx, Qt::KeepAspectRatioByExpanding));
+    }
+    QImage image = reader.read();
+    if (image.isNull())
+    {
+        return {};
+    }
+    image = image.scaled(targetPx, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    if (image.width() < targetPx.width() || image.height() < targetPx.height())
+    {
+        return {};
+    }
+    const QPoint offset((image.width() - targetPx.width()) / 2,
+                        (image.height() - targetPx.height()) / 2);
+    image = image.copy(QRect(offset, targetPx));
+
+    QPixmap rounded(targetPx);
+    rounded.fill(Qt::transparent);
+    QPainter painter(&rounded);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath clip;
+    const qreal radius = 8.0 * dpr;
+    clip.addRoundedRect(
+        QRectF(0.0, 0.0, static_cast<qreal>(pixelSide), static_cast<qreal>(pixelSide)), radius,
+        radius);
+    painter.setClipPath(clip);
+    painter.drawImage(0, 0, image);
+    painter.end();
+    rounded.setDevicePixelRatio(dpr);
+    return rounded;
+}
+
+/**
+ * @brief 建一个固定边长、居中显示的缩略图标签。
+ * @param parent 父窗口。
+ * @param objectName 供 QSS 与用例定位的对象名。
+ * @return 标签指针。
+ */
+QLabel* makeThumbLabel(QWidget* parent, const QString& objectName)
+{
+    auto* label = new QLabel(parent);
+    label->setObjectName(objectName);
+    label->setFixedSize(kThumbSide, kThumbSide);
+    label->setAlignment(Qt::AlignCenter);
+    return label;
+}
+
+/**
+ * @brief 把缩略图写进标签；路径不可用时显示占位文字。
+ * @param label 目标标签。
+ * @param path 图片路径。
+ * @param fallback 读取失败时的占位文字。
+ * @param devicePixelRatio 目标像素比。
+ */
+void applyThumbnail(QLabel* label, const QString& path, const QString& fallback,
+                    qreal devicePixelRatio)
+{
+    const QPixmap thumbnail = roundedThumbnail(path, kThumbSide, devicePixelRatio);
+    if (thumbnail.isNull())
+    {
+        label->setPixmap(QPixmap());
+        label->setText(fallback);
+        return;
+    }
+    label->setText(QString());
+    label->setPixmap(thumbnail);
+}
+
+/**
+ * @brief 由颜色生成色块的内联样式。
+ * @param color 色块颜色。
+ * @param border 边框颜色。
+ * @return 可直接交给 `setStyleSheet()` 的样式。
+ */
+QString swatchStyle(const QColor& color, const QColor& border)
+{
+    return QStringLiteral("background-color:%1;border:1px solid %2;border-radius:8px;")
+        .arg(color.name(QColor::HexRgb), border.name(QColor::HexRgb));
+}
+
+/**
  * @brief 由皮肤生成面板样式表。
  * @param skin 当前皮肤。
- * @return `panelStyleSheet()` 补上三档缺项后的样式表。
- * @note 补的三档都是 `panelStyleSheet()` 没覆盖、而本对话框用到的：
- *       - `QRadioButton` 的文字色与指示圈：默认调色板是深字，落在深色面板上不可读；
+ * @return `panelStyleSheet()` 补上本对话框专用规则后的样式表。
+ * @note 补的规则都来自 `MenuTheme` 的派生色（surface / accent / 次要文字），
+ *       不在对话框里另写一套十六进制：
+ *       - 四个来源按钮做成四等分的 segmented control，选中态用描边 + 字重；
  *       - 段标题只要字号与字重，颜色沿用 `QFrame#panel QLabel` 的统一文字色；
  *       - 百分比读数（模糊强度的 `percentValue` 与不透明度的 `opacityValueLabel`）
- *         右对齐同一套字号与颜色，避免拖动时数字左右跳、两行视觉不一致。
+ *         右对齐同一套字号与颜色，避免拖动时数字左右跳、两行视觉不一致；
+ *       - 详情卡的标题 / 副标题、缩略图与色块的圆角边框。
  */
 QString dialogStyleSheet(const render::SkinSpec& skin)
 {
     const QString text = render::cssColor(menuTextColor(skin));
+    const QString surface = render::cssColor(panelSurfaceColor(skin));
+    const QString accent = render::cssColor(panelAccentColor(skin));
+    const QString dim = render::cssColor(panelTextDimColor(skin));
     const QString extra =
         QStringLiteral(
-            "QFrame#panel QRadioButton{color:%1;font-size:13px;spacing:8px;}"
-            "QFrame#panel QRadioButton::indicator{"
-            "width:14px;height:14px;border-radius:8px;border:1px solid %1;background:transparent;}"
-            "QFrame#panel QRadioButton::indicator:checked{background:%1;}"
             "QFrame#panel QLabel#sectionTitle{font-size:12px;font-weight:600;}"
             "QFrame#panel QLabel#percentValue, QFrame#panel QLabel#opacityValueLabel{"
-            "color:%1;font-size:12px;}")
-            .arg(text);
+            "color:%1;font-size:12px;}"
+            "QFrame#panel QLabel#backgroundCardTitle{font-size:13px;font-weight:600;}"
+            "QFrame#panel QLabel#backgroundCardDetail{font-size:12px;color:%4;}"
+            "QFrame#panel QFrame#backgroundSystemPage,"
+            "QFrame#panel QFrame#backgroundSolidPage,"
+            "QFrame#panel QFrame#backgroundEnginePage,"
+            "QFrame#panel QFrame#backgroundImagePage{"
+            "background-color:%2;border-radius:10px;}"
+            "QFrame#panel QLabel#backgroundEngineBadge{"
+            "background-color:%2;border:1px solid %3;border-radius:8px;"
+            "color:%3;font-size:14px;font-weight:600;}"
+            "QFrame#panel QLabel#backgroundSystemThumb,"
+            "QFrame#panel QLabel#backgroundImageThumb{"
+            "background-color:%2;border:1px solid %4;border-radius:8px;}"
+            "QFrame#panel QLabel#backgroundColorSwatch{"
+            "border:1px solid %4;border-radius:8px;}")
+            .arg(text, surface, accent, dim);
     return panelStyleSheet(skin) + extra;
 }
 }  // namespace
@@ -232,44 +367,16 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
 {
     QWidget* panel = layout->parentWidget();
     addSectionTitle(layout, tr("背景"));
+    buildBackgroundSourceSelector(layout);
 
-    // 壁纸来源：两个互斥单选。同一 parent（host）下自动互斥，不额外建 QButtonGroup
-    m_backgroundFollowRadio = new QRadioButton(tr("跟随系统壁纸"), panel);
-    m_backgroundFollowRadio->setObjectName(QStringLiteral("backgroundFollowRadio"));
-    m_backgroundCustomRadio = new QRadioButton(tr("指定图片"), panel);
-    m_backgroundCustomRadio->setObjectName(QStringLiteral("backgroundCustomRadio"));
-    const bool custom = !m_settings.backgroundPath.isEmpty();
-    m_backgroundCustomRadio->setChecked(custom);
-    m_backgroundFollowRadio->setChecked(!custom);
-    auto* radioHost = new QWidget(panel);
-    auto* radioLayout = new QHBoxLayout(radioHost);
-    radioLayout->setContentsMargins(0, 0, 0, 0);
-    radioLayout->setSpacing(14);
-    radioLayout->addWidget(m_backgroundFollowRadio);
-    radioLayout->addWidget(m_backgroundCustomRadio);
-    radioLayout->addStretch(1);
-    addRow(layout, QString(), radioHost);
-
-    // 图片路径行单独排版：路径输入框要吃掉剩余宽度，用 addRow 的固定宽度位置放不下
-    auto* pathRow = new QFrame(panel);
-    pathRow->setObjectName(QStringLiteral("row"));
-    auto* pathLayout = new QHBoxLayout(pathRow);
-    pathLayout->setContentsMargins(kRowHMargin, kRowVMargin, kRowHMargin, kRowVMargin);
-    pathLayout->setSpacing(8);
-    m_backgroundPathEdit = new QLineEdit(pathRow);
-    m_backgroundPathEdit->setObjectName(QStringLiteral("backgroundPathEdit"));
-    m_backgroundPathEdit->setReadOnly(true);
-    m_backgroundPathEdit->setPlaceholderText(tr("未选择图片"));
-    m_backgroundPathEdit->setText(core::toUserPath(m_settings.backgroundPath));
-    // setText 会把光标移到末尾：长路径要把它拨回起点，否则右侧截断看不到盘符
-    m_backgroundPathEdit->setCursorPosition(0);
-    m_backgroundBrowseButton =
-        makeButton(pathRow, tr("浏览…"), QStringLiteral("backgroundBrowseButton"));
-    m_backgroundBrowseButton->setFixedWidth(kBrowseButtonWidth);
-    pathLayout->addWidget(new QLabel(tr("图片"), pathRow), 0);
-    pathLayout->addWidget(m_backgroundPathEdit, 1);
-    pathLayout->addWidget(m_backgroundBrowseButton, 0);
-    layout->addWidget(pathRow);
+    // 来源详情：四页固定在同一个栈里，切换来源只换页，面板高度不跳
+    m_backgroundStack = new QStackedWidget(panel);
+    m_backgroundStack->setObjectName(QStringLiteral("backgroundSourceStack"));
+    buildSystemBackgroundPage(m_backgroundStack);
+    buildSolidBackgroundPage(m_backgroundStack);
+    buildEngineBackgroundPage(m_backgroundStack);
+    buildImageBackgroundPage(m_backgroundStack);
+    layout->addWidget(m_backgroundStack);
 
     m_blurSlider = new QSlider(Qt::Horizontal, panel);
     m_blurSlider->setObjectName(QStringLiteral("blurSlider"));
@@ -295,6 +402,159 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     m_opacityValueLabel->setFixedWidth(kPercentLabelWidth);
     m_opacityValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     addRow(layout, tr("背景不透明度"), m_backgroundOpacitySlider, m_opacityValueLabel);
+}
+
+void LaunchPadSettingsDialog::buildBackgroundSourceSelector(QVBoxLayout* layout)
+{
+    QWidget* panel = layout->parentWidget();
+    m_backgroundSourceControl = new SegmentedControl(panel);
+    m_backgroundSourceControl->setObjectName(QStringLiteral("backgroundSourceControl"));
+    m_backgroundSourceControl->setAccessibleName(tr("背景来源"));
+    m_backgroundSourceControl->setItems({tr("系统壁纸"), tr("纯色"), tr("当前壁纸"), tr("图片")});
+    m_backgroundSourceControl->setStyle(uiStyleFromSkin(m_skin));
+    layout->addWidget(m_backgroundSourceControl);
+}
+
+void LaunchPadSettingsDialog::buildSystemBackgroundPage(QStackedWidget* stack)
+{
+    auto* page = new QFrame(stack);
+    page->setObjectName(QStringLiteral("backgroundSystemPage"));
+    page->setMinimumHeight(kBackgroundCardHeight);
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(kRowHMargin, kRowVMargin, kRowHMargin, kRowVMargin);
+    row->setSpacing(10);
+
+    m_backgroundSystemThumb = makeThumbLabel(page, QStringLiteral("backgroundSystemThumb"));
+    auto* text = new QVBoxLayout();
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(2);
+    auto* title = new QLabel(tr("Windows 桌面壁纸"), page);
+    title->setObjectName(QStringLiteral("backgroundCardTitle"));
+    m_backgroundSystemDetail = new QLabel(page);
+    m_backgroundSystemDetail->setObjectName(QStringLiteral("backgroundCardDetail"));
+    m_backgroundSystemDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    text->addWidget(title);
+    text->addWidget(m_backgroundSystemDetail);
+    text->addStretch(1);
+
+    row->addWidget(m_backgroundSystemThumb, 0, Qt::AlignVCenter);
+    row->addLayout(text, 1);
+    stack->addWidget(page);
+}
+
+void LaunchPadSettingsDialog::buildSolidBackgroundPage(QStackedWidget* stack)
+{
+    auto* page = new QFrame(stack);
+    page->setObjectName(QStringLiteral("backgroundSolidPage"));
+    page->setMinimumHeight(kBackgroundCardHeight);
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(kRowHMargin, kRowVMargin, kRowHMargin, kRowVMargin);
+    row->setSpacing(10);
+
+    m_backgroundColorSwatch = new QLabel(page);
+    m_backgroundColorSwatch->setObjectName(QStringLiteral("backgroundColorSwatch"));
+    m_backgroundColorSwatch->setFixedSize(kThumbSide, kThumbSide);
+
+    auto* text = new QVBoxLayout();
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(2);
+    auto* title = new QLabel(tr("纯色"), page);
+    title->setObjectName(QStringLiteral("backgroundCardTitle"));
+    auto* detail = new QLabel(tr("十六进制颜色，例如 #12141a"), page);
+    detail->setObjectName(QStringLiteral("backgroundCardDetail"));
+    text->addWidget(title);
+    text->addWidget(detail);
+    text->addStretch(1);
+
+    m_backgroundColorEdit = new QLineEdit(page);
+    m_backgroundColorEdit->setObjectName(QStringLiteral("backgroundColorEdit"));
+    m_backgroundColorEdit->setFixedWidth(kColorEditWidth);
+    m_backgroundColorEdit->setMaxLength(7);
+    m_backgroundColorEdit->setPlaceholderText(QStringLiteral("#12141a"));
+    m_backgroundColorButton =
+        makeButton(page, tr("选择…"), QStringLiteral("backgroundColorButton"));
+    m_backgroundColorButton->setFixedWidth(kColorButtonWidth);
+
+    row->addWidget(m_backgroundColorSwatch, 0, Qt::AlignVCenter);
+    row->addLayout(text, 1);
+    row->addWidget(m_backgroundColorEdit, 0, Qt::AlignVCenter);
+    row->addWidget(m_backgroundColorButton, 0, Qt::AlignVCenter);
+    stack->addWidget(page);
+}
+
+void LaunchPadSettingsDialog::buildEngineBackgroundPage(QStackedWidget* stack)
+{
+    auto* page = new QFrame(stack);
+    page->setObjectName(QStringLiteral("backgroundEnginePage"));
+    page->setMinimumHeight(kBackgroundCardHeight);
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(kRowHMargin, kRowVMargin, kRowHMargin, kRowVMargin);
+    row->setSpacing(10);
+
+    auto* badge = new QLabel(QStringLiteral("WE"), page);
+    badge->setObjectName(QStringLiteral("backgroundEngineBadge"));
+    badge->setFixedSize(kThumbSide, kThumbSide);
+    badge->setAlignment(Qt::AlignCenter);
+
+    auto* text = new QVBoxLayout();
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(2);
+    auto* title = new QLabel(tr("Wallpaper Engine 当前壁纸"), page);
+    title->setObjectName(QStringLiteral("backgroundCardTitle"));
+    auto* detail = new QLabel(page);
+    detail->setObjectName(QStringLiteral("backgroundCardDetail"));
+    detail->setWordWrap(true);
+    detail->setText(
+        tr("跟随启动台所在显示器的当前壁纸；视频、场景、图片可用，"
+           "未运行或类型不支持时回退系统壁纸"));
+    text->addWidget(title);
+    text->addWidget(detail);
+    text->addStretch(1);
+
+    row->addWidget(badge, 0, Qt::AlignVCenter);
+    row->addLayout(text, 1);
+    stack->addWidget(page);
+}
+
+void LaunchPadSettingsDialog::buildImageBackgroundPage(QStackedWidget* stack)
+{
+    auto* page = new QFrame(stack);
+    page->setObjectName(QStringLiteral("backgroundImagePage"));
+    page->setMinimumHeight(kBackgroundCardHeight);
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(kRowHMargin, kRowVMargin, kRowHMargin, kRowVMargin);
+    row->setSpacing(10);
+
+    m_backgroundImageThumb = makeThumbLabel(page, QStringLiteral("backgroundImageThumb"));
+
+    auto* text = new QVBoxLayout();
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(3);
+    auto* title = new QLabel(tr("图片"), page);
+    title->setObjectName(QStringLiteral("backgroundCardTitle"));
+    auto* pathRow = new QHBoxLayout();
+    pathRow->setContentsMargins(0, 0, 0, 0);
+    pathRow->setSpacing(8);
+    m_backgroundPathEdit = new QLineEdit(page);
+    m_backgroundPathEdit->setObjectName(QStringLiteral("backgroundPathEdit"));
+    m_backgroundPathEdit->setReadOnly(true);
+    m_backgroundPathEdit->setPlaceholderText(tr("未选择图片"));
+    m_backgroundPathEdit->setText(core::toUserPath(m_settings.backgroundPath));
+    // setText 会把光标移到末尾：长路径要把它拨回起点，否则右侧截断看不到盘符
+    m_backgroundPathEdit->setCursorPosition(0);
+    m_backgroundBrowseButton =
+        makeButton(page, tr("浏览…"), QStringLiteral("backgroundBrowseButton"));
+    m_backgroundBrowseButton->setFixedWidth(kBrowseButtonWidth);
+    pathRow->addWidget(m_backgroundPathEdit, 1);
+    pathRow->addWidget(m_backgroundBrowseButton, 0);
+
+    text->addWidget(title);
+    text->addLayout(pathRow);
+    text->addStretch(1);
+
+    row->addWidget(m_backgroundImageThumb, 0, Qt::AlignVCenter);
+    row->addLayout(text, 1);
+    stack->addWidget(page);
 }
 
 void LaunchPadSettingsDialog::buildButtonRow(QVBoxLayout* layout)
@@ -362,32 +622,34 @@ void LaunchPadSettingsDialog::connectSignals()
             &LaunchPadSettingsDialog::onControlEdited);
     connect(m_backgroundPathEdit, &QLineEdit::textChanged, this,
             &LaunchPadSettingsDialog::onControlEdited);
-    // 单选只在「被选中」时处理：切换来源时两个按钮各发一次 toggled，
-    // 只认 checked == true 的那次，否则用户点一下会发两遍设置
-    connect(m_backgroundFollowRadio, &QRadioButton::toggled, this,
-            [this](bool checked)
+    // 来源切换由分段选择器统一发 currentChanged；程序回填时 m_applying 会吞掉。
+    connect(m_backgroundSourceControl, &SegmentedControl::currentChanged, this,
+            &LaunchPadSettingsDialog::onControlEdited);
+    // 颜色输入：只在输入已经构成合法 #rrggbb 时写回；半截输入不打断用户，
+    // 失焦时若仍不合法再恢复上一个合法值
+    connect(m_backgroundColorEdit, &QLineEdit::textEdited, this,
+            [this](const QString& text)
             {
-                if (checked)
+                if (!launcher::normalizeBackgroundColor(text).isEmpty())
                 {
                     onControlEdited();
                 }
             });
-    connect(m_backgroundCustomRadio, &QRadioButton::toggled, this,
-            [this](bool checked)
+    connect(m_backgroundColorEdit, &QLineEdit::editingFinished, this,
+            [this]()
             {
-                if (!checked)
+                if (launcher::normalizeBackgroundColor(m_backgroundColorEdit->text()).isEmpty())
                 {
-                    return;
+                    QSignalBlocker blocker(m_backgroundColorEdit);
+                    m_backgroundColorEdit->setText(m_settings.backgroundColor);
                 }
-                // 只切单选不选文件时不要把 backgroundPath 写成空串：数据层把空路径定义为
-                // 「跟随系统壁纸」，写进去等于把用户的选择悄悄吞掉。这里保留原值，
-                // 等用户点「浏览…」选中文件后再更新（onControlEdited 里做的就是这个判断）
-                onControlEdited();
             });
 
-    // 下面三个不在「即时写回设置」的路径上：一个是选文件，两个是关闭 / 复位
+    // 下面四个不在「即时写回设置」的路径上：两个是选文件 / 选颜色，两个是关闭 / 复位
     connect(m_backgroundBrowseButton, &QPushButton::clicked, this,
             &LaunchPadSettingsDialog::chooseBackgroundImage);
+    connect(m_backgroundColorButton, &QPushButton::clicked, this,
+            &LaunchPadSettingsDialog::chooseBackgroundColor);
     connect(m_resetButton, &QPushButton::clicked, this, &LaunchPadSettingsDialog::resetToDefaults);
     connect(m_closeButton, &QPushButton::clicked, this, &LaunchPadSettingsDialog::closeRequested);
 }
@@ -401,9 +663,8 @@ void LaunchPadSettingsDialog::applySettingsToWidgets()
     m_iconSizeSpin->setValue(m_settings.iconSize);
     m_cellSizeSpin->setValue(m_settings.cellSizePercent);
     m_showNamesCheck->setChecked(m_settings.showNames);
-    const bool custom = !m_settings.backgroundPath.isEmpty();
-    m_backgroundCustomRadio->setChecked(custom);
-    m_backgroundFollowRadio->setChecked(!custom);
+    m_backgroundSourceControl->setCurrentIndex(static_cast<qint32>(m_settings.backgroundSource));
+    m_backgroundColorEdit->setText(m_settings.backgroundColor);
     m_backgroundPathEdit->setText(core::toUserPath(m_settings.backgroundPath));
     m_backgroundPathEdit->setCursorPosition(0);
     m_blurSlider->setValue(m_settings.backgroundBlur);
@@ -418,30 +679,74 @@ void LaunchPadSettingsDialog::syncFromWidgets()
     m_settings.iconSize = m_iconSizeSpin->value();
     m_settings.cellSizePercent = m_cellSizeSpin->value();
     m_settings.showNames = m_showNamesCheck->isChecked();
-    // 「跟随系统壁纸」＝ 该字段为空（落盘层只认这个语义），所以切到跟随时就地清空
+
+    // 来源只由分段选择器决定；没有选中项（理论上不会）时退回系统壁纸
+    const qint32 sourceIndex = m_backgroundSourceControl->currentIndex();
+    m_settings.backgroundSource =
+        sourceIndex < 0 ? launcher::LaunchPadBackgroundSource::SystemWallpaper
+                        : static_cast<launcher::LaunchPadBackgroundSource>(sourceIndex);
+
+    // 切到别的来源时保留图片路径，用户切回「图片」还能看到上次选的图；
+    // 只有当前来源是图片时才把输入框里的新路径写回设置
     const QString editedPath = m_backgroundPathEdit->text().trimmed();
-    if (!m_backgroundCustomRadio->isChecked())
-    {
-        // 跟随系统壁纸：空路径就是这个含义
-        m_settings.backgroundPath = QString();
-    }
-    else if (!editedPath.isEmpty())
+    if (m_settings.backgroundSource == launcher::LaunchPadBackgroundSource::CustomImage &&
+        !editedPath.isEmpty())
     {
         m_settings.backgroundPath = editedPath;
     }
-    // 选了「指定图片」但还没挑文件：保留 m_settings.backgroundPath 原值（不写空串）
+    const QString editedColor = launcher::normalizeBackgroundColor(m_backgroundColorEdit->text());
+    if (!editedColor.isEmpty())
+    {
+        m_settings.backgroundColor = editedColor;
+    }
     m_settings.backgroundBlur = m_blurSlider->value();
     m_settings.backgroundOpacity = m_backgroundOpacitySlider->value();
 }
 
 void LaunchPadSettingsDialog::updateDerivedUi()
 {
-    // 「跟随系统壁纸」时路径与浏览都不可用，但模糊强度仍然作用于系统壁纸，故不禁用滑杆
-    const bool custom = m_backgroundCustomRadio->isChecked();
+    const qint32 sourceIndex = m_backgroundSourceControl->currentIndex();
+    const auto source = sourceIndex < 0
+                            ? launcher::LaunchPadBackgroundSource::SystemWallpaper
+                            : static_cast<launcher::LaunchPadBackgroundSource>(sourceIndex);
+
+    qint32 pageIndex = 0;
+    switch (source)
+    {
+        case launcher::LaunchPadBackgroundSource::SystemWallpaper:
+            pageIndex = 0;
+            break;
+        case launcher::LaunchPadBackgroundSource::SolidColor:
+            pageIndex = 1;
+            break;
+        case launcher::LaunchPadBackgroundSource::WallpaperEngine:
+            pageIndex = 2;
+            break;
+        case launcher::LaunchPadBackgroundSource::CustomImage:
+            pageIndex = 3;
+            break;
+    }
+    m_backgroundStack->setCurrentIndex(pageIndex);
+
+    const bool solid = source == launcher::LaunchPadBackgroundSource::SolidColor;
+    const bool custom = source == launcher::LaunchPadBackgroundSource::CustomImage;
+    // 纯色没有可模糊的内容：禁用滑杆但保留原值，切回图片 / 壁纸后原值还在
+    m_blurSlider->setEnabled(!solid);
+    m_blurValueLabel->setEnabled(!solid);
+    m_blurSlider->setToolTip(solid ? tr("纯色背景不需要模糊") : QString());
     m_backgroundPathEdit->setEnabled(custom);
     m_backgroundBrowseButton->setEnabled(custom);
+    m_backgroundColorEdit->setEnabled(solid);
+    m_backgroundColorButton->setEnabled(solid);
     m_blurValueLabel->setText(tr("%1%").arg(m_blurSlider->value()));
     m_opacityValueLabel->setText(tr("%1%").arg(m_backgroundOpacitySlider->value()));
+
+    updateColorSwatch();
+    // 缩略图与系统壁纸文件名只随来源变化刷新；拖滑杆不必反复解码缩略图
+    if (static_cast<qint32>(source) != m_statusSource)
+    {
+        refreshBackgroundStatus();
+    }
 }
 
 void LaunchPadSettingsDialog::onControlEdited()
@@ -455,8 +760,66 @@ void LaunchPadSettingsDialog::onControlEdited()
     emit settingsEdited(m_settings);
 }
 
+void LaunchPadSettingsDialog::updateColorSwatch()
+{
+    const QString normalized = launcher::normalizeBackgroundColor(m_backgroundColorEdit->text());
+    QColor color(normalized.isEmpty() ? m_settings.backgroundColor : normalized);
+    if (!color.isValid())
+    {
+        color = QColor(launcher::defaultBackgroundColor());
+    }
+    m_backgroundColorSwatch->setStyleSheet(swatchStyle(color, panelTextDimColor(m_skin)));
+    m_backgroundColorSwatch->setToolTip(color.name(QColor::HexRgb));
+}
+
+void LaunchPadSettingsDialog::refreshBackgroundStatus()
+{
+    const qint32 sourceIndex = m_backgroundSourceControl->currentIndex();
+    const auto source = sourceIndex < 0
+                            ? launcher::LaunchPadBackgroundSource::SystemWallpaper
+                            : static_cast<launcher::LaunchPadBackgroundSource>(sourceIndex);
+    m_statusSource = static_cast<qint32>(source);
+
+    if (source == launcher::LaunchPadBackgroundSource::SystemWallpaper)
+    {
+        const QString systemPath = win::systemWallpaperPath();
+        const QString fileName = QFileInfo(systemPath).fileName();
+        m_backgroundSystemDetail->setText(
+            fileName.isEmpty() ? tr("未检测到系统壁纸（可能是纯色桌面）") : fileName);
+        m_backgroundSystemDetail->setToolTip(systemPath);
+        applyThumbnail(m_backgroundSystemThumb, systemPath, QStringLiteral("—"),
+                       devicePixelRatioF());
+    }
+    if (source == launcher::LaunchPadBackgroundSource::CustomImage)
+    {
+        applyThumbnail(m_backgroundImageThumb, m_settings.backgroundPath, QStringLiteral("—"),
+                       devicePixelRatioF());
+    }
+}
+
+void LaunchPadSettingsDialog::chooseBackgroundColor()
+{
+    const QColor current = QColor(m_settings.backgroundColor);
+    const QColor picked = QColorDialog::getColor(current, this, tr("选择背景颜色"));
+    if (!picked.isValid())
+    {
+        return;
+    }
+    const QString normalized = launcher::normalizeBackgroundColor(picked.name(QColor::HexRgb));
+    if (normalized.isEmpty())
+    {
+        return;
+    }
+    // setText 不会触发 textEdited（那是用户输入才发的），因此这里显式走一次统一出口
+    m_backgroundColorEdit->setText(normalized);
+    updateColorSwatch();
+    onControlEdited();
+}
+
 void LaunchPadSettingsDialog::slideOutFromLeft(const QRect& launcherRect)
 {
+    // 面板可能在上次打开后隔了很久才复用：系统壁纸可能换了，重刷一次缩略图与文件名
+    refreshBackgroundStatus();
     // 宽度由内容决定，先让布局收敛再算位置，否则第一次弹出会偏。
     // 设置列表是贴在启动台左侧的「整列」，高度基本铺满屏幕
     adjustSize();
@@ -554,17 +917,26 @@ void LaunchPadSettingsDialog::chooseBackgroundImage()
     {
         return;
     }
-    // 先写回输入框、再确保单选停在「指定图片」：textChanged 是唯一的同步入口，
-    // 这样两条路径（先点单选再浏览 / 直接浏览）都只产生一次有效写回
+    // 一次写回路径 + 切到「图片」来源：期间置 m_applying，避免 textChanged / idToggled
+    // 各发一次设置；最后统一走 onControlEdited() 只发一次
+    const bool wasApplying = m_applying;
+    m_applying = true;
     m_backgroundPathEdit->setText(core::toUserPath(QFileInfo(path).absoluteFilePath()));
-    m_backgroundCustomRadio->setChecked(true);
+    m_backgroundSourceControl->setCurrentIndex(
+        static_cast<qint32>(launcher::LaunchPadBackgroundSource::CustomImage));
+    m_applying = wasApplying;
+    // 先让 syncFromWidgets() 把新路径写进 m_settings，再刷新缩略图；顺序反过来会读到旧路径
+    onControlEdited();
+    refreshBackgroundStatus();
 }
 
 void LaunchPadSettingsDialog::setSkin(const render::SkinSpec& skin)
 {
     m_skin = skin;
-    // 整份面板样式（底色 / 文字 / 单选圈）都来自皮肤：换肤后必须整体重建
+    // 整份面板样式（底色 / 文字 / 卡片 / 选中描边）都来自皮肤：换肤后必须整体重建
     setStyleSheet(dialogStyleSheet(skin));
+    m_backgroundSourceControl->setStyle(uiStyleFromSkin(skin));
+    updateColorSwatch();
     update();
 }
 

@@ -289,7 +289,8 @@ void LaunchPadDynamicBackdropTest::prepare(my_dock::ui::LaunchPadWindow& window,
 {
     LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
-    settings.backgroundPath = QString();  // 跟随 WE / 系统壁纸
+    settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::WallpaperEngine;
+    settings.backgroundPath = QString();
     settings.backgroundBlur = 0;
     settings.backgroundOpacity = my_dock::launcher::kDefaultBackgroundOpacity;
     LaunchPadWindowTestApi::setSettings(window, settings);

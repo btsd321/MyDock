@@ -3,9 +3,12 @@
  * @brief  启动台背景来源的优先级判定实现。
  *
  * @details
- * 逐级尝试：自定义路径 → Wallpaper Engine 当前壁纸 → 系统壁纸。每一级失败都在 diagnostics
- * 里追加一行原因，然后落到下一级；外部事实全部来自 `BackdropProbes`，缺失的函数对象按
- * 「不可用」处理。
+ * 按 `BackdropRequest::preference` 的显式偏好逐级尝试：
+ * - 系统壁纸：只解析系统壁纸；
+ * - Wallpaper Engine：WE 当前壁纸 → 系统壁纸；
+ * - 自定义图片：自定义路径 → WE 当前壁纸 → 系统壁纸。
+ * 每一级失败都在 diagnostics 里追加一行原因；外部事实全部来自 `BackdropProbes`，
+ * 缺失的函数对象按「不可用」处理。
  *
  * Wallpaper Engine 这一级的步骤：
  * 1. 安装目录非空且壁纸进程在运行；
@@ -136,7 +139,7 @@ QString joinPath(const QString& dir, QStringView name)
 }
 
 /**
- * @brief 第一级：自定义背景路径。
+ * @brief `CustomImage` 偏好的第一级：自定义背景路径。
  * @param request 判定输入。
  * @param probes 外部事实。
  * @param log 说明收集器。
@@ -282,7 +285,7 @@ std::optional<WallpaperSource> sourceOfSelection(const source::SelectedWallpaper
 }
 
 /**
- * @brief 第二级：Wallpaper Engine 当前壁纸。
+ * @brief Wallpaper Engine 当前壁纸：`WallpaperEngine` 偏好的第一级、`CustomImage` 的二级回退。
  * @param request 判定输入。
  * @param probes 外部事实。
  * @param log 说明收集器。
@@ -325,7 +328,7 @@ std::optional<WallpaperDescriptor> resolveWallpaperEngine(const BackdropRequest&
 }
 
 /**
- * @brief 第三级：系统桌面壁纸。
+ * @brief 系统桌面壁纸：所有偏好的最终回退级。
  * @param probes 外部事实。
  * @param log 说明收集器。
  * @return 系统壁纸存在时返回描述，否则 `nullopt`。
@@ -356,15 +359,43 @@ std::optional<WallpaperDescriptor> resolveBackdrop(const BackdropRequest& reques
                                                    QString* diagnostics)
 {
     DiagnosticLog log(diagnostics);
-    std::optional<WallpaperDescriptor> result = resolveCustom(request, probes, &log);
-    if (!result)
+    std::optional<WallpaperDescriptor> result;
+
+    switch (request.preference)
     {
-        result = resolveWallpaperEngine(request, probes, &log);
+        case BackdropPreference::SystemWallpaper:
+            log.add(QStringLiteral("偏好：系统壁纸，只解析系统壁纸"));
+            result = resolveSystem(probes, &log);
+            break;
+        case BackdropPreference::WallpaperEngine:
+            log.add(QStringLiteral("偏好：Wallpaper Engine 当前壁纸"));
+            result = resolveWallpaperEngine(request, probes, &log);
+            if (!result)
+            {
+                log.add(QStringLiteral("Wallpaper Engine 未提供可用壁纸，回退系统壁纸"));
+                result = resolveSystem(probes, &log);
+            }
+            break;
+        case BackdropPreference::CustomImage:
+            log.add(QStringLiteral("偏好：指定图片"));
+            result = resolveCustom(request, probes, &log);
+            if (!result)
+            {
+                log.add(QStringLiteral("指定图片不可用，回退 Wallpaper Engine"));
+                result = resolveWallpaperEngine(request, probes, &log);
+            }
+            if (!result)
+            {
+                log.add(QStringLiteral("Wallpaper Engine 未提供可用壁纸，回退系统壁纸"));
+                result = resolveSystem(probes, &log);
+            }
+            break;
+        default:
+            log.add(QStringLiteral("偏好值无效，回退系统壁纸"));
+            result = resolveSystem(probes, &log);
+            break;
     }
-    if (!result)
-    {
-        result = resolveSystem(probes, &log);
-    }
+
     if (!result)
     {
         log.add(QStringLiteral("全部不可用：使用深色渐变"));

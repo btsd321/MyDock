@@ -212,6 +212,8 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconPickerDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadIconSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PanelDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/SegmentedControl.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
     # 不链接 my_dock_ui：本目标带 MYDOCK_TESTING 直接编译 LaunchPadWindow，
@@ -255,9 +257,15 @@ mydock_add_test(
     SOURCES tst_launchpadsettingsdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/PanelDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/SegmentedControl.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinLoader.cpp
-    LIBS    my_dock_ui
+    LIBS    my_dock_core
+            my_dock_launcher
+            my_dock_render
+            my_dock_win
             Qt6::Widgets
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"

@@ -165,6 +165,26 @@ QColor menuTextColor(const render::SkinSpec& skin)
     return render::blendedOpacity(orElse(skin.colors.text, fallbackText()), skin.opacity);
 }
 
+QColor panelAccentColor(const render::SkinSpec& skin)
+{
+    return derive(skin).accent;
+}
+
+QColor panelSurfaceColor(const render::SkinSpec& skin)
+{
+    return derive(skin).surface;
+}
+
+QColor panelSurfaceHoverColor(const render::SkinSpec& skin)
+{
+    return derive(skin).surfaceHover;
+}
+
+QColor panelTextDimColor(const render::SkinSpec& skin)
+{
+    return derive(skin).textDim;
+}
+
 QString menuStyleSheet(const render::SkinSpec& skin)
 {
     const DerivedColors colors = derive(skin);
