@@ -37,20 +37,14 @@ constexpr qint32 kPreviewSize = 128;
 
 /// 校验图片时解码到的尺寸：图标最终只有几十像素，没必要整图解码。
 constexpr qint32 kIconValidationSize = 64;
+}  // namespace
 
-/**
- * @brief 图片类候选图标的后缀（过滤器用；能否解码仍由 QImageReader 判定）。
- */
 QStringList imageSuffixes()
 {
     return {QStringLiteral("png"), QStringLiteral("ico"), QStringLiteral("bmp"),
             QStringLiteral("jpg"), QStringLiteral("jpeg")};
 }
 
-/**
- * @brief 非图片、但 shell 能提取出专属图标的后缀。
- * @note 过滤器、白名单与提示文案都从这一份清单派生，避免三处各写一份后漂移。
- */
 QStringList shellIconSuffixes()
 {
     // 常见文档 / 压缩包 / 脚本也有各自的 shell 图标；不在这里列出的类型（如 .txt）
@@ -64,7 +58,6 @@ QStringList shellIconSuffixes()
             QStringLiteral("xlsx"),      QStringLiteral("ppt"),  QStringLiteral("pptx"),
             QStringLiteral("mp3"),       QStringLiteral("mp4")};
 }
-}  // namespace
 
 IconFileKind classifyIconFile(const QString& path)
 {

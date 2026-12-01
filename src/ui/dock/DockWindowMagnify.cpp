@@ -267,9 +267,10 @@ void DockWindow::updateMagnifyCursor()
     m_magnify.setCursor(value, 0.0, dock::magnifyCursorSpan(m_layout, itemCount()));
 }
 
-void DockWindow::suppressMagnifyForDrag()
+void DockWindow::freezeMagnify()
 {
-    // 立即归零而不是等弹簧衰减：拖拽的第一帧就必须按静止布局命中与绘制
+    // 立即归零而不是等弹簧衰减：拖拽的第一帧就必须按静止布局命中与绘制，
+    // 列表菜单展开时锚点也必须取静止矩形
     m_magnify.snapTo(m_magnify.cursor(), 0.0);
     m_magnify.setAmount(0.0);
     updateMagnifyFrame();
@@ -295,9 +296,10 @@ bool DockWindow::isDragGeometry() const
 bool DockWindow::magnifyBlocked() const
 {
     // m_resumeMagnifyAfterDrop：外部拖入刚结束、让位偏移还在收回途中也算「禁止放大」，
-    // 否则这期间一次鼠标移动就会把强度拉起来，与还没归零的 dropShift 叠成双倍位移
+    // 否则这期间一次鼠标移动就会把强度拉起来，与还没归零的 dropShift 叠成双倍位移；
+    // m_folderMenu：列表菜单展开期间图标位置固定，指针移到别的图标上也不放大
     return isDragGeometry() || m_resumeMagnifyAfterDrop ||
-           m_slide.state() == QAbstractAnimation::Running;
+           m_slide.state() == QAbstractAnimation::Running || m_folderMenu != nullptr;
 }
 
 }  // namespace my_dock::ui

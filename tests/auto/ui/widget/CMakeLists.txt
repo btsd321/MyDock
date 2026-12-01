@@ -174,6 +174,16 @@ mydock_add_test(
 )
 
 mydock_add_test(
+    NAME    foldereditdialog
+    SOURCES tst_foldereditdialog.cpp
+    LIBS    my_dock_ui
+            Qt6::Widgets
+    LABELS  widget
+    ENVIRONMENT "MYDOCK_GUI_TESTS=1"
+    TESTLIB OFF
+)
+
+mydock_add_test(
     NAME    iconwarmcache
     SOURCES tst_iconwarmcache.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp

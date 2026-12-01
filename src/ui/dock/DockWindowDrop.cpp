@@ -330,15 +330,13 @@ void DockWindow::closeFolderMenu()
     {
         return;
     }
+    // 退出「选择状态」（恢复自动隐藏与悬停放大）由 dismiss() 的 stateChanged(false) 在槽里做，
+    // 这里只负责收窗口与销毁：两者分开，收起路径再多也不会漏恢复
     m_folderMenu->dismiss();
     // 调用点可能在 FolderMenu 自己的事件回调里（closeRequested / 拖入回调），
     // 同步 delete 会析构调用栈上的发送者，统一 deleteLater
     m_folderMenu->deleteLater();
     m_folderMenu = nullptr;
-    if (!cursorOverDock())
-    {
-        scheduleHide();
-    }
 }
 
 qsizetype DockWindow::itemIndexById(const QString& id) const

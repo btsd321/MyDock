@@ -18,10 +18,9 @@
 #include "ui/common/FolderMenu.hpp"
 
 namespace my_dock::ui
-{
-/**
- * @brief 文件夹子菜单的测试入口（全部为静态方法，接收者作第一个参数）。
- */
+{ /**
+   * @brief 文件夹子菜单的测试入口（全部为静态方法，接收者作第一个参数）。
+   */
 struct FolderMenuTestApi
 {
     /**
@@ -73,6 +72,82 @@ struct FolderMenuTestApi
     static QRect entryRect(const FolderMenu& menu, qsizetype index)
     {
         return menu.entryRect(index);
+    }
+
+    /**
+     * @brief 指定条目的名称药丸宽度。
+     * @param menu 目标菜单。
+     * @param index 条目下标。
+     * @return 逻辑像素宽度；分隔线或越界返回 0。
+     */
+    static qint32 pillWidth(const FolderMenu& menu, qsizetype index)
+    {
+        return menu.pillWidth(index);
+    }
+
+    /// @brief 名称药丸矩形（窗口坐标）。
+    static QRect pillRect(const FolderMenu& menu, qsizetype index)
+    {
+        return menu.pillRect(index);
+    }
+
+    /// @brief 子图标矩形（窗口坐标）。
+    static QRect iconRect(const FolderMenu& menu, qsizetype index)
+    {
+        return menu.iconRect(index);
+    }
+
+    /// @brief 名称药丸与图标之间的固定间距。
+    static qint32 pillGap()
+    {
+        return FolderMenu::kPillGap;
+    }
+
+    /**
+     * @brief 按本地坐标构建右键菜单（不 exec）。
+     * @param menu 目标菜单。
+     * @param localPosition 右键位置。
+     * @return 新建的 QMenu，调用方负责销毁。
+     */
+    static QMenu* createContextMenu(FolderMenu& menu, const QPoint& localPosition)
+    {
+        return menu.createContextMenu(localPosition);
+    }
+
+    /// @brief 当前排列是否横向（左右 dock）。
+    static bool isHorizontal(const FolderMenu& menu)
+    {
+        return menu.isHorizontal();
+    }
+
+    /// @brief 单行高度（逻辑像素）。
+    static qint32 rowHeight()
+    {
+        return FolderMenu::kRowHeight;
+    }
+
+    /// @brief 面板内边距（逻辑像素）。
+    static qint32 padding()
+    {
+        return FolderMenu::kPadding;
+    }
+
+    /// @brief 图标边长（逻辑像素）。
+    static qint32 iconSize()
+    {
+        return FolderMenu::kIconSize;
+    }
+
+    /// @brief 名称文字的最大宽度（超出省略号）。
+    static qint32 pillMaxTextWidth()
+    {
+        return FolderMenu::kPillMaxTextWidth;
+    }
+
+    /// @brief 名称药丸的左右内边距。
+    static qint32 pillPadH()
+    {
+        return FolderMenu::kPillPadH;
     }
 };
 }  // namespace my_dock::ui

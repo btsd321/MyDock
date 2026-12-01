@@ -49,6 +49,7 @@
 #include "launcher/LaunchPadModelTestApi.hpp"
 using my_dock::launcher::LaunchPadModelTestApi;
 
+#include "launcher/LaunchPadSlide.hpp"
 #include "ui/common/UrlDropHandler.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "ui/launchpad/LaunchPadWindowTestApi.hpp"
@@ -227,9 +228,14 @@ private slots:
     void slideAnimation_directionFollowsDockEdge();
 
     /**
-     * @brief 波浪：同一时刻前面的格子比后面的格子更接近落位。
+     * @brief 波浪按列推进：同一列的格子同时起步，右侧的列更晚起步。
      */
-    void slideAnimation_waveStaggersCells();
+    void slideAnimation_waveStaggersColumns();
+
+    /**
+     * @brief 点图标启动时立即收起：不播退场波浪，点击结束窗口就已隐藏。
+     */
+    void launchingEntry_closesWithoutExitWave();
 
     /**
      * @brief 绘制帧率四档映射到动画步进：30→33ms、60→16ms、90→11ms、120→8ms，越界值吸附。
@@ -1653,23 +1659,58 @@ void LaunchPadWindowTest::slideAnimation_directionFollowsDockEdge()
     }
 }
 
-void LaunchPadWindowTest::slideAnimation_waveStaggersCells()
+void LaunchPadWindowTest::slideAnimation_waveStaggersColumns()
 {
-    FakeSource source(6);
+    // 条目足够多，保证至少能排出两行（同列跨行的格子才测得到）
+    constexpr qsizetype kEntryCount = 24;
+    FakeSource source(kEntryCount);
     my_dock::ui::LaunchPadWindow window;
     window.setSource(&source);
     LaunchPadWindowTestApi::setSlideAnimationEnabled(window, true);
     window.show();
-    // 100ms：第 0 格已走一段，第 5 格还没起步
+
+    const qsizetype columns = LaunchPadWindowTestApi::gridColumns(window);
+    QVERIFY2(columns >= 2, "至少排得下两列才能验证逐列波浪");
+    QVERIFY2(columns < kEntryCount, "一行放得下全部条目，测不出同列同步");
+
+    // 100ms：第 0 列已走一段，第 1 列刚起步
     LaunchPadWindowTestApi::setSlideElapsed(window, 100);
     const qreal first = LaunchPadWindowTestApi::cellSlideVisibility(window, 0);
-    const qreal fifth = LaunchPadWindowTestApi::cellSlideVisibility(window, 5);
-    QVERIFY2(first > fifth, "前面的格子必须先起步");
+    const qreal second = LaunchPadWindowTestApi::cellSlideVisibility(window, 1);
+    QVERIFY2(first > second, "右边的列必须更晚起步");
     QVERIFY(first > 0.0 && first < 1.0);
-    // 总时长（350 + 5×25）之后全部到位
-    LaunchPadWindowTestApi::setSlideElapsed(window, 475);
-    QCOMPARE(LaunchPadWindowTestApi::cellSlideVisibility(window, 5), qreal(1));
+
+    // 第 2 行第 0 列与第 0 格列号相同：可见度必须完全一致（波浪按列推进，不按条目下标）
+    QCOMPARE(LaunchPadWindowTestApi::cellSlideVisibility(window, columns), first);
+
+    // 总时长（单列时长 + 最后一列延迟）之后全部到位。波浪跨度按实际用到的列算：
+    // 条目从第 0 槽位紧排，因此跨度 = 最后一条所在列 + 1
+    const qint32 span = static_cast<qint32>((kEntryCount - 1) % columns) + 1;
+    LaunchPadWindowTestApi::setSlideElapsed(window, my_dock::launcher::slideTotalMs(span));
+    QCOMPARE(LaunchPadWindowTestApi::cellSlideVisibility(window, kEntryCount - 1), qreal(1));
     window.hide();
+}
+
+void LaunchPadWindowTest::launchingEntry_closesWithoutExitWave()
+{
+    FakeSource source(4);
+    my_dock::ui::LaunchPadWindow window;
+    window.setSource(&source);
+    LaunchPadWindowTestApi::setSlideAnimationEnabled(window, true);
+    QSignalSpy closedSpy(&window, &my_dock::ui::LaunchPadWindow::closed);
+    QSignalSpy launchedSpy(&window, &my_dock::ui::LaunchPadWindow::entryLaunched);
+    window.show();
+    QVERIFY(LaunchPadWindowTestApi::slideAnimationActive(window));
+    // 入场波浪期间输入被屏蔽：先等它播完再点
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::slideAnimationActive(window), 3000);
+
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                      LaunchPadWindowTestApi::cellCenter(window, 0));
+    // 立即收起：不进入退场相位、不等波浪播完，点击返回时窗口已隐藏、closed 只发一次
+    QCOMPARE(launchedSpy.count(), 1);
+    QCOMPARE(closedSpy.count(), 1);
+    QVERIFY(!window.isVisible());
+    QVERIFY(!LaunchPadWindowTestApi::slideAnimationActive(window));
 }
 
 void LaunchPadWindowTest::renderFps_updatesAnimationTimerInterval()
