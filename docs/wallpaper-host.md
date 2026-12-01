@@ -119,6 +119,8 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   Wallpaper Engine 的机器上手工确认：视频壁纸、带内嵌 MP4 的场景、纯场景各一个。
 - 多显示器下启动台所在屏幕与 WE 显示器键（`Monitor0` …）的对应关系依赖
   `monitorIndexAt()` 的枚举顺序，需在多屏机器上核对。
-- 场景渲染器不执行 effect、粒子、文字与音频，画面与 WE 本体不完全一致。
+- 场景渲染器执行图层上的 effect 链（`effects/*/effect.json` 的材质 pass、FBO 与纹理绑定），
+  但粒子、文字、光源、音频、全屏后处理层、puppet 与 SceneScript 仍不执行，画面与 WE 本体
+  不完全一致；单个 effect 规划或编译失败时只跳过该 effect。
 - 内嵌视频缓存不随卸载清理（位于用户缓存目录）。
 - 静态图片在启动台里仍由 `LaunchPadBackdrop` 生成，`StaticImagePlayer` 目前只供工厂与用例使用。

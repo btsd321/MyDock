@@ -25,6 +25,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <tuple>
 #include <vector>
 
 #include <QMatrix4x4>
@@ -33,9 +34,11 @@
 #include "wallpaper/format/PkgArchive.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
+#include "wallpaper/scene/EffectChain.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaper/scene/ShaderSource.hpp"
+#include "wallpaper/scene/WeShaderTranslator.hpp"
 #include "wallpaper/scene/rhi/RenderDevice.hpp"
 #include "wallpaper/scene/rhi/RenderDeviceFactory.hpp"
 #include "wallpaper/scene/rhi/RenderValidation.hpp"
@@ -119,9 +122,11 @@ std::optional<QByteArray> readLimitedFile(const QString& path)
  * @param pixels 源像素（紧密排列）。
  * @param size 像素尺寸。
  * @param channels 每像素通道数（1 或 2）。
- * @return RGBA8；1 通道为 (r, r, r, 255)，2 通道为 (r, r, r, g)。
+ * @param dataChannels true 时按数据纹理展开：2 通道为 (r, g, 0, 255)，与 GPU 的 RG 格式采样一致
+ *        （流向图、法线图读 `.rg`）；false 时按图像展开。
+ * @return RGBA8；1 通道为 (r, r, r, 255)，2 通道按 dataChannels 为 (r, g, 0, 255) 或 (r, r, r, g)。
  */
-QByteArray expandToRgba(const QByteArray& pixels, QSize size, qint32 channels)
+QByteArray expandToRgba(const QByteArray& pixels, QSize size, qint32 channels, bool dataChannels)
 {
     const qsizetype count = static_cast<qsizetype>(size.width()) * size.height();
     QByteArray out(count * 4, Qt::Uninitialized);
@@ -130,12 +135,54 @@ QByteArray expandToRgba(const QByteArray& pixels, QSize size, qint32 channels)
     for (qsizetype index = 0; index < count; ++index)
     {
         const uchar value = src[index * channels];
+        if (channels == 2 && dataChannels)
+        {
+            dst[index * 4 + 0] = value;
+            dst[index * 4 + 1] = src[index * channels + 1];
+            dst[index * 4 + 2] = 0;
+            dst[index * 4 + 3] = 255;
+            continue;
+        }
         dst[index * 4 + 0] = value;
         dst[index * 4 + 1] = value;
         dst[index * 4 + 2] = value;
         dst[index * 4 + 3] = channels == 2 ? src[index * channels + 1] : uchar{255};
     }
     return out;
+}
+
+/// TEXI 标志位：不插值（最近邻采样）。
+constexpr quint32 kTexFlagNoInterpolation = 0x1U;
+
+/// TEXI 标志位：UV 钳制在边缘（未置位时重复寻址）。
+constexpr quint32 kTexFlagClampUvs = 0x2U;
+
+/// effect 中间目标的最大边长：图层更大时按比例缩小。
+constexpr qint32 kMaxEffectTargetEdge = 4096;
+
+/// 目标池里乒乓目标的槽号（0..2）；FBO 从该值起编号。
+constexpr qint32 kFboPoolSlotBase = 100;
+
+/// 乒乓目标个数：保证总有一个既不是链输出也不是本 effect 输入的目标可写。
+constexpr qint32 kPingTargetCount = 3;
+
+/**
+ * @brief 计算图层 effect 链的中间目标尺寸。
+ * @param layerSize 图层尺寸（场景像素）。
+ * @return 取整后的尺寸，每边至少 1；长边超过 `kMaxEffectTargetEdge` 时等比缩小。
+ */
+QSize effectTargetSize(const QSizeF& layerSize)
+{
+    qreal width = qMax<qreal>(1.0, layerSize.width());
+    qreal height = qMax<qreal>(1.0, layerSize.height());
+    const qreal longest = qMax(width, height);
+    if (longest > kMaxEffectTargetEdge)
+    {
+        width = width * kMaxEffectTargetEdge / longest;
+        height = height * kMaxEffectTargetEdge / longest;
+    }
+    return QSize(qBound(1, qRound(width), kMaxEffectTargetEdge),
+                 qBound(1, qRound(height), kMaxEffectTargetEdge));
 }
 
 /**
@@ -158,13 +205,205 @@ struct TextureAsset
 };
 
 /**
+ * @brief 纹理上传选项。
+ */
+struct TextureOptions
+{
+    rhi::AddressMode address{rhi::AddressMode::Clamp};  ///< 寻址方式
+    bool linearFilter{true};                            ///< 是否线性过滤
+    bool dataChannels{false};  ///< RG88 是否按数据纹理展开（见 `expandToRgba()`）
+};
+
+/**
+ * @brief 静态纹理有效区域的 uv 矩形。
+ * @param image 上传后的图像。
+ * @return uv 矩形（纹理可能补齐到 2 的幂，采样只取有效区域）。
+ */
+QRectF imageUv(const UploadedImage& image)
+{
+    return QRectF(0.0, 0.0, static_cast<qreal>(image.imageSize.width()) / image.textureSize.width(),
+                  static_cast<qreal>(image.imageSize.height()) / image.textureSize.height());
+}
+
+/**
+ * @brief GIF 一帧在纹理里的子矩形 uv。
+ * @param frame 帧记录。
+ * @param image 帧所在图像。
+ * @return uv 矩形；宽高可以是负值，表示该方向翻转。
+ */
+QRectF frameUv(const format::TexFrame& frame, const UploadedImage& image)
+{
+    const qreal width = qMax<qreal>(1.0, image.textureSize.width());
+    const qreal height = qMax<qreal>(1.0, image.textureSize.height());
+    return QRectF(frame.x / width, frame.y / height, frame.width / width, frame.height / height);
+}
+
+/**
+ * @brief 准备好的一个 effect pass。
+ */
+struct PreparedEffectPass
+{
+    EffectPassPlan plan;      ///< 规划结果
+    PipelineHandle pipeline;  ///< 管线（属于 `Impl::effectPipelines`）
+    /// 纹理槽为 Asset 时加载好的资源（属于 `Impl::textures`），其余槽为空
+    std::array<const TextureAsset*, rhi::kMaxTextureSlots> assets{};
+};
+
+/**
+ * @brief 准备好的一个 effect。
+ */
+struct PreparedEffect
+{
+    qint32 id{0};                      ///< 场景里的 effect id
+    QString file;                      ///< effect json 路径
+    QList<EffectFboPlan> fbos;         ///< 中间 FBO
+    QList<PreparedEffectPass> passes;  ///< pass（执行顺序）
+    bool usesTime{false};              ///< 是否引用 `g_Time`
+};
+
+/**
  * @brief 准备好的一个绘制图层。
  */
 struct PreparedLayer
 {
     SceneLayer layer;                    ///< 场景图层
     const TextureAsset* asset{nullptr};  ///< 纹理资源（属于 `Impl::textures`）
+    QList<PreparedEffect> effects;       ///< 可执行的 effect 链（按场景顺序）
 };
+
+/**
+ * @brief effect 中间目标池的键。
+ */
+struct EffectTargetKey
+{
+    qint32 layer{0};  ///< 图层下标：各图层的链输出要保留到主 pass，不能互相覆盖
+    qint32 slot{0};   ///< 槽号：乒乓目标 0..2，FBO 从 `kFboPoolSlotBase` 起
+
+    /// @brief 字典序比较（std::map 键）。
+    bool operator<(const EffectTargetKey& other) const
+    {
+        return std::tie(layer, slot) < std::tie(other.layer, other.slot);
+    }
+};
+
+/**
+ * @brief 目标池里的一个目标。
+ */
+struct PooledTarget
+{
+    rhi::ScopedHandle<TargetHandle> target;  ///< 渲染目标
+    QSize size;                              ///< 像素尺寸；请求尺寸变化时重建
+};
+
+/**
+ * @brief 一个图层本帧的绘制输入。
+ */
+struct LayerDrawInput
+{
+    TextureHandle texture;  ///< 采样的纹理（原图或 effect 链输出）
+    QRectF uv;              ///< 纹理坐标矩形
+};
+
+/// 4×4 单位矩阵（列主序）。
+const QList<qreal> kIdentityMatrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+/// effect pass 里每帧写入的矩阵类内置量（场景里 effect 在图层自身坐标系下执行，一律为单位阵）。
+const QStringList kIdentityMatrixUniforms{
+    QStringLiteral("g_ModelViewProjectionMatrix"),
+    QStringLiteral("g_ModelViewProjectionMatrixInverse"),
+    QStringLiteral("g_EffectModelViewProjectionMatrix"),
+    QStringLiteral("g_EffectModelViewProjectionMatrixInverse"),
+    QStringLiteral("g_EffectModelMatrix"),
+    QStringLiteral("g_EffectTextureProjectionMatrix"),
+    QStringLiteral("g_EffectTextureProjectionMatrixInverse"),
+    QStringLiteral("g_ModelMatrix"),
+    QStringLiteral("g_ViewProjectionMatrix")};
+
+/**
+ * @brief 写 effect pass 的内置 uniform。
+ * @param program 改写结果。
+ * @param timeMs 场景时间（毫秒）。
+ * @param targetSize 本 pass 输出目标的像素尺寸。
+ * @param block uniform 块。
+ * @note 纹理分辨率由调用方按实际绑定的纹理写入。
+ */
+void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, QSize targetSize,
+                         QByteArray* block)
+{
+    const qreal seconds = static_cast<qreal>(qMax<qint64>(0, timeMs)) / 1000.0;
+    writeWeUniformByName(program, QStringLiteral("g_Time"), {seconds}, block);
+    writeWeUniformByName(program, QStringLiteral("g_Frametime"), {1.0 / 30.0}, block);
+    writeWeUniformByName(program, QStringLiteral("g_PointerPosition"), {0.5, 0.5}, block);
+    writeWeUniformByName(program, QStringLiteral("g_PointerPositionLast"), {0.5, 0.5}, block);
+    writeWeUniformByName(program, QStringLiteral("g_ParallaxPosition"), {0.5, 0.5}, block);
+    writeWeUniformByName(program, QStringLiteral("g_TextureReductionScale"), {1.0}, block);
+    const qreal width = targetSize.width();
+    const qreal height = qMax(1, targetSize.height());
+    writeWeUniformByName(program, QStringLiteral("g_Screen"), {width, height, width / height},
+                         block);
+    for (const QString& name : kIdentityMatrixUniforms)
+    {
+        writeWeUniformByName(program, name, kIdentityMatrix, block);
+    }
+}
+
+/**
+ * @brief 计算 FBO 尺寸。
+ * @param base 图层 effect 目标尺寸。
+ * @param scale 缩小倍数（至少 1）。
+ * @return 每边向上取整、至少 1 像素。
+ */
+QSize fboSize(QSize base, qint32 scale)
+{
+    const qint32 divisor = qMax(1, scale);
+    return QSize(qMax(1, (base.width() + divisor - 1) / divisor),
+                 qMax(1, (base.height() + divisor - 1) / divisor));
+}
+
+/**
+ * @brief 按名字把 float 数组写进 uniform 块。
+ * @param program 着色器程序（反射信息）。
+ * @param name 成员名。
+ * @param values 数据。
+ * @param count float 个数。
+ * @param block uniform 块。
+ */
+void writeUniform(const rhi::ShaderProgram& program, const QString& name, const float* values,
+                  qint32 count, QByteArray* block)
+{
+    for (const rhi::UniformMember& member : program.uniforms)
+    {
+        const qint32 bytes = count * static_cast<qint32>(sizeof(float));
+        if (member.name == name && member.size >= bytes && member.offset + bytes <= block->size())
+        {
+            std::memcpy(block->data() + member.offset, values, static_cast<size_t>(bytes));
+            return;
+        }
+    }
+}
+
+/**
+ * @brief 生成内置图层着色器的 uniform 块。
+ * @param program 内置图层程序。
+ * @param mvp 模型视图投影矩阵。
+ * @param color 颜色乘子与透明度。
+ * @param uv 纹理坐标矩形（xy 偏移、zw 缩放）。
+ * @return uniform 块。
+ */
+QByteArray layerUniforms(const rhi::ShaderProgram& program, const QMatrix4x4& mvp,
+                         const std::array<float, 4>& color, const QRectF& uv)
+{
+    QByteArray block(program.uniformBlockBytes, '\0');
+    const std::array<float, 4> uvRect{static_cast<float>(uv.x()), static_cast<float>(uv.y()),
+                                      static_cast<float>(uv.width()),
+                                      static_cast<float>(uv.height())};
+    // QMatrix4x4 按列主序存放，与 GLSL std140 的 mat4 默认布局一致
+    writeUniform(program, QStringLiteral("g_ModelViewProjectionMatrix"), mvp.constData(), 16,
+                 &block);
+    writeUniform(program, QStringLiteral("g_Color"), color.data(), 4, &block);
+    writeUniform(program, QStringLiteral("g_UvRect"), uvRect.data(), 4, &block);
+    return block;
+}
 }  // namespace
 
 /**
@@ -186,6 +425,14 @@ struct SceneRenderer::Impl
     QSize targetSize;                        ///< 输出目标尺寸
     QSize sceneSize;                         ///< 构图尺寸
     bool animated{false};                    ///< 是否含 GIF 动画纹理
+    bool effectsAnimated{false};             ///< 是否有可执行的 effect 引用 `g_Time`
+    WeProgramCache programCache;             ///< effect 着色器改写缓存（按 combo 取值区分）
+    std::map<QString, rhi::ScopedHandle<PipelineHandle>>
+        effectPipelines;                             ///< 着色器缓存键 → effect 管线
+    QHash<QString, QString> effectPipelineFailures;  ///< 着色器缓存键 → 管线创建失败原因
+    rhi::ShaderProgram copyProgram;  ///< 图层原图拷进 effect 目标用的程序（非预乘输出）
+    rhi::ScopedHandle<PipelineHandle> copyPipeline;         ///< 拷贝管线（不混合）
+    std::map<EffectTargetKey, PooledTarget> effectTargets;  ///< effect 中间目标池（乒乓目标与 FBO）
 
     /**
      * @brief 按「scene.pkg → 项目目录 → WE assets」读一个资源。
@@ -224,12 +471,15 @@ struct SceneRenderer::Impl
      * @param desc 纹理描述。
      * @param data mip 数据。
      * @param imageSize 有效图像尺寸。
+     * @param options 寻址与过滤方式。
      * @param error 失败原因，可为 nullptr。
      * @return 上传结果；失败时 `texture` 无效。
      */
-    UploadedImage upload(const rhi::TextureDesc& desc, const rhi::TextureData& data,
-                         QSize imageSize, QString* error)
+    UploadedImage upload(rhi::TextureDesc desc, const rhi::TextureData& data, QSize imageSize,
+                         const TextureOptions& options, QString* error)
     {
+        desc.address = options.address;
+        desc.linearFilter = options.linearFilter;
         UploadedImage image;
         image.texture = rhi::ScopedHandle<TextureHandle>(device.get(),
                                                          device->createTexture(desc, data, error));
@@ -241,10 +491,12 @@ struct SceneRenderer::Impl
     /**
      * @brief 解码 FreeImage 封装的图像并上传（后端生成 mip）。
      * @param encoded PNG / JPEG 等字节。
+     * @param options 寻址与过滤方式。
      * @param error 失败原因，可为 nullptr。
      * @return 上传结果。
      */
-    UploadedImage uploadEncoded(const QByteArray& encoded, QString* error)
+    UploadedImage uploadEncoded(const QByteArray& encoded, const TextureOptions& options,
+                                QString* error)
     {
         QBuffer buffer;
         buffer.setData(encoded);
@@ -281,18 +533,19 @@ struct SceneRenderer::Impl
                         static_cast<size_t>(rowBytes));
         }
         data.mips.append(pixels);
-        return upload(desc, data, desc.size, error);
+        return upload(desc, data, desc.size, options, error);
     }
 
     /**
      * @brief 把一张原始 mip 图像转换成可上传的格式并上传。
      * @param tex 纹理文件（取格式与图像尺寸）。
      * @param mips 该图像的 mip 列表。
+     * @param options 寻址、过滤与双通道展开方式。
      * @param error 失败原因，可为 nullptr。
      * @return 上传结果。
      */
     UploadedImage uploadRaw(const format::TexFile& tex, const QList<format::TexMip>& mips,
-                            QString* error)
+                            const TextureOptions& options, QString* error)
     {
         if (mips.isEmpty() || mips.constFirst().size.isEmpty())
         {
@@ -375,8 +628,9 @@ struct SceneRenderer::Impl
                 {
                     break;
                 }
-                bytes = channels == 4 ? mip.pixels.left(static_cast<qsizetype>(expected))
-                                      : expandToRgba(mip.pixels, mip.size, channels);
+                bytes = channels == 4
+                            ? mip.pixels.left(static_cast<qsizetype>(expected))
+                            : expandToRgba(mip.pixels, mip.size, channels, options.dataChannels);
             }
             data.mips.append(bytes);
         }
@@ -389,18 +643,21 @@ struct SceneRenderer::Impl
             return {};
         }
         desc.mipLevels = static_cast<qint32>(data.mips.size());
-        return upload(desc, data, tex.imageSize, error);
+        return upload(desc, data, tex.imageSize, options, error);
     }
 
     /**
-     * @brief 加载并上传一个纹理资源（同一路径只上传一次）。
+     * @brief 加载并上传一个纹理资源（同一路径、同一用途只上传一次）。
      * @param path 纹理资源路径。
+     * @param effectInput true 时按 effect 输入上传：寻址与过滤取 TEX 标志位（未置 clampuvs 时
+     *        重复寻址），RG88 按数据纹理展开；false 时按图层原图上传（钳制、线性过滤）。
      * @param error 失败原因，可为 nullptr。
      * @return 资源；读取、解析或上传失败返回空指针。
      */
-    const TextureAsset* loadTexture(const QString& path, QString* error)
+    const TextureAsset* loadTexture(const QString& path, bool effectInput, QString* error)
     {
-        const auto found = textures.constFind(path);
+        const QString key = effectInput ? path + QStringLiteral("|effect") : path;
+        const auto found = textures.constFind(key);
         if (found != textures.constEnd())
         {
             return found->get();
@@ -421,12 +678,20 @@ struct SceneRenderer::Impl
             setError(error, QStringLiteral("视频纹理不支持：%1").arg(path));
             return nullptr;
         }
+        TextureOptions options;
+        if (effectInput)
+        {
+            options.address = (tex->flags & kTexFlagClampUvs) != 0U ? rhi::AddressMode::Clamp
+                                                                    : rhi::AddressMode::Repeat;
+            options.linearFilter = (tex->flags & kTexFlagNoInterpolation) == 0U;
+            options.dataChannels = true;
+        }
         auto asset = std::make_shared<TextureAsset>();
         for (const format::TexImage& image : tex->images)
         {
             UploadedImage uploaded = image.encodedImage.isEmpty()
-                                         ? uploadRaw(*tex, image.mips, error)
-                                         : uploadEncoded(image.encodedImage, error);
+                                         ? uploadRaw(*tex, image.mips, options, error)
+                                         : uploadEncoded(image.encodedImage, options, error);
             if (!uploaded.texture.isValid())
             {
                 return nullptr;
@@ -443,7 +708,7 @@ struct SceneRenderer::Impl
             asset->frames = tex->frames;
         }
         const TextureAsset* result = asset.get();
-        textures.insert(path, std::move(asset));
+        textures.insert(key, std::move(asset));
         return result;
     }
 
@@ -476,32 +741,368 @@ struct SceneRenderer::Impl
         pipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
         return handle;
     }
-};
 
-namespace
-{
-/**
- * @brief 按名字把 float 数组写进 uniform 块。
- * @param program 着色器程序（反射信息）。
- * @param name 成员名。
- * @param values 数据。
- * @param count float 个数。
- * @param block uniform 块。
- */
-void writeUniform(const rhi::ShaderProgram& program, const QString& name, const float* values,
-                  qint32 count, QByteArray* block)
-{
-    for (const rhi::UniformMember& member : program.uniforms)
+    /**
+     * @brief 建「图层原图拷进 effect 目标」用的程序与管线（惰性，只建一次）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 已可用返回 true。
+     */
+    bool ensureCopyPipeline(QString* error)
     {
-        const qint32 bytes = count * static_cast<qint32>(sizeof(float));
-        if (member.name == name && member.size >= bytes && member.offset + bytes <= block->size())
+        if (copyPipeline.isValid())
         {
-            std::memcpy(block->data() + member.offset, values, static_cast<size_t>(bytes));
-            return;
+            return true;
         }
+        copyProgram = layerProgram(false);
+        rhi::PipelineDesc desc;
+        desc.blend = rhi::BlendMode::Opaque;
+        desc.targetFormat = rhi::PixelFormat::Rgba8;
+        const PipelineHandle handle = device->createPipeline(desc, copyProgram, error);
+        if (!handle.isValid())
+        {
+            return false;
+        }
+        copyPipeline = rhi::ScopedHandle<PipelineHandle>(device.get(), handle);
+        return true;
     }
-}
-}  // namespace
+
+    /**
+     * @brief 取目标池里的一个目标，尺寸不符时重建。
+     * @param key 目标键。
+     * @param size 期望像素尺寸。
+     * @param error 失败原因，可为 nullptr。
+     * @return 目标；创建失败返回 nullptr。
+     */
+    PooledTarget* pooledTarget(EffectTargetKey key, QSize size, QString* error)
+    {
+        const auto found = effectTargets.find(key);
+        if (found != effectTargets.end() && found->second.size == size)
+        {
+            return &found->second;
+        }
+        TargetHandle handle = device->createRenderTarget(size, rhi::PixelFormat::Rgba8, error);
+        if (!handle.isValid())
+        {
+            return nullptr;
+        }
+        PooledTarget pooled;
+        pooled.target = rhi::ScopedHandle<TargetHandle>(device.get(), handle);
+        pooled.size = size;
+        effectTargets[key] = std::move(pooled);
+        return &effectTargets[key];
+    }
+
+    /**
+     * @brief 规划一个图层的 effect 链并建好管线。
+     * @param prepared 已加载纹理的图层；成功时写入 `effects`。
+     * @param error 失败原因（只用于整体失败，单个 effect 失败只记日志），可为 nullptr。
+     * @return 管线创建没有整体失败时返回 true。
+     */
+    bool prepareEffects(PreparedLayer& prepared, QString* error)
+    {
+        if (prepared.layer.effects.isEmpty() || !ensureCopyPipeline(error))
+        {
+            return prepared.layer.effects.isEmpty();
+        }
+        const AssetReader reader = [this](const QString& path)
+        {
+            return readAsset(path);
+        };
+        qint32 planned = 0;
+        for (const format::SceneEffect& effect : std::as_const(prepared.layer.effects))
+        {
+            if (planned >= kMaxLayerEffects)
+            {
+                qCInfo(lcSceneRenderer).noquote()
+                    << "图层" << prepared.layer.objectId << "的 effect 超过" << kMaxLayerEffects
+                    << "个，其余跳过";
+                break;
+            }
+            QString planError;
+            const std::optional<EffectPlan> plan =
+                planEffect(effect, reader, &programCache, &planError);
+            if (!plan.has_value())
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "跳过 effect" << effect.file << "（对象" << prepared.layer.objectId << "）："
+                    << planError;
+                continue;
+            }
+            PreparedEffect effectOut;
+            effectOut.id = plan->id;
+            effectOut.file = plan->file;
+            effectOut.fbos = plan->fbos;
+            effectOut.usesTime = plan->usesTime;
+            bool ok = true;
+            for (const EffectPassPlan& passPlan : plan->passes)
+            {
+                const QString& cacheKey = passPlan.program.program.cacheKey;
+                if (effectPipelineFailures.contains(cacheKey))
+                {
+                    qCWarning(lcSceneRenderer).noquote()
+                        << "跳过 effect" << effect.file << "的 pass："
+                        << effectPipelineFailures.value(cacheKey);
+                    ok = false;
+                    break;
+                }
+                const auto cached = effectPipelines.find(cacheKey);
+                PipelineHandle pipeline{};
+                if (cached != effectPipelines.end())
+                {
+                    pipeline = cached->second.get();
+                }
+                else
+                {
+                    rhi::PipelineDesc desc;
+                    desc.blend = rhi::BlendMode::Opaque;
+                    desc.targetFormat = rhi::PixelFormat::Rgba8;
+                    QString pipelineError;
+                    pipeline =
+                        device->createPipeline(desc, passPlan.program.program, &pipelineError);
+                    if (!pipeline.isValid())
+                    {
+                        effectPipelineFailures.insert(cacheKey, pipelineError);
+                        qCWarning(lcSceneRenderer).noquote()
+                            << "跳过 effect" << effect.file << "的 pass：" << pipelineError;
+                        ok = false;
+                        break;
+                    }
+                    effectPipelines.emplace(
+                        cacheKey, rhi::ScopedHandle<PipelineHandle>(device.get(), pipeline));
+                }
+                PreparedEffectPass preparedPass;
+                preparedPass.plan = passPlan;
+                preparedPass.pipeline = pipeline;
+                for (qint32 slot = 0; slot < rhi::kMaxTextureSlots; ++slot)
+                {
+                    const EffectInput& input = passPlan.inputs.at(static_cast<size_t>(slot));
+                    if (input.kind != EffectInputKind::Asset)
+                    {
+                        continue;
+                    }
+                    for (const QString& candidate : input.assetPaths)
+                    {
+                        QString assetError;
+                        const TextureAsset* asset = loadTexture(candidate, true, &assetError);
+                        if (asset != nullptr)
+                        {
+                            preparedPass.assets[static_cast<size_t>(slot)] = asset;
+                            break;
+                        }
+                    }
+                }
+                effectOut.passes.append(preparedPass);
+            }
+            if (!ok || effectOut.passes.isEmpty())
+            {
+                continue;
+            }
+            ++planned;
+            effectsAnimated = effectsAnimated || effectOut.usesTime;
+            prepared.effects.append(effectOut);
+        }
+        return true;
+    }
+
+    /**
+     * @brief 把图层原图渲染进一个 effect 目标。
+     * @param asset 图层纹理资源。
+     * @param key 目标键。
+     * @param size 目标尺寸。
+     * @param timeMs 场景时间（毫秒），GIF 纹理据此取帧。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool drawLayerInto(const TextureAsset& asset, EffectTargetKey key, QSize size, qint64 timeMs,
+                       QString* error)
+    {
+        PooledTarget* pooled = pooledTarget(key, size, error);
+        if (pooled == nullptr || !ensureCopyPipeline(error))
+        {
+            return false;
+        }
+        const auto found = effectTargets.find(key);
+        if (found == effectTargets.end() ||
+            !device->beginPass(pooled->target.get(), std::optional<QColor>()))
+        {
+            setError(error, QStringLiteral("开始 effect 目标 pass 失败"));
+            return false;
+        }
+        const UploadedImage* image = &asset.images.front();
+        QRectF uv = imageUv(*image);
+        const qsizetype frameIndex = animationFrameIndex(asset.frames, timeMs);
+        if (frameIndex >= 0)
+        {
+            const format::TexFrame& frame = asset.frames.at(frameIndex);
+            if (frame.imageId >= 0 && static_cast<size_t>(frame.imageId) < asset.images.size())
+            {
+                image = &asset.images.at(static_cast<size_t>(frame.imageId));
+                uv = frameUv(frame, *image);
+            }
+        }
+        QMatrix4x4 mvp;
+        const std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+        rhi::DrawCall call;
+        call.pipeline = copyPipeline.get();
+        call.textures[0] = image->texture.get();
+        call.uniformData = QByteArray(copyProgram.uniformBlockBytes, '\0');
+        writeUniform(copyProgram, QStringLiteral("g_ModelViewProjectionMatrix"), mvp.constData(),
+                     16, &call.uniformData);
+        writeUniform(copyProgram, QStringLiteral("g_Color"), color.data(), 4, &call.uniformData);
+        const std::array<float, 4> uvRect{static_cast<float>(uv.x()), static_cast<float>(uv.y()),
+                                          static_cast<float>(uv.width()),
+                                          static_cast<float>(uv.height())};
+        writeUniform(copyProgram, QStringLiteral("g_UvRect"), uvRect.data(), 4, &call.uniformData);
+        device->draw(call);
+        device->endPass();
+        return true;
+    }
+
+    /**
+     * @brief 执行一个图层上的全部 effect，返回链的最终输出。
+     * @param layerIndex 图层下标（目标池按它分槽）。
+     * @param prepared 已规划 effect 的图层。
+     * @param baseSize effect 目标的基础尺寸。
+     * @param timeMs 场景时间（毫秒）。
+     * @param out 成功时写入输出纹理与 uv。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool runEffects(qint32 layerIndex, const PreparedLayer& prepared, QSize baseSize, qint64 timeMs,
+                    LayerDrawInput* out, QString* error)
+    {
+        qint32 currentSlot = 0;
+        qint32 inputSlot = 0;
+        if (!drawLayerInto(*prepared.asset, EffectTargetKey{layerIndex, 0}, baseSize, timeMs,
+                           error))
+        {
+            return false;
+        }
+        TextureHandle currentTexture{};
+        {
+            const auto found = effectTargets.find(EffectTargetKey{layerIndex, 0});
+            if (found == effectTargets.end())
+            {
+                return false;
+            }
+            currentTexture = device->targetTexture(found->second.target.get());
+        }
+        for (const PreparedEffect& effect : std::as_const(prepared.effects))
+        {
+            const auto fboIndex = [&effect](const QString& name) -> qint32
+            {
+                for (qsizetype index = 0; index < effect.fbos.size(); ++index)
+                {
+                    if (effect.fbos.at(index).name == name)
+                    {
+                        return static_cast<qint32>(index);
+                    }
+                }
+                return -1;
+            };
+            for (const PreparedEffectPass& pass : std::as_const(effect.passes))
+            {
+                qint32 targetSlot = -1;
+                QSize passTargetSize = baseSize;
+                if (pass.plan.target.isEmpty())
+                {
+                    for (qint32 slot = 0; slot < kPingTargetCount; ++slot)
+                    {
+                        if (slot != currentSlot && slot != inputSlot)
+                        {
+                            targetSlot = slot;
+                            break;
+                        }
+                    }
+                    if (targetSlot < 0)
+                    {
+                        setError(error, QStringLiteral("effect 目标池没有空闲槽"));
+                        return false;
+                    }
+                }
+                else
+                {
+                    const qint32 index = fboIndex(pass.plan.target);
+                    if (index < 0)
+                    {
+                        continue;
+                    }
+                    targetSlot = kFboPoolSlotBase + index;
+                    passTargetSize = fboSize(baseSize, effect.fbos.at(index).scale);
+                }
+                PooledTarget* pooled =
+                    pooledTarget(EffectTargetKey{layerIndex, targetSlot}, passTargetSize, error);
+                if (pooled == nullptr ||
+                    !device->beginPass(pooled->target.get(), std::optional<QColor>()))
+                {
+                    setError(error, QStringLiteral("开始 effect pass 失败"));
+                    return false;
+                }
+                rhi::DrawCall call;
+                call.pipeline = pass.pipeline;
+                call.uniformData = pass.plan.baseUniforms;
+                writeEffectBuiltins(pass.plan.program, timeMs, passTargetSize, &call.uniformData);
+                for (qint32 slot = 0; slot < rhi::kMaxTextureSlots; ++slot)
+                {
+                    const EffectInput& input = pass.plan.inputs.at(static_cast<size_t>(slot));
+                    TextureHandle texture{};
+                    switch (input.kind)
+                    {
+                        case EffectInputKind::Previous:
+                            texture = currentTexture;
+                            break;
+                        case EffectInputKind::Current:
+                            texture = currentTexture;
+                            break;
+                        case EffectInputKind::Asset:
+                        {
+                            const TextureAsset* asset = pass.assets.at(static_cast<size_t>(slot));
+                            if (asset != nullptr && !asset->images.empty())
+                            {
+                                texture = asset->images.front().texture.get();
+                            }
+                            break;
+                        }
+                        case EffectInputKind::Fbo:
+                        {
+                            const qint32 boundIndex = fboIndex(input.fbo);
+                            if (boundIndex >= 0)
+                            {
+                                const auto found = effectTargets.find(
+                                    EffectTargetKey{layerIndex, kFboPoolSlotBase + boundIndex});
+                                if (found != effectTargets.end())
+                                {
+                                    texture = device->targetTexture(found->second.target.get());
+                                }
+                            }
+                            break;
+                        }
+                        case EffectInputKind::None:
+                        default:
+                            break;
+                    }
+                    call.textures[static_cast<size_t>(slot)] = texture;
+                }
+                device->draw(call);
+                device->endPass();
+                currentSlot = targetSlot;
+                inputSlot = currentSlot;
+                const auto found = effectTargets.find(EffectTargetKey{layerIndex, targetSlot});
+                if (found != effectTargets.end())
+                {
+                    currentTexture = device->targetTexture(found->second.target.get());
+                }
+            }
+        }
+        if (!currentTexture.isValid())
+        {
+            return false;
+        }
+        out->texture = currentTexture;
+        out->uv = QRectF(0.0, 0.0, 1.0, 1.0);
+        return true;
+    }
+};
 
 SceneRenderer::SceneRenderer() = default;
 
@@ -585,7 +1186,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
     for (const SceneLayer& layer : std::as_const(impl->graph.layers))
     {
         QString textureError;
-        const TextureAsset* asset = impl->loadTexture(layer.texturePath, &textureError);
+        const TextureAsset* asset = impl->loadTexture(layer.texturePath, false, &textureError);
         if (asset == nullptr)
         {
             qCWarning(lcSceneRenderer).noquote()
@@ -605,8 +1206,14 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
             prepared.layer.size = QSizeF(asset->images.front().imageSize);
         }
         impl->animated = impl->animated || !asset->frames.isEmpty();
+        if (!impl->prepareEffects(prepared, &textureError))
+        {
+            setError(error, QStringLiteral("图层 effect 准备失败：%1").arg(textureError));
+            return false;
+        }
         impl->layers.append(prepared);
     }
+    impl->animated = impl->animated || impl->effectsAnimated;
     if (impl->layers.isEmpty())
     {
         setError(error, QStringLiteral("场景的图层纹理全部无法加载"));
@@ -690,37 +1297,62 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
     }
 
     const QColor clear = impl.graph.clearEnabled ? impl.graph.clearColor : QColor(Qt::black);
+    // effect 链要各自开 pass，必须在主目标 pass 之外先跑完，结果留到主 pass 里贴图
+    QHash<qsizetype, LayerDrawInput> effectInputs;
+    for (qsizetype layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
+    {
+        const PreparedLayer& prepared = impl.layers.at(layerIndex);
+        if (prepared.effects.isEmpty())
+        {
+            continue;
+        }
+        LayerDrawInput input;
+        if (!impl.runEffects(static_cast<qint32>(layerIndex), prepared,
+                             effectTargetSize(prepared.layer.size), timeMs, &input, error))
+        {
+            return std::nullopt;
+        }
+        effectInputs.insert(layerIndex, input);
+    }
     if (!device.beginPass(impl.target.get(), clear))
     {
         setError(error, QStringLiteral("开始渲染 pass 失败"));
         return std::nullopt;
     }
     const QMatrix4x4 projection = coverProjection(QSizeF(impl.sceneSize), targetSize);
-    for (const PreparedLayer& prepared : std::as_const(impl.layers))
+    for (qsizetype layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
     {
+        const PreparedLayer& prepared = impl.layers.at(layerIndex);
         const SceneLayer& layer = prepared.layer;
         const TextureAsset& asset = *prepared.asset;
         const qint32 key = static_cast<qint32>(layer.blend);
         const rhi::ShaderProgram& program = impl.programs[key];
 
-        // 静态纹理取有效区域；GIF 取当前帧的子矩形
-        const UploadedImage* image = &asset.images.front();
-        QRectF uv(0.0, 0.0,
-                  static_cast<qreal>(image->imageSize.width()) / image->textureSize.width(),
-                  static_cast<qreal>(image->imageSize.height()) / image->textureSize.height());
-        const qsizetype frameIndex = animationFrameIndex(asset.frames, timeMs);
-        if (frameIndex >= 0)
+        // 有 effect 的图层用预先算好的链输出贴图；其余直接贴基础纹理
+        LayerDrawInput input;
+        if (effectInputs.contains(layerIndex))
         {
-            const format::TexFrame& frame = asset.frames.at(frameIndex);
-            if (frame.imageId >= 0 && static_cast<size_t>(frame.imageId) < asset.images.size())
-            {
-                image = &asset.images.at(static_cast<size_t>(frame.imageId));
-                const qreal width = image->textureSize.width();
-                const qreal height = image->textureSize.height();
-                uv = QRectF(frame.x / width, frame.y / height, frame.width / width,
-                            frame.height / height);
-            }
+            input = effectInputs.value(layerIndex);
         }
+        else
+        {
+            // 静态纹理取有效区域；GIF 取当前帧的子矩形
+            const UploadedImage* image = &asset.images.front();
+            QRectF uv = imageUv(*image);
+            const qsizetype frameIndex = animationFrameIndex(asset.frames, timeMs);
+            if (frameIndex >= 0)
+            {
+                const format::TexFrame& frame = asset.frames.at(frameIndex);
+                if (frame.imageId >= 0 && static_cast<size_t>(frame.imageId) < asset.images.size())
+                {
+                    image = &asset.images.at(static_cast<size_t>(frame.imageId));
+                    uv = frameUv(frame, *image);
+                }
+            }
+            input.texture = image->texture.get();
+            input.uv = uv;
+        }
+        const QRectF& uv = input.uv;
 
         QMatrix4x4 mvp = projection * layer.transform;
         mvp.scale(static_cast<float>(layer.size.width()), static_cast<float>(layer.size.height()),
@@ -734,7 +1366,7 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
 
         rhi::DrawCall call;
         call.pipeline = impl.pipelines.at(key).get();
-        call.textures[0] = image->texture.get();
+        call.textures[0] = input.texture;
         call.uniformData = QByteArray(program.uniformBlockBytes, '\0');
         // QMatrix4x4 按列主序存放，与 GLSL std140 的 mat4 默认布局一致
         writeUniform(program, QStringLiteral("g_ModelViewProjectionMatrix"), mvp.constData(), 16,
