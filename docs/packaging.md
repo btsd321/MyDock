@@ -30,6 +30,44 @@ wix extension add --global WixToolset.UI.wixext/4.0.4
 `scripts/package.ps1` 会检查 `wix --version` 是 4.x、并且 UI 扩展已安装；缺工具时给出
 上面的命令而不是让 cpack 报一句看不懂的错。只出 ZIP 时不需要 WiX（`-Format zip`）。
 
+## 2.1 代码签名（可选，默认自动）
+
+打包脚本会在配置了证书时自动签名，不需要每次手动跑 signtool。
+
+在 `.env` 里配置（`.env` 不入库，模板见 `.env.example`）：
+
+```dotenv
+MYDOCK_SIGN_THUMBPRINT=40FA68969C4BA90D99313E147560F86CFCAA787B
+# 可选；留空时自动查找 PATH 与 Windows Kits\10\bin\*\x64\signtool.exe
+MYDOCK_SIGNTOOL=
+```
+
+行为：
+
+- `build.ps1 -Preset release` 构建成功后签 `my_dock.exe`、`my_dock_widgets.exe`、
+  `my_dock_wallpaper.exe`；Debug 构建不签。
+- `package.ps1` 在整理 staging 之前再确认三个 exe 已签，**先签 exe 再压 ZIP**；
+  ZIP 本身不能签名，解压出来的 exe 才带签名。
+- `package.ps1` 在 cpack 生成 MSI、做完 MSI 语义校验后单独签 MSI，再计算
+  `SHA256SUMS.txt`。
+- `-NoSign` 可完全跳过自动签名（build.ps1 与 package.ps1 都支持）。
+- 未配置 `MYDOCK_SIGN_THUMBPRINT` 时只打一条警告并跳过，不阻塞普通开发构建。
+- 已由同一张证书签过且校验有效的文件会被跳过，避免 build.ps1 与 package.ps1
+  重复访问时间戳服务器；需要强制重签时用 `sign.ps1 -Force`。
+
+单独签名：
+
+```powershell
+.\scripts\sign.ps1 -Files .\build\release\my_dock.exe -Force
+.\scripts\sign.ps1 -Files .\dist\my_dock-0.1.0-win64.msi
+```
+
+`sign.ps1` 使用 SHA-256 摘要和 RFC3161 时间戳，签完立即
+`signtool verify /pa /q` 校验，失败会中止脚本。重建 exe/MSI 会覆盖签名，必须重新签。
+
+自签名证书只能让安装了该根证书的电脑信任；公开分发仍需 CA 签发的代码签名证书。
+证书私钥与 PFX 密码不得提交到仓库或写进 `.env`；`.env` 只放指纹。
+
 ## 3 用法
 
 ```powershell

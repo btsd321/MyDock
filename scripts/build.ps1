@@ -25,6 +25,10 @@
 .PARAMETER StopRunning
     End a running my_dock / my_dock_widgets before building.
 
+.PARAMETER NoSign
+    Skip automatic code signing after a successful release build.
+    Release builds sign the three executables when .env sets MYDOCK_SIGN_THUMBPRINT.
+
 .EXAMPLE
     .\scripts\build.ps1
     .\scripts\build.ps1 -Preset release -Test
@@ -37,7 +41,8 @@ param(
     [switch]$Test,
     [switch]$Run,
     [switch]$Clean,
-    [switch]$StopRunning
+    [switch]$StopRunning,
+    [switch]$NoSign
 )
 
 $ErrorActionPreference = 'Stop'
@@ -103,6 +108,22 @@ if ($Test)
     Write-Host "[build] running tests"
     & $ctest --preset $Preset --output-on-failure
     if ($LASTEXITCODE -ne 0) { throw "tests failed with exit code $LASTEXITCODE" }
+}
+
+# Release 产物自动签名：只在 .env 配置了指纹时执行；Debug 不签（调试 CRT 不可分发）。
+# 测试跑完再签，测试失败时不必浪费时间访问时间戳服务器。
+if (-not $NoSign -and $Preset -eq 'release')
+{
+    if ([string]::IsNullOrWhiteSpace($env:MYDOCK_SIGN_THUMBPRINT))
+    {
+        Write-Warning '[build] MYDOCK_SIGN_THUMBPRINT 未设置，release 产物不签名；不需要签名时忽略此提示'
+    }
+    else
+    {
+        $signFiles = @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe') |
+            ForEach-Object { Join-Path $buildDir $_ }
+        & (Join-Path $PSScriptRoot 'sign.ps1') -Files $signFiles
+    }
 }
 
 $exe = Join-Path $buildDir 'my_dock.exe'
