@@ -72,6 +72,12 @@ public:
 
     /// @brief 右键菜单开合。
     void setContextMenuOpen(bool open);
+    /// @brief 文件夹列表菜单（FolderMenu）开合。
+    /// @param open true 表示菜单展开中。
+    /// @note 与右键菜单同样「打开期间不自动隐藏」：在列表菜单的「选择状态」下指针会移到
+    ///       别的 dock 图标上去点它，此时 dock 滑走会把菜单留在空处。打开时会顺带撤销
+    ///       已经排队的隐藏。
+    void setFolderMenuOpen(bool open);
     /// @brief 条目按下状态（按下开始 / 结束）。
     void setPressActive(bool active);
     /// @brief 记录「这次隐藏是用户主动要求的」。
@@ -127,6 +133,7 @@ private:
     bool m_doNotDisturb{false};        ///< 免打扰
     bool m_userHidden{false};          ///< 用户主动隐藏
     bool m_contextMenuOpen{false};     ///< 右键菜单打开中
+    bool m_folderMenuOpen{false};      ///< 文件夹列表菜单打开中
     bool m_externalDragActive{false};  ///< 外部拖拽压在 dock 上（拖放期间不隐藏）
 };
 }  // namespace my_dock::ui

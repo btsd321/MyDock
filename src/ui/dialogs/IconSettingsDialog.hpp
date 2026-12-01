@@ -19,6 +19,7 @@
 #include <QDialog>
 #include <QPoint>
 #include <QString>
+#include <QStringList>
 
 #include "core/DockItem.hpp"
 #include "render/Skin.hpp"
@@ -44,6 +45,19 @@ enum class IconFileKind
     ShellIcon,  ///< 非图片，但能由 shell 提取图标（exe / dll / lnk / url / msc / cpl …）
     Rejected,   ///< 既解不出像素、也不是 shell 图标源：接受它只会得到通用文件图标
 };
+
+/**
+ * @brief 图片类候选图标的后缀（不带点，小写）。
+ * @return 后缀列表；文件选择框的过滤器、校验提示与 `classifyIconFile()` 共用这一份。
+ * @note 供其它需要「选图标」的对话框复用，避免各自维护一份会漂移的后缀表。
+ */
+QStringList imageSuffixes();
+
+/**
+ * @brief 非图片、但 shell 能提取专属图标的后缀（不带点，小写）。
+ * @return 后缀列表；过滤器、白名单与提示文案都从这一份派生。
+ */
+QStringList shellIconSuffixes();
 
 /**
  * @brief 判定候选图标文件属于哪一类。

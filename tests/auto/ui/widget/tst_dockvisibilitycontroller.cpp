@@ -39,6 +39,9 @@ private slots:
     /// 菜单打开与条目按下都会取消已排队的隐藏
     void menuAndPress_cancelPending();
 
+    /// 列表菜单打开期间不排队隐藏、并取消已排队的那次；关闭后恢复可排队
+    void folderMenu_blocksAndCancelsPending();
+
     /// 免打扰 / 用户主动隐藏期间不再排队隐藏
     void doNotDisturb_blocksScheduling();
 
@@ -154,6 +157,33 @@ void DockVisibilityTest::menuAndPress_cancelPending()
     controller.setPressActive(true);
     QTest::qWait(40);
     QCOMPARE(spy.count(), 0);
+}
+
+void DockVisibilityTest::folderMenu_blocksAndCancelsPending()
+{
+    DockVisibilityController controller;
+    controller.setHideDelayMs(10);
+    QSignalSpy spy(&controller, &DockVisibilityController::hideTimerFired);
+
+    // 打开列表菜单：撤销已排队的隐藏，且不再排队
+    QVERIFY(controller.scheduleHide());
+    controller.setFolderMenuOpen(true);
+    QTest::qWait(40);
+    QCOMPARE(spy.count(), 0);
+    QVERIFY(!controller.isHidePending());
+    QVERIFY(!controller.shouldScheduleHide());
+    QVERIFY(!controller.scheduleHide());
+
+    // 再打开一条普通右键菜单也不影响：两条判据互不依赖
+    controller.setContextMenuOpen(true);
+    controller.setContextMenuOpen(false);
+    QVERIFY(!controller.shouldScheduleHide());
+
+    // 收起列表菜单后恢复可排队
+    controller.setFolderMenuOpen(false);
+    QVERIFY(controller.shouldScheduleHide());
+    QVERIFY(controller.scheduleHide());
+    QTRY_COMPARE(spy.count(), 1);
 }
 
 void DockVisibilityTest::doNotDisturb_blocksScheduling()

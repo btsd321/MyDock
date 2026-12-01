@@ -582,6 +582,12 @@ private slots:
     void folderMenuDrop_targetsFolderById();
 
     /**
+     * @brief
+     * 点列表菜单图标进入选择状态：放大归零、位置固定、别的图标不放大；再点一次收起并恢复放大。
+     */
+    void folderMenu_togglesAndFreezesMagnify();
+
+    /**
      * @brief Alt+I 经假桌面操作切换：隐藏写标记、显示删标记，不碰真实桌面与注册表。
      */
     void toggleDesktopIcons_tracksMarkerWithFakeOps();
@@ -2205,6 +2211,83 @@ void DockWindowTest::folderMenuDrop_targetsFolderById()
     QCOMPARE(childCountOf(QStringLiteral("folder-c")), qsizetype(0));
     QCOMPARE(childCountOf(QStringLiteral("folder-b")), qsizetype(0));
 }
+
+void DockWindowTest::folderMenu_togglesAndFreezesMagnify()
+{
+    my_dock::core::DockItem folder;
+    folder.id = QStringLiteral("menu");
+    folder.name = QStringLiteral("列表菜单");
+    folder.itemClass = my_dock::core::ItemClass::Folder;
+    my_dock::core::DockChildItem child;
+    child.id = QStringLiteral("menu-child");
+    child.name = QStringLiteral("子项");
+    child.target = QStringLiteral("C:/__my_dock_missing__/child.exe");
+    folder.children.append(child);
+
+    my_dock::core::DockItem app;
+    app.id = QStringLiteral("plain-app");
+    app.name = QStringLiteral("缺失应用");
+    app.itemClass = my_dock::core::ItemClass::App;
+    // 不存在的目标：万一被误启动也只是 openUrl 失败，不会在测试机上拉起程序
+    app.target = QStringLiteral("C:/__my_dock_missing__/app.exe");
+
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setItems(window, {folder, app});
+    applyDropBaseline(window);
+    window.show();
+    if (!QTest::qWaitForWindowExposed(&window))
+    {
+        QSKIP("window could not be exposed on this session");
+    }
+
+    const auto clickIcon = [&window](qsizetype index)
+    {
+        const QPointF center = DockWindowTestApi::iconRect(window, index).center();
+        const QPointF global = window.mapToGlobal(center.toPoint());
+        QMouseEvent press(QEvent::MouseButtonPress, center, global, Qt::LeftButton, Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(&window, &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, center, global, Qt::LeftButton,
+                            Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &release);
+    };
+
+    // 先把悬停放大拉起来，证明「展开后被归零」不是本来就没放大
+    sendMouseMove(window, DockWindowTestApi::iconRect(window, 0).center());
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.5, 2000);
+
+    clickIcon(0);
+    QVERIFY2(findFolderMenu() != nullptr, "点击带子项的 Folder 必须展开列表菜单");
+    // 展开瞬间放大归零：图标回到静止尺寸，位置固定
+    QCOMPARE(DockWindowTestApi::animator(window).amount(), 0.0);
+    const QRect frozenFolderRect = DockWindowTestApi::iconRect(window, 0);
+    const QRect frozenAppRect = DockWindowTestApi::iconRect(window, 1);
+
+    // 指针移到另一个图标上（选择状态下允许点它）：不放大、位置也不动
+    sendMouseMove(window, frozenAppRect.center());
+    QTest::qWait(200);
+    QVERIFY2(DockWindowTestApi::animator(window).amount() < 0.05,
+             "列表菜单展开期间不得放大其他图标");
+    QCOMPARE(DockWindowTestApi::iconRect(window, 0), frozenFolderRect);
+    QCOMPARE(DockWindowTestApi::iconRect(window, 1), frozenAppRect);
+
+    // 再点一次同一个图标：退出选择状态并收起菜单
+    clickIcon(0);
+    QVERIFY2(findFolderMenu() == nullptr, "再点一次列表菜单图标必须收起");
+
+    // 退出后放大恢复：移到别的图标上重新放大
+    sendMouseMove(window, DockWindowTestApi::iconRect(window, 1).center());
+    QTRY_VERIFY_WITH_TIMEOUT(DockWindowTestApi::animator(window).amount() > 0.5, 2000);
+
+    // 再打开一次，然后直接隐藏 dock：菜单必须跟着收起（不留在屏幕上）
+    clickIcon(0);
+    QVERIFY2(findFolderMenu() != nullptr, "再次点击仍应展开列表菜单");
+    DockWindowTestApi::hideDock(window);
+    QVERIFY2(findFolderMenu() == nullptr, "隐藏 dock 必须顺带收起列表菜单");
+    QVERIFY(DockWindowTestApi::dockHidden(window));
+}
+
 namespace
 {
 /**

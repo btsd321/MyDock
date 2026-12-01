@@ -89,6 +89,16 @@ void DockVisibilityController::setContextMenuOpen(bool open)
     }
 }
 
+void DockVisibilityController::setFolderMenuOpen(bool open)
+{
+    m_folderMenuOpen = open;
+    if (open)
+    {
+        // 列表菜单展开时 dock 必须留在屏幕上：指针要能在别的图标上点选
+        cancelHide();
+    }
+}
+
 void DockVisibilityController::setPressActive(bool active)
 {
     // 只保留「按下开始就撤掉已排的隐藏」这一条语义；按下状态本身不再参与谓词判断，
@@ -121,8 +131,8 @@ bool DockVisibilityController::shouldScheduleHide() const
     // 关掉自动隐藏、已经隐藏、菜单打开、外部拖拽压着或尺寸尚未初始化时都不排队。
     // 条目按下不在这里判：按下开始时会 cancelHide()（见 setPressActive），
     // 而所有 scheduleHide() 的调用点都在 endPress() 之后，再放一条只会是死条件
-    return m_autoHide && !m_hidden && !m_contextMenuOpen && !m_externalDragActive &&
-           m_geometryReady;
+    return m_autoHide && !m_hidden && !m_contextMenuOpen && !m_folderMenuOpen &&
+           !m_externalDragActive && m_geometryReady;
 }
 
 bool DockVisibilityController::scheduleHide()
