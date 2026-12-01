@@ -181,6 +181,12 @@ struct LaunchPadWindowTestApi
         return window.m_backdrop.key();
     }
 
+    /// @brief 当前纯色背景颜色（不是纯色来源时无效）。
+    static QColor solidBackdropColor(const LaunchPadWindow& window)
+    {
+        return window.m_solidBackdrop;
+    }
+
     // ---- 动态背景 ----
 
     /**

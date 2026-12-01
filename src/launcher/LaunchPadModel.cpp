@@ -1,14 +1,15 @@
 /**
  * @file   LaunchPadModel.cpp
- * @brief  启动台数据层实现：索引扫描、关键词过滤与排名。
+ * @brief  启动台数据层实现：索引扫描、关键词过滤、排名与外观设置归一化。
  *
  * @details
- * 职责分三段：
+ * 职责分四段：
  * - 索引：扫描开始菜单（递归）、桌面（单层）与 PATH（单层 *.exe），
  *   生成 LaunchEntry 并按「启动次数降序、名称升序」排序。
  * - 过滤：按「完全匹配 > 前缀 > 首字母缩写/拼音 > 子串」四档打分，
  *   同档再按启动次数与名称排序，保证结果稳定可测。
  * - 排名：过滤结果按四档相关性排序，同档再按启动次数与名称，保证顺序稳定可测。
+ * - 设置归一化：钳制图标 / 网格 / 背景数值，校验背景来源枚举与纯色 `#rrggbb`。
  *
  * @note
  * - 本文件只依赖 QtCore，不引入 Widgets / Win32：`.lnk` 与 `.url` 的显示名
@@ -639,6 +640,108 @@ bool matchesWordPrefixes(const QStringList& queryWords, const QStringList& nameW
 }
 }  // namespace
 
+/**
+ * @brief 纯色背景的默认颜色。
+ * @return 小写 `#12141a`。
+ */
+QString defaultBackgroundColor()
+{
+    return QStringLiteral("#12141a");
+}
+
+/**
+ * @brief 把颜色文本规范化为小写 `#rrggbb`。
+ * @param color 用户输入或配置里的颜色文本，允许带一个前导 `#`。
+ * @return 合法时返回小写 `#rrggbb`；长度或字符不合法时返回空串。
+ * @note 逐字符校验而不是正则：这里只接受 ASCII 的 0-9a-f，`QChar::digitValue()` 会
+ *       把非 ASCII 数字也算进去；正则则每次调用都要构造匹配器。
+ */
+QString normalizeBackgroundColor(const QString& color)
+{
+    QString text = color.trimmed();
+    if (text.startsWith(QLatin1Char('#')))
+    {
+        text.remove(0, 1);
+    }
+    if (text.size() != 6)
+    {
+        return {};
+    }
+    QString normalized;
+    normalized.reserve(7);
+    normalized += QLatin1Char('#');
+    for (const QChar character : text)
+    {
+        const ushort code = character.unicode();
+        if (code >= static_cast<ushort>('0') && code <= static_cast<ushort>('9'))
+        {
+            normalized += QLatin1Char(static_cast<char>(code));
+        }
+        else if (code >= static_cast<ushort>('a') && code <= static_cast<ushort>('f'))
+        {
+            normalized += QLatin1Char(static_cast<char>(code));
+        }
+        else if (code >= static_cast<ushort>('A') && code <= static_cast<ushort>('F'))
+        {
+            normalized += QLatin1Char(
+                static_cast<char>(code - static_cast<ushort>('A') + static_cast<ushort>('a')));
+        }
+        else
+        {
+            return {};
+        }
+    }
+    return normalized;
+}
+
+/**
+ * @brief 背景来源转 JSON 字符串。
+ * @param source 背景来源。
+ * @return `system` / `solid` / `wallpaperEngine` / `image`；越界枚举按 `system`。
+ */
+QString backgroundSourceToString(LaunchPadBackgroundSource source)
+{
+    switch (source)
+    {
+        case LaunchPadBackgroundSource::SystemWallpaper:
+            return QStringLiteral("system");
+        case LaunchPadBackgroundSource::SolidColor:
+            return QStringLiteral("solid");
+        case LaunchPadBackgroundSource::WallpaperEngine:
+            return QStringLiteral("wallpaperEngine");
+        case LaunchPadBackgroundSource::CustomImage:
+            return QStringLiteral("image");
+    }
+    return QStringLiteral("system");
+}
+
+/**
+ * @brief 把 JSON 字符串转成背景来源。
+ * @param text JSON 里的字符串值。
+ * @return 合法时返回来源；未知值返回 `std::nullopt`。
+ */
+std::optional<LaunchPadBackgroundSource> parseBackgroundSource(const QString& text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.compare(QStringLiteral("system"), Qt::CaseInsensitive) == 0)
+    {
+        return LaunchPadBackgroundSource::SystemWallpaper;
+    }
+    if (trimmed.compare(QStringLiteral("solid"), Qt::CaseInsensitive) == 0)
+    {
+        return LaunchPadBackgroundSource::SolidColor;
+    }
+    if (trimmed.compare(QStringLiteral("wallpaperEngine"), Qt::CaseInsensitive) == 0)
+    {
+        return LaunchPadBackgroundSource::WallpaperEngine;
+    }
+    if (trimmed.compare(QStringLiteral("image"), Qt::CaseInsensitive) == 0)
+    {
+        return LaunchPadBackgroundSource::CustomImage;
+    }
+    return std::nullopt;
+}
+
 LaunchPadSettings clampLaunchPadSettings(const LaunchPadSettings& settings)
 {
     LaunchPadSettings clamped = settings;
@@ -650,6 +753,21 @@ LaunchPadSettings clampLaunchPadSettings(const LaunchPadSettings& settings)
         qBound<qint32>(kMinBackgroundBlur, clamped.backgroundBlur, kMaxBackgroundBlur);
     clamped.backgroundOpacity =
         qBound<qint32>(kMinBackgroundOpacity, clamped.backgroundOpacity, kMaxBackgroundOpacity);
+
+    // 颜色只认 #RRGGBB：非法值退回默认色，避免绘制层拿到无法解析的字符串。
+    const QString normalizedColor = normalizeBackgroundColor(clamped.backgroundColor);
+    clamped.backgroundColor =
+        normalizedColor.isEmpty() ? defaultBackgroundColor() : normalizedColor;
+
+    // 枚举值可能是配置里强转出来的越界整数：越界按默认来源处理。
+    const auto sourceValue = static_cast<qint32>(clamped.backgroundSource);
+    if (sourceValue < static_cast<qint32>(LaunchPadBackgroundSource::SystemWallpaper) ||
+        sourceValue > static_cast<qint32>(LaunchPadBackgroundSource::CustomImage))
+    {
+        clamped.backgroundSource = LaunchPadBackgroundSource::SystemWallpaper;
+    }
+    // 指定图片允许暂时为空路径：用户可能刚点「图片」还没挑文件，解析层会回退到
+    // Wallpaper Engine / 系统壁纸，不在数据层把用户刚选的来源改掉。
     return clamped;
 }
 

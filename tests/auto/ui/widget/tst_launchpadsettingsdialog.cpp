@@ -16,22 +16,24 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStyle>
 #include <QStyleOptionSpinBox>
 #include <QtTest>
 
 #include "launcher/LaunchPadModel.hpp"
 #include "render/SkinLoader.hpp"
+#include "ui/common/SegmentedControl.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
 
 namespace
 {
 using my_dock::launcher::kDefaultAreaPercent;
 using my_dock::launcher::kDefaultBackgroundOpacity;
+using my_dock::launcher::LaunchPadBackgroundSource;
 using my_dock::launcher::LaunchPadSettings;
 namespace launcher = my_dock::launcher;
 
@@ -47,9 +49,25 @@ LaunchPadSettings makeCustomSettings()
     // 槽位倍率必须也偏离默认值（默认 200），否则「回填 cellSizeSpin」这条路径测不到
     settings.cellSizePercent = 150;
     settings.showNames = false;
+    settings.backgroundSource = LaunchPadBackgroundSource::CustomImage;
+    settings.backgroundColor = QStringLiteral("#336699");
     settings.backgroundPath = QStringLiteral("C:/wallpapers/deep-space.png");
     settings.backgroundBlur = 42;
     settings.backgroundOpacity = 35;
+    return settings;
+}
+
+/**
+ * @brief 造一份纯色设置。
+ * @return 来源为纯色、颜色与模糊/不透明度都非默认。
+ */
+LaunchPadSettings makeSolidSettings()
+{
+    LaunchPadSettings settings;
+    settings.backgroundSource = LaunchPadBackgroundSource::SolidColor;
+    settings.backgroundColor = QStringLiteral("#abcdef");
+    settings.backgroundBlur = 55;
+    settings.backgroundOpacity = 70;
     return settings;
 }
 
@@ -65,6 +83,8 @@ bool sameSettings(const LaunchPadSettings& left, const LaunchPadSettings& right)
 {
     return left.areaPercent == right.areaPercent && left.iconSize == right.iconSize &&
            left.cellSizePercent == right.cellSizePercent && left.showNames == right.showNames &&
+           left.backgroundSource == right.backgroundSource &&
+           left.backgroundColor == right.backgroundColor &&
            left.backgroundPath == right.backgroundPath &&
            left.backgroundBlur == right.backgroundBlur &&
            left.backgroundOpacity == right.backgroundOpacity;
@@ -155,9 +175,14 @@ private slots:
     void backgroundOpacity_updatesSettingsAndEmits();
 
     /**
-     * @brief 背景来源单选：指定图片时路径行可用，跟随系统时清空路径并禁用。
+     * @brief 背景来源切换：页面跟着换，路径保留，模糊只在纯色时禁用。
      */
-    void backgroundRadio_togglesPathEditing();
+    void backgroundSource_switchesPageAndKeepsPath();
+
+    /**
+     * @brief 纯色页：合法十六进制写回设置，非法输入失焦后恢复上一个合法值。
+     */
+    void solidSource_acceptsColorAndRejectsInvalid();
 
     /**
      * @brief 恢复默认：所有字段回到默认值，且只发一次信号。
@@ -200,12 +225,17 @@ void LaunchPadSettingsDialogTest::initialControls_matchInput()
     QCOMPARE(findByName<QLabel>(&dialog, "opacityValueLabel")->text(),
              QStringLiteral("%1%").arg(input.backgroundOpacity));
 
-    // 路径非空 → 单选应停在「指定图片」，路径行可用且显示回填后的路径
-    QVERIFY2(findByName<QRadioButton>(&dialog, "backgroundCustomRadio")->isChecked(),
-             "non-empty backgroundPath must select the custom wallpaper radio");
+    // 指定图片 → 选择器停在第 4 段、页面是图片页；路径行可用且显示回填后的路径
+    auto* source = findByName<my_dock::ui::SegmentedControl>(&dialog, "backgroundSourceControl");
+    auto* stack = findByName<QStackedWidget>(&dialog, "backgroundSourceStack");
+    QVERIFY(source != nullptr && stack != nullptr);
+    QCOMPARE(source->currentIndex(), static_cast<qint32>(LaunchPadBackgroundSource::CustomImage));
+    QCOMPARE(stack->currentIndex(), 3);
     QVERIFY(findByName<QLineEdit>(&dialog, "backgroundPathEdit")->isEnabled());
     QCOMPARE(findByName<QLineEdit>(&dialog, "backgroundPathEdit")->text(),
              QDir::toNativeSeparators(input.backgroundPath));
+    QCOMPARE(findByName<QLineEdit>(&dialog, "backgroundColorEdit")->text(), input.backgroundColor);
+    QVERIFY(findByName<QSlider>(&dialog, "blurSlider")->isEnabled());
 }
 
 void LaunchPadSettingsDialogTest::areaChange_updatesSettingsAndEmits()
@@ -264,7 +294,7 @@ void LaunchPadSettingsDialogTest::backgroundOpacity_updatesSettingsAndEmits()
     QCOMPARE(readout->text(), QStringLiteral("40%"));
 }
 
-void LaunchPadSettingsDialogTest::backgroundRadio_togglesPathEditing()
+void LaunchPadSettingsDialogTest::backgroundSource_switchesPageAndKeepsPath()
 {
     if (qEnvironmentVariableIsEmpty("MYDOCK_GUI_TESTS"))
     {
@@ -272,31 +302,84 @@ void LaunchPadSettingsDialogTest::backgroundRadio_togglesPathEditing()
     }
 
     my_dock::ui::LaunchPadSettingsDialog dialog(LaunchPadSettings(), defaultSkin(), nullptr);
-    QRadioButton* follow = findByName<QRadioButton>(&dialog, "backgroundFollowRadio");
-    QRadioButton* custom = findByName<QRadioButton>(&dialog, "backgroundCustomRadio");
+    auto* source = findByName<my_dock::ui::SegmentedControl>(&dialog, "backgroundSourceControl");
+    auto* stack = findByName<QStackedWidget>(&dialog, "backgroundSourceStack");
     QLineEdit* pathEdit = findByName<QLineEdit>(&dialog, "backgroundPathEdit");
     QPushButton* browse = findByName<QPushButton>(&dialog, "backgroundBrowseButton");
-    QVERIFY(follow != nullptr && custom != nullptr && pathEdit != nullptr && browse != nullptr);
+    QSlider* blur = findByName<QSlider>(&dialog, "blurSlider");
+    QLineEdit* colorEdit = findByName<QLineEdit>(&dialog, "backgroundColorEdit");
+    QVERIFY(source != nullptr && stack != nullptr && pathEdit != nullptr && browse != nullptr &&
+            blur != nullptr && colorEdit != nullptr);
 
-    // 空路径 = 跟随系统壁纸
-    QVERIFY(follow->isChecked());
-    QVERIFY2(!pathEdit->isEnabled(), "path row must be disabled while following the system");
-    QVERIFY2(!browse->isEnabled(), "browse button must be disabled while following the system");
+    // 默认系统壁纸：图片路径与颜色控件都不可用，模糊可用
+    QCOMPARE(source->currentIndex(),
+             static_cast<qint32>(LaunchPadBackgroundSource::SystemWallpaper));
+    QCOMPARE(stack->currentIndex(), 0);
+    QVERIFY(!pathEdit->isEnabled());
+    QVERIFY(!browse->isEnabled());
+    QVERIFY(!colorEdit->isEnabled());
+    QVERIFY(blur->isEnabled());
 
-    custom->setChecked(true);
-    QVERIFY2(pathEdit->isEnabled(), "path row must be enabled for a custom wallpaper");
-    QVERIFY2(browse->isEnabled(), "browse button must be enabled for a custom wallpaper");
-
-    // 用例不弹文件选择框：直接写回路径，走的是同一根 textChanged 入口
+    // 切到图片：路径行可用；写回路径后设置同步
+    source->setCurrentIndex(static_cast<qint32>(LaunchPadBackgroundSource::CustomImage));
+    QCOMPARE(stack->currentIndex(), 3);
+    QVERIFY(pathEdit->isEnabled());
+    QVERIFY(browse->isEnabled());
     const QString picked = QStringLiteral("D:/wallpapers/dock.png");
     pathEdit->setText(picked);
     QCOMPARE(dialog.editedSettings().backgroundPath, picked);
 
-    follow->setChecked(true);
-    QVERIFY2(dialog.editedSettings().backgroundPath.isEmpty(),
-             "switching back to the system wallpaper must clear backgroundPath");
-    QVERIFY2(!pathEdit->isEnabled(), "path row must be disabled again");
-    QVERIFY2(!browse->isEnabled(), "browse button must be disabled again");
+    // 切到纯色：模糊禁用、颜色控件可用，但路径值保留
+    source->setCurrentIndex(static_cast<qint32>(LaunchPadBackgroundSource::SolidColor));
+    QCOMPARE(stack->currentIndex(), 1);
+    QVERIFY(!blur->isEnabled());
+    QVERIFY(colorEdit->isEnabled());
+    QVERIFY2(dialog.editedSettings().backgroundPath == picked,
+             "switching away from image must keep the last path for switching back");
+
+    // 切回图片：路径仍在，输入框重新可用
+    source->setCurrentIndex(static_cast<qint32>(LaunchPadBackgroundSource::CustomImage));
+    QCOMPARE(pathEdit->text(), picked);
+    QVERIFY(pathEdit->isEnabled());
+    QVERIFY(blur->isEnabled());
+}
+
+void LaunchPadSettingsDialogTest::solidSource_acceptsColorAndRejectsInvalid()
+{
+    if (qEnvironmentVariableIsEmpty("MYDOCK_GUI_TESTS"))
+    {
+        QSKIP("GUI 用例需要 MYDOCK_GUI_TESTS=1");
+    }
+
+    my_dock::ui::LaunchPadSettingsDialog dialog(makeSolidSettings(), defaultSkin(), nullptr);
+    dialog.show();
+    QTRY_VERIFY(dialog.isVisible());
+    auto* source = findByName<my_dock::ui::SegmentedControl>(&dialog, "backgroundSourceControl");
+    auto* stack = findByName<QStackedWidget>(&dialog, "backgroundSourceStack");
+    QLineEdit* colorEdit = findByName<QLineEdit>(&dialog, "backgroundColorEdit");
+    QSlider* blur = findByName<QSlider>(&dialog, "blurSlider");
+    QVERIFY(source != nullptr && stack != nullptr && colorEdit != nullptr && blur != nullptr);
+    QCOMPARE(source->currentIndex(), static_cast<qint32>(LaunchPadBackgroundSource::SolidColor));
+    QCOMPARE(stack->currentIndex(), 1);
+    QCOMPARE(colorEdit->text(), QStringLiteral("#abcdef"));
+    QVERIFY(!blur->isEnabled());
+    // 模糊滑杆保留原值，切回其它来源后恢复
+    QCOMPARE(blur->value(), 55);
+
+    colorEdit->selectAll();
+    QTest::keyClicks(colorEdit, QStringLiteral("#112233"));
+    QCOMPARE(dialog.editedSettings().backgroundColor, QStringLiteral("#112233"));
+
+    // 非法输入：失焦后恢复上一个合法值，不改设置
+    colorEdit->setText(QStringLiteral("#xyz"));
+    QTest::keyClick(colorEdit, Qt::Key_Return);
+    QCOMPARE(colorEdit->text(), QStringLiteral("#112233"));
+    QCOMPARE(dialog.editedSettings().backgroundColor, QStringLiteral("#112233"));
+
+    // 切到系统壁纸：模糊恢复可用
+    source->setCurrentIndex(static_cast<qint32>(LaunchPadBackgroundSource::SystemWallpaper));
+    QVERIFY(blur->isEnabled());
+    QCOMPARE(blur->value(), 55);
 }
 
 void LaunchPadSettingsDialogTest::resetToDefaults_restoresDefaults()
@@ -320,6 +403,8 @@ void LaunchPadSettingsDialogTest::resetToDefaults_restoresDefaults()
     QCOMPARE(emitted.iconSize, 72);
     QCOMPARE(emitted.cellSizePercent, 200);
     QCOMPARE(emitted.showNames, true);
+    QCOMPARE(emitted.backgroundSource, LaunchPadBackgroundSource::SystemWallpaper);
+    QCOMPARE(emitted.backgroundColor, launcher::defaultBackgroundColor());
     QVERIFY(emitted.backgroundPath.isEmpty());
     QCOMPARE(emitted.backgroundBlur, launcher::kMinBackgroundBlur);
     QCOMPARE(emitted.backgroundOpacity, kDefaultBackgroundOpacity);
@@ -332,9 +417,16 @@ void LaunchPadSettingsDialogTest::resetToDefaults_restoresDefaults()
     QCOMPARE(findByName<QSlider>(&dialog, "blurSlider")->value(), launcher::kMinBackgroundBlur);
     QCOMPARE(findByName<QSlider>(&dialog, "backgroundOpacitySlider")->value(),
              kDefaultBackgroundOpacity);
-    QVERIFY(findByName<QRadioButton>(&dialog, "backgroundFollowRadio")->isChecked());
+    QCOMPARE(findByName<my_dock::ui::SegmentedControl>(&dialog, "backgroundSourceControl")
+                 ->currentIndex(),
+             0);
+    QCOMPARE(findByName<QStackedWidget>(&dialog, "backgroundSourceStack")->currentIndex(), 0);
+    QVERIFY(findByName<QSlider>(&dialog, "blurSlider")->isEnabled());
+    QVERIFY(!findByName<QLineEdit>(&dialog, "backgroundColorEdit")->isEnabled());
     QVERIFY(!findByName<QLineEdit>(&dialog, "backgroundPathEdit")->isEnabled());
     QCOMPARE(findByName<QLineEdit>(&dialog, "backgroundPathEdit")->text(), QString());
+    QCOMPARE(findByName<QLineEdit>(&dialog, "backgroundColorEdit")->text(),
+             launcher::defaultBackgroundColor());
 }
 
 void LaunchPadSettingsDialogTest::closeButtons_closeDialog()

@@ -66,6 +66,35 @@ void applyMenuChrome(QMenu& menu);
 QColor menuTextColor(const render::SkinSpec& skin);
 
 /**
+ * @brief 弹出面板的强调色（已按皮肤透明度折算）。
+ * @param skin 当前生效的皮肤。
+ * @return 一定有效的强调色；皮肤 `selection` 饱和度过低时退回中性蓝。
+ * @note 供设置面板的来源卡片描边、焦点框等使用，避免在对话框里另算一套颜色。
+ */
+QColor panelAccentColor(const render::SkinSpec& skin);
+
+/**
+ * @brief 弹出面板的控件底色（已按皮肤透明度折算）。
+ * @param skin 当前生效的皮肤。
+ * @return 一定有效的底色。
+ */
+QColor panelSurfaceColor(const render::SkinSpec& skin);
+
+/**
+ * @brief 弹出面板的控件悬停底色（已按皮肤透明度折算）。
+ * @param skin 当前生效的皮肤。
+ * @return 一定有效的悬停色。
+ */
+QColor panelSurfaceHoverColor(const render::SkinSpec& skin);
+
+/**
+ * @brief 弹出面板的次要文字色（已按皮肤透明度折算）。
+ * @param skin 当前生效的皮肤。
+ * @return 一定有效的次要文字色。
+ */
+QColor panelTextDimColor(const render::SkinSpec& skin);
+
+/**
  * @brief 由皮肤生成右键菜单样式表。
  *
  * @param skin 当前生效的皮肤。

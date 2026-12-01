@@ -16,6 +16,7 @@
 
 #include "wallpaper/BackdropResolver.hpp"
 
+using my_dock::wallpaper::BackdropPreference;
 using my_dock::wallpaper::BackdropProbes;
 using my_dock::wallpaper::BackdropRequest;
 using my_dock::wallpaper::ImageSource;
@@ -31,6 +32,18 @@ namespace
 const QString kInstallDir = QStringLiteral("E:/we");
 /// 假创意工坊项目目录。
 const QString kProjectDir = QStringLiteral("E:/ws/431960/123");
+
+/**
+ * @brief 造一个「Wallpaper Engine 优先」的请求。
+ * @return 偏好为 WE、未指定自定义路径的请求。
+ * @note 旧用例默认走「自定义 → WE → 系统」链；新 API 必须显式给出偏好。
+ */
+BackdropRequest weRequest()
+{
+    BackdropRequest request;
+    request.preference = BackdropPreference::WallpaperEngine;
+    return request;
+}
 
 /**
  * @brief 内存里的假环境：文件内容表 + 普通文件集合 + 各项开关。
@@ -143,6 +156,9 @@ class BackdropResolverTest : public QObject
 private slots:
     void custom_existing_winsOverEverything();
     void custom_missing_fallsThrough();
+    void custom_missing_fallsThroughToWe();
+    void systemPreference_ignoresWallpaperEngine();
+    void invalidPreference_fallsBackToSystem();
     void we_video_returnsVideoSource();
     void we_scenePkg_returnsSceneWithPkg();
     void we_looseScene_returnsSceneWithoutPkg();
@@ -174,6 +190,7 @@ void BackdropResolverTest::custom_existing_winsOverEverything()
     env.addFile(env.systemWallpaper);
 
     BackdropRequest request;
+    request.preference = BackdropPreference::CustomImage;
     request.customPath = QStringLiteral("D:/bg.png");
     QString diagnostics;
     const std::optional<WallpaperDescriptor> result =
@@ -194,6 +211,7 @@ void BackdropResolverTest::custom_missing_fallsThrough()
     env.addFile(env.systemWallpaper);
 
     BackdropRequest request;
+    request.preference = BackdropPreference::CustomImage;
     request.customPath = QStringLiteral("D:/gone.png");
     QString diagnostics;
     const std::optional<WallpaperDescriptor> result =
@@ -203,6 +221,65 @@ void BackdropResolverTest::custom_missing_fallsThrough()
     QCOMPARE(pathOf(*result), QStringLiteral("C:/sys.jpg"));
     // 逐级都有说明：自定义、WE、系统
     QVERIFY(diagnostics.count(QLatin1Char('\n')) >= 2);
+}
+
+void BackdropResolverTest::custom_missing_fallsThroughToWe()
+{
+    FakeEnvironment env;
+    const QString video = kProjectDir + QStringLiteral("/a.mp4");
+    env.setConfig(video);
+    env.addFile(video);
+    env.addFile(kProjectDir + QStringLiteral("/project.json"),
+                R"({"type":"video","file":"a.mp4"})");
+    env.systemWallpaper = QStringLiteral("C:/sys.jpg");
+    env.addFile(env.systemWallpaper);
+
+    BackdropRequest request;
+    request.preference = BackdropPreference::CustomImage;
+    request.customPath = QStringLiteral("D:/gone.png");
+    const std::optional<WallpaperDescriptor> result =
+        resolveBackdrop(request, env.probes(), nullptr);
+    QVERIFY(result.has_value());
+    QCOMPARE(result->origin, WallpaperOrigin::WallpaperEngine);
+    QCOMPARE(pathOf(*result), video);
+}
+
+void BackdropResolverTest::systemPreference_ignoresWallpaperEngine()
+{
+    FakeEnvironment env;
+    const QString video = kProjectDir + QStringLiteral("/a.mp4");
+    env.setConfig(video);
+    env.addFile(video);
+    env.addFile(kProjectDir + QStringLiteral("/project.json"),
+                R"({"type":"video","file":"a.mp4"})");
+    env.systemWallpaper = QStringLiteral("C:/sys.jpg");
+    env.addFile(env.systemWallpaper);
+
+    BackdropRequest request;
+    request.preference = BackdropPreference::SystemWallpaper;
+    QString diagnostics;
+    const std::optional<WallpaperDescriptor> result =
+        resolveBackdrop(request, env.probes(), &diagnostics);
+    QVERIFY(result.has_value());
+    QCOMPARE(result->origin, WallpaperOrigin::System);
+    QCOMPARE(pathOf(*result), QStringLiteral("C:/sys.jpg"));
+    QVERIFY(!diagnostics.contains(QStringLiteral("Wallpaper Engine：")));
+}
+
+void BackdropResolverTest::invalidPreference_fallsBackToSystem()
+{
+    FakeEnvironment env;
+    env.systemWallpaper = QStringLiteral("C:/sys.jpg");
+    env.addFile(env.systemWallpaper);
+
+    BackdropRequest request;
+    request.preference = static_cast<BackdropPreference>(99);
+    QString diagnostics;
+    const std::optional<WallpaperDescriptor> result =
+        resolveBackdrop(request, env.probes(), &diagnostics);
+    QVERIFY(result.has_value());
+    QCOMPARE(result->origin, WallpaperOrigin::System);
+    QVERIFY(diagnostics.contains(QStringLiteral("偏好值无效")));
 }
 
 void BackdropResolverTest::we_video_returnsVideoSource()
@@ -215,7 +292,7 @@ void BackdropResolverTest::we_video_returnsVideoSource()
                 QStringLiteral(R"({"type":"video","file":"草神白4k桌面版.mp4"})").toUtf8());
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::WallpaperEngine);
     QVERIFY(std::holds_alternative<VideoSource>(result->source));
@@ -232,7 +309,7 @@ void BackdropResolverTest::we_scenePkg_returnsSceneWithPkg()
                 R"({"type":"scene","file":"scene.json"})");
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::WallpaperEngine);
     const auto* scene = std::get_if<SceneSource>(&result->source);
@@ -251,7 +328,7 @@ void BackdropResolverTest::we_looseScene_returnsSceneWithoutPkg()
     env.addFile(kProjectDir + QStringLiteral("/project.json"), R"({"file":"scene.json"})");
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     const auto* scene = std::get_if<SceneSource>(&result->source);
     QVERIFY(scene != nullptr);
@@ -267,7 +344,7 @@ void BackdropResolverTest::we_imageFile_returnsImageSource()
     env.addFile(image);
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::WallpaperEngine);
     QVERIFY(std::holds_alternative<ImageSource>(result->source));
@@ -284,6 +361,7 @@ void BackdropResolverTest::we_monitorIndex_selectsMatchingMonitor()
                 R"({"type":"video","file":"b.mp4"})");
 
     BackdropRequest request;
+    request.preference = BackdropPreference::WallpaperEngine;
     request.monitorIndex = 1;
     const std::optional<WallpaperDescriptor> result =
         resolveBackdrop(request, env.probes(), nullptr);
@@ -302,6 +380,7 @@ void BackdropResolverTest::we_unknownMonitor_fallsBackToMonitor0()
                 R"({"type":"video","file":"a.mp4"})");
 
     BackdropRequest request;
+    request.preference = BackdropPreference::WallpaperEngine;
     request.monitorIndex = 3;
     const std::optional<WallpaperDescriptor> result =
         resolveBackdrop(request, env.probes(), nullptr);
@@ -320,7 +399,7 @@ void BackdropResolverTest::we_web_skippedToSystem()
     env.addFile(env.systemWallpaper);
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::System);
 }
@@ -336,7 +415,7 @@ void BackdropResolverTest::we_application_skippedToSystem()
     env.addFile(env.systemWallpaper);
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::System);
 }
@@ -351,14 +430,14 @@ void BackdropResolverTest::we_videoFileMissing_skipped()
     env.addFile(env.systemWallpaper);
 
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), nullptr);
+        resolveBackdrop(weRequest(), env.probes(), nullptr);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::System);
 
     // 图片型选中项文件不存在同样跳过
     FakeEnvironment imageEnv;
     imageEnv.setConfig(kProjectDir + QStringLiteral("/gone.png"));
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, imageEnv.probes(), nullptr).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), imageEnv.probes(), nullptr).has_value());
 }
 
 void BackdropResolverTest::we_notRunning_skipped()
@@ -372,7 +451,7 @@ void BackdropResolverTest::we_notRunning_skipped()
                 R"({"type":"video","file":"a.mp4"})");
 
     QString diagnostics;
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, env.probes(), &diagnostics).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), env.probes(), &diagnostics).has_value());
     QVERIFY(diagnostics.contains(QStringLiteral("未运行")));
 }
 
@@ -385,7 +464,7 @@ void BackdropResolverTest::we_notInstalled_skipped()
 
     QString diagnostics;
     const std::optional<WallpaperDescriptor> result =
-        resolveBackdrop(BackdropRequest{}, env.probes(), &diagnostics);
+        resolveBackdrop(weRequest(), env.probes(), &diagnostics);
     QVERIFY(result.has_value());
     QCOMPARE(result->origin, WallpaperOrigin::System);
     QVERIFY(diagnostics.contains(QStringLiteral("未安装")));
@@ -394,11 +473,11 @@ void BackdropResolverTest::we_notInstalled_skipped()
 void BackdropResolverTest::we_configMissingOrBroken_skipped()
 {
     FakeEnvironment missing;
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, missing.probes(), nullptr).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), missing.probes(), nullptr).has_value());
 
     FakeEnvironment broken;
     broken.addFile(kInstallDir + QStringLiteral("/config.json"), "{\"me\": [");
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, broken.probes(), nullptr).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), broken.probes(), nullptr).has_value());
 }
 
 void BackdropResolverTest::we_projectMissing_skipped()
@@ -406,11 +485,11 @@ void BackdropResolverTest::we_projectMissing_skipped()
     FakeEnvironment env;
     env.setConfig(kProjectDir + QStringLiteral("/scene.pkg"));
     env.addFile(kProjectDir + QStringLiteral("/scene.pkg"));
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, env.probes(), nullptr).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), env.probes(), nullptr).has_value());
 
     // project.json 损坏
     env.addFile(kProjectDir + QStringLiteral("/project.json"), "not json");
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, env.probes(), nullptr).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), env.probes(), nullptr).has_value());
 }
 
 void BackdropResolverTest::system_missingFile_returnsNullopt()
@@ -418,7 +497,7 @@ void BackdropResolverTest::system_missingFile_returnsNullopt()
     FakeEnvironment env;
     env.running = false;
     env.systemWallpaper = QStringLiteral("C:/deleted.jpg");
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, env.probes(), nullptr).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), env.probes(), nullptr).has_value());
 }
 
 void BackdropResolverTest::nothing_returnsNullopt()
@@ -426,13 +505,14 @@ void BackdropResolverTest::nothing_returnsNullopt()
     FakeEnvironment env;
     env.installDir.clear();
     QString diagnostics;
-    QVERIFY(!resolveBackdrop(BackdropRequest{}, env.probes(), &diagnostics).has_value());
+    QVERIFY(!resolveBackdrop(weRequest(), env.probes(), &diagnostics).has_value());
     QVERIFY(!diagnostics.isEmpty());
 }
 
 void BackdropResolverTest::emptyProbes_returnsNulloptWithoutCrash()
 {
     BackdropRequest request;
+    request.preference = BackdropPreference::CustomImage;
     request.customPath = QStringLiteral("D:/bg.png");
     QString diagnostics;
     // 全部函数对象缺失：按不可用处理，不调用空 std::function
@@ -445,6 +525,7 @@ void BackdropResolverTest::diagnostics_nullptr_isAllowed()
     FakeEnvironment env;
     env.addFile(QStringLiteral("D:/bg.png"));
     BackdropRequest request;
+    request.preference = BackdropPreference::CustomImage;
     request.customPath = QStringLiteral("D:/bg.png");
     QVERIFY(resolveBackdrop(request, env.probes(), nullptr).has_value());
 }

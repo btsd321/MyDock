@@ -1,6 +1,6 @@
 /**
  * @file   LaunchPadWindow.hpp
- * @brief  LaunchPad 全屏网格启动器窗口：壁纸背景、流式网格与键盘导航。
+ * @brief  LaunchPad 全屏网格启动器窗口：壁纸 / 纯色背景、流式网格与键盘导航。
  *
  * @details
  * 窗口层只依赖 `launcher::LaunchPadSource` 接口（见 src/launcher/LaunchPadModel.hpp）：
@@ -61,6 +61,7 @@
  */
 #pragma once
 
+#include <QColor>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QList>
@@ -270,8 +271,8 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 
     /**
-     * @brief 绘制输入不透明底、壁纸背景（按 backgroundOpacity 叠加不透明度）、网格、
-     *        选中高亮、滚动条与空态文案。
+     * @brief 绘制输入不透明底、背景（壁纸或纯色，按 backgroundOpacity 叠加不透明度）、
+     *        网格、选中高亮、滚动条与空态文案。
      * @param event 绘制事件。
      * @note 第一笔固定是 alpha = 1 的整窗底色：它不是视觉元素，而是「命中测试不出窗口」的
      *       保证。删掉它或改成 alpha 0 会让背景不透明度为 0 时启动台变成点得穿的透明层。
@@ -413,8 +414,8 @@ private:
     void applyWindowBlurBackdrop();
 
     /**
-     * @brief 按当前壁纸路径与窗口尺寸重新生成背景位图（键未变化时直接返回）。
-     * @note 只在成功后才记录缓存键，失败时保持键为空，下一次 resize / show 会重试。
+     * @brief 按当前背景来源解析并刷新背景：纯色直接取色，图片/视频/场景走位图或播放器。
+     * @note 静态位图只在成功后才记录缓存键，失败时保持键为空，下一次 resize / show 会重试。
      */
     void reloadBackground();
 
@@ -777,9 +778,11 @@ private:
     QHash<QString, QPixmap> m_indexedIcons;
     /// 壁纸背景位图与其生成键（缓存规则见 LaunchPadBackdrop.hpp）
     LaunchPadBackdrop m_backdrop;
+    /// 纯色背景颜色；无效表示当前来源不是纯色
+    QColor m_solidBackdrop;
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
-    /// 背景来源判定用的探测函数（自定义背景 → Wallpaper Engine → 系统壁纸）
+    /// 背景来源判定用的探测函数（偏好由 LaunchPadSettings::backgroundSource 给出）
     wallpaper::BackdropProbes m_backdropProbes;
     /// 动态背景播放器的创建函数（见 setBackdropPlayerFactory）
     BackdropPlayerFactory m_playerFactory;

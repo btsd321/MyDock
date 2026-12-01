@@ -94,6 +94,9 @@ QJsonObject settingsToJson(const LaunchPadSettings& settings)
     object.insert(QStringLiteral("cellSizePercent"), settings.cellSizePercent);
     object.insert(QStringLiteral("areaPercent"), settings.areaPercent);
     object.insert(QStringLiteral("showNames"), settings.showNames);
+    object.insert(QStringLiteral("backgroundSource"),
+                  backgroundSourceToString(settings.backgroundSource));
+    object.insert(QStringLiteral("backgroundColor"), settings.backgroundColor);
     object.insert(QStringLiteral("backgroundPath"), settings.backgroundPath);
     object.insert(QStringLiteral("backgroundBlur"), settings.backgroundBlur);
     object.insert(QStringLiteral("backgroundOpacity"), settings.backgroundOpacity);
@@ -125,6 +128,31 @@ LaunchPadSettings parseSettings(const QJsonObject& root)
     settings.showNames = object.value(QStringLiteral("showNames")).toBool(settings.showNames);
     settings.backgroundPath =
         object.value(QStringLiteral("backgroundPath")).toString(settings.backgroundPath);
+    settings.backgroundColor =
+        object.value(QStringLiteral("backgroundColor")).toString(settings.backgroundColor);
+
+    // 来源字段是后加的：缺失时按旧语义推断（有路径=指定图片，无路径=系统壁纸）。
+    // 空路径迁移到系统壁纸是有意的新默认（不再自动跟随 WE，用户可在设置里显式选择）。
+    // 字段存在但值不认识时也走同一条推断，避免把坏配置变成「永远纯色」。
+    const QJsonValue sourceValue = object.value(QStringLiteral("backgroundSource"));
+    const std::optional<LaunchPadBackgroundSource> parsedSource =
+        sourceValue.isString() ? parseBackgroundSource(sourceValue.toString()) : std::nullopt;
+    if (parsedSource.has_value())
+    {
+        settings.backgroundSource = *parsedSource;
+    }
+    else
+    {
+        settings.backgroundSource = settings.backgroundPath.trimmed().isEmpty()
+                                        ? LaunchPadBackgroundSource::SystemWallpaper
+                                        : LaunchPadBackgroundSource::CustomImage;
+        if (sourceValue.isString())
+        {
+            qCWarning(lcLaunchPadStore)
+                << "unknown launchpad background source, falling back:" << sourceValue.toString();
+        }
+    }
+
     settings.backgroundBlur =
         rawInt(object, QStringLiteral("backgroundBlur"), settings.backgroundBlur);
     settings.backgroundOpacity =

@@ -89,8 +89,15 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 
 ## 6. 回退规则
 
-来源判定（`wallpaper::resolveBackdrop`）：自定义背景 → Wallpaper Engine 当前显示器的
-壁纸（显示器序号由 `win::monitorIndexAt()` 取启动台所在屏幕）→ 系统壁纸 → 深色渐变。
+来源判定（`wallpaper::resolveBackdrop`）按启动台设置里的显式偏好执行：
+
+- `system`：只解析系统壁纸；
+- `wallpaperEngine`：Wallpaper Engine 当前显示器的壁纸（显示器序号由
+  `win::monitorIndexAt()` 取启动台所在屏幕）→ 系统壁纸；
+- `image`：自定义图片 → Wallpaper Engine 当前壁纸 → 系统壁纸；
+- `solid`：不进入 wallpaper 模块，由启动台窗口直接画纯色。
+
+任何一级失败都记 diagnostics 并落到下一级；全都没有时画深色渐变。
 
 启动台（`LaunchPadWindow`）：
 
@@ -100,8 +107,8 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 4. 隐藏时 `pause` 并停止轮询，显示时 `resume`。
 5. 播放器失败（`GaveUp`、致命 `wallpaper.error`、`wallpaper.open` 被拒、程序缺失）时回退到
    系统壁纸静态图；同一来源键在窗口生命周期内不再重试。超时与断开不算失败（等重启）。
-6. 系统模糊兜底（`applyWindowBlurBackdrop`）只在「没有可用背景帧」且模糊 > 0 时开启。
-7. 背景不透明度设置对动态帧同样生效。
+6. 系统模糊兜底（`applyWindowBlurBackdrop`）只在「没有可用背景帧 / 位图」且来源不是纯色、模糊 > 0 时开启。
+7. 背景不透明度设置对动态帧与纯色同样生效。
 
 ## 7. 测试
 
