@@ -9,7 +9,9 @@
  * - 标记位置：`HKCU\<core::kAppRegistrySubKey>` 下的
  *   `core::kDesktopIconsHiddenByDockValueName`（REG_DWORD，固定写 1），语义与
  *   `core/AppRegistryKeys.hpp` 的契约表一致，卸载自定义动作按同一标记恢复；
- * - 隐藏成功后写标记，经 dock 显示成功后删标记（`DesktopIconsGuard::setVisible()`）；
+ * - 隐藏确实改变了桌面状态才写标记，经 dock 显示成功后删标记
+ *   （`DesktopIconsGuard::setVisible()`）；图标本来就是隐藏的（用户自己藏的）时
+ *   dock 没有改动任何东西，不写标记；
  * - 恢复（`DesktopIconsGuard::restoreIfHiddenByDock()`）：没有标记什么都不做；
  *   有标记且图标已经可见（用户自己从右键菜单显示过）只删标记；有标记且仍隐藏则显示，
  *   成功后删标记，失败保留标记等下一个时机再试。
@@ -61,7 +63,7 @@ QString desktopIconsMarkerValueName();
  * @brief 查询标记是否存在。
  * @param target 注册表位置；留空字段取契约默认值。
  * @param error 可选错误输出，读取失败时写入中文原因。
- * @return 存在 REG_DWORD 值为 `true`；子键或值不存在为 `false`；
+ * @return 值为非 0 时 `true`（契约写入的是 1）；子键或值不存在、以及值为 0 时为 `false`；
  *         读取失败或值类型不是 REG_DWORD 为 `std::nullopt`。
  */
 std::optional<bool> queryDesktopIconsMarker(
@@ -108,7 +110,7 @@ DesktopIconsOps systemDesktopIconsOps(
  */
 enum class DesktopIconsSetResult
 {
-    Applied,              ///< 切换成功，标记已同步
+    Applied,              ///< 切换成功；隐藏是空操作时不动标记，其余情况标记已同步
     AppliedMarkerFailed,  ///< 切换成功，但标记没写进 / 没删掉，原因见 error
     Failed,               ///< 切换失败，桌面与标记都没变
 };
@@ -146,12 +148,13 @@ public:
     std::optional<bool> isVisible(QString* error = nullptr) const;
 
     /**
-     * @brief 切换桌面图标并同步标记：隐藏成功后写标记，显示成功后删标记。
+     * @brief 切换桌面图标并同步标记：隐藏真正改变了状态后写标记，显示成功后删标记。
      * @param visible true 显示，false 隐藏。
      * @param error 可选错误输出：`Failed` 时是切换失败原因，
      *              `AppliedMarkerFailed` 时是标记读写失败原因。
      * @return 切换与标记同步的结果。
-     * @note 切换失败时不动标记：标记只反映 dock 实际完成的隐藏。
+     * @note 切换失败时不动标记：标记只反映 dock 实际完成的隐藏。隐藏时先读一次当前状态，
+     *       图标本来已隐藏就不写标记（切换是空操作，标记会误导退出时的恢复）。
      */
     DesktopIconsSetResult setVisible(bool visible, QString* error = nullptr);
 

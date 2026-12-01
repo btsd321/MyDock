@@ -126,6 +126,7 @@ public:
      */
     explicit ProcessSupervisor(const Options& options, QObject* parent = nullptr);
 
+    /// @brief 析构：停掉定时器与连接，先摘掉进程信号再强制结束仍在运行的子进程。
     ~ProcessSupervisor() override;
 
     Q_DISABLE_COPY(ProcessSupervisor)
@@ -170,7 +171,7 @@ public:
     /// @brief 实际使用的管道名。
     QString pipeName() const;
 
-    /// @brief 最近一次握手请求的参数；还没握手过时为空对象。
+    /// @brief 最近一次握手请求的参数（不含传输专用的 `token`）；还没握手过时为空对象。
     QJsonObject helloParams() const;
 
 signals:
@@ -183,7 +184,7 @@ signals:
     /**
      * @brief 握手完成，可以发请求。
      * @param peerPid 子进程在握手里上报的 pid。
-     * @param helloParams 握手请求的完整参数。
+     * @param helloParams 握手请求的参数，已去掉传输专用的 `token`。
      */
     void ready(qint32 peerPid, QJsonObject helloParams);
 
@@ -196,7 +197,8 @@ signals:
     /**
      * @brief 某条请求失败：对端回了错误响应、请求超时，或子进程当时不可用。
      * @param method 方法名。
-     * @param errorCode 错误码：对端错误码、`timeout`、`not_ready`、`io` 或 `disconnected`。
+     * @param errorCode 错误码：对端错误码，或本地失败原因
+     *        （`errorTimeout()` / `errorNotReady()` / `errorIo()` / `errorDisconnected()`）。
      * @param message 可读说明。
      */
     void requestFailed(QString method, QString errorCode, QString message);
@@ -225,14 +227,16 @@ private:
 
     /**
      * @brief 真正发起一次拉起：监听、生成令牌、启动进程、开始握手计时。
-     * @note 失败时发 `processError()` 并进入 `GaveUp`，不会无限重试。
+     * @note 失败时发 `processError()` 并进入 `GaveUp`，不会无限重试。`QProcess::start()`
+     *       同步失败（进程不在运行）时不再写 `Starting`：`errorOccurred` 已经按一次失败
+     *       收尾，覆盖状态会让监督者卡在 `Starting`。
      */
     void launchAttempt();
 
     /**
      * @brief 一次失败的统一收尾：记崩溃、退避重启或放弃。
      * @param reason 可读原因，只在预算耗尽时拼进 `processError()`。
-     * @note 必须由「进程已经不在运行」的路径调用，否则会排出两个重启。
+     * @note 必须由「进程已经不在运行」的路径调用，否则会排出两个重启；会先停掉握手计时。
      */
     void onFailure(const QString& reason);
 
@@ -255,11 +259,11 @@ private:
     /**
      * @brief 握手通过：记参数、切 `Ready`、启动心跳并发 `ready()`。
      * @param peerPid 子进程上报的 pid。
-     * @param helloParams 握手参数。
+     * @param helloParams 握手参数（不含 `token`）。
      */
     void onHandshakeSucceeded(qint32 peerPid, const QJsonObject& helloParams);
 
-    /// @brief 通道断开：在途请求报失败，未在关闭流程中时结束进程。
+    /// @brief 通道断开：在途请求报失败；只有握手完成后才结束进程，握手阶段交给握手超时。
     void onChannelDisconnected();
 
     /**

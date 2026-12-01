@@ -111,6 +111,7 @@ public:
      */
     explicit ProtocolChannel(const Options& options, QObject* parent = nullptr);
 
+    /// @brief 析构：`detach()` 停心跳、中止并释放连接、丢弃待响应请求（不发信号）。
     ~ProtocolChannel() override;
 
     Q_DISABLE_COPY(ProtocolChannel)
@@ -123,7 +124,11 @@ public:
      */
     void attach(QLocalSocket* socket, const QString& expectedToken);
 
-    /// @brief 断开并释放当前连接（停止心跳、清空待响应请求，不发信号）。
+    /**
+     * @brief 断开并释放当前连接（停止心跳、清空待响应请求，不发信号）。
+     * @note 顺序是硬契约：**先** `failAllPending()`、**后** `detach()`。`detach()` 直接清空
+     *       待响应表，反过来调用时在途请求不会收到 `requestFailed()`，业务层的命令会静默消失。
+     */
     void detach();
 
     /// @brief 当前是否已通过握手。
@@ -160,7 +165,7 @@ signals:
     /**
      * @brief 握手通过，可以收发命令。
      * @param peerPid 子进程在握手参数里上报的 pid。
-     * @param helloParams 握手请求的完整参数（业务字段由调用方自己读）。
+     * @param helloParams 握手请求的参数，已去掉传输专用的 `token`（业务字段由调用方自己读）。
      */
     void handshakeSucceeded(qint32 peerPid, QJsonObject helloParams);
 
@@ -180,7 +185,8 @@ signals:
     /**
      * @brief 某条请求失败。
      * @param method 请求方法名。
-     * @param errorCode 错误码：对端回的错误码、`timeout`、`not_ready`、`io` 或 `disconnected`。
+     * @param errorCode 错误码：对端回的错误码，或本地失败原因
+     *        （`errorTimeout()` / `errorNotReady()` / `errorIo()` / `errorDisconnected()`）。
      * @param message 可读说明。
      */
     void requestFailed(QString method, QString errorCode, QString message);

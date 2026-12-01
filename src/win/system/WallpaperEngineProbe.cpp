@@ -3,10 +3,11 @@
  * @brief  Wallpaper Engine 的 Win32 探测实现：注册表、进程快照与显示器枚举。
  *
  * @details
- * - 安装目录以 `HKCU\Software\WallpaperEngine` 的 `installPath` 为准（值是 wallpaper64.exe 的
- *   完整路径），取其父目录；值缺失时再看 `HKCU\Software\Valve\Steam` 的 `SteamPath`
- *   下的 `steamapps/common/wallpaper_engine`。两者都要求目录里真的有 config.json 或可执行文件
- *   才算安装；
+ * - 安装目录以 `HKCU\Software\WallpaperEngine` 的 `installPath` 为准：本机实测该值是
+ *   `wallpaper64.exe` 的完整路径，取其父目录；也兼容直接写安装目录的版本（路径本身是目录
+ *   时就用它）。值缺失或不像安装目录时再看 `HKCU\Software\Valve\Steam` 的 `SteamPath`
+ *   下的 `steamapps/common/wallpaper_engine`。两者都要求目录里真的有 config.json 或可执行
+ *   文件才算安装；
  * - 进程检测用 Toolhelp32 快照，只比较 `szExeFile`，不打开任何进程句柄；
  * - 显示器序号按 `EnumDisplayMonitors` 回调顺序计数。
  *
@@ -20,6 +21,7 @@
 #include <QFileInfo>
 #include <QStringView>
 #include <QtGlobal>
+#include <optional>
 #include <string>
 
 #include "wallpaper/format/FormatLimits.hpp"
@@ -44,7 +46,7 @@ namespace
 {
 /// WE 写安装路径的注册表子键（HKCU）。
 constexpr wchar_t kWallpaperEngineSubKey[] = L"Software\\WallpaperEngine";
-/// WE 安装路径值名：值是 wallpaper32/64.exe 的完整路径。
+/// WE 安装路径值名：本机实测值是 wallpaper32/64.exe 的完整路径，也兼容安装目录。
 constexpr wchar_t kInstallPathValue[] = L"installPath";
 /// Steam 写安装根目录的注册表子键（HKCU）。
 constexpr wchar_t kSteamSubKey[] = L"Software\\Valve\\Steam";
@@ -167,11 +169,14 @@ std::optional<QByteArray> readFileLimited(const QString& path)
 
 QString wallpaperEngineInstallDir()
 {
-    // 注册表里的值是可执行文件完整路径，取父目录
-    const QString exePath = readUserRegistryString(kWallpaperEngineSubKey, kInstallPathValue);
-    if (!exePath.isEmpty())
+    // 注册表里通常写可执行文件的完整路径（本机实测是 ...\wallpaper_engine\wallpaper64.exe），
+    // 也有版本直接写安装目录：路径本身是目录就用它，否则取父目录
+    const QString installPath = readUserRegistryString(kWallpaperEngineSubKey, kInstallPathValue);
+    if (!installPath.isEmpty())
     {
-        const QString dir = QFileInfo(QDir::fromNativeSeparators(exePath)).absolutePath();
+        const QString nativePath = QDir::fromNativeSeparators(installPath);
+        const QFileInfo info(nativePath);
+        const QString dir = info.isDir() ? nativePath : info.absolutePath();
         if (looksLikeInstallDir(dir))
         {
             return QDir::cleanPath(dir);

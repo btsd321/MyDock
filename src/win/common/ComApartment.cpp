@@ -49,8 +49,10 @@ bool ComApartment::initialized() const
 
 bool ComApartment::usable() const
 {
-    // 线程已按另一种模型初始化：COM 仍可用，只是不归本对象反初始化
-    return m_owned || static_cast<HRESULT>(m_result) == RPC_E_CHANGED_MODE;
+    // 只认本次请求的套间模型：RPC_E_CHANGED_MODE 说明线程已按另一种模型初始化，
+    // 对依赖套间亲和性的调用（Shell 的 IShellWindows / IFolderView2 等）不可用，
+    // 报成功会让调用方在错误的套间里驱动这些对象
+    return m_owned;
 }
 
 qint32 ComApartment::result() const

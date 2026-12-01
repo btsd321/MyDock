@@ -5,7 +5,8 @@
  * @details
  * dock 与各辅助进程（小部件宿主、壁纸宿主）共用同一种信封：请求、响应、事件三类消息，
  * 字段含义见 docs/ipc.md。`method` 与 `error.code` 都保存线上原文：具体业务的方法表与
- * 业务错误码由各自模块定义，并负责与字符串互相转换；通用库只认下面三个通用错误码。
+ * 业务错误码由各自模块定义，并负责与字符串互相转换；通用库只定义三个线上通用错误码
+ * 与四条只出现在 `requestFailed()` 里的本地失败原因。
  *
  * @note 只依赖 QtCore，可无 GUI 单测。
  */
@@ -57,6 +58,42 @@ inline QString errorInvalidParams()
 inline QString errorInternal()
 {
     return QStringLiteral("internal");
+}
+
+/**
+ * @brief 本地失败原因：通道未握手，请求没有发出。
+ * @return `requestFailed()` 里的错误码 `not_ready`（不上线）。
+ */
+inline QString errorNotReady()
+{
+    return QStringLiteral("not_ready");
+}
+
+/**
+ * @brief 本地失败原因：写管道失败。
+ * @return `requestFailed()` 里的错误码 `io`（不上线）。
+ */
+inline QString errorIo()
+{
+    return QStringLiteral("io");
+}
+
+/**
+ * @brief 本地失败原因：请求在 `requestTimeoutMs` 内没有响应。
+ * @return `requestFailed()` 里的错误码 `timeout`（不上线）。
+ */
+inline QString errorTimeout()
+{
+    return QStringLiteral("timeout");
+}
+
+/**
+ * @brief 本地失败原因：连接断开时请求仍在途。
+ * @return `requestFailed()` 里的错误码 `disconnected`（不上线）。
+ */
+inline QString errorDisconnected()
+{
+    return QStringLiteral("disconnected");
 }
 
 /**

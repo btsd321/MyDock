@@ -77,9 +77,10 @@ std::wstring resolvedValueName(const InstallerOptionsTarget& target)
  */
 QString failureText(const char* action, LSTATUS code)
 {
+    // 一次替换两个占位符：链式 .arg() 会重扫已插入的动作文本，把其中的 %n 当成占位符
     return QCoreApplication::translate(translateContext(), "%1（错误码 %2）")
-        .arg(QCoreApplication::translate(translateContext(), action))
-        .arg(static_cast<qint64>(code));
+        .arg(QCoreApplication::translate(translateContext(), action),
+             QString::number(static_cast<qint64>(code)));
 }
 }  // namespace
 
@@ -95,6 +96,11 @@ InstallerAutoStartState readInstallerAutoStart(const InstallerOptionsTarget& tar
                                         RRF_RT_REG_DWORD, nullptr, &value, &size);
     if (status == ERROR_SUCCESS)
     {
+        // 数据不足 4 字节时 RegGetValueW 也会成功，剩下的字节是 0：不能当成 Disabled
+        if (size != sizeof(value))
+        {
+            return InstallerAutoStartState::Invalid;
+        }
         return value != 0 ? InstallerAutoStartState::Enabled : InstallerAutoStartState::Disabled;
     }
     if (status == ERROR_FILE_NOT_FOUND)
@@ -102,7 +108,8 @@ InstallerAutoStartState readInstallerAutoStart(const InstallerOptionsTarget& tar
         return InstallerAutoStartState::Absent;
     }
     // RRF_RT_REG_DWORD 限定了类型：值存在但不是 DWORD 时返回 ERROR_UNSUPPORTED_TYPE；
-    // 数据长度不足 4 字节时返回 ERROR_MORE_DATA / ERROR_INVALID_DATA，同样按无效值处理
+    // 数据比 4 字节缓冲大时返回 ERROR_MORE_DATA，内容自相矛盾时返回 ERROR_INVALID_DATA，
+    // 这几种都按无效值处理
     if (status == ERROR_UNSUPPORTED_TYPE || status == ERROR_INVALID_DATA ||
         status == ERROR_MORE_DATA)
     {
@@ -173,9 +180,15 @@ InstallerAdoptResult adoptInstallerAutoStart(core::DockModel& model,
         // 保留注册表值：下次启动再采纳一次，用户在安装向导里的选择不会丢
         return InstallerAdoptResult::Failed;
     }
-    if (!clearInstallerAutoStart(target, error))
+    QString cleanupError;
+    if (!clearInstallerAutoStart(target, &cleanupError))
     {
-        return InstallerAdoptResult::Failed;
+        // 配置已落盘、选择已经生效：清理失败只让这个一次性值留到下次启动再处理，
+        // 报成「采纳失败」会让调用方以为设置没写进去
+        qCWarning(lcInstallerOptions).noquote()
+            << "adopted installer autostart option but failed to clear it:" << cleanupError;
+        setError(error, QString());
+        return InstallerAdoptResult::Adopted;
     }
     qCInfo(lcInstallerOptions) << "adopted installer autostart option:" << enabled;
     return InstallerAdoptResult::Adopted;

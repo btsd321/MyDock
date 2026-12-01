@@ -167,10 +167,11 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
         {
             const bool essential = method == wallpaperMethodName(WallpaperMethod::Open) ||
                                    method == wallpaperMethodName(WallpaperMethod::UpdateSpec);
-            // not_ready / disconnected / timeout 由监督者重启处理，重启后 ready 会重发 open
-            const bool transport =
-                code == QStringLiteral("not_ready") || code == QStringLiteral("disconnected") ||
-                code == QStringLiteral("timeout") || code == QStringLiteral("io");
+            // 传输层失败（not_ready / io / timeout / disconnected）由监督者重启处理，
+            // 重启后 ready 会重发 open；这里用 ipc 层的命名常量，避免两端各抄一份字面量
+            const bool transport = code == ipc::errorNotReady() ||
+                                   code == ipc::errorDisconnected() ||
+                                   code == ipc::errorTimeout() || code == ipc::errorIo();
             if (essential && !transport)
             {
                 markFailed(QStringLiteral("%1 被拒绝：%2 %3").arg(method, code, message));
@@ -190,6 +191,8 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
         if (m_link->hasGivenUp())
         {
             markFailed(m_link->lastError());
+            // 契约要求失败时写入可读原因：调用方会把它记进日志
+            setError(m_failure);
         }
     }
     return !m_failed;
@@ -230,7 +233,8 @@ void RemoteBackdropPlayer::updateSpec(const PlaybackSpec& spec)
 
 void RemoteBackdropPlayer::pause()
 {
-    if (m_paused)
+    // 失败后共享内存已释放：不再向宿主发控制命令
+    if (m_paused || m_failed)
     {
         return;
     }
@@ -243,7 +247,7 @@ void RemoteBackdropPlayer::pause()
 
 void RemoteBackdropPlayer::resume()
 {
-    if (!m_paused)
+    if (!m_paused || m_failed)
     {
         return;
     }

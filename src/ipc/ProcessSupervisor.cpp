@@ -129,6 +129,9 @@ ProcessSupervisor::~ProcessSupervisor()
         timer->stop();
     }
     m_channel->detach();
+    // 析构里不能再进状态机：先摘掉 m_process 的全部信号，否则 waitForFinished() 可能
+    // 同步投递 finished，重入 onProcessFinished() 后 emit 信号、访问半销毁的成员
+    m_process->disconnect(this);
     if (m_process->state() != QProcess::NotRunning)
     {
         qCInfo(lcIpcSupervisor) << "terminating child process on supervisor destruction";
@@ -189,6 +192,12 @@ void ProcessSupervisor::launchAttempt()
     if (!launchProcess())
     {
         setState(State::GaveUp);
+        return;
+    }
+    // QProcess::start() 可能同步失败：errorOccurred(FailedToStart) 已经走过 onFailure()
+    // 的统一收尾（Restarting 或 GaveUp），此时进程不在运行，不能再把状态覆盖成 Starting
+    if (m_process->state() == QProcess::NotRunning)
+    {
         return;
     }
     setState(State::Starting);
@@ -323,6 +332,8 @@ bool ProcessSupervisor::launchProcess()
 void ProcessSupervisor::onFailure(const QString& reason)
 {
     // 统一收尾：记一次崩溃，预算内退避重启，超预算停止
+    // 握手计时必须在退避前停掉：否则退避期间它还会超时一次，把同一轮失败报成协议错误
+    m_handshakeTimer->stop();
     m_policy.recordCrash(QDateTime::currentMSecsSinceEpoch());
     if (m_policy.budgetExhausted())
     {
@@ -398,8 +409,17 @@ void ProcessSupervisor::onChannelDisconnected()
 {
     // 连接断开时把在途请求标记为失败：detach() 会直接清空待响应表，
     // 不先上报的话业务层的命令会静默消失
+    const bool wasReady = m_state == State::Ready;
     m_channel->failAllPending(m_options.texts.disconnected);
     m_channel->detach();
+    // 只有握手完成后的断开才能归因为子进程：握手阶段断开的可能是别的进程抢连了管道，
+    // 此时结束正在启动的子进程等于把它误杀并记一次崩溃；交给握手超时决定
+    if (!wasReady)
+    {
+        qCWarning(lcIpcSupervisor)
+            << "connection closed before handshake, waiting for the handshake timer";
+        return;
+    }
     // 正常关闭时由 shutdown 定时器兜底；其余情况立刻结束进程，让退出逻辑排重启
     if (!m_shuttingDown && m_process->state() != QProcess::NotRunning)
     {

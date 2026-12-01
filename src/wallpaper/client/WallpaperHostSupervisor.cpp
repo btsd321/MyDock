@@ -66,7 +66,10 @@ WallpaperHostSupervisor::WallpaperHostSupervisor(const Options& options, QObject
 
 WallpaperHostSupervisor::~WallpaperHostSupervisor()
 {
-    // 先销毁通用监督者：它析构时强制结束仍在运行的辅助进程
+    // 先摘掉全部连接再销毁通用监督者：它析构时会 kill + waitForFinished，可能同步投递
+    // stateChanged；本对象已经在析构里，不能让 lambda 再 emit gaveUp() 出去
+    QObject::disconnect(m_supervisor, nullptr, this, nullptr);
+    // 再销毁通用监督者：它析构时强制结束仍在运行的辅助进程
     delete m_supervisor;
     m_supervisor = nullptr;
 }
@@ -142,11 +145,6 @@ bool WallpaperHostSupervisor::hasGivenUp() const
 QString WallpaperHostSupervisor::lastError() const
 {
     return m_lastError;
-}
-
-ipc::ProcessSupervisor::State WallpaperHostSupervisor::state() const
-{
-    return m_supervisor->state();
 }
 
 void WallpaperHostSupervisor::sendRequest(WallpaperMethod method, const QJsonObject& params)

@@ -54,7 +54,9 @@ QString systemErrorText(quint32 code)
     {
         return QCoreApplication::translate(translateContext(), "错误码 %1").arg(code);
     }
-    return QCoreApplication::translate(translateContext(), "%1（错误码 %2）").arg(text).arg(code);
+    // 一次替换两个占位符：链式 .arg() 会重扫已插入的系统文本，把文本里的 %1 当成占位符
+    return QCoreApplication::translate(translateContext(), "%1（错误码 %2）")
+        .arg(text, QString::number(code));
 }
 
 QString hresultHex(qint32 result)

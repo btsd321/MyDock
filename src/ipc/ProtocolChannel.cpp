@@ -166,9 +166,13 @@ bool ProtocolChannel::writeMessage(const Message& message)
 bool ProtocolChannel::sendRequest(const QString& method, const QJsonObject& params,
                                   bool withTimeout, qint32* id)
 {
+    // 方向校验：方法名必须是父进程 → 子进程方向。debug 里直接暴露代码缺陷（漏登记、
+    // 拼错或把事件名当请求发）；release 里仍会发出，由子进程按协议错误断开
+    Q_ASSERT_X(m_options.outboundMethods.contains(method), "ProtocolChannel::sendRequest",
+               "method is not listed in Options::outboundMethods");
     if (!m_ready || m_socket == nullptr)
     {
-        emit requestFailed(method, QStringLiteral("not_ready"), m_options.notReadyMessage);
+        emit requestFailed(method, errorNotReady(), m_options.notReadyMessage);
         return false;
     }
 
@@ -194,7 +198,7 @@ bool ProtocolChannel::sendRequest(const QString& method, const QJsonObject& para
     if (!writeMessage(FrameCodec::request(method, requestId, params)))
     {
         takePendingCall(requestId, nullptr);
-        emit requestFailed(method, QStringLiteral("io"), QStringLiteral("写入管道失败"));
+        emit requestFailed(method, errorIo(), QStringLiteral("写入管道失败"));
         emit protocolViolation(QStringLiteral("写入管道失败：%1").arg(method));
         return false;
     }
@@ -220,7 +224,7 @@ void ProtocolChannel::failAllPending(const QString& reason)
             // 正常关闭时这条请求本来就不会有结果，不该报成失败
             continue;
         }
-        emit requestFailed(call.method, QStringLiteral("disconnected"), reason);
+        emit requestFailed(call.method, errorDisconnected(), reason);
     }
 }
 
@@ -254,7 +258,7 @@ void ProtocolChannel::onRequestTimeout(qint32 id)
         return;
     }
     qCWarning(lcIpcChannel) << "request timed out:" << call.method;
-    emit requestFailed(call.method, QStringLiteral("timeout"), m_options.timeoutMessage);
+    emit requestFailed(call.method, errorTimeout(), m_options.timeoutMessage);
     // 请求超时说明子进程可能卡死，按协议错误处理（由监督者结束并重启）
     emit protocolViolation(QStringLiteral("请求超时：%1").arg(call.method));
 }
@@ -358,7 +362,10 @@ void ProtocolChannel::handleHello(const Message& message)
     m_ready = true;
     const qint32 peerPid = intFromObject(params, QStringLiteral("pid"), 0);
     qCInfo(lcIpcChannel) << "handshake accepted, peer pid" << peerPid;
-    emit handshakeSucceeded(peerPid, params);
+    // 令牌是传输层的凭据：只在本类里比对，不随握手参数进入业务层（避免写日志或诊断时泄漏）
+    QJsonObject businessParams = params;
+    businessParams.remove(QStringLiteral("token"));
+    emit handshakeSucceeded(peerPid, businessParams);
 }
 
 void ProtocolChannel::handleResponse(const Message& message)

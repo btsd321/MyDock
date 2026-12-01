@@ -10,7 +10,8 @@
  * - 辅助进程懒启动：`start()` 调 `WallpaperHostLink::ensureStarted()`，握手完成后才发
  *   `wallpaper.open`；辅助进程重启后自动重发 `wallpaper.open`（带新的映射）；
  * - 失败：辅助进程 `GaveUp`、`wallpaper.error` 且 `fatal`、`wallpaper.open` 被拒时
- *   `hasFailed()` 为 true，调用方回退到下一级来源。
+ *   `hasFailed()` 为 true，调用方回退到下一级来源；失败后 pause / resume / updateSpec
+ *   都不再向宿主发命令（共享内存已释放）。
  *
  * 监督者经 `WallpaperHostLink` 接口注入：生产代码用 `WallpaperHostSupervisor`，
  * 用例注入假实现，不拉起真实进程。
@@ -60,22 +61,22 @@ public:
 
     /**
      * @brief 创建共享内存并懒启动辅助进程；握手后发 `wallpaper.open`。
-     * @param spec 输出参数。
+     * @param spec 播放参数。
      * @param error 失败原因，可为 nullptr。
      * @return 帧尺寸无效、链路已放弃或共享内存创建失败返回 false。
      */
     bool start(const PlaybackSpec& spec, QString* error) override;
 
     /**
-     * @brief 更新输出参数：帧尺寸变化时重建共享内存。
-     * @param spec 新参数。
+     * @brief 更新播放参数：帧尺寸变化时重建共享内存。
+     * @param spec 播放参数。
      */
     void updateSpec(const PlaybackSpec& spec) override;
 
-    /// @brief 发 `wallpaper.pause`。
+    /// @brief 发 `wallpaper.pause`（已失败时为空操作）。
     void pause() override;
 
-    /// @brief 发 `wallpaper.resume`。
+    /// @brief 发 `wallpaper.resume`（已失败时为空操作）。
     void resume() override;
 
     /// @brief 以 `wallpaper.firstFrame` 的 animated 为准；之前按来源种类预估。

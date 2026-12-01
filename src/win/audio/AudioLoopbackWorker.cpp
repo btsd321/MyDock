@@ -41,6 +41,7 @@
 
 #include "win/audio/AudioLoopbackWorker.hpp"
 #include "win/common/ComApartment.hpp"
+#include "win/common/Win32ErrorText.hpp"
 
 // clang-format off
 // windows.h 必须先于 mmreg.h / audioclient.h / avrt.h，且不能被 clang-format 重排
@@ -201,6 +202,10 @@ void AudioLoopbackWorker::run()
     const ComApartment apartment(ComApartment::Model::MultiThreaded);
     if (!apartment.initialized())
     {
+        // 记下 HRESULT：RPC_E_CHANGED_MODE（别的组件已把这个线程按 STA 初始化）与
+        // E_OUTOFMEMORY 之类的失败要能区分，用户可见文本保持通用
+        qCWarning(lcAudioWorker).noquote()
+            << "音频采集线程 COM 初始化失败：" << hresultHex(apartment.result());
         setInitResult(false, QStringLiteral("音频采集线程 COM 初始化失败"));
         return;
     }
