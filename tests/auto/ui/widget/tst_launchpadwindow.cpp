@@ -142,7 +142,7 @@ public:
     {
         m_settings.iconSize = 48;
         m_settings.showNames = true;
-        m_settings.backgroundPath = QString();  // 空表示跟随系统壁纸
+        m_settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::SystemWallpaper;
         m_settings.backgroundBlur = 0;
         m_settings.backgroundOpacity = my_dock::launcher::kDefaultBackgroundOpacity;
 
@@ -369,6 +369,11 @@ private slots:
      * @brief 只改不透明度不会重新解码壁纸，而是由绘制阶段按新值叠加。
      */
     void opacityChange_repaintsWithoutReload();
+
+    /**
+     * @brief 纯色来源：首帧就画设置里的颜色，不生成壁纸位图，也不开系统模糊。
+     */
+    void solidSource_paintsConfiguredColorWithoutReload();
 
     /**
      * @brief 背景不透明度调到 0 时整屏视觉透明，但每个像素仍必须输入不透明。
@@ -1216,6 +1221,7 @@ void LaunchPadWindowTest::refresh_reloadsBackgroundAfterBlurChange()
     my_dock::ui::LaunchPadWindow window;
     LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
+    settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::CustomImage;
     settings.backgroundPath = imagePath;
     settings.backgroundBlur = 0;
     LaunchPadWindowTestApi::setSettings(window, settings);
@@ -1261,6 +1267,7 @@ void LaunchPadWindowTest::opacityChange_repaintsWithoutReload()
     my_dock::ui::LaunchPadWindow window;
     LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
+    settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::CustomImage;
     settings.backgroundPath = imagePath;
     settings.backgroundOpacity = my_dock::launcher::kDefaultBackgroundOpacity;
     LaunchPadWindowTestApi::setSettings(window, settings);
@@ -1293,6 +1300,31 @@ void LaunchPadWindowTest::opacityChange_repaintsWithoutReload()
     QCOMPARE(LaunchPadWindowTestApi::lastPaintedBackgroundOpacity(window), 40);
 }
 
+void LaunchPadWindowTest::solidSource_paintsConfiguredColorWithoutReload()
+{
+    my_dock::ui::LaunchPadWindow window;
+    LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
+    my_dock::launcher::LaunchPadSettings settings;
+    settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::SolidColor;
+    settings.backgroundColor = QStringLiteral("#336699");
+    settings.backgroundBlur = 50;
+    settings.backgroundOpacity = 60;
+    LaunchPadWindowTestApi::setSettings(window, settings);
+    window.resize(640, 480);
+    window.show();
+
+    // 首帧可能早于 120ms 的背景刷新去抖：paintEvent 必须直接按设置取纯色，
+    // 不能先闪一下兜底渐变
+    QVERIFY(!window.grab().isNull());
+    QCOMPARE(LaunchPadWindowTestApi::lastPaintedBackgroundOpacity(window), 60);
+
+    LaunchPadWindowTestApi::reloadBackground(window);
+    QCOMPARE(LaunchPadWindowTestApi::solidBackdropColor(window), QColor(QStringLiteral("#336699")));
+    QVERIFY2(LaunchPadWindowTestApi::backgroundKey(window).isEmpty(),
+             "solid background must not generate a wallpaper bitmap");
+    QVERIFY(!LaunchPadWindowTestApi::hasBackdropPlayer(window));
+}
+
 void LaunchPadWindowTest::fullTransparency_stillBlocksInput()
 {
     // 背景不透明度调到 0 时视觉上完全透明，但每个像素必须仍有 alpha（1/255）：
@@ -1309,6 +1341,7 @@ void LaunchPadWindowTest::fullTransparency_stillBlocksInput()
     my_dock::ui::LaunchPadWindow window;
     LaunchPadWindowTestApi::setEntries(window, makeEntries(4));
     my_dock::launcher::LaunchPadSettings settings;
+    settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::CustomImage;
     settings.backgroundPath = imagePath;
     settings.backgroundOpacity = 0;  // 完全透明
     LaunchPadWindowTestApi::setSettings(window, settings);

@@ -263,6 +263,14 @@ void LaunchPadModelTest::setSettings_clampsAreaAndOpacity()
     model.setSettings(settings);
     QCOMPARE(model.settings().areaPercent, launcher::kMinAreaPercent);
     QCOMPARE(model.settings().backgroundOpacity, launcher::kMaxBackgroundOpacity);
+
+    // 背景来源越界 / 颜色非法：回退到系统壁纸与默认色
+    settings.backgroundSource = static_cast<launcher::LaunchPadBackgroundSource>(99);
+    settings.backgroundColor = QStringLiteral("#12");
+    model.setSettings(settings);
+    QCOMPARE(model.settings().backgroundSource,
+             launcher::LaunchPadBackgroundSource::SystemWallpaper);
+    QCOMPARE(model.settings().backgroundColor, launcher::defaultBackgroundColor());
 }
 void LaunchPadModelTest::filter_emptyQuery_returnsAll()
 {

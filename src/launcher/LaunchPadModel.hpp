@@ -24,6 +24,7 @@
 #include <QString>
 #include <QStringList>
 #include <functional>
+#include <optional>
 
 namespace my_dock::launcher
 {
@@ -82,6 +83,48 @@ constexpr qint32 kMaxBackgroundOpacity = 100;
 constexpr qint32 kDefaultBackgroundOpacity = 100;
 
 /**
+ * @brief 启动台背景来源。
+ *
+ * @details 用枚举而不是「路径是否为空」表达来源，避免「系统壁纸」与
+ *          「Wallpaper Engine 当前壁纸」共用同一个空路径语义。
+ */
+enum class LaunchPadBackgroundSource : qint32
+{
+    SystemWallpaper = 0,  ///< Windows 当前桌面壁纸（默认）
+    SolidColor = 1,       ///< 纯色背景
+    WallpaperEngine = 2,  ///< Wallpaper Engine 当前显示器壁纸
+    CustomImage = 3,      ///< 用户指定图片
+};
+
+/**
+ * @brief 纯色背景的默认颜色。
+ * @return 形如 `#12141a` 的小写十六进制颜色。
+ * @note 不用命名空间级 QString 常量：返回 QStringLiteral 的函数才是项目约定。
+ */
+QString defaultBackgroundColor();
+
+/**
+ * @brief 把颜色文本规范化为 `#rrggbb`。
+ * @param color 用户输入或配置里的颜色文本，允许带一个前导 `#`。
+ * @return 合法时返回小写 `#rrggbb`；长度或字符不合法时返回空串。
+ */
+QString normalizeBackgroundColor(const QString& color);
+
+/**
+ * @brief 背景来源转 JSON 字符串。
+ * @param source 背景来源。
+ * @return `system` / `solid` / `wallpaperEngine` / `image`。
+ */
+QString backgroundSourceToString(LaunchPadBackgroundSource source);
+
+/**
+ * @brief 把 JSON 字符串转成背景来源。
+ * @param text JSON 里的字符串值。
+ * @return 合法时返回来源；未知值返回 `std::nullopt`。
+ */
+std::optional<LaunchPadBackgroundSource> parseBackgroundSource(const QString& text);
+
+/**
  * @brief 启动台外观设置；落盘由 `LaunchPadItemsStore` 负责。
  *
  * @details 启动台是「流式自动换行 + 竖向滚动」的单页布局：列数由
@@ -94,8 +137,12 @@ struct LaunchPadSettings
     qint32 cellSizePercent{200};
     /// 放置区域占窗口宽与高的百分比（kMinAreaPercent–kMaxAreaPercent），整体居中
     qint32 areaPercent{kDefaultAreaPercent};
-    bool showNames{true};      ///< 是否在图标下方显示名称
-    QString backgroundPath;    ///< 壁纸路径；为空表示跟随当前系统壁纸
+    bool showNames{true};  ///< 是否在图标下方显示名称
+    /// 背景来源；默认系统壁纸。纯色时 `backgroundColor` 生效，指定图片时 `backgroundPath` 生效
+    LaunchPadBackgroundSource backgroundSource{LaunchPadBackgroundSource::SystemWallpaper};
+    QString backgroundColor{defaultBackgroundColor()};  ///< 纯色背景颜色（#rrggbb）
+    /// 指定图片路径；仅 CustomImage 使用，切到其它来源时保留以便切回
+    QString backgroundPath;
     qint32 backgroundBlur{0};  ///< 壁纸模糊强度，0 表示不模糊，上限 100
     /// 背景不透明度（kMinBackgroundOpacity–kMaxBackgroundOpacity）：0 完全透明、100 完全不透明
     qint32 backgroundOpacity{kDefaultBackgroundOpacity};

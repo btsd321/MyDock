@@ -13,6 +13,7 @@
  *   ],
  *   "settings": {
  *     "iconSize": 72, "cellSizePercent": 200, "areaPercent": 80, "showNames": true,
+ *     "backgroundSource": "system", "backgroundColor": "#12141a",
  *     "backgroundPath": "", "backgroundBlur": 0, "backgroundOpacity": 100
  *   }
  * }
@@ -24,6 +25,8 @@
  * - `target` 必须是 URL 或存在的绝对路径；加载时不可用的条目丢弃并记日志。
  * - `order` 按记录值稳定排序后压实成连续的 0..n-1。
  * - 最多收录 `kMaxLaunchPadItems`（500）条，超出的尾部条目截断并记日志。
+ * - `backgroundSource` 缺失时按旧语义推断：`backgroundPath` 非空 → `image`，空 → `system`；
+ *   `backgroundColor` 非法（不是 `#rrggbb`）时回退默认色。
  *
  * 与加载路径的一处有意差异：**写盘不丢弃 target 不可用的条目**。用户条目可能指向
  * U 盘或网络位置，写盘时文件短暂不可达不应把条目从配置里静默删掉；这类条目留在
