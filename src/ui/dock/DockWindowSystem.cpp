@@ -36,6 +36,7 @@
 #include "core/LaunchTarget.hpp"
 #include "core/PathText.hpp"
 #include "dock/MagnifyFrame.hpp"
+#include "ui/common/ExplorerReveal.hpp"
 #include "ui/common/FolderMenu.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
@@ -258,6 +259,12 @@ void DockWindow::deleteItem(qsizetype index)
     // isItemDeletable() 已经保证下标有效，且两行之间没有事件循环，模型不会变
     QList<core::DockItem> items = m_model.items();
     const core::DockItem item = items.at(index);
+    // 删掉的正是列表菜单对应的那条：菜单必须一起收起，否则它会带着一个已不存在的 id
+    // 一直留着，放大与自动隐藏也就一直不恢复
+    if (!m_folderMenuId.isEmpty() && item.id == m_folderMenuId)
+    {
+        closeFolderMenu();
+    }
     // 「删空恢复默认」由 helper 判定并通过出参回传：这里不重复推导规则，只用它选提示文案
     bool restoredDefaults = false;
     items = DockItemActions::withItemRemoved(std::move(items), index, &restoredDefaults);
@@ -367,6 +374,8 @@ void DockWindow::addChildItem(qsizetype folderIndex)
     m_model.setItems(items);
     saveItems();
     update();
+    // 列表菜单可能正开着这个 Folder：把新子项推给它，否则旧列表还能点到缺项的条目
+    refreshFolderMenu(folderIndex);
     qCInfo(lcDock) << "child item added to folder" << items.at(folderIndex).id << ":" << child.name;
 }
 
@@ -401,6 +410,8 @@ void DockWindow::removeChildItem(qsizetype folderIndex)
                         m_model.setItems(items);
                         saveItems();
                         update();
+                        // 列表菜单可能正开着这个 Folder：推新子项（删空时菜单会自己收起）
+                        refreshFolderMenu(folderIndex);
                         qCInfo(lcDock) << "child item removed:" << childName;
                     }
                 });
@@ -564,13 +575,17 @@ void DockWindow::onFolderMenuStateChanged(bool active)
         m_visibility.setFolderMenuOpen(true);
         return;
     }
-    // 退出选择状态：恢复自动隐藏与悬停放大
+    // 退出选择状态：恢复自动隐藏
     m_visibility.setFolderMenuOpen(false);
-    resumeMagnify();
     if (!cursorOverDock())
     {
         scheduleHide();
     }
+    // 放大不在这里立刻拉回：弹簧的光标还停在锚点图标上（菜单开着期间 mouseMoveEvent
+    // 不更新它），直接恢复会让版面围绕旧位置重排，紧接着这次按下 / 松手的命中就会错位。
+    // 把强度留在 0，下一次鼠标移动由 mouseMoveEvent() 重新拉起（用户本来就在动鼠标）
+    m_magnify.setAmount(0.0);
+    updateMagnifyFrame();
 }
 
 void DockWindow::onFolderMenuChildAdd()
@@ -582,23 +597,8 @@ void DockWindow::onFolderMenuChildAdd()
         closeFolderMenu();
         return;
     }
-    FolderEditDialog dlg(m_iconLoader, m_skinManager.skin(), this, nullptr);
-    if (dlg.exec() != QDialog::Accepted)
-    {
-        return;
-    }
-    const core::DockChildItem child = dlg.result();
-    if (child.id.isEmpty())
-    {
-        return;
-    }
-    QList<core::DockItem> items = m_model.items();
-    items[folderIndex].children.append(child);
-    m_model.setItems(items);
-    saveItems();
-    update();
-    refreshFolderMenu(folderIndex);
-    qCInfo(lcDock) << "child item added from list menu:" << child.name;
+    // 与 dock 右键的「添加子条目…」走同一份实现（对话框、落库、刷新都只写一次）
+    addChildItem(folderIndex);
 }
 
 void DockWindow::onFolderMenuChildEdit(const QString& childId)
@@ -685,15 +685,10 @@ void DockWindow::onFolderMenuChildReveal(const QString& childId)
         return;
     }
     const QString target = m_model.items().at(folderIndex).children.at(childIndex).target;
-    if (core::analyzeLaunchTarget(target).kind != core::LaunchTargetKind::LocalPath)
+    // 「打开文件位置」只有一份实现（与启动台右键共用），判据与非本地路径的处理都在那里
+    if (!revealInExplorer(target))
     {
-        return;
-    }
-    const QString nativePath = core::toUserPath(QFileInfo(target).absoluteFilePath());
-    if (!QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                 QStringList{QStringLiteral("/select,"), nativePath}))
-    {
-        qCWarning(lcDock) << "reveal failed:" << nativePath;
+        qCWarning(lcDock) << "reveal failed:" << target;
     }
 }
 
@@ -703,14 +698,16 @@ void DockWindow::refreshFolderMenu(qsizetype folderIndex)
     {
         return;
     }
-    const QList<core::DockChildItem> children = m_model.items().at(folderIndex).children;
-    if (children.isEmpty())
+    // 菜单必须还属于这个 Folder：菜单打开期间顶层条目可能被插入 / 删除 / 重排，
+    // 旧下标现在可能指向别的 Folder，把它的子项推进来会让菜单显示错内容
+    if (m_model.items().at(folderIndex).id != m_folderMenuId)
     {
-        // 子项清空：菜单没有可显示的内容，直接收起（与 FolderMenu::refresh 的口径一致）
-        closeFolderMenu();
         return;
     }
-    m_folderMenu->refresh(children);
+    // 子项清空时**不在这里**同步收起：本函数的调用点可能正处在 QMenu 动作回调里，
+    // 而那个 QMenu 是 FolderMenu 的子对象，同步 deleteLater 会在 exec() 栈上析构它。
+    // 交给 FolderMenu::refresh() 自己 dismiss + 排队发 closeRequested（下一轮事件循环再删）
+    m_folderMenu->refresh(m_model.items().at(folderIndex).children);
 }
 
 void DockWindow::openTarget(const core::DockItem& item)

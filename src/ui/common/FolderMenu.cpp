@@ -5,8 +5,13 @@
  * @details
  * 窗口标志与 ThumbnailView 一致：Qt::Tool + Qt::FramelessWindowHint，透明背景，
  * 不出现在任务栏，不抢焦点。图标由 win::IconLoader 提供，与主 dock 共享缓存。
- * 面板本身**不画底色**：只有「深色名称药丸 + 图标」浮在桌面上（深色药丸 + 白字是对
- * 截图的刻意对齐，不跟皮肤走；悬停与分隔线仍取皮肤配色）。为了让药丸之间的空隙也能
+ *
+ * 配色分两类，不要混：
+ * - **固定色**：名称药丸（深色底 + 白字）与整行悬停高亮是写死的，刻意对齐截图，
+ *   保证任何壁纸、任何深浅皮肤下名称都读得出来；
+ * - **皮肤色**：分隔线、滚动条、拖入插入线与右键菜单样式表仍取自 SkinSpec。
+ *
+ * 面板本身**不画底色**：只有「药丸 + 图标」浮在桌面上。为了让药丸之间的空隙也能
  * 吃住点击与悬停，每帧先铺一层 alpha = 1 的隐形底（透明顶层按像素 alpha 做命中测试）。
  *
  * 子列表来自 DockItem::children（非磁盘枚举）：
@@ -372,7 +377,8 @@ void FolderMenu::doLayout(const QRect& anchorRect, Qt::Edge anchorEdge)
     m_firstVisible = std::clamp(m_firstVisible, qsizetype(0), maxFirst);
 
     // 竖排时内宽取「所有条目」的最大内容宽度（不只看可见条目：滚动时宽度不该跳），
-    // 横排时内宽是当前可见内容的总长
+    // 横排时内宽是当前可见内容的总长。需要滚动时给右侧滚动条留出宽度——
+    // 图标是贴右边缘排的，不留位置 3px 的滚动条会正好压在图标上
     qint32 inner = 0;
     qint32 visibleExtent = 0;
     for (qsizetype i = 0; i < m_entries.size(); ++i)
@@ -384,6 +390,10 @@ void FolderMenu::doLayout(const QRect& anchorRect, Qt::Edge anchorEdge)
         }
     }
     m_innerWidth = std::max<qint32>(kIconSize, horizontal ? visibleExtent : inner);
+    if (!horizontal && m_entries.size() > fit)
+    {
+        m_innerWidth += kScrollBarWidth + 1;
+    }
 
     const qint32 w = m_innerWidth + kPadding * 2;
     const qint32 h = (horizontal ? kRowHeight : visibleExtent) + kPadding * 2;
@@ -623,15 +633,44 @@ void FolderMenu::contextMenuEvent(QContextMenuEvent* event)
     // 菜单是独立弹窗：exec() 期间鼠标离开本窗口，先把悬停高亮清掉，避免菜单背后留一行高亮
     m_hoverIndex = -1;
     update();
-    const std::unique_ptr<QMenu> menu(createContextMenu(event->pos()));
-    menu->exec(event->globalPos());
+    // exec() 期间既不自动收起、也不吃外部点击：QMenu 是独立窗口且不在保活区里，
+    // 否则 350ms 轮询会在用户点菜单项之前就把本级菜单收掉（连同这个子 QMenu 一起析构）
+    setAutoCloseHold(true);
+    {
+        const std::unique_ptr<QMenu> menu(createContextMenu(event->pos()));
+        menu->exec(event->globalPos());
+    }
+    setAutoCloseHold(false);
     event->accept();
+}
+
+void FolderMenu::setAutoCloseHold(bool hold)
+{
+    if (m_autoCloseHold == hold)
+    {
+        return;
+    }
+    m_autoCloseHold = hold;
+    if (hold)
+    {
+        // 暂停期间不累计「在外面待了多久」：恢复后从零开始计时
+        m_outsideTracking = false;
+        m_autoCloseTimer.stop();
+        return;
+    }
+    m_outsideTracking = false;
+    if (isVisible())
+    {
+        m_autoCloseTimer.start();
+    }
 }
 
 QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
 {
     const qsizetype index = indexAt(localPosition);
-    const bool onEntry = index >= 0 && index < m_entries.size() && !m_entries.at(index).isSeparator;
+    const bool onRow = index >= 0 && index < m_entries.size();
+    const bool onSeparator = onRow && m_entries.at(index).isSeparator;
+    const bool onItem = onRow && !onSeparator;
 
     auto* menu = new QMenu(this);
     // 与 dock 的右键菜单同一套外壳与配色：无边框 + 分层窗口 + 皮肤化样式表
@@ -641,28 +680,32 @@ QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
     const qreal dpr = devicePixelRatioF();
     const QColor textColor = menuTextColor(m_skin);
 
-    if (onEntry)
+    if (onRow)
     {
         const Entry entry = m_entries.at(index);
-        QAction* editAction =
-            menu->addAction(menuIcon(MenuAction::IconSettings, textColor, dpr), tr("图标设置…"));
-        connect(editAction, &QAction::triggered, this,
-                [this, entry]()
-                {
-                    emit childEditRequested(entry.id);
-                });
+        // 分隔线也是子条目：可以上下移、可以删除，只是没有图标设置与打开位置
+        if (onItem)
+        {
+            QAction* editAction = menu->addAction(
+                menuIcon(MenuAction::IconSettings, textColor, dpr), tr("图标设置…"));
+            connect(editAction, &QAction::triggered, this,
+                    [this, entry]()
+                    {
+                        emit childEditRequested(entry.id);
+                    });
 
-        QAction* revealAction = menu->addAction(tr("打开文件位置"));
-        // 与 dock 的右键菜单同一判据：只有本地绝对路径才能「定位」，URI 置灰而不是隐藏
-        revealAction->setEnabled(core::analyzeLaunchTarget(entry.target).kind ==
-                                 core::LaunchTargetKind::LocalPath);
-        connect(revealAction, &QAction::triggered, this,
-                [this, entry]()
-                {
-                    emit childRevealRequested(entry.id);
-                });
+            QAction* revealAction = menu->addAction(tr("打开文件位置"));
+            // 与 dock 的右键菜单同一判据：只有本地绝对路径才能「定位」，URI 置灰而不是隐藏
+            revealAction->setEnabled(core::analyzeLaunchTarget(entry.target).kind ==
+                                     core::LaunchTargetKind::LocalPath);
+            connect(revealAction, &QAction::triggered, this,
+                    [this, entry]()
+                    {
+                        emit childRevealRequested(entry.id);
+                    });
 
-        menu->addSeparator();
+            menu->addSeparator();
+        }
 
         QAction* upAction = menu->addAction(tr("上移"));
         upAction->setEnabled(index > 0);
@@ -779,6 +822,12 @@ void FolderMenu::scrollBy(qint32 delta)
 
 bool FolderMenu::eventFilter(QObject* watched, QEvent* event)
 {
+    // 右键菜单弹出 / 模态编辑器打开期间：本过滤器不参与（Esc 归对方的嵌套事件循环，
+    // 外部点击也不该把本级菜单收掉）
+    if (m_autoCloseHold || QApplication::activeModalWidget() != nullptr)
+    {
+        return QWidget::eventFilter(watched, event);
+    }
     if (event->type() == QEvent::KeyPress)
     {
         const auto* key = static_cast<QKeyEvent*>(event);
@@ -800,9 +849,11 @@ bool FolderMenu::eventFilter(QObject* watched, QEvent* event)
         const auto* me = static_cast<QMouseEvent*>(event);
         const QPoint globalPos = me->globalPosition().toPoint();
         const QRect menuGlobalRect(mapToGlobal(QPoint(0, 0)), size());
-        // 锚点图标上的点击是持有者的「开关」语义（再点一次收起），不能在这里先关掉，
-        // 否则会变成「先关再开」闪一下
-        if (!menuGlobalRect.contains(globalPos) && !m_anchorRect.contains(globalPos))
+        // 只有**左键**点在锚点图标上才是持有者的「开关」语义（再点一次收起）：
+        // 右键要照常关掉本级菜单，好让 dock 自己的右键菜单叠上来（否则菜单会绑着
+        // 一个可能被删除 / 改动的标题一直留着，放大与自动隐藏也就一直不恢复）
+        const bool onAnchor = me->button() == Qt::LeftButton && m_anchorRect.contains(globalPos);
+        if (!menuGlobalRect.contains(globalPos) && !onAnchor)
         {
             m_autoCloseTimer.stop();
             emit closeRequested();
@@ -815,6 +866,14 @@ void FolderMenu::pollPointer()
 {
     if (!isVisible())
     {
+        return;
+    }
+    // 右键菜单弹出中 / 弹出的编辑器是模态窗口时暂停：这两个都是独立窗口，
+    // 指针必然不在保活区里；照常轮询会把它在交互途中收掉
+    if (m_autoCloseHold || QApplication::activePopupWidget() != nullptr ||
+        QApplication::activeModalWidget() != nullptr)
+    {
+        m_outsideTracking = false;
         return;
     }
     // 拖入文件期间不自动关闭：用户可能正把文件从菜单外拖进来

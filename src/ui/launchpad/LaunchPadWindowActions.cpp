@@ -37,6 +37,7 @@
 
 #include "core/LaunchTarget.hpp"
 #include "core/PathText.hpp"
+#include "ui/common/ExplorerReveal.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
@@ -62,8 +63,8 @@ constexpr qint32 kBadgeGlyphAlpha = 240;
  * @brief 判断启动目标是不是可以「在资源管理器里定位」的本地路径。
  * @param target 条目启动目标。
  * @return 是本地绝对路径（盘符或 UNC）返回 true；URI（http / steam / mailto 等）返回 false。
- * @note 判据与 `launchEntry()` 打开目标时共用 `core::analyzeLaunchTarget()`，
- *       这样「打开的」和「定位的」不会出现一个能用一个不能用的偏差。
+ * @note 判据与 `launchEntry()` 打开目标、以及 `ui::revealInExplorer()` 共用
+ *       `core::analyzeLaunchTarget()`，这样「打开的」和「定位的」不会出现一个能用一个不能用的偏差。
  */
 bool isLocalTarget(const QString& target)
 {
@@ -71,23 +72,19 @@ bool isLocalTarget(const QString& target)
 }
 
 /**
- * @brief 在资源管理器里定位并选中一个本地文件。
- * @param target 本地绝对路径；调用前先用 isLocalTarget() 判断过。
- * @note 用 `explorer.exe /select,<path>`：它会打开父目录并选中该文件，比只打开目录更准。
- *       目标不存在时资源管理器只会停在「文档」目录，属于系统行为，这里不额外报错。
- * @note 不等待进程结束（`startDetached`）：资源管理器是常驻进程，等它退出会挂住 GUI。
+ * @brief 定位并选中本地文件；失败时记一条警告。
+ * @param target 条目启动目标（非本地路径直接返回）。
+ * @note 实际实现收在 `ui/common/ExplorerReveal.hpp`，与 dock 列表菜单共用同一份。
  */
-void revealInExplorer(const QString& target)
+void revealTarget(const QString& target)
 {
     if (!isLocalTarget(target))
     {
         return;
     }
-    const QString nativePath = core::toUserPath(QFileInfo(target).absoluteFilePath());
-    if (!QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                 QStringList{QStringLiteral("/select,"), nativePath}))
+    if (!revealInExplorer(target))
     {
-        qCWarning(lcLaunchpad) << "reveal failed:" << nativePath;
+        qCWarning(lcLaunchpad) << "reveal failed:" << target;
     }
 }
 
@@ -253,7 +250,7 @@ void LaunchPadWindow::buildEntryMenu(QMenu& menu, qsizetype globalIndex)
     connect(revealAction, &QAction::triggered, this,
             [entry]()
             {
-                revealInExplorer(entry.target);
+                revealTarget(entry.target);
             });
 
     QAction* iconSettingsAction =

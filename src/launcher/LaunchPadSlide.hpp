@@ -66,7 +66,9 @@ qreal easeOutCubic(qreal progress);
  * @brief 某个波浪位置（列）的起始延迟。
  * @param position 波浪位置：0 表示最先起步（入场是最左的已用列，退场是最右的已用列）。
  * @param columns 波浪跨越的列数；< 1 按 1 处理。
- * @return 延迟毫秒：随位置单调不减，最后一列恰好用满 `kMaxSlideStaggerMs` 的预算。
+ * @return 延迟毫秒：随位置单调不减；固定步长赢下来时最后一列未必用满预算
+ *         （列数 ≤ 17 时每列就是 25ms），只有列数多到固定步长超过预算才按预算摊开，
+ *         此时最后一列恰好是 `kMaxSlideStaggerMs`。
  * @note 列数不多时按固定的 `kSlideColumnStaggerMs` 步长；列数多时按预算等比摊开，
  *       因此列数再多整段波浪也不会被拖长，同时保持「越靠后的列越晚起步」的连续横扫，
  *       而不是后半个屏幕同时弹出（封顶会造成这种跳变）。

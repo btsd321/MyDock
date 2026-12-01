@@ -107,7 +107,7 @@ public:
     void refresh(const QList<core::DockChildItem>& children);
 
     /**
-     * @brief 应用皮肤配色（文件夹菜单只用到面板相关的颜色）。
+     * @brief 应用皮肤配色（只影响分隔线、滚动条、插入线与右键菜单；名称药丸是固定深色）。
      * @param skin 当前生效的皮肤；由 DockWindow 在创建后与换肤时传入。
      * @note 未调用时构造函数已填入 SkinLoader::defaultSpec() 的配色，保证默认构造也能正常绘制。
      */
@@ -178,6 +178,10 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    /**
+     * @brief 右键：按位置弹出子项动作菜单（条目上）或「添加子条目…」（空白处）。
+     * @param event 右键事件；exec() 期间暂停自动关闭，见 setAutoCloseHold()。
+     */
     void contextMenuEvent(QContextMenuEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -241,6 +245,15 @@ private:
     QMenu* createContextMenu(const QPoint& localPosition);
 
     /**
+     * @brief 暂停 / 恢复自动关闭与「点外面即关」。
+     * @param hold true 表示暂停（右键菜单弹出、或弹出的编辑器是模态时）。
+     * @note 右键菜单是独立窗口、编辑器是模态窗口，指针一旦离开保活区就会被 350ms 轮询
+     *       收掉；而此刻 QMenu::exec() 或对话框的嵌套事件循环还在栈上，收掉菜单会把它
+     *       连同子 QMenu 一起 deleteLater，造成 use-after-free。
+     */
+    void setAutoCloseHold(bool hold);
+
+    /**
      * @brief 激活 index 条目：启动文件/URL，或打开目录，然后关闭菜单。
      */
     void activate(qsizetype index);
@@ -302,6 +315,8 @@ private:
     QTimer m_autoCloseTimer;
     QElapsedTimer m_outsideClock;
     bool m_outsideTracking{false};
+    /// 暂停自动关闭（右键菜单 exec() 期间、或弹出的编辑器是模态时）
+    bool m_autoCloseHold{false};
     /// 测试注入的光标位置（真实运行时用 QCursor::pos()）
     QPoint m_testPointer;
     bool m_testHasPointer{false};

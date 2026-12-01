@@ -327,9 +327,13 @@ private:
     void launchItem(const core::DockItem& item, qsizetype index);
 
     /**
-     * @brief 打开 Folder 条目：有子条目时弹出子 dock，空菜单退回打开 target。
+     * @brief 打开 / 收起 Folder 条目对应的列表菜单。
      * @param item Folder 条目。
      * @param index 条目在主列表中的下标，用于定位弹出锚点。
+     * @note 开关语义：该条目的菜单已经开着时再点一次 = 收起并退出「选择状态」。
+     * @note 展开前会先冻结悬停放大，锚点取**静止版面**里的矩形——放大时窗口本身也变长，
+     *       只有几何真的收回来之后静止矩形才是可用的锚点。
+     * @note children 为空时退回打开 target（旧配置），空菜单则进入「添加子条目」。
      */
     void openFolderEntry(const core::DockItem& item, qsizetype index);
 

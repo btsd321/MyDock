@@ -75,7 +75,7 @@ FolderEditDialog::FolderEditDialog(win::IconLoader& loader, const render::SkinSp
     if (editing)
     {
         // 标题与按钮状态在 buildPanel() 里就要读到 id，先赋值
-        m_existingId = existing->id;
+        m_existing = *existing;
         m_iconPath = existing->iconPath;
         m_itemClass = existing->itemClass;
     }
@@ -92,11 +92,12 @@ FolderEditDialog::FolderEditDialog(win::IconLoader& loader, const render::SkinSp
         if (idx < 0)
         {
             // 既有类型不在下拉里（历史配置 / 不可作为子条目的类型）：补一项可读的占位并禁用
-            // 保存，避免下拉停在第 0 项后静默改成 App，也避免用户以为保存成功、实际被丢弃
+            // 保存，避免下拉停在第 0 项后静默改成 App，也避免用户以为保存成功、实际被丢弃。
+            // 记下占位项下标：用户显式改成受支持的类型后要能重新变回有效
+            m_placeholderIndex = m_typeCombo->count();
             m_typeCombo->addItem(tr("不支持的类型（保存后会被丢弃）"),
                                  QVariant::fromValue(existing->itemClass));
-            idx = m_typeCombo->count() - 1;
-            m_unsupportedType = true;
+            idx = m_placeholderIndex;
         }
         m_typeCombo->setCurrentIndex(idx);
     }
@@ -119,7 +120,7 @@ void FolderEditDialog::buildPanel()
 
     // ---- 标题行：标题居中、关闭按钮靠右 ----
     auto* header = new QHBoxLayout();
-    auto* title = new QLabel(m_existingId.isEmpty() ? tr("添加子条目") : tr("图标设置"), panel);
+    auto* title = new QLabel(m_existing.id.isEmpty() ? tr("添加子条目") : tr("图标设置"), panel);
     title->setObjectName(QStringLiteral("title"));
     title->setAlignment(Qt::AlignCenter);
     auto* closeButton = addHeaderCloseButton(panel, this);
@@ -188,6 +189,11 @@ void FolderEditDialog::buildPanel()
     buttons->addWidget(m_save);
     layout->addLayout(buttons);
 
+    // 预览去抖：目标连续输入时只解析最后一次
+    m_previewTimer.setSingleShot(true);
+    m_previewTimer.setInterval(140);
+    connect(&m_previewTimer, &QTimer::timeout, this, &FolderEditDialog::refreshPreview);
+
     connect(m_browse, &QPushButton::clicked, this, &FolderEditDialog::onBrowse);
     connect(m_pickIcon, &QPushButton::clicked, this, &FolderEditDialog::onPickIcon);
     connect(m_resetIcon, &QPushButton::clicked, this, &FolderEditDialog::onResetIcon);
@@ -205,7 +211,9 @@ void FolderEditDialog::buildPanel()
     connect(m_targetEdit, &QLineEdit::textChanged, this,
             [this](const QString&)
             {
-                refreshPreview();
+                // 去抖：每个字符都去解析图标会做 stat + 光栅化，长路径（尤其是网络盘）
+                // 会把 GUI 线程拖住，也让图标缓存被一串中间态路径塞满
+                m_previewTimer.start();
                 updateValidity();
             });
 
@@ -222,27 +230,35 @@ void FolderEditDialog::buildPanel()
 
 core::DockChildItem FolderEditDialog::result() const
 {
-    core::DockChildItem item;
+    // 从原始副本出发：只覆盖本对话框真正编辑的字段，`note` 等没在这里出现的字段原样保留
+    core::DockChildItem item = m_existing;
     item.itemClass = m_itemClass;
 
     if (!isInputValid())
     {
         // 调用方通过 id 是否为空判断有效性
+        item.id.clear();
         return item;
     }
 
     if (m_itemClass == core::ItemClass::Separator)
     {
-        item.id = m_existingId.isEmpty()
-                      ? QUuid::createUuid().toString(QUuid::WithoutBraces).left(8)
-                      : m_existingId;
+        if (item.id.isEmpty())
+        {
+            item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+        }
         item.name = tr("分隔线");
+        // 分隔线没有目标与图标：顺手清掉沿用下来的旧值
+        item.target.clear();
+        item.iconPath.clear();
         return item;
     }
 
     // 编辑时沿用原 id：菜单右键动作按 id 回查模型，换 id 等于换了一条新子项
-    item.id = m_existingId.isEmpty() ? QUuid::createUuid().toString(QUuid::WithoutBraces).left(8)
-                                     : m_existingId;
+    if (item.id.isEmpty())
+    {
+        item.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+    }
     item.name = m_nameEdit->text().trimmed();
     item.target = m_targetEdit->text().trimmed();
     item.iconPath = m_iconPath;
@@ -251,8 +267,9 @@ core::DockChildItem FolderEditDialog::result() const
 
 bool FolderEditDialog::isInputValid() const
 {
-    // 「不支持的类型」占位项：保存出去也会被 DockModel 丢弃，直接判无效
-    if (m_unsupportedType)
+    // 「不支持的类型」占位项：保存出去也会被 DockModel 丢弃，直接判无效。
+    // 用户显式把下拉改回受支持的类型后 currentIndex 就不再是占位项，这里自然恢复
+    if (m_placeholderIndex >= 0 && m_typeCombo->currentIndex() == m_placeholderIndex)
     {
         return false;
     }
@@ -308,6 +325,11 @@ void FolderEditDialog::onTypeChanged()
     m_preview->setVisible(!isSeparator);
     m_pickIcon->setEnabled(!isSeparator);
     m_resetIcon->setEnabled(!isSeparator);
+    // 分隔线不画图标，也就没必要为目标去解析图标
+    if (isSeparator)
+    {
+        m_previewTimer.stop();
+    }
     refreshPreview();
     updateValidity();
 }
@@ -315,10 +337,14 @@ void FolderEditDialog::onTypeChanged()
 void FolderEditDialog::onPickIcon()
 {
     const QString startDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    // 过滤器与提示都从共享的后缀清单生成（与图标设置同一份，避免两处漂移）
+    const QString imageFilter =
+        QStringLiteral("*.%1").arg(imageSuffixes().join(QStringLiteral(" *.")));
+    const QString shellFilter =
+        QStringLiteral("*.%1").arg(shellIconSuffixes().join(QStringLiteral(" *.")));
     const QString path = QFileDialog::getOpenFileName(
         this, tr("选择图标文件"), startDir,
-        tr("图标与图片 (*.png *.ico *.bmp *.jpg *.jpeg *.svg);;可提取图标的文件 "
-           "(*.exe *.dll *.lnk *.url);;所有文件 (*.*)"));
+        tr("图标与图片 (%1);;可提取图标的文件 (%2);;所有文件 (*.*)").arg(imageFilter, shellFilter));
     if (path.isEmpty())
     {
         return;
@@ -330,7 +356,9 @@ void FolderEditDialog::onPickIcon()
         // 不传父窗口：面板样式表会沿 parentWidget 链继承给子对话框，消息框没有
         // QFrame#panel 背景，会变成「浅色文字 + 系统默认底色」的不可读组合
         QMessageBox box(QMessageBox::Warning, tr("选择图标"),
-                        tr("请选择能解码的图片或可提取图标的文件：%1").arg(absolute),
+                        tr("请选择能解码的图片（%1）或可提取图标的文件（%2）：%3")
+                            .arg(imageSuffixes().join(QStringLiteral(" / ")),
+                                 shellIconSuffixes().join(QStringLiteral(" / ")), absolute),
                         QMessageBox::Ok, nullptr);
         box.exec();
         return;
@@ -347,6 +375,8 @@ void FolderEditDialog::onResetIcon()
 
 void FolderEditDialog::refreshPreview()
 {
+    // 立即刷新（浏览 / 选图标 / 类型切换）时把去抖定时器一并停掉，避免多解析一次
+    m_previewTimer.stop();
     if (m_preview == nullptr)
     {
         return;
@@ -382,9 +412,9 @@ void FolderEditDialog::updateValidity()
         m_hint->setText(tr("分隔线只画一条细线，用来分组"));
         return;
     }
-    if (m_unsupportedType)
+    if (m_placeholderIndex >= 0 && m_typeCombo->currentIndex() == m_placeholderIndex)
     {
-        m_hint->setText(tr("这个类型不能作为子条目，保存后会被丢弃"));
+        m_hint->setText(tr("这个类型不能作为子条目，保存后会被丢弃；改成其它类型即可保存"));
         return;
     }
     if (m_targetEdit->text().trimmed().isEmpty())

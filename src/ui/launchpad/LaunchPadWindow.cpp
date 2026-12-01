@@ -482,11 +482,15 @@ void LaunchPadWindow::startSlideAnimation(bool opening)
     // 逐列延迟与总时长仍按同一份口径（否则总时长会先到头：退场提前 close、入场提前放行输入）
     qint32 firstColumn = -1;
     qint32 lastColumn = -1;
+    // 行宽也在起播时快照：列号由「槽位 % 行宽」算出，逐帧用实时行宽会让同一格在 resize 后
+    // 跳到别的波浪位置，与下面的跨度快照对不上
+    const qint32 layoutColumns = static_cast<qint32>(qMax<qsizetype>(1, m_flowColumns));
+    m_slideLayoutColumns = layoutColumns;
     m_slideStartOpen.resize(count);
     for (qsizetype index = 0; index < count; ++index)
     {
         m_slideStartOpen[index] = opening ? 0.0 : cellSlideVisibility(index);
-        const qint32 column = columnOf(index);
+        const qint32 column = columnOf(index, layoutColumns);
         firstColumn = (firstColumn < 0) ? column : qMin(firstColumn, column);
         lastColumn = qMax(lastColumn, column);
     }
@@ -550,6 +554,7 @@ void LaunchPadWindow::stopSlideAnimation()
     m_slideStartOpen.clear();
     m_slideFirstColumn = 0;
     m_slideColumns = 1;
+    m_slideLayoutColumns = 1;
     m_allowClose = false;
 }
 
@@ -567,7 +572,7 @@ qreal LaunchPadWindow::cellSlideVisibility(qsizetype index) const
     state.cellCount = m_filtered.size();
     state.startOpen = m_slideStartOpen;
     // 波浪单位是「列」不是「条目下标」：槽位允许留空，列号必须由槽位算（见 columnOf）
-    return launcher::cellSlideVisibility(state, index, columnOf(index));
+    return launcher::cellSlideVisibility(state, index, columnOf(index, m_slideLayoutColumns));
 }
 
 QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
@@ -1446,7 +1451,7 @@ qint32 LaunchPadWindow::slotOf(qsizetype index) const
     return slot >= 0 ? slot : static_cast<qint32>(index);
 }
 
-qint32 LaunchPadWindow::columnOf(qsizetype index) const
+qint32 LaunchPadWindow::columnOf(qsizetype index, qint32 columns) const
 {
     const qint32 slot = slotOf(index);
     if (slot < 0)
@@ -1454,7 +1459,7 @@ qint32 LaunchPadWindow::columnOf(qsizetype index) const
         return 0;
     }
     // 列号 = 槽位对行宽取余：槽位可以留空，因此不能用条目下标直接取余
-    return slot % static_cast<qint32>(qMax<qsizetype>(1, m_flowColumns));
+    return slot % qMax<qint32>(1, columns);
 }
 
 qint32 LaunchPadWindow::labelExtent() const

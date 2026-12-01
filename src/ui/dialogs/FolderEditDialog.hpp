@@ -21,6 +21,7 @@
 #include <QDialog>
 #include <QPoint>
 #include <QString>
+#include <QTimer>
 
 #include "core/DockItem.hpp"
 #include "render/Skin.hpp"
@@ -128,13 +129,19 @@ private:
      */
     void updateValidity();
 
-    win::IconLoader& m_loader;                          ///< 图标解析器（不拥有）
-    render::SkinSpec m_skin;                            ///< 当前皮肤（预览描边色与面板配色）
-    QString m_existingId;                               ///< 编辑既有子条目时保留的 id；新建为空
+    win::IconLoader& m_loader;  ///< 图标解析器（不拥有）
+    render::SkinSpec m_skin;    ///< 当前皮肤（预览描边色与面板配色）
+    /// 编辑既有子条目时的原始副本：导出时从它出发，只覆盖本对话框真正编辑的字段。
+    /// 不做整份重建，否则 `note` 这类没在本对话框里出现的字段会被静默清空
+    core::DockChildItem m_existing;
     core::ItemClass m_itemClass{core::ItemClass::App};  ///< 当前类型
     QString m_iconPath;                                 ///< 自定义图标路径；空表示用目标自带的图标
-    /// 既有子条目的类型不在下拉里（历史配置 / 不可作为子条目的类型）：保存按钮禁用
-    bool m_unsupportedType{false};
+    /// 既有子条目的类型不在下拉里（历史配置 / 不可作为子条目的类型）：记下占位项下标，
+    /// 用户显式改成受支持的类型后要能重新变回有效
+    qint32 m_placeholderIndex{-1};
+    /// 预览去抖：目标栏每敲一个字符就解析一次图标会做 stat + 光栅化，
+    /// 长路径（尤其是网络 / 移动盘）会把 GUI 线程拖住，也让图标缓存被中间态塞满
+    QTimer m_previewTimer;
 
     QLabel* m_preview{nullptr};         ///< 64px 图标预览
     QLineEdit* m_nameEdit{nullptr};     ///< 显示名

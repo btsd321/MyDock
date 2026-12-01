@@ -869,8 +869,8 @@ private:
     qreal cellSlideVisibility(qsizetype index) const;
     /// 某一格当前的滑入/滑出位移
     QPoint cellSlideOffset(qsizetype index) const;
-    /// 某一格所在的列号（0 起，按实时布局列数由槽位算）：波浪按它推进，同列的格子同时起步
-    qint32 columnOf(qsizetype index) const;
+    /// 某一格所在的列号（0 起，按给定行宽由槽位算）：波浪按它推进，同列的格子同时起步
+    qint32 columnOf(qsizetype index, qint32 columns) const;
     /// 波浪动画是否可用（测试构建默认关闭，避免干扰鼠标用例）
     bool slideAnimationEnabled() const;
     /// 动画期间忽略输入：命中测试仍按静止网格，放行会点到已经滑走的格子
@@ -888,6 +888,10 @@ private:
     /// 否则总时长会先到头（退场提前 close、入场提前放行输入）
     qint32 m_slideFirstColumn{0};
     qint32 m_slideColumns{1};
+    /// 起播时的行宽（槽位 → 列号的换算基数）。也必须是快照：
+    /// 列号随行宽变化，逐帧用实时行宽会让同一格的波浪位置在 resize 后跳变，
+    /// 与 m_slideFirstColumn / m_slideColumns 的快照口径不一致
+    qint32 m_slideLayoutColumns{1};
     bool m_allowClose{false};  ///< 已放行的关闭：退场播完的第二次 close，或要求立刻收起
     /// 入场等待首帧：窗口还没画出来时不推进动画时钟（退场 / 停表时必须清掉）
     bool m_slidePending{false};
