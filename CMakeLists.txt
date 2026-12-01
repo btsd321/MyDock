@@ -335,10 +335,11 @@ qt_add_resources(my_dock_widgets "app_assets"
 # 宿主也要 platforms 与 tls 插件，否则它自己起不来、天气也连不上 HTTPS。
 mydock_deploy_qt_plugins(my_dock_widgets)
 
-# 两个目标都把 Qt 插件与依赖 DLL 部署到**同一个** build/<preset>/ 目录，POST_BUILD 之间
+# 三个目标都把 Qt 插件与依赖 DLL 部署到**同一个** build/<preset>/ 目录，POST_BUILD 之间
 # （以及 vcpkg z-applocal 之间）会并行抢同一批文件：Release 实测出现过
 # 「file COPY cannot set permissions on imageformats/qico.dll: Permission denied」。
-# 用 add_dependencies 把宿主的链接与部署排到 dock 之后，顺序固定、不再互相覆盖。
+# 用 add_dependencies 把三个目标的链接与部署串成 dock → 宿主 → 壁纸辅助进程，顺序固定、
+# 不再互相覆盖。
 add_dependencies(my_dock_widgets my_dock)
 
 # ---- 壁纸辅助进程（my_dock_wallpaper.exe）----

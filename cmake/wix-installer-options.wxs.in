@@ -22,10 +22,12 @@
 
   卸载自定义动作（src/installer/，DLL 只进 Binary 表，不装进安装目录），
   条件 REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE（~= 不区分大小写：安装向导的 Remove 事件参数是「All」；升级时旧版本的卸载不清理）：
-  - MyDockUninstallPrompt：立即阶段，InstallInitialize 之前；有界面时询问是否删除用户数据；
-  - MyDockUninstallCleanup：延迟阶段、以当前用户身份运行，排在 RemoveFolders 之后：
+  - MyDockUninstallPrompt：立即阶段，InstallInitialize 之前；有界面时询问是否删除用户数据，
+    并把结果写进与清理动作同名的属性（即它的 CustomActionData）；
+  - MyDockUninstallCleanup：commit 阶段、以当前用户身份运行，序列上排在 RemoveFolders 之后：
     MSI 自己的文件、注册表值与组件 keypath 已经删完，再删 HKCU\Software\btsd321\my_dock
-    整棵子树不影响 Windows Installer 的组件登记。
+    整棵子树不影响 Windows Installer 的组件登记。commit 动作只在 InstallFinalize 成功、
+    事务提交之后才执行，所以进度页取消或回滚时它里面那些不可逆删除一条都不会发生。
 
   键名与 src/core/AppRegistryKeys.hpp 一致，改动时两边同步。
   只定义了 x64 的 UI（MyDockUI_InstallDir_X64）：CPack 固定以 -arch x64 调用 wix build。
@@ -194,8 +196,10 @@
     <Binary Id="MyDockUninstallDll" SourceFile="@MYDOCK_UNINSTALL_DLL@" />
     <CustomAction Id="MyDockUninstallPrompt" BinaryRef="MyDockUninstallDll"
                   DllEntry="MyDockUninstallPrompt" Execute="immediate" Return="ignore" />
+    <!-- commit 动作：序列上必须在 InstallInitialize 与 InstallFinalize 之间（ICE77），但 Windows
+         Installer 只在 InstallFinalize 成功、事务提交之后才执行。删除失败也不让会话失败 -->
     <CustomAction Id="MyDockUninstallCleanup" BinaryRef="MyDockUninstallDll"
-                  DllEntry="MyDockUninstallCleanup" Execute="deferred" Impersonate="yes"
+                  DllEntry="MyDockUninstallCleanup" Execute="commit" Impersonate="yes"
                   Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="MyDockUninstallPrompt" Before="InstallInitialize"

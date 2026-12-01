@@ -35,11 +35,13 @@ endif()
 # 已部署的插件目录（相对 TARGET_DIR），后面按这份清单解析依赖
 set(_deployed_plugin_dirs "")
 
-# 并发保护：my_dock 与 my_dock_widgets 共用同一个产物目录，两个 POST_BUILD 可能同时进来。
+# 并发保护：my_dock、my_dock_widgets 与 my_dock_wallpaper 共用同一个产物目录，多个 POST_BUILD
+# 可能同时进来。
 # file(COPY) 会重设目标文件权限，双方同时写 imageformats/*.dll 会报
 # 「cannot set permissions … Permission denied」。用文件锁串行化；锁随本进程退出释放
 # （GUARD PROCESS），所以脚本中途 return 也不会留下死锁。根 CMakeLists.txt 另有
-# add_dependencies 把两个目标的构建顺序固定下来，这里是给「以后再加一个部署目标」用的兜底。
+# add_dependencies 把三个目标的构建顺序固定下来（dock → 宿主 → 壁纸辅助进程），
+# 这里是给「以后再加一个部署目标」用的兜底。
 file(LOCK "${TARGET_DIR}/.qt-plugins-deploy.lock"
     GUARD PROCESS
     TIMEOUT 120

@@ -9,7 +9,8 @@
       资源管理器、任务栏与开始菜单的小图标走这些条目，不依赖 PNG 压缩解码；
     - 256：直接嵌入源 PNG 原始字节（PNG 压缩条目，Windows Vista 起支持）。
 
-    产物不入库：构建时由 CMake 调用本脚本生成到 build 目录，再经 .rc 嵌入两个 exe，
+    产物不入库：构建时由 CMake 调用本脚本生成到 build 目录，再经 .rc 嵌入 my_dock.exe、
+    my_dock_widgets.exe 与 my_dock_wallpaper.exe 三个 exe，
     scripts/package.ps1 也复用同一份 ICO 作为 MSI 的产品图标。
     同样的输入重复运行得到相同的字节。
 
@@ -47,6 +48,12 @@ if (-not (Test-Path -LiteralPath $sourcePath))
     把源图高质量缩放到 Size x Size 的 32 位 ARGB 位图。
 .DESCRIPTION
     TileFlipXY 的环绕模式避免边缘像素与透明背景混合出一圈光晕。
+.PARAMETER Image
+    源图（256x256 的 System.Drawing.Image）。
+.PARAMETER Size
+    目标边长（像素）。
+.OUTPUTS
+    System.Drawing.Bitmap：Size x Size、Format32bppArgb，调用方负责 Dispose。
 #>
 function New-ResizedBitmap
 {
@@ -84,6 +91,10 @@ function New-ResizedBitmap
 .DESCRIPTION
     结构：BITMAPINFOHEADER（高度写成 2 倍，含 AND 掩码）+ 自下而上的 BGRA 像素 +
     1 位 AND 掩码（全 0，透明度由 alpha 通道表达，行按 4 字节对齐）。
+.PARAMETER Bitmap
+    要编码的位图（正方形，边长决定条目尺寸；按 32 位 ARGB 读取）。
+.OUTPUTS
+    byte[]：ICO 目录项指向的条目数据，不含 ICONDIR 与 ICONDIRENTRY。
 #>
 function ConvertTo-IconDib
 {

@@ -8,16 +8,24 @@
  * 条件写在 `cmake/wix-installer-options.wxs.in`）：
  * - `MyDockUninstallPrompt`（立即阶段）：`UILevel >= 3` 时用 `MsiProcessMessage` 弹「是 /
  *   否」询问框，默认「否」；静默卸载一律保留数据。结果与 `INSTALL_ROOT` 编码后写进与
- *   延迟动作同名的属性，Windows Installer 把它作为延迟动作的 `CustomActionData`。
- * - `MyDockUninstallCleanup`（延迟阶段，以当前用户身份运行）：
+ *   清理动作同名的属性，Windows Installer 把它作为清理动作的 `CustomActionData`。
+ * - `MyDockUninstallCleanup`（commit 阶段，以当前用户身份运行）：
  *   1. Run 值 `my_dock` 指向本安装目录下的 `my_dock.exe` 时才删除；
  *   2. `DesktopIconsHiddenByDock` 标记存在时恢复桌面图标显示；
  *   3. 删除整个 `HKCU\Software\btsd321\my_dock` 子树，父键为空时一并删除；
  *   4. 用户选了「是」才删除 `%LOCALAPPDATA%\my_dock\my_dock`（严格校验路径，不跟随重解析点）；
  *   5. 安装目录与 `%LOCALAPPDATA%\my_dock` 为空时删除。
  *
- * 延迟动作排在 `RemoveFolders` 之后：MSI 自己的文件与注册表值（含 `Components` 子键里的
- * 组件 keypath）已经删完，组件登记信息在 Windows Installer 自己的存储里，删除子树不影响它。
+ * 清理动作是 commit 自定义动作：MSI 要求它在序列里排在 `InstallInitialize` 之后、
+ * `InstallFinalize` 之前（ICE77），Windows Installer 却只在 `InstallFinalize` 成功、事务
+ * 提交之后才执行它。因此用户在进度页取消或后续动作失败触发回滚时，这些删除一条都不会
+ * 发生，不会出现「程序文件回滚回来、配置与 Run 值已经没了」。代价是关闭回滚
+ * （`DISABLEROLLBACK`）时 commit 动作不执行，清理整体跳过、只留残留，见
+ * docs/packaging.md「已知限制」。
+ *
+ * commit 动作执行时 `RemoveFolders` 已经跑完：MSI 自己的文件与注册表值（含 `Components`
+ * 子键里的组件 keypath）都已删掉，组件登记信息在 Windows Installer 自己的存储里，删子树
+ * 不影响它。
  *
  * @note
  * - 所有失败只写 MSI 日志（`INSTALLMESSAGE_INFO`），函数一律返回 `ERROR_SUCCESS`：
@@ -56,7 +64,7 @@ namespace
 {
 using my_dock::installer::CleanupRequest;
 
-/// 延迟动作的 Id：立即阶段把 CustomActionData 写进同名属性。
+/// 清理动作的 Id：立即阶段把 CustomActionData 写进同名属性。
 constexpr wchar_t kCleanupActionId[] = L"MyDockUninstallCleanup";
 
 /// 询问框文案：默认按钮是「否」，静默卸载不会弹出。
@@ -478,10 +486,13 @@ bool deleteTree(MSIHANDLE install, const std::wstring& directory)
 void removeUserData(MSIHANDLE install, const std::wstring& localAppData)
 {
     const std::wstring dataDir = my_dock::installer::userDataDirectory(localAppData);
-    // 两道校验：推导结果必须可信，且与「%LOCALAPPDATA%\my_dock\my_dock」逐字相同
-    if (dataDir.empty() || !my_dock::installer::isUserDataDirectory(dataDir, localAppData))
+    // 不做「二次校验」：路径只有 userDataDirectory() 这一个来源，返回值不可信时已经是空串；
+    // 再拿 isUserDataDirectory() 与同一个推导结果比较必然为真，不能拦住任何情况。
+    // 真正独立的把关在文件系统层：目标必须是普通目录（不是文件、不是重解析点），
+    // 且 deleteTree() 不进入重解析点、只删该目录内的内容。
+    if (dataDir.empty())
     {
-        logInfo(install, L"user data path rejected, kept: " + localAppData);
+        logInfo(install, L"user data path not trusted, kept: " + localAppData);
         return;
     }
     const std::wstring target = withLongPathPrefix(dataDir);
@@ -531,7 +542,7 @@ void removeDirectoryIfEmpty(MSIHANDLE install, const std::wstring& directory,
 }  // namespace
 
 /**
- * @brief 立即阶段：按界面级别询问是否删除用户数据，并把结果交给延迟动作。
+ * @brief 立即阶段：按界面级别询问是否删除用户数据，并把结果交给 commit 阶段的清理动作。
  * @param install 安装会话句柄。
  * @return 固定 `ERROR_SUCCESS`：询问失败按「保留数据」处理，不阻断卸载。
  */
@@ -554,6 +565,8 @@ extern "C" UINT __stdcall MyDockUninstallPrompt(MSIHANDLE install)
                                                                 MB_ICONQUESTION | MB_DEFBUTTON2),
                                     record);
             request.removeUserData = answer == IDYES;
+            // PMSIHANDLE 不是自动关闭的智能句柄，用完必须自己关
+            ::MsiCloseHandle(record);
         }
     }
     logInfo(install, std::wstring(L"remove user data: ") +
@@ -570,12 +583,20 @@ extern "C" UINT __stdcall MyDockUninstallPrompt(MSIHANDLE install)
 }
 
 /**
- * @brief 延迟阶段：清理自启动项、桌面图标状态、注册表子树、用户数据与空目录。
- * @param install 安装会话句柄（延迟阶段只能读 `CustomActionData`）。
- * @return 固定 `ERROR_SUCCESS`：清理失败只留下残留，不让卸载回滚。
+ * @brief commit 阶段：清理自启动项、桌面图标状态、注册表子树、用户数据与空目录。
+ * @param install 安装会话句柄（commit 阶段只能读 `CustomActionData`）。
+ * @return 固定 `ERROR_SUCCESS`：清理失败只留下残留，不触发回滚。
  */
 extern "C" UINT __stdcall MyDockUninstallCleanup(MSIHANDLE install)
 {
+    // 只在 commit 模式下做删除：MSI 也会把 commit 动作写进回滚脚本，万一被当作回滚动作
+    // 执行（MSIRUNMODE_ROLLBACK），删掉的配置与 Run 值就再也回不来了，直接退出
+    if (::MsiGetMode(install, MSIRUNMODE_ROLLBACK) != FALSE)
+    {
+        logInfo(install, L"rollback mode, cleanup skipped");
+        return ERROR_SUCCESS;
+    }
+
     const std::optional<CleanupRequest> request =
         my_dock::installer::decodeCleanupRequest(getProperty(install, L"CustomActionData"));
     if (!request.has_value())

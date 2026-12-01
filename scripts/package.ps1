@@ -168,8 +168,10 @@ function Assert-MsiInstallerOptions
             }
             catch
             {
-                # 表本身不存在时 OpenView 会抛异常，同样算缺失
-                $missing += "$($item.Table).$($item.Value)"
+                # 表本身不存在时 OpenView 会抛异常，同样算缺失；异常文本要带上：
+                # 包损坏、数据库被占用、表名写错都会走到这里，只报「缺少条目」会把
+                # 排查方向错拉到 CPACK_WIX_EXTRA_SOURCES 上
+                $missing += "$($item.Table).$($item.Value)（$($_.Exception.Message)）"
             }
             finally
             {
@@ -310,7 +312,9 @@ if ($stagedExes.Count -ne 3)
 }
 
 # FFmpeg 动态库（文件名带 ABI 主版本号，按前缀匹配）：缺任何一个，壁纸辅助进程起不来，
-# 启动台的视频 / 场景背景会一直回退到系统壁纸，而 dock 本身看起来一切正常
+# 启动台的视频 / 场景背景会一直回退到系统壁纸，而 dock 本身看起来一切正常。
+# 只要这四个：vcpkg.json 的 ffmpeg 只开 avcodec / avformat / swscale 三个特性，没有
+# swresample 动态库；实测 avcodec-*.dll 的导入表里也只有 avutil。
 $ffmpegDlls = @('avcodec', 'avformat', 'avutil', 'swscale')
 foreach ($prefix in $ffmpegDlls)
 {
@@ -459,8 +463,9 @@ foreach ($artifact in $artifacts)
     $copied += Get-Item -LiteralPath $destination
 }
 
-# MSI 语义校验：确认包里带「免提权安装」位（只读断言，不改文件）。必须在算校验和
-# 之前做，缺位时不能让坏包继续进入发布产物
+# MSI 语义校验（两道都是只读断言、不改文件，放在算校验和之前，坏包不能进发布产物）：
+# - Assert-MsiPerUserFlag：Word Count 里带「免提权安装」位；
+# - Assert-MsiInstallerOptions：安装选项页、桌面快捷方式组件与卸载自定义动作真的编进了包。
 $msiArtifact = $copied | Where-Object { $_.Extension -eq '.msi' } | Select-Object -First 1
 if ($msiArtifact)
 {

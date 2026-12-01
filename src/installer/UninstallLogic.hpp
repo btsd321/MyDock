@@ -1,7 +1,7 @@
 /**
  * @file   UninstallLogic.hpp
  * @brief  卸载自定义动作的纯逻辑：路径规范化、Run 命令行归属判断、数据目录校验与
- *         立即 / 延迟阶段之间的参数编解码。
+ *         立即阶段与清理动作（commit 阶段）之间的参数编解码。
  *
  * @details
  * 这些函数不访问注册表与文件系统，只做字符串判断，供 `UninstallActions.cpp` 调用，
@@ -23,7 +23,7 @@
 namespace my_dock::installer
 {
 /**
- * @brief 立即阶段交给延迟阶段的卸载参数（经 CustomActionData 传递）。
+ * @brief 立即阶段交给 commit 阶段清理动作的卸载参数（经 CustomActionData 传递）。
  */
 struct CleanupRequest
 {
@@ -90,10 +90,14 @@ bool commandTargetsInstallDir(std::wstring_view command, std::wstring_view insta
 std::wstring userDataDirectory(std::wstring_view localAppData);
 
 /**
- * @brief 删除前的二次校验：候选路径是否恰好是用户数据目录。
- * @param candidate 将要递归删除的目录。
+ * @brief 候选路径是否恰好是用户数据目录（对任意候选路径的独立校验）。
+ * @param candidate 候选路径，例如来自外部输入的路径。
  * @param localAppData `%LOCALAPPDATA%`。
- * @return 候选路径与 `userDataDirectory(localAppData)` 相同返回 true。
+ * @return 规范化后与 `userDataDirectory(localAppData)` 相同返回 true；期望值为空或候选不
+ *         可信时为 false。
+ * @note 卸载流程不调用它：`removeUserData()` 的候选路径就是 `userDataDirectory()` 的返回值，
+ *       再比较一次必然为真，所以在那里改成只校验「推导结果非空」；本函数留作对独立来源候选
+ *       路径的校验，由单测覆盖。
  */
 bool isUserDataDirectory(std::wstring_view candidate, std::wstring_view localAppData);
 

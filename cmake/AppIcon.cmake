@@ -7,7 +7,8 @@
 #
 # 约定：
 # - ICO 由 scripts/make-app-icon.ps1 从 assets/icons/app/app-launcher.png 生成到
-#   ${CMAKE_BINARY_DIR}/generated/my_dock/app.ico，不入库；两个 exe 与 MSI 产品图标共用这一份；
+#   ${CMAKE_BINARY_DIR}/generated/my_dock/app.ico，不入库；三个 exe（my_dock、
+#   my_dock_widgets、my_dock_wallpaper）与 MSI 产品图标共用这一份；
 # - 生成在构建阶段做（add_custom_command），源 PNG 或脚本改动后自动重新生成；
 # - 版本号取 project(VERSION)，与 core::appVersion() 同源；
 # - 图标资源 ID 固定为 1：Shell 取 exe 图标时用第一个图标组，快捷方式与 MSI 的
@@ -43,6 +44,14 @@ add_custom_command(
 )
 add_custom_target(my_dock_app_icon DEPENDS "${MYDOCK_APP_ICON}")
 
+# 给一个可执行目标嵌入应用图标与版本信息：生成对应的 .rc、挂到目标上，并让 .res 跟着 ICO 重编。
+#
+#   TARGET       要嵌入资源的可执行目标（my_dock / my_dock_widgets / my_dock_wallpaper）
+#   DESCRIPTION  文件属性「文件说明」里的文本
+#
+# 副作用：生成 ${CMAKE_BINARY_DIR}/generated/my_dock/<TARGET>.rc（版本信息里的原始文件名 /
+# 内部名取目标的 OUTPUT_NAME）并加入目标的源文件；给该 .rc 声明 ICO 的 OBJECT_DEPENDS
+# （rc 不跟踪 ICON 引用的文件）；让目标依赖 my_dock_app_icon，保证构建产物里先有 app.ico。
 function(mydock_add_app_resources)
     cmake_parse_arguments(ARG "" "TARGET;DESCRIPTION" "" ${ARGN})
     if(NOT ARG_TARGET)

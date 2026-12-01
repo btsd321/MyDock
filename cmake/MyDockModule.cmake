@@ -17,6 +17,16 @@
 
 include_guard(GLOBAL)
 
+# 按一组源文件建模块库，并统一 include 根与依赖方向。
+#
+#   NAME          目标名（其它目标直接 link 这个名字）
+#   SOURCES       相对当前目录的源文件；头文件也列上，便于 IDE 浏览
+#   DEPS          公共依赖，按 PUBLIC / INTERFACE 传递
+#   PRIVATE_DEPS  只在实现里用到的依赖；只有头文件的 INTERFACE 形态下忽略
+#
+# 目标形态由 SOURCES 决定：含 .cpp 时为 STATIC 库（DEPS 走 PUBLIC、PRIVATE_DEPS 走 PRIVATE），
+# 否则为 INTERFACE 库（DEPS 走 INTERFACE，头文件登记为 FILE_SET HEADERS）。
+# 两种形态都给使用方加上 src/ 与 generated/ 两个 include 根。
 function(mydock_add_module)
     cmake_parse_arguments(ARG "" "NAME" "SOURCES;DEPS;PRIVATE_DEPS" ${ARGN})
     if(NOT ARG_NAME)
