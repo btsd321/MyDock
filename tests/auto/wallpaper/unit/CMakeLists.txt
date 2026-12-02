@@ -12,15 +12,18 @@ foreach(_wallpaper_test IN ITEMS backdropresolver wallpaperengineconfig wallpape
     )
 endforeach()
 
-# VideoDecoder：链接模块库 my_dock_wallpaper_media（FFmpeg 为其私有依赖，DLL 由 vcpkg applocal 部署）。
-# 测试样本在 data/ 下，用例里用 QFINDTESTDATA 按源码目录定位真实文件（FFmpeg 只读文件路径，不读 qrc）。
-mydock_add_test(
-    NAME    videodecoder
-    SOURCES tst_videodecoder.cpp
-    LIBS    my_dock_wallpaper_media
-    TESTLIB OFF
-    LABELS  unit
-)
+# VideoDecoder / AudioDecoder：链接模块库 my_dock_wallpaper_media（FFmpeg 为其私有依赖，
+# DLL 由 vcpkg applocal 部署）。视频测试样本在 data/ 下，用例里用 QFINDTESTDATA 按源码目录
+# 定位真实文件（FFmpeg 只读文件路径，不读 qrc）；音频用例在临时目录合成 WAV，不入库样本。
+foreach(_media_test IN ITEMS videodecoder audiodecoder)
+    mydock_add_test(
+        NAME    ${_media_test}
+        SOURCES tst_${_media_test}.cpp
+        LIBS    my_dock_wallpaper_media
+        TESTLIB OFF
+        LABELS  unit
+    )
+endforeach()
 
 # 格式解析用例的字节由 FormatTestBytes.hpp 合成，其中 LZ4 链用 lz4 库压缩；
 # lz4 的导入目标只在 src/wallpaper 目录作用域可见，这里需要再查找一次。
@@ -35,6 +38,17 @@ foreach(_format_test IN ITEMS lz4block pkgarchive texfile)
         TESTLIB OFF
     )
 endforeach()
+
+# 壁纸音轨通道：AudioChannel 属于辅助进程（不是库目标），用 MODULE_SRC 把它编进用例。
+# 链接 my_dock_wallpaper_media（FFmpeg 解码）与 my_dock_win_audio（WASAPI 输出）。
+mydock_add_test(
+    NAME    audiochannel
+    SOURCES tst_audiochannel.cpp
+    MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/AudioChannel.cpp
+    LIBS    my_dock_wallpaper_media my_dock_win_audio
+    TESTLIB OFF
+    LABELS  unit
+)
 
 # 真实样本验证（wesample）：未设置 MYDOCK_WE_SAMPLE_PKG 时整体 QSKIP，样本不入库。
 foreach(_format_test IN ITEMS scenedocument materialdocument wesample)

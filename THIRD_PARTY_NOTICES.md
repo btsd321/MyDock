@@ -71,9 +71,10 @@
 ### FFmpeg 9.0.2 — LGPL-2.1-or-later
 
 - 来源：[FFmpeg](https://ffmpeg.org/)，经 vcpkg 端口 `ffmpeg`（9.0.2，上游标签 `n9.0.2`）构建。
-- 启用的组件：`avcodec` / `avformat` / `avutil` / `swscale`（`vcpkg.json` 关闭了默认特性），
+- 启用的组件：`avcodec` / `avformat` / `avutil` / `swresample` / `swscale`（`vcpkg.json` 关闭了默认特性），
   **未**启用 `--enable-gpl` / `--enable-nonfree`，因此整体许可为 LGPL-2.1-or-later。
-- 链接方式：**动态链接**。`avcodec-*.dll`、`avformat-*.dll`、`avutil-*.dll`、`swscale-*.dll`
+- 链接方式：**动态链接**。`avcodec-*.dll`、`avformat-*.dll`、`avutil-*.dll`、`swresample-*.dll`、
+  `swscale-*.dll`
   与 exe 同目录分发，只有壁纸辅助进程 `my_dock_wallpaper.exe` 加载；`my_dock.exe` 不链接 FFmpeg。
   用户可以用自行编译的同 ABI 版本 DLL 替换它们。
 - 获取源码：上游 <https://git.ffmpeg.org/ffmpeg.git>（镜像 <https://github.com/FFmpeg/FFmpeg>）的

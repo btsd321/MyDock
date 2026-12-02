@@ -753,6 +753,8 @@ LaunchPadSettings clampLaunchPadSettings(const LaunchPadSettings& settings)
         qBound<qint32>(kMinBackgroundBlur, clamped.backgroundBlur, kMaxBackgroundBlur);
     clamped.backgroundOpacity =
         qBound<qint32>(kMinBackgroundOpacity, clamped.backgroundOpacity, kMaxBackgroundOpacity);
+    clamped.backgroundAudioVolume = qBound<qint32>(
+        kMinBackgroundAudioVolume, clamped.backgroundAudioVolume, kMaxBackgroundAudioVolume);
 
     // 颜色只认 #RRGGBB：非法值退回默认色，避免绘制层拿到无法解析的字符串。
     const QString normalizedColor = normalizeBackgroundColor(clamped.backgroundColor);

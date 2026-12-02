@@ -8,9 +8,9 @@
  *   启动台计算身份键的地方留了兜底 `else`，新增来源类型时要逐个检查这些兜底分支；
  * - `WallpaperDescriptor` 再带上来源出处（自定义 / Wallpaper Engine / 系统）与显示器键，
  *   出处只用于日志与回退决策，不影响解码；
- * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限与渲染后端偏好。
- *   实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock 分配共享内存与辅助进程渲染
- *   用同一个函数，两边不会各算一份。
+ * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限、渲染后端偏好，
+ *   以及壁纸音轨的开关与音量。实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock
+ *   分配共享内存与辅助进程渲染用同一个函数，两边不会各算一份。
  *
  * @note
  * - 全部是可拷贝的值类型，只依赖 QtCore；线上编解码见 `WallpaperProtocol.hpp`。
@@ -38,6 +38,12 @@ inline constexpr qint32 kMaxBackdropFps = 120;
 
 /// 模糊强度上限，与 `launcher::kMaxBackgroundBlur` 一致。
 inline constexpr qint32 kMaxBackdropBlur = 100;
+
+/// 壁纸音轨的默认音量（百分比）：开启声音后不至于一上来就太响。
+inline constexpr qint32 kDefaultBackdropAudioVolume = 70;
+
+/// 壁纸音轨音量上限（百分比）。
+inline constexpr qint32 kMaxBackdropAudioVolume = 100;
 
 /// 模糊强度 100 时的降采样倍数，与 `win::renderWallpaper()` 的 kMaxBlurFactor 一致。
 inline constexpr qreal kMaxBackdropBlurFactor = 16.0;
@@ -104,6 +110,8 @@ struct PlaybackSpec
     qint32 blur{0};                         ///< 模糊强度 0..100，越界钳制
     qint32 maxFps{kDefaultBackdropMaxFps};  ///< 帧率上限，钳制到 1..kMaxBackdropFps
     RenderBackendPreference backend{RenderBackendPreference::Auto};  ///< 场景渲染后端偏好
+    bool audioEnabled{false};                         ///< 是否播放壁纸自带的音轨（默认关）
+    qint32 audioVolume{kDefaultBackdropAudioVolume};  ///< 音轨音量 0..100，越界钳制
 };
 
 /**

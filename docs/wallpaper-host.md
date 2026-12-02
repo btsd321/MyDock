@@ -56,6 +56,8 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 
 - 参数按 `WallpaperProtocol` 的 `encode/decode*` 编解码，双方都按不可信输入校验；
   `surface.frameSize` 必须等于 `backdropFrameSize(spec)`，否则回 `invalid_params`。
+- `spec` 的壁纸音轨字段：`audio`（bool，缺省 false）与 `volume`（0–100，缺省 70，越界钳制）。
+  旧 dock 发来的 spec 没有这两个字段，宿主按「不出声」处理；非布尔 / 非数值仍是 `invalid_params`。
 - 事件里的字符串字段 dock 侧截断到 512 字符。
 - 错误码：`source_unavailable`、`decode_failed`、`backend_unavailable`、`unsupported`、
   `surface_invalid`。
@@ -87,6 +89,25 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   一帧。渲染失败（设备丢失）时重建渲染器，最多 3 次，之后报 `backend_unavailable`。
 - 暂停时停定时器与播放时钟；`updateSpec` 后补出一帧，暂停中或静态场景也能拿到新尺寸。
 
+### 5.1 壁纸音轨
+
+启动台可以给视频壁纸播放它自带的音轨（默认关闭，见启动台设置里的「壁纸声音」）。
+
+- 位置：音轨与视频同进程（`my_dock_wallpaper.exe`），由 `wallpaperhost/AudioChannel` 负责：
+  `media/AudioDecoder`（FFmpeg 解音轨 + `swresample` 重采样成 float32 交织）→
+  `win::AudioRender`（WASAPI 共享模式输出到默认渲染设备）。
+- 格式对齐：先打开渲染设备拿设备混音格式（采样率 / 声道），再按它打开解码器，两端天然一致；
+  设备混音格式是 16 / 32 位整数时由渲染端在写入时转换，解码器始终输出 float32。
+- 生命周期跟随 `spec`：`wallpaper.open` / `updateSpec` 里的 `audio` 与 `volume` 决定开关与音量，
+  `wallpaper.pause` / `resume` 同时暂停与恢复出声，`wallpaper.close` 停线程并释放设备。
+- 循环：解码器到结尾先冲干重采样器的滤波延迟，再 seek 回 0（第一段 3ms 淡入）；音视频各自
+  按自身时长循环，不做采样级对齐——壁纸环境音不需要，当前也没有主时钟。
+- 设备变化：渲染端读写出 `AUDCLNT_E_DEVICE_INVALIDATED` 时结束自身线程，`AudioChannel` 按 1 秒
+  退避重建设备与解码器（重开会让音轨回到开头，属可接受降级），连续失败 3 次后放弃。
+- 降级：文件没有音轨、没有音频设备（沙盒 / 远程会话）、解码失败、设备被独占，全部只记日志并
+  让 `AudioChannel::isActive()` 为 false，**出帧与回退链路完全不受影响**。
+- 范围：只对视频来源（含场景里作者内嵌的 MP4）生效；纯场景（web / 着色器类）没有音轨。
+
 ## 6. 回退规则
 
 来源判定（`wallpaper::resolveBackdrop`）按启动台设置里的显式偏好执行：
@@ -116,7 +137,10 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 |---|---|
 | `tst_sharedframebuffer` | 读写往返、只取最新、多线程不撕裂、头部篡改、尺寸 / 代号 / 名字冲突、上限、重建 |
 | `tst_backdropplayer` | 工厂分派、静态播放器出一帧与失败、远程播放器的懒启动 / 重开 / 失败路径（假链路，不拉起进程） |
-| `tst_launchpaddynamicbackdrop` | 启动台接入：注入探测函数与假播放器，首帧前渐变、入场只取首帧、暂停恢复、失败回退 |
+| `tst_launchpaddynamicbackdrop` | 启动台接入：注入探测函数与假播放器，首帧前渐变、入场只取首帧、暂停恢复、失败回退、声音设置随 spec 下发 |
+| `tst_audiodecoder` | 合成 WAV 解码：float32 交织输出、重采样比例、循环与 `rewind()`、空音轨不死循环 |
+| `tst_audiochannel` | 音轨通道：无文件 / 非音频文件降级、有设备时的启停与音量暂停、重复 start 换音轨 |
+| `tst_audiorender` | 混音格式判定、无设备降级、启动 / 推样本 / 停止幂等、音量越界夹取 |
 
 用例不拉起真实辅助进程、不读本机 Wallpaper Engine（测试目标默认清空 WE 安装目录探测）。
 

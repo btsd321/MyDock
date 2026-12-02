@@ -175,6 +175,11 @@ private slots:
     void backgroundOpacity_updatesSettingsAndEmits();
 
     /**
+     * @brief 壁纸声音：只在「当前壁纸」来源下可编辑，开关与音量写回设置并发信号。
+     */
+    void wallpaperAudio_togglesWithSourceAndEmits();
+
+    /**
      * @brief 背景来源切换：页面跟着换，路径保留，模糊只在纯色时禁用。
      */
     void backgroundSource_switchesPageAndKeepsPath();
@@ -292,6 +297,53 @@ void LaunchPadSettingsDialogTest::backgroundOpacity_updatesSettingsAndEmits()
     QCOMPARE(qvariant_cast<LaunchPadSettings>(spy.at(0).at(0)).backgroundOpacity, 40);
     QCOMPARE(dialog.editedSettings().backgroundOpacity, 40);
     QCOMPARE(readout->text(), QStringLiteral("40%"));
+}
+
+void LaunchPadSettingsDialogTest::wallpaperAudio_togglesWithSourceAndEmits()
+{
+    if (qEnvironmentVariableIsEmpty("MYDOCK_GUI_TESTS"))
+    {
+        QSKIP("GUI 用例需要 MYDOCK_GUI_TESTS=1");
+    }
+
+    my_dock::ui::LaunchPadSettingsDialog dialog(LaunchPadSettings(), defaultSkin(), nullptr);
+    auto* source = findByName<my_dock::ui::SegmentedControl>(&dialog, "backgroundSourceControl");
+    QCheckBox* toggle = findByName<QCheckBox>(&dialog, "backgroundAudioToggle");
+    QSlider* volume = findByName<QSlider>(&dialog, "backgroundAudioVolumeSlider");
+    QLabel* readout = findByName<QLabel>(&dialog, "audioValueLabel");
+    QVERIFY(source != nullptr && toggle != nullptr && volume != nullptr && readout != nullptr);
+
+    // 默认系统壁纸：没有音轨，整行置灰；默认关、音量 70
+    QVERIFY(!toggle->isEnabled());
+    QVERIFY(!volume->isEnabled());
+    QVERIFY(!toggle->isChecked());
+    QCOMPARE(volume->value(), launcher::kDefaultBackgroundAudioVolume);
+    QCOMPARE(readout->text(), QStringLiteral("70%"));
+
+    // 切到「当前壁纸」（视频 / 场景可能带音轨）后可编辑
+    QSignalSpy spy(&dialog, &my_dock::ui::LaunchPadSettingsDialog::settingsEdited);
+    source->setCurrentIndex(static_cast<qint32>(LaunchPadBackgroundSource::WallpaperEngine));
+    QVERIFY(toggle->isEnabled());
+
+    toggle->setChecked(true);
+    QVERIFY(dialog.editedSettings().backgroundAudioEnabled);
+    QVERIFY2(spy.count() >= 1, "勾选开关必须发 settingsEdited");
+    // 打开开关后音量滑杆才可拖
+    QVERIFY(volume->isEnabled());
+
+    const qint32 before = spy.count();
+    volume->setValue(35);
+    QCOMPARE(volume->value(), 35);
+    QCOMPARE(dialog.editedSettings().backgroundAudioVolume, 35);
+    QCOMPARE(readout->text(), QStringLiteral("35%"));
+    QVERIFY2(spy.count() > before, "拖音量必须发 settingsEdited");
+
+    // 切回纯色：整行重新置灰，但已选的值保留（切回壁纸后还在）
+    source->setCurrentIndex(static_cast<qint32>(LaunchPadBackgroundSource::SolidColor));
+    QVERIFY(!toggle->isEnabled());
+    QVERIFY(!volume->isEnabled());
+    QVERIFY(toggle->isChecked());
+    QCOMPARE(dialog.editedSettings().backgroundAudioVolume, 35);
 }
 
 void LaunchPadSettingsDialogTest::backgroundSource_switchesPageAndKeepsPath()

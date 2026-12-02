@@ -41,6 +41,11 @@ namespace
 constexpr qint32 kStopTimeoutMs = 3000;
 /// stop() 等待在途回调退出的上限（毫秒）：回调本身应当是短操作，1 秒足够。
 constexpr qint32 kCallbackIdleTimeoutMs = 1000;
+/// `WAVE_FORMAT_EXTENSIBLE` 的取值；本文件刻意不 include 任何 Windows 头，按规范写常量。
+constexpr quint32 kWaveFormatExtensible = 0xFFFE;
+/// 可扩展格式 `SubFormat` 的 Data1：线性 PCM 与 IEEE float。
+constexpr quint32 kSubFormatPcm = 1;
+constexpr quint32 kSubFormatIeeeFloat = 3;
 
 /**
  * @brief 待回收的采集线程列表（进程级）。
@@ -279,6 +284,34 @@ qreal AudioLoopback::sampleRate() const
 qint32 AudioLoopback::channelCount() const
 {
     return m_worker != nullptr ? m_worker->channelCount() : 0;
+}
+
+bool sampleFormatFromMixFormat(quint32 formatTag, quint16 bitsPerSample, quint32 subFormatTag,
+                               AudioSampleFormat* sampleFormat)
+{
+    if (sampleFormat == nullptr)
+    {
+        return false;
+    }
+
+    // 可扩展格式把真实格式放在 SubFormat 的前 4 字节：1 = PCM，3 = IEEE float
+    const quint32 tag = formatTag == kWaveFormatExtensible ? subFormatTag : formatTag;
+    if (tag == kSubFormatIeeeFloat && bitsPerSample == 32)
+    {
+        *sampleFormat = AudioSampleFormat::Float32;
+        return true;
+    }
+    if (tag == kSubFormatPcm && bitsPerSample == 16)
+    {
+        *sampleFormat = AudioSampleFormat::Int16;
+        return true;
+    }
+    if (tag == kSubFormatPcm && bitsPerSample == 32)
+    {
+        *sampleFormat = AudioSampleFormat::Int32;
+        return true;
+    }
+    return false;
 }
 
 void mixToMono(const quint8* data, quint32 frameCount, quint32 channels, AudioSampleFormat format,
