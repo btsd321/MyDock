@@ -100,6 +100,8 @@ QJsonObject settingsToJson(const LaunchPadSettings& settings)
     object.insert(QStringLiteral("backgroundPath"), settings.backgroundPath);
     object.insert(QStringLiteral("backgroundBlur"), settings.backgroundBlur);
     object.insert(QStringLiteral("backgroundOpacity"), settings.backgroundOpacity);
+    object.insert(QStringLiteral("backgroundAudioEnabled"), settings.backgroundAudioEnabled);
+    object.insert(QStringLiteral("backgroundAudioVolume"), settings.backgroundAudioVolume);
     return object;
 }
 
@@ -157,6 +159,10 @@ LaunchPadSettings parseSettings(const QJsonObject& root)
         rawInt(object, QStringLiteral("backgroundBlur"), settings.backgroundBlur);
     settings.backgroundOpacity =
         rawInt(object, QStringLiteral("backgroundOpacity"), settings.backgroundOpacity);
+    settings.backgroundAudioEnabled = object.value(QStringLiteral("backgroundAudioEnabled"))
+                                          .toBool(settings.backgroundAudioEnabled);
+    settings.backgroundAudioVolume =
+        rawInt(object, QStringLiteral("backgroundAudioVolume"), settings.backgroundAudioVolume);
     return clampLaunchPadSettings(settings);
 }
 /**

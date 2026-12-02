@@ -110,7 +110,7 @@ struct PlaybackSpec
     qint32 blur{0};                         ///< 模糊强度 0..100，越界钳制
     qint32 maxFps{kDefaultBackdropMaxFps};  ///< 帧率上限，钳制到 1..kMaxBackdropFps
     RenderBackendPreference backend{RenderBackendPreference::Auto};  ///< 场景渲染后端偏好
-    bool audioEnabled{false};               ///< 是否播放壁纸自带的音轨（默认关）
+    bool audioEnabled{false};                         ///< 是否播放壁纸自带的音轨（默认关）
     qint32 audioVolume{kDefaultBackdropAudioVolume};  ///< 音轨音量 0..100，越界钳制
 };
 

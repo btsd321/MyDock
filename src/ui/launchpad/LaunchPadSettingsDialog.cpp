@@ -402,6 +402,31 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     m_opacityValueLabel->setFixedWidth(kPercentLabelWidth);
     m_opacityValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     addRow(layout, tr("背景不透明度"), m_backgroundOpacitySlider, m_opacityValueLabel);
+
+    // 壁纸声音：只有 Wallpaper Engine 的视频 / 场景壁纸自带音轨，其它来源整行置灰。
+    // 默认关闭（与 Lively 的做法一致）：启动台一打开就出声是惊吓，不是功能。
+    // 三个控件装进一个容器，才能共用 addRow 的「标签 + 控件 + 尾部」布局。
+    auto* audioControls = new QWidget(panel);
+    auto* audioLayout = new QHBoxLayout(audioControls);
+    audioLayout->setContentsMargins(0, 0, 0, 0);
+    audioLayout->setSpacing(8);
+    m_audioToggle = new QCheckBox(tr("播放壁纸声音"), audioControls);
+    m_audioToggle->setObjectName(QStringLiteral("backgroundAudioToggle"));
+    m_audioToggle->setChecked(m_settings.backgroundAudioEnabled);
+    audioLayout->addWidget(m_audioToggle, 0);
+    m_audioVolumeSlider = new QSlider(Qt::Horizontal, audioControls);
+    m_audioVolumeSlider->setObjectName(QStringLiteral("backgroundAudioVolumeSlider"));
+    m_audioVolumeSlider->setRange(launcher::kMinBackgroundAudioVolume,
+                                  launcher::kMaxBackgroundAudioVolume);
+    m_audioVolumeSlider->setValue(m_settings.backgroundAudioVolume);
+    m_audioVolumeSlider->setFixedWidth(kSliderWidth);
+    audioLayout->addWidget(m_audioVolumeSlider, 0);
+    m_audioValueLabel = new QLabel(audioControls);
+    m_audioValueLabel->setObjectName(QStringLiteral("audioValueLabel"));
+    m_audioValueLabel->setFixedWidth(kPercentLabelWidth);
+    m_audioValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    audioLayout->addWidget(m_audioValueLabel, 0);
+    addRow(layout, tr("壁纸声音"), audioControls);
 }
 
 void LaunchPadSettingsDialog::buildBackgroundSourceSelector(QVBoxLayout* layout)
@@ -620,6 +645,9 @@ void LaunchPadSettingsDialog::connectSignals()
     connect(m_blurSlider, &QSlider::valueChanged, this, &LaunchPadSettingsDialog::onControlEdited);
     connect(m_backgroundOpacitySlider, &QSlider::valueChanged, this,
             &LaunchPadSettingsDialog::onControlEdited);
+    connect(m_audioToggle, &QCheckBox::toggled, this, &LaunchPadSettingsDialog::onControlEdited);
+    connect(m_audioVolumeSlider, &QSlider::valueChanged, this,
+            &LaunchPadSettingsDialog::onControlEdited);
     connect(m_backgroundPathEdit, &QLineEdit::textChanged, this,
             &LaunchPadSettingsDialog::onControlEdited);
     // 来源切换由分段选择器统一发 currentChanged；程序回填时 m_applying 会吞掉。
@@ -669,6 +697,8 @@ void LaunchPadSettingsDialog::applySettingsToWidgets()
     m_backgroundPathEdit->setCursorPosition(0);
     m_blurSlider->setValue(m_settings.backgroundBlur);
     m_backgroundOpacitySlider->setValue(m_settings.backgroundOpacity);
+    m_audioToggle->setChecked(m_settings.backgroundAudioEnabled);
+    m_audioVolumeSlider->setValue(m_settings.backgroundAudioVolume);
     m_applying = false;
     updateDerivedUi();
 }
@@ -701,6 +731,8 @@ void LaunchPadSettingsDialog::syncFromWidgets()
     }
     m_settings.backgroundBlur = m_blurSlider->value();
     m_settings.backgroundOpacity = m_backgroundOpacitySlider->value();
+    m_settings.backgroundAudioEnabled = m_audioToggle->isChecked();
+    m_settings.backgroundAudioVolume = m_audioVolumeSlider->value();
 }
 
 void LaunchPadSettingsDialog::updateDerivedUi()
@@ -734,6 +766,14 @@ void LaunchPadSettingsDialog::updateDerivedUi()
     m_blurSlider->setEnabled(!solid);
     m_blurValueLabel->setEnabled(!solid);
     m_blurSlider->setToolTip(solid ? tr("纯色背景不需要模糊") : QString());
+
+    // 壁纸声音只对动态来源有意义：系统壁纸 / 纯色 / 静态图片都没有音轨
+    const bool audioCapable = source == launcher::LaunchPadBackgroundSource::WallpaperEngine;
+    m_audioToggle->setEnabled(audioCapable);
+    m_audioVolumeSlider->setEnabled(audioCapable && m_audioToggle->isChecked());
+    m_audioValueLabel->setEnabled(audioCapable && m_audioToggle->isChecked());
+    m_audioVolumeSlider->setToolTip(audioCapable ? QString() : tr("只有视频 / 场景壁纸有声音"));
+    m_audioValueLabel->setText(tr("%1%").arg(m_audioVolumeSlider->value()));
     m_backgroundPathEdit->setEnabled(custom);
     m_backgroundBrowseButton->setEnabled(custom);
     m_backgroundColorEdit->setEnabled(solid);

@@ -319,6 +319,9 @@ private:
     QLabel* m_blurValueLabel{nullptr};                     ///< 模糊强度的百分比读数
     QSlider* m_backgroundOpacitySlider{nullptr};           ///< 背景不透明度 0..100
     QLabel* m_opacityValueLabel{nullptr};                  ///< 背景不透明度的百分比读数
+    QCheckBox* m_audioToggle{nullptr};                     ///< 是否播放壁纸声音
+    QSlider* m_audioVolumeSlider{nullptr};                 ///< 壁纸声音音量 0..100
+    QLabel* m_audioValueLabel{nullptr};                    ///< 壁纸声音音量的百分比读数
     QPushButton* m_resetButton{nullptr};                   ///< 「恢复默认」
     QPushButton* m_closeButton{nullptr};                   ///< 「关闭」
     QPropertyAnimation* m_slide{nullptr};                  ///< 水平滑入/滑出动画

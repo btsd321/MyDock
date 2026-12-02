@@ -264,6 +264,19 @@ void LaunchPadModelTest::setSettings_clampsAreaAndOpacity()
     QCOMPARE(model.settings().areaPercent, launcher::kMinAreaPercent);
     QCOMPARE(model.settings().backgroundOpacity, launcher::kMaxBackgroundOpacity);
 
+    // 壁纸声音：默认关、音量 70，越界同样钳制（0–100）
+    launcher::LaunchPadSettings audioSettings;
+    QVERIFY(!audioSettings.backgroundAudioEnabled);
+    QCOMPARE(audioSettings.backgroundAudioVolume, launcher::kDefaultBackgroundAudioVolume);
+    audioSettings.backgroundAudioEnabled = true;
+    audioSettings.backgroundAudioVolume = 500;
+    model.setSettings(audioSettings);
+    QVERIFY(model.settings().backgroundAudioEnabled);
+    QCOMPARE(model.settings().backgroundAudioVolume, launcher::kMaxBackgroundAudioVolume);
+    audioSettings.backgroundAudioVolume = -10;
+    model.setSettings(audioSettings);
+    QCOMPARE(model.settings().backgroundAudioVolume, launcher::kMinBackgroundAudioVolume);
+
     // 背景来源越界 / 颜色非法：回退到系统壁纸与默认色
     settings.backgroundSource = static_cast<launcher::LaunchPadBackgroundSource>(99);
     settings.backgroundColor = QStringLiteral("#12");

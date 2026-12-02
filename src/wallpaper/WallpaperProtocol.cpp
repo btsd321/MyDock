@@ -454,8 +454,7 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
                      error) ||
         !readInteger(object, IntegerRule{kKeyMaxFps, false, 1, kMaxBackdropFps, true}, &maxFps,
                      error) ||
-        !readInteger(object,
-                     IntegerRule{kKeyAudioVolume, false, 0, kMaxBackdropAudioVolume, true},
+        !readInteger(object, IntegerRule{kKeyAudioVolume, false, 0, kMaxBackdropAudioVolume, true},
                      &audioVolume, error))
     {
         return false;
