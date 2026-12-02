@@ -253,6 +253,10 @@ class LaunchPadDynamicBackdropTest : public QObject
 private slots:
     void initTestCase();
     void videoSource_usesFactoryAndShowsGradientUntilFirstFrame();
+    /**
+     * @brief 壁纸声音设置要随 spec 下发，改设置后只updateSpec不重建播放器。
+     */
+    void audioSettings_flowIntoSpec();
     void firstFrame_isPaintedWithOpacity();
     void playerFailure_fallsBackToSystemWallpaper();
     void factoryRefuses_fallsBackToSystemWallpaper();
@@ -333,6 +337,41 @@ void LaunchPadDynamicBackdropTest::videoSource_usesFactoryAndShowsGradientUntilF
     LaunchPadWindowTestApi::reloadBackground(window);
     QCOMPARE(state.created, 1);
     QVERIFY(state.specUpdates >= 1);
+}
+
+void LaunchPadDynamicBackdropTest::audioSettings_flowIntoSpec()
+{
+    FakeBackdropEnvironment env(m_systemWallpaper);
+    FakePlayerState state;
+    my_dock::ui::LaunchPadWindow window;
+    prepare(window, env, state);
+
+    // 打开壁纸声音、音量 40：spec 里必须带上去，宿主才会出声
+    my_dock::launcher::LaunchPadSettings settings = my_dock::launcher::LaunchPadSettings();
+    settings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::WallpaperEngine;
+    settings.backgroundOpacity = my_dock::launcher::kDefaultBackgroundOpacity;
+    settings.backgroundAudioEnabled = true;
+    settings.backgroundAudioVolume = 40;
+    LaunchPadWindowTestApi::setSettings(window, settings);
+
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(state.started >= 1, kWaitMs);
+    QVERIFY(state.lastSpec.audioEnabled);
+    QCOMPARE(state.lastSpec.audioVolume, 40);
+
+    // 改音量：只 updateSpec，不重建播放器
+    const qint32 createdBefore = state.created;
+    settings.backgroundAudioVolume = 85;
+    LaunchPadWindowTestApi::setSettings(window, settings);
+    LaunchPadWindowTestApi::reloadBackground(window);
+    QCOMPARE(state.created, createdBefore);
+    QCOMPARE(state.lastSpec.audioVolume, 85);
+
+    // 关掉声音：同样只下发参数
+    settings.backgroundAudioEnabled = false;
+    LaunchPadWindowTestApi::setSettings(window, settings);
+    LaunchPadWindowTestApi::reloadBackground(window);
+    QVERIFY(!state.lastSpec.audioEnabled);
 }
 
 void LaunchPadDynamicBackdropTest::firstFrame_isPaintedWithOpacity()

@@ -81,6 +81,10 @@ constexpr qint32 kMinBackgroundOpacity = 0;
 constexpr qint32 kMaxBackgroundOpacity = 100;
 /// 背景不透明度的默认值：与历史行为一致，背景完全不透明。
 constexpr qint32 kDefaultBackgroundOpacity = 100;
+/// 壁纸音轨音量区间与默认值：默认 70%，避免开启声音时一上来就太响。
+constexpr qint32 kMinBackgroundAudioVolume = 0;
+constexpr qint32 kMaxBackgroundAudioVolume = 100;
+constexpr qint32 kDefaultBackgroundAudioVolume = 70;
 
 /**
  * @brief 启动台背景来源。
@@ -146,6 +150,10 @@ struct LaunchPadSettings
     qint32 backgroundBlur{0};  ///< 壁纸模糊强度，0 表示不模糊，上限 100
     /// 背景不透明度（kMinBackgroundOpacity–kMaxBackgroundOpacity）：0 完全透明、100 完全不透明
     qint32 backgroundOpacity{kDefaultBackgroundOpacity};
+    /// 是否播放壁纸自带的音轨：只对动态来源（Wallpaper Engine 的视频 / 场景）有意义，默认关
+    bool backgroundAudioEnabled{false};
+    /// 壁纸音轨音量（kMinBackgroundAudioVolume–kMaxBackgroundAudioVolume）
+    qint32 backgroundAudioVolume{kDefaultBackgroundAudioVolume};
 };
 
 /**

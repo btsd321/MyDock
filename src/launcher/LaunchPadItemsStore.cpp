@@ -100,13 +100,15 @@ QJsonObject settingsToJson(const LaunchPadSettings& settings)
     object.insert(QStringLiteral("backgroundPath"), settings.backgroundPath);
     object.insert(QStringLiteral("backgroundBlur"), settings.backgroundBlur);
     object.insert(QStringLiteral("backgroundOpacity"), settings.backgroundOpacity);
+    object.insert(QStringLiteral("backgroundAudioEnabled"), settings.backgroundAudioEnabled);
+    object.insert(QStringLiteral("backgroundAudioVolume"), settings.backgroundAudioVolume);
     return object;
 }
 
 /**
  * @brief 从根对象里读设置段，缺失或类型不对时逐字段回退默认值。
  * @param root 配置根对象。
- * @return 规范化后的设置（图标大小、槽位倍率、放置区域、模糊、不透明度都夹到合法区间）。
+ * @return 规范化后的设置（图标大小、槽位倍率、放置区域、模糊、不透明度、壁纸音量都夹到合法区间）。
  * @note 旧配置里残留的 `rows` / `columns` 键不读、不报错：启动台是单页流式布局，
  *       列数由放置区域自动算，写盘时也不会再写出这两个键。
  * @note 钳制范围与默认值来自 LaunchPadModel.hpp 的共享常量与 clampLaunchPadSettings()，
@@ -157,6 +159,10 @@ LaunchPadSettings parseSettings(const QJsonObject& root)
         rawInt(object, QStringLiteral("backgroundBlur"), settings.backgroundBlur);
     settings.backgroundOpacity =
         rawInt(object, QStringLiteral("backgroundOpacity"), settings.backgroundOpacity);
+    settings.backgroundAudioEnabled = object.value(QStringLiteral("backgroundAudioEnabled"))
+                                          .toBool(settings.backgroundAudioEnabled);
+    settings.backgroundAudioVolume =
+        rawInt(object, QStringLiteral("backgroundAudioVolume"), settings.backgroundAudioVolume);
     return clampLaunchPadSettings(settings);
 }
 /**

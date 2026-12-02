@@ -70,6 +70,19 @@ void mixToMono(const quint8* data, quint32 frameCount, quint32 channels, AudioSa
                QList<float>* output);
 
 /**
+ * @brief 由混音格式的关键字段判定受支持的采样格式。
+ * @param formatTag `WAVEFORMATEX::wFormatTag`（可扩展格式为 `WAVE_FORMAT_EXTENSIBLE`）。
+ * @param bitsPerSample 位深。
+ * @param subFormatTag 可扩展格式 `SubFormat` 的 Data1（PCM=1、IEEE float=3）；非可扩展格式忽略。
+ * @param sampleFormat 受支持时写入采样格式。
+ * @return 受支持返回 true；未知标签 / 位深组合返回 false。
+ * @note 采集（回环）与渲染（输出）共用这一份判定：两处各写一遍最容易出现「采集认 32 位、
+ *       渲染不认」这种只在某台机器上暴露的偏差。纯逻辑，可脱离音频设备单测。
+ */
+bool sampleFormatFromMixFormat(quint32 formatTag, quint16 bitsPerSample, quint32 subFormatTag,
+                               AudioSampleFormat* sampleFormat);
+
+/**
  * @brief `start()` 的失败原因。
  *
  * @details

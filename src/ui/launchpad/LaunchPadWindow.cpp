@@ -1281,6 +1281,9 @@ wallpaper::PlaybackSpec LaunchPadWindow::backdropSpec(qint32 blur) const
     spec.devicePixelRatio = devicePixelRatioF();
     spec.blur = blur;
     spec.maxFps = m_backdropMaxFps;
+    // 壁纸音轨：静态来源（系统壁纸 / 纯色 / 指定图片）本来就没有音轨，宿主会忽略这两个字段
+    spec.audioEnabled = settings().backgroundAudioEnabled;
+    spec.audioVolume = settings().backgroundAudioVolume;
     return spec;
 }
 

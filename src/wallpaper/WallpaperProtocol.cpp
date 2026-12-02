@@ -7,13 +7,15 @@
  * - 描述符：`kind`（image / video / scene）、`path`（image / video）、
  *   `projectDir` / `pkgPath` / `weAssetsDir`（scene）、`origin`（custom / wallpaper_engine /
  *   system）、`monitor`；
- * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、`backend`；
+ * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、`backend`、
+ *   `audio`（是否播放壁纸音轨）、`volume`（音轨音量 0–100）；
  * - 共享内存：`mapping`、`generation`、`width` / `height`（帧像素尺寸）。
  *
  * 解码规则：
  * - 字段类型不符、必需字段缺失、字符串超长、整数字段带小数，一律返回 false；
- * - 播放参数里有明确取值范围的数值（`blur`、`maxFps`、`dpr` 上限、逻辑边长上限）按契约钳制；
- *   逻辑尺寸与像素比不是正数时没有可钳制的合理值，返回 false；
+ * - 播放参数里有明确取值范围的数值（`blur`、`maxFps`、`volume`、`dpr` 上限、逻辑边长上限）
+ *   按契约钳制；`audio` 缺失按 false 处理；逻辑尺寸与像素比不是正数时没有可钳制的合理值，
+ *   返回 false；
  * - 共享内存描述不钳制：尺寸、代号越界都返回 false（错一个字节就会写坏共享内存）；
  * - 未知键忽略：协议只追加字段，旧版本宿主要能读新版本 dock 发来的参数。
  *
@@ -66,6 +68,8 @@ constexpr QStringView kKeyDevicePixelRatio = u"dpr";
 constexpr QStringView kKeyBlur = u"blur";
 constexpr QStringView kKeyMaxFps = u"maxFps";
 constexpr QStringView kKeyBackend = u"backend";
+constexpr QStringView kKeyAudioEnabled = u"audio";
+constexpr QStringView kKeyAudioVolume = u"volume";
 constexpr QStringView kKeyMapping = u"mapping";
 constexpr QStringView kKeyGeneration = u"generation";
 
@@ -400,6 +404,8 @@ QJsonObject encodePlaybackSpec(const PlaybackSpec& spec)
     object.insert(kKeyBlur, spec.blur);
     object.insert(kKeyMaxFps, spec.maxFps);
     object.insert(kKeyBackend, renderBackendPreferenceKey(spec.backend));
+    object.insert(kKeyAudioEnabled, spec.audioEnabled);
+    object.insert(kKeyAudioVolume, spec.audioVolume);
     return object;
 }
 
@@ -445,15 +451,30 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
     // 可选数值：缺失用默认值，越界钳制
     qint64 blur = decoded.blur;
     qint64 maxFps = decoded.maxFps;
+    qint64 audioVolume = decoded.audioVolume;
     if (!readInteger(object, IntegerRule{kKeyBlur, false, 0, kMaxBackdropBlur, true}, &blur,
                      error) ||
         !readInteger(object, IntegerRule{kKeyMaxFps, false, 1, kMaxBackdropFps, true}, &maxFps,
-                     error))
+                     error) ||
+        !readInteger(object, IntegerRule{kKeyAudioVolume, false, 0, kMaxBackdropAudioVolume, true},
+                     &audioVolume, error))
     {
         return false;
     }
     decoded.blur = static_cast<qint32>(blur);
     decoded.maxFps = static_cast<qint32>(maxFps);
+    decoded.audioVolume = static_cast<qint32>(audioVolume);
+
+    // 可选布尔：缺失按「关」处理（旧 dock 发来的 spec 里没有这个字段）
+    const QJsonValue audioValue = object.value(kKeyAudioEnabled);
+    if (!audioValue.isUndefined())
+    {
+        if (!audioValue.isBool())
+        {
+            return fail(error, QStringLiteral("字段 %1 不是布尔值").arg(kKeyAudioEnabled));
+        }
+        decoded.audioEnabled = audioValue.toBool();
+    }
 
     const QJsonValue backendValue = object.value(kKeyBackend);
     if (!backendValue.isUndefined())

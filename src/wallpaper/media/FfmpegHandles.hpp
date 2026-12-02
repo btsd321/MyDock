@@ -3,8 +3,8 @@
  * @brief  FFmpeg 句柄的 RAII 封装：带自定义删除器的 `std::unique_ptr` 别名。
  *
  * @details
- * 把 AVFormatContext / AVCodecContext / AVFrame / AVPacket / SwsContext / AVBufferRef
- * 的释放函数收进删除器，调用方不再手写 free 配对，任何提前返回路径都不会泄漏。
+ * 把 AVFormatContext / AVCodecContext / AVFrame / AVPacket / SwsContext / SwrContext /
+ * AVBufferRef 的释放函数收进删除器，调用方不再手写 free 配对，任何提前返回路径都不会泄漏。
  *
  * @note
  * - 内部头：只允许被 VideoDecoder.cpp 与同目录实现文件包含，不得出现在对外头文件里，
@@ -18,7 +18,9 @@ extern "C"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/buffer.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/frame.h>
+#include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
 
@@ -122,10 +124,27 @@ struct BufferRefDeleter
     }
 };
 
+/// @brief SwrContext 删除器（音频重采样上下文）。
+struct SwrContextDeleter
+{
+    /**
+     * @brief 释放重采样上下文。
+     * @param context 待释放的上下文，可为空。
+     */
+    void operator()(SwrContext* context) const noexcept
+    {
+        if (context != nullptr)
+        {
+            swr_free(&context);
+        }
+    }
+};
+
 using FormatContextPtr = std::unique_ptr<AVFormatContext, FormatContextDeleter>;  ///< 封装上下文
 using CodecContextPtr = std::unique_ptr<AVCodecContext, CodecContextDeleter>;     ///< 解码器上下文
 using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;                          ///< 帧
 using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;                       ///< 数据包
 using SwsContextPtr = std::unique_ptr<SwsContext, SwsContextDeleter>;             ///< 缩放上下文
+using SwrContextPtr = std::unique_ptr<SwrContext, SwrContextDeleter>;             ///< 重采样上下文
 using BufferRefPtr = std::unique_ptr<AVBufferRef, BufferRefDeleter>;              ///< 缓冲引用
 }  // namespace my_dock::wallpaper::media::detail

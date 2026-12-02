@@ -224,6 +224,8 @@ void WallpaperProtocolTest::spec_roundTrips()
     spec.blur = 40;
     spec.maxFps = 60;
     spec.backend = RenderBackendPreference::Vulkan;
+    spec.audioEnabled = true;
+    spec.audioVolume = 35;
 
     PlaybackSpec decoded;
     QString error;
@@ -233,6 +235,8 @@ void WallpaperProtocolTest::spec_roundTrips()
     QCOMPARE(decoded.blur, spec.blur);
     QCOMPARE(decoded.maxFps, spec.maxFps);
     QCOMPARE(decoded.backend, spec.backend);
+    QCOMPARE(decoded.audioEnabled, spec.audioEnabled);
+    QCOMPARE(decoded.audioVolume, spec.audioVolume);
     QCOMPARE(backdropFrameSize(decoded), backdropFrameSize(spec));
 }
 
@@ -247,17 +251,24 @@ void WallpaperProtocolTest::spec_optionalFieldsDefaultAndClamp()
     QCOMPARE(decoded.blur, 0);
     QCOMPARE(decoded.maxFps, kDefaultBackdropMaxFps);
     QCOMPARE(decoded.backend, RenderBackendPreference::Auto);
+    // 旧 dock 发来的 spec 没有音频字段：默认关、音量取默认值
+    QVERIFY(!decoded.audioEnabled);
+    QCOMPARE(decoded.audioVolume, kDefaultBackdropAudioVolume);
 
     // 越界数值钳制而不是失败
     object.insert(QStringLiteral("blur"), 500);
     object.insert(QStringLiteral("maxFps"), 0);
     object.insert(QStringLiteral("dpr"), 100.0);
     object.insert(QStringLiteral("backend"), QStringLiteral("metal"));
+    object.insert(QStringLiteral("audio"), true);
+    object.insert(QStringLiteral("volume"), 900);
     QVERIFY2(decodePlaybackSpec(object, &decoded, &error), qPrintable(error));
     QCOMPARE(decoded.blur, kMaxBackdropBlur);
     QCOMPARE(decoded.maxFps, 1);
     QVERIFY(decoded.devicePixelRatio <= 16.0);
     QCOMPARE(decoded.backend, RenderBackendPreference::Auto);
+    QVERIFY(decoded.audioEnabled);
+    QCOMPARE(decoded.audioVolume, kMaxBackdropAudioVolume);
 
     object.insert(QStringLiteral("blur"), -3);
     object.insert(QStringLiteral("maxFps"), 100000);
@@ -327,6 +338,10 @@ void WallpaperProtocolTest::spec_invalidInputRejected()
     object = valid;
     object.insert(QStringLiteral("backend"), 1);
     expectFailure(object, "backend 类型错");
+
+    object = valid;
+    object.insert(QStringLiteral("audio"), QStringLiteral("true"));
+    expectFailure(object, "audio 类型错");
 
     QString error;
     QVERIFY(!decodePlaybackSpec(valid, nullptr, &error));

@@ -9,7 +9,8 @@
     build/<preset>/package/ 里只放发布需要的文件：
     - my_dock.exe / my_dock_widgets.exe / my_dock_wallpaper.exe：两个辅助进程都必须与 dock 同级
       （见 pack-runtime.ps1）；
-    - FFmpeg 动态库 avcodec / avformat / avutil / swscale（LGPL-2.1+ 动态链接，只有壁纸辅助进程加载）；
+    - FFmpeg 动态库 avcodec / avformat / avutil / swresample / swscale（LGPL-2.1+ 动态链接，
+      只有壁纸辅助进程加载；swresample 用于壁纸音轨重采样）；
     - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只有测试用的
       Qt6Test.dll；
     - Qt 插件目录 platforms / styles / imageformats / iconengines / tls；
@@ -339,9 +340,10 @@ if ($stagedExes.Count -ne 3)
 
 # FFmpeg 动态库（文件名带 ABI 主版本号，按前缀匹配）：缺任何一个，壁纸辅助进程起不来，
 # 启动台的视频 / 场景背景会一直回退到系统壁纸，而 dock 本身看起来一切正常。
-# 只要这四个：vcpkg.json 的 ffmpeg 只开 avcodec / avformat / swscale 三个特性，没有
-# swresample 动态库；实测 avcodec-*.dll 的导入表里也只有 avutil。
-$ffmpegDlls = @('avcodec', 'avformat', 'avutil', 'swscale')
+# 这五个里 avcodec / avformat / swscale 负责出帧，swresample 负责壁纸音轨重采样
+# （见 src/wallpaper/media/AudioDecoder）；avutil 是 FFmpeg 的基础库，vcpkg 没有对应特性，
+# 所以 vcpkg.json 的 ffmpeg 开四个特性：avcodec / avformat / swscale / swresample。
+$ffmpegDlls = @('avcodec', 'avformat', 'avutil', 'swresample', 'swscale')
 foreach ($prefix in $ffmpegDlls)
 {
     if (-not (Get-ChildItem -LiteralPath $stageDir -Filter "$prefix-*.dll" -File))
@@ -522,7 +524,7 @@ if ($zipArtifact)
                 throw "ZIP 缺少 $needed：$($zipArtifact.FullName)"
             }
         }
-        foreach ($prefix in @('avcodec', 'avformat', 'avutil', 'swscale'))
+        foreach ($prefix in @('avcodec', 'avformat', 'avutil', 'swresample', 'swscale'))
         {
             if (-not ($entryNames | Where-Object { $_ -match "(^|/)$prefix-\d+\.dll$" }))
             {
