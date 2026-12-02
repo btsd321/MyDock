@@ -33,6 +33,7 @@
 #include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
+#include "wallpaperhost/AudioChannel.hpp"
 
 class QTimer;
 
@@ -125,6 +126,12 @@ private:
     bool openVideo(const QString& path, QString* error);
 
     /**
+     * @brief 按当前 spec 打开 / 更新 / 关闭音轨通道。
+     * @note 只在视频来源下有效；失败只记日志（这个壁纸没有声音），不影响出帧。
+     */
+    void syncAudio();
+
+    /**
      * @brief 打开场景（先找内嵌视频，再用场景渲染器）。
      * @param source 场景来源。
      * @param code 失败时写错误码。
@@ -188,6 +195,8 @@ private:
     wallpaper::PlaybackSpec m_spec;                  ///< 当前播放参数
     QSize m_frameSize;                               ///< 当前帧尺寸
     QString m_backend;                               ///< firstFrame 上报的后端
+    QString m_videoPath;                             ///< 当前视频文件（音轨按它打开）
+    AudioChannel m_audio;                            ///< 壁纸音轨（失败不影响出帧）
     bool m_animated{false};                          ///< 是否持续出帧
     bool m_paused{false};                            ///< 是否暂停
     bool m_firstFrameSent{false};                    ///< 是否已发过 firstFrame

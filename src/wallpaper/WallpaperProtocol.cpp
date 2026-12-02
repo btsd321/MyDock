@@ -66,6 +66,8 @@ constexpr QStringView kKeyDevicePixelRatio = u"dpr";
 constexpr QStringView kKeyBlur = u"blur";
 constexpr QStringView kKeyMaxFps = u"maxFps";
 constexpr QStringView kKeyBackend = u"backend";
+constexpr QStringView kKeyAudioEnabled = u"audio";
+constexpr QStringView kKeyAudioVolume = u"volume";
 constexpr QStringView kKeyMapping = u"mapping";
 constexpr QStringView kKeyGeneration = u"generation";
 
@@ -400,6 +402,8 @@ QJsonObject encodePlaybackSpec(const PlaybackSpec& spec)
     object.insert(kKeyBlur, spec.blur);
     object.insert(kKeyMaxFps, spec.maxFps);
     object.insert(kKeyBackend, renderBackendPreferenceKey(spec.backend));
+    object.insert(kKeyAudioEnabled, spec.audioEnabled);
+    object.insert(kKeyAudioVolume, spec.audioVolume);
     return object;
 }
 
@@ -445,15 +449,31 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
     // 可选数值：缺失用默认值，越界钳制
     qint64 blur = decoded.blur;
     qint64 maxFps = decoded.maxFps;
+    qint64 audioVolume = decoded.audioVolume;
     if (!readInteger(object, IntegerRule{kKeyBlur, false, 0, kMaxBackdropBlur, true}, &blur,
                      error) ||
         !readInteger(object, IntegerRule{kKeyMaxFps, false, 1, kMaxBackdropFps, true}, &maxFps,
-                     error))
+                     error) ||
+        !readInteger(object,
+                     IntegerRule{kKeyAudioVolume, false, 0, kMaxBackdropAudioVolume, true},
+                     &audioVolume, error))
     {
         return false;
     }
     decoded.blur = static_cast<qint32>(blur);
     decoded.maxFps = static_cast<qint32>(maxFps);
+    decoded.audioVolume = static_cast<qint32>(audioVolume);
+
+    // 可选布尔：缺失按「关」处理（旧 dock 发来的 spec 里没有这个字段）
+    const QJsonValue audioValue = object.value(kKeyAudioEnabled);
+    if (!audioValue.isUndefined())
+    {
+        if (!audioValue.isBool())
+        {
+            return fail(error, QStringLiteral("字段 %1 不是布尔值").arg(kKeyAudioEnabled));
+        }
+        decoded.audioEnabled = audioValue.toBool();
+    }
 
     const QJsonValue backendValue = object.value(kKeyBackend);
     if (!backendValue.isUndefined())

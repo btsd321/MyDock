@@ -355,8 +355,15 @@ void AudioRender::Impl::run()
         }
 
         UINT32 padding = 0;
-        if (FAILED(client->GetCurrentPadding(&padding)))
+        const HRESULT paddingResult = client->GetCurrentPadding(&padding);
+        if (FAILED(paddingResult))
         {
+            if (paddingResult == AUDCLNT_E_DEVICE_INVALIDATED)
+            {
+                // 默认设备被拔/切换：结束本线程，由调用方重新 start()（换设备重新取混音格式）
+                qCWarning(lcAudioRender) << "audio device invalidated, stopping";
+                break;
+            }
             continue;
         }
         const UINT32 available = bufferFrames > padding ? bufferFrames - padding : 0;
@@ -365,8 +372,14 @@ void AudioRender::Impl::run()
             continue;
         }
         BYTE* destination = nullptr;
-        if (FAILED(render->GetBuffer(available, &destination)) || destination == nullptr)
+        const HRESULT bufferResult = render->GetBuffer(available, &destination);
+        if (FAILED(bufferResult) || destination == nullptr)
         {
+            if (bufferResult == AUDCLNT_E_DEVICE_INVALIDATED)
+            {
+                qCWarning(lcAudioRender) << "audio device invalidated on GetBuffer, stopping";
+                break;
+            }
             continue;
         }
         writeFrames(destination, static_cast<qint32>(available));

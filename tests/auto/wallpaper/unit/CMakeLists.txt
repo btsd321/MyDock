@@ -39,6 +39,17 @@ foreach(_format_test IN ITEMS lz4block pkgarchive texfile)
     )
 endforeach()
 
+# 壁纸音轨通道：AudioChannel 属于辅助进程（不是库目标），用 MODULE_SRC 把它编进用例。
+# 链接 my_dock_wallpaper_media（FFmpeg 解码）与 my_dock_win_audio（WASAPI 输出）。
+mydock_add_test(
+    NAME    audiochannel
+    SOURCES tst_audiochannel.cpp
+    MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/AudioChannel.cpp
+    LIBS    my_dock_wallpaper_media my_dock_win_audio
+    TESTLIB OFF
+    LABELS  unit
+)
+
 # 真实样本验证（wesample）：未设置 MYDOCK_WE_SAMPLE_PKG 时整体 QSKIP，样本不入库。
 foreach(_format_test IN ITEMS scenedocument materialdocument wesample)
     mydock_add_test(

@@ -349,6 +349,8 @@ add_dependencies(my_dock_widgets my_dock)
 # 必须与 my_dock.exe 同目录：WallpaperHostSupervisor 按同目录找可执行文件。
 qt_add_executable(my_dock_wallpaper
     src/wallpaperhost/main.cpp
+    src/wallpaperhost/AudioChannel.cpp
+    src/wallpaperhost/AudioChannel.hpp
     src/wallpaperhost/EmbeddedVideo.cpp
     src/wallpaperhost/EmbeddedVideo.hpp
     src/wallpaperhost/FrameProducer.cpp

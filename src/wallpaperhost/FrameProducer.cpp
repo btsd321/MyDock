@@ -125,9 +125,40 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
     m_mode = Mode::Video;
     m_animated = true;
     m_backend = wallpaper::videoBackendKey();
+    m_videoPath = path;
     qCInfo(lcFrameProducer) << "video opened, source" << m_decoder.sourceSize() << "frame"
                             << m_frameSize;
+    syncAudio();
     return true;
+}
+
+void FrameProducer::syncAudio()
+{
+    // 音轨只在视频来源下有意义：场景的内嵌视频走的就是 openVideo，纯场景没有音轨
+    if (m_mode != Mode::Video || m_videoPath.isEmpty())
+    {
+        m_audio.stop();
+        return;
+    }
+    if (!m_spec.audioEnabled)
+    {
+        m_audio.stop();
+        return;
+    }
+    if (m_audio.isActive())
+    {
+        m_audio.setVolume(m_spec.audioVolume);
+        m_audio.setPaused(m_paused);
+        return;
+    }
+    QString error;
+    if (!m_audio.start(m_videoPath, m_spec.audioVolume, &error))
+    {
+        // 没有音轨 / 没有音频设备：静默降级，出帧照常
+        qCInfo(lcFrameProducer).noquote() << "wallpaper audio unavailable:" << error;
+        return;
+    }
+    m_audio.setPaused(m_paused);
 }
 
 bool FrameProducer::openScene(const wallpaper::SceneSource& source,
@@ -210,6 +241,8 @@ void FrameProducer::applySpec(const wallpaper::PlaybackSpec& spec,
     {
         updateTimer();
     }
+    // 音轨跟着 spec 走：开关、音量变化都在这里落地
+    syncAudio();
 }
 
 void FrameProducer::setPaused(bool paused)
@@ -219,6 +252,7 @@ void FrameProducer::setPaused(bool paused)
         return;
     }
     m_paused = paused;
+    m_audio.setPaused(paused);
     if (paused)
     {
         m_playedBeforeMs += m_clock.isValid() ? m_clock.elapsed() : 0;
@@ -234,6 +268,8 @@ void FrameProducer::setPaused(bool paused)
 void FrameProducer::closeSource()
 {
     m_timer->stop();
+    m_audio.stop();
+    m_videoPath.clear();
     m_decoder.close();
     m_renderer.close();
     m_sceneSource = wallpaper::SceneSource{};
