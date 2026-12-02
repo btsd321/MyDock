@@ -203,7 +203,12 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     m_slideTimer.setInterval(kSlideFrameMs);
     connect(&m_slideTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceSlideAnimation);
 
-    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算
+    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算。
+    // 必须用精确定时器：Windows 的默认定时器精度是 15.625ms，33ms 的 CoarseTimer 会被量化成
+    // 46.875ms（=21.3fps），于是「设 30fps 实际只有 21fps」，看起来就是动一下卡一下。
+    m_framePollTimer.setTimerType(Qt::PreciseTimer);
+    m_slideTimer.setTimerType(Qt::PreciseTimer);
+    m_dropAnimationTimer.setTimerType(Qt::PreciseTimer);
     m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_backdropMaxFps));
     connect(&m_framePollTimer, &QTimer::timeout, this, &LaunchPadWindow::pollBackdropFrame);
     m_backdropProbes = win::makeBackdropProbes();

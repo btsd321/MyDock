@@ -17,6 +17,9 @@ constexpr qint32 kDefaultIntervalMs = 16;
 DockDropAnimation::DockDropAnimation()
 {
     m_timer.setSingleShot(false);
+    // 精确定时器：16ms 的 CoarseTimer 会被 Windows 的 15.625ms 精度量化成 31ms（=31fps），
+    // 拖入让位动画会明显一顿一顿
+    m_timer.setTimerType(Qt::PreciseTimer);
     m_timer.setInterval(kDefaultIntervalMs);
 }
 
