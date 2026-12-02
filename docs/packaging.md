@@ -87,10 +87,11 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
 - `my_dock.exe`、`my_dock_widgets.exe`、`my_dock_wallpaper.exe`（两个辅助进程都必须与 dock
   同级，否则小部件 / 动态壁纸无法拉起）；
 - 产物目录根下的运行库 DLL（Qt、vcpkg 依赖、VC 运行库），排除只在测试里用的 `Qt6Test.dll`；
-  其中 FFmpeg 的 `avcodec-*.dll` / `avformat-*.dll` / `avutil-*.dll` / `swscale-*.dll`
-  （LGPL-2.1+ 动态链接）与 `lz4.dll` 只被壁纸辅助进程加载，脚本按前缀断言四个 FFmpeg DLL 都在；
-  `vcpkg.json` 的 ffmpeg 只开 `avcodec` / `avformat` / `swscale` 三个特性，不产出 swresample
-  DLL（`avcodec-*.dll` 的导入表里也只有 `avutil`）；
+  其中 FFmpeg 的 `avcodec-*.dll` / `avformat-*.dll` / `avutil-*.dll` / `swresample-*.dll` /
+  `swscale-*.dll`（LGPL-2.1+ 动态链接）与 `lz4.dll` 只被壁纸辅助进程加载，脚本按前缀断言
+  五个 FFmpeg DLL 都在；`vcpkg.json` 的 ffmpeg 开 `avcodec` / `avformat` / `swscale` /
+  `swresample` 四个特性——前三个负责出帧，`swresample` 负责壁纸音轨重采样
+  （`src/wallpaper/media/AudioDecoder`）；
   Vulkan 走 volk 运行时加载系统的 `vulkan-1.dll`，volk / VMA / glslang 静态链接进
   `my_dock_wallpaper.exe`，不产生额外 DLL；
 - Qt 插件目录 `platforms` / `styles` / `imageformats` / `iconengines` / `tls`；
@@ -99,7 +100,7 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
 测试可执行文件（`tst_*.exe`、`FakeWidgetHost.exe`）一律不进包，脚本会断言。卸载自定义动作
 `my_dock_uninstall.dll` 输出在 `build/<preset>/installer/`，只嵌进 MSI 的 Binary 表，不进安装
 目录与 ZIP；运行时目录里出现它同样直接失败，运行时目录里的 exe 必须恰好是上面三个。
-ZIP 校验同样检查三个 exe 与四个 FFmpeg DLL。
+ZIP 校验同样检查三个 exe 与五个 FFmpeg DLL。
 
 三个 exe 都嵌入了应用图标与版本信息：构建时 `scripts/make-app-icon.ps1` 从
 `assets/icons/app/app-launcher.png` 生成 16/24/32/48/64/256 六个条目的 ICO
