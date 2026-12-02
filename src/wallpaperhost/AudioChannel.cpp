@@ -38,7 +38,8 @@ constexpr qint32 kFullBufferWaitMs = 20;
 constexpr qint32 kPausedWaitMs = 50;
 /// 设备丢失后重建的退避（毫秒）。
 constexpr qint32 kDeviceRetryMs = 1000;
-/// 设备反复重建失败的上限：超过就放弃，等下一次 `start()`。
+/// 本次会话里允许重建设备的次数：超过就放弃，等下一次 `start()`（成功重建也不清零，
+/// 否则「设备一开就失效」会变成 1Hz 无限重试）。
 constexpr qint32 kMaxDeviceRebuilds = 3;
 }  // namespace
 
@@ -47,6 +48,14 @@ constexpr qint32 kMaxDeviceRebuilds = 3;
  */
 struct AudioChannel::Impl
 {
+    /**
+     * @brief 析构：停止并回收音频线程。
+     */
+    ~Impl()
+    {
+        stopThread();
+    }
+
     /**
      * @brief 打开渲染设备并按它的混音格式打开解码器。
      * @param error 失败原因，可为 nullptr。
@@ -100,9 +109,9 @@ struct AudioChannel::Impl
     }
 
     /**
-     * @brief 停止并回收音频线程（调用方必须持有 lifecycleMutex）。
-     * @note 等待上限是 `kAudioChannelStopTimeoutMs`：超时只告警并放弃这个 `QThread` 对象，
-     *       绝不析构仍在运行的线程。
+     * @brief 停止并回收音频线程。
+     * @note 等待上限是 `kAudioChannelStopTimeoutMs`。超时说明线程卡在驱动里：置 `abandoned`
+     *       并保留全部状态（线程还在用），绝不析构仍在运行的线程。
      */
     void stopThread()
     {
@@ -147,7 +156,7 @@ struct AudioChannel::Impl
     /// 音频线程主体。
     void run();
 
-    QMutex lifecycleMutex;                   ///< 串行化 start() / stop()
+    bool abandoned{false};                   ///< 线程卡住过：这份实现不可再复用
     QString path;                            ///< 当前音轨文件
     std::atomic<qint32> volume{70};          ///< 音量百分比
     std::atomic<bool> paused{false};         ///< 是否暂停
@@ -186,7 +195,9 @@ void AudioChannel::Impl::run()
     {
         if (!render.isActive())
         {
-            // 设备被拔 / 默认设备切换：重建「设备 + 解码器」，次数有上限
+            // 设备被拔 / 默认设备切换：重建「设备 + 解码器」。重建次数按本次会话累计，
+            // 成功重建也不清零——否则设备一开就失效时会在 1Hz 上无限重试，上限形同虚设。
+            active = false;
             closePipeline();
             sleepFor(kDeviceRetryMs);
             if (stopRequested.load(std::memory_order_relaxed))
@@ -206,7 +217,9 @@ void AudioChannel::Impl::run()
                 sleepFor(kDeviceRetryMs);
                 continue;
             }
-            rebuilds = 0;
+            // 重建成功才算在出声：isActive() 在这段退避与重开期间必须是 false，
+            // 调用方（FrameProducer::syncAudio）据此决定要不要重新拉起通道
+            active = true;
             continue;
         }
 
@@ -241,7 +254,7 @@ void AudioChannel::Impl::run()
     qCInfo(lcAudioChannel) << "audio channel stopped";
 }
 
-AudioChannel::AudioChannel() : m_impl(std::make_unique<Impl>())
+AudioChannel::AudioChannel() : m_impl(std::make_shared<Impl>())
 {
 }
 
@@ -250,10 +263,24 @@ AudioChannel::~AudioChannel()
     stop();
 }
 
+void AudioChannel::replaceImpl()
+{
+    // 卡住的线程仍然持有旧实现（shared_ptr 的另一个持有者），这里只是换一份干净的
+    m_impl = std::make_shared<Impl>();
+}
+
 bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* error)
 {
-    const QMutexLocker lifecycle(&m_impl->lifecycleMutex);
+    const QMutexLocker lifecycle(&m_mutex);
+    if (m_impl->abandoned)
+    {
+        replaceImpl();
+    }
     m_impl->stopThread();
+    if (m_impl->abandoned)
+    {
+        replaceImpl();
+    }
     {
         QMutexLocker locker(&m_impl->mutex);
         m_impl->path = path;
@@ -265,12 +292,14 @@ bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* err
         m_impl->startOk = false;
         m_impl->startError.clear();
     }
-    m_impl->thread = QThread::create(
-        [impl = m_impl.get()]()
+    // 线程持有共享状态：即使 join 超时、本对象被销毁，它也不会碰已释放的内存
+    std::shared_ptr<Impl> shared = m_impl;
+    QThread* thread = QThread::create(
+        [shared]()
         {
-            impl->run();
+            shared->run();
         });
-    if (m_impl->thread == nullptr)
+    if (thread == nullptr)
     {
         if (error != nullptr)
         {
@@ -278,7 +307,8 @@ bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* err
         }
         return false;
     }
-    m_impl->thread->start();
+    m_impl->thread = thread;
+    thread->start();
 
     bool finished = false;
     bool ok = false;
@@ -302,6 +332,10 @@ bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* err
             *error = message;
         }
         m_impl->stopThread();
+        if (m_impl->abandoned)
+        {
+            replaceImpl();
+        }
         return false;
     }
     return true;
@@ -309,15 +343,27 @@ bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* err
 
 void AudioChannel::stop()
 {
-    const QMutexLocker lifecycle(&m_impl->lifecycleMutex);
+    const QMutexLocker lifecycle(&m_mutex);
     m_impl->stopThread();
+    if (m_impl->abandoned)
+    {
+        replaceImpl();
+    }
 }
 
+/**
+ * @brief 是否正在出声。
+ * @return 线程存活且渲染端活跃返回 true；设备被拔出 / 重开中为 false。
+ */
 bool AudioChannel::isActive() const
 {
     return m_impl->active.load(std::memory_order_relaxed);
 }
 
+/**
+ * @brief 设置音量。
+ * @param volumePercent 0..100（越界夹取），运行中即时生效。
+ */
 void AudioChannel::setVolume(qint32 volumePercent)
 {
     const qint32 clamped = std::clamp<qint32>(volumePercent, 0, 100);
@@ -325,6 +371,10 @@ void AudioChannel::setVolume(qint32 volumePercent)
     m_impl->render.setVolume(static_cast<qreal>(clamped) / 100.0);
 }
 
+/**
+ * @brief 暂停 / 恢复出声。
+ * @param paused true 暂停（渲染端继续输出静音，设备保持打开，恢复无延迟）。
+ */
 void AudioChannel::setPaused(bool paused)
 {
     m_impl->paused = paused;
@@ -333,6 +383,10 @@ void AudioChannel::setPaused(bool paused)
     m_impl->condition.wakeAll();
 }
 
+/**
+ * @brief 累计欠载补静音的帧数（诊断用）。
+ * @return 帧数；未启动时为 0。
+ */
 qint64 AudioChannel::underrunFrames() const
 {
     return m_impl->render.underrunFrames();

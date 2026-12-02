@@ -15,11 +15,16 @@
  * @note
  * - 失败一律静默降级：没有音轨、没有音频设备、解码出错都只记日志并让 `isActive()` 为 false，
  *   出帧链路完全不受影响。
- * - `start()` 会等线程报告初始化结果（最多 `kAudioChannelStartTimeoutMs`），之后所有方法都是
- *   非阻塞的；公开方法可在任意线程调用。
+ * - 阻塞边界：`start()` 等初始化结果的时长上限是 `kAudioChannelStartTimeoutMs`，失败路径上
+ *   还会再等一次线程退出（最多 `kAudioChannelStopTimeoutMs`）；`stop()` 同样最多等
+ *   `kAudioChannelStopTimeoutMs`。其余方法（`isActive()` / `setVolume()` / `setPaused()` /
+ *   `underrunFrames()`）不阻塞。公开方法可在任意线程调用。
+ * - 线程一旦在超时内没退出（卡在驱动调用里），本类放弃那份实现：状态不清空、不再复用，
+ *   下一次 `start()` 换一份全新的实现，卡住的线程随它持有的共享状态一起结束。
  */
 #pragma once
 
+#include <QMutex>
 #include <QString>
 #include <QtGlobal>
 #include <memory>
@@ -55,7 +60,10 @@ public:
      */
     bool start(const QString& path, qint32 volumePercent, QString* error);
 
-    /// @brief 停止播放并释放设备；可重复调用。
+    /**
+     * @brief 停止播放并释放设备；可重复调用。
+     * @note 最多等 `kAudioChannelStopTimeoutMs`；超时则放弃当前实现（见类说明）。
+     */
     void stop();
 
     /**
@@ -84,6 +92,14 @@ public:
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> m_impl;  ///< 线程、解码器与渲染端
+
+    /**
+     * @brief 换一份全新的实现（卡住的线程仍然持有旧实现，由它自己释放）。
+     * @note 调用方必须持有 `m_mutex`。
+     */
+    void replaceImpl();
+
+    mutable QMutex m_mutex;        ///< 串行化 start() / stop() 与实现指针替换
+    std::shared_ptr<Impl> m_impl;  ///< 线程、解码器与渲染端
 };
 }  // namespace my_dock::wallpaperhost

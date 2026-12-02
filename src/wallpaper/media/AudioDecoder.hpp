@@ -14,7 +14,7 @@
  * @note
  * - PIMPL：libav* 头文件只出现在实现文件里，对外只暴露 Qt 类型。
  * - 不是线程安全的：一个实例只在一个工作线程里使用。
- * - 播到结尾按 `Options::loop` 回到开头；`rewind()` 供「视频循环时对齐音频」使用。
+ * - 播到结尾按 `Options::loop` 回到开头（内部 seek + 冲干重采样器），第一段加 3ms 淡入。
  */
 #pragma once
 
@@ -67,8 +67,9 @@ public:
      * @param options 输出格式与循环策略。
      * @param error 失败原因，可为 nullptr。
      * @return 成功返回 true；文件打不开、没有音轨、解码器或重采样初始化失败返回 false。
-     * @note 重复调用会先关闭上一个文件。文件没有音轨属于正常情况（很多壁纸本身无声），
-     *       调用方据此关掉音频通道并按 `hasAudio=false` 上报。
+     * @note 重复调用会先关闭上一个文件。文件没有音轨属于正常情况（很多壁纸本身无声）：
+     *       此时返回 false 并给出「文件没有音轨」，调用方（`AudioChannel`）按打不开处理，
+     *       静默降级为「这个壁纸没有声音」，出帧不受影响。
      */
     bool open(const QString& path, const Options& options, QString* error);
 
@@ -83,12 +84,6 @@ public:
      * @return 毫秒；未打开时为 0。
      */
     qint64 durationMs() const;
-
-    /**
-     * @brief 从头开始播放（并清空解码器与重采样器的残留）。
-     * @note 视频循环时用它把音轨拉回起点，避免两边循环点越差越远。
-     */
-    void rewind();
 
     /**
      * @brief 解码下一段。

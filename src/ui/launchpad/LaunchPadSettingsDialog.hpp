@@ -5,7 +5,7 @@
  * @details
  * 启动台设置面板的形态，按本项目能力收敛：
  * - 只有一页，纵向分成「网格 / 图标 / 背景」三段行卡片；背景段内是
- *   「来源分段选择器 + 来源专属设置页 + 模糊 / 不透明度」；
+ *   「来源分段选择器 + 来源专属设置页 + 模糊 / 不透明度 / 壁纸声音」；
  * - 没有「确定 / 取消」：任一控件改动后立刻把整份设置经 `settingsEdited()` 交给调用方，
  *   由调用方决定怎么落盘、怎么重排网格（与 `DockSettingsDialog` 同一套交互约定）；
  * - 启动台是流式自动换行 + 滚动的单页布局，列数由放置区域宽度自动算，因此不提供行列数，
@@ -19,7 +19,9 @@
  * - 每个可编辑控件都带 `objectName`（`areaSpin` / `iconSizeSpin` / `cellSizeSpin` /
  *   `showNamesCheck` / `backgroundSourceControl` / `backgroundColorEdit` /
  *   `backgroundColorButton` / `backgroundPathEdit` / `backgroundBrowseButton` /
- *   `blurSlider` / `backgroundOpacitySlider` / `opacityValueLabel` / `resetButton` /
+ *   `blurSlider` / `backgroundOpacitySlider` / `opacityValueLabel` / `backgroundAudioToggle` /
+ *
+ * `backgroundAudioVolumeSlider` / `audioValueLabel` / `resetButton` /
  *   `closeButton`），用例按名字定位。
  * - GUI 用例需要 `MYDOCK_GUI_TESTS=1`：对话框要真实创建窗口。
  */
@@ -179,7 +181,7 @@ private:
     void buildIconSection(QVBoxLayout* layout);
 
     /**
-     * @brief 建「背景」段：来源卡片、来源专属设置、模糊强度与背景不透明度。
+     * @brief 建「背景」段：来源卡片、来源专属设置、模糊强度、背景不透明度与壁纸声音。
      * @param layout 面板的纵向布局。
      * @note 来源专属设置放在 `QStackedWidget` 里，切换来源只换页、不重新排版。
      */
@@ -260,7 +262,7 @@ private:
     void syncFromWidgets();
 
     /**
-     * @brief 刷新派生状态：来源页、模糊可用性、颜色块、系统壁纸文件名与缩略图。
+     * @brief 刷新派生状态：来源页、模糊 / 壁纸声音的可用性、颜色块、读数、系统壁纸文件名与缩略图。
      */
     void updateDerivedUi();
 

@@ -340,8 +340,9 @@ if ($stagedExes.Count -ne 3)
 
 # FFmpeg 动态库（文件名带 ABI 主版本号，按前缀匹配）：缺任何一个，壁纸辅助进程起不来，
 # 启动台的视频 / 场景背景会一直回退到系统壁纸，而 dock 本身看起来一切正常。
-# 这五个与 vcpkg.json 里 ffmpeg 的五个特性一一对应：avcodec / avformat / swscale 出帧，
-# swresample 给壁纸音轨重采样（见 src/wallpaper/media/AudioDecoder）。
+# 这五个里 avcodec / avformat / swscale 负责出帧，swresample 负责壁纸音轨重采样
+# （见 src/wallpaper/media/AudioDecoder）；avutil 是 FFmpeg 的基础库，vcpkg 没有对应特性，
+# 所以 vcpkg.json 的 ffmpeg 开四个特性：avcodec / avformat / swscale / swresample。
 $ffmpegDlls = @('avcodec', 'avformat', 'avutil', 'swresample', 'swscale')
 foreach ($prefix in $ffmpegDlls)
 {

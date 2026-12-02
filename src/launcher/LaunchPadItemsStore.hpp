@@ -14,7 +14,9 @@
  *   "settings": {
  *     "iconSize": 72, "cellSizePercent": 200, "areaPercent": 80, "showNames": true,
  *     "backgroundSource": "system", "backgroundColor": "#12141a",
- *     "backgroundPath": "", "backgroundBlur": 0, "backgroundOpacity": 100
+ *     "backgroundPath": "", "backgroundBlur": 0, "backgroundOpacity": 100,
+ *
+ * "backgroundAudioEnabled": false, "backgroundAudioVolume": 70
  *   }
  * }
  * @endcode

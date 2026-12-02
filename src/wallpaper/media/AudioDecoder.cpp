@@ -73,17 +73,31 @@ struct AudioDecoder::Impl
      */
     std::optional<AudioChunk> takeResamplerTail(QString* error);
 
+    /**
+     * @brief 确保重采样器与这一帧的格式匹配，不匹配就重建。
+     * @param frame 刚解码出来的一帧。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功（含无需重建）返回 true。
+     * @note 显式 SBR（HE-AAC 采样率翻倍）、中途换声道布局这类流会让帧参数与打开时的配置不同，
+     *       继续用旧配置会把数据解释成别的格式（音调错乱甚至读到不存在的平面）。
+     */
+    bool ensureResamplerForFrame(const AVFrame& frame, QString* error);
+
     detail::FormatContextPtr format;  ///< 封装上下文
     detail::CodecContextPtr codec;    ///< 解码器上下文
     detail::FramePtr frame;           ///< 解码出的帧
     detail::PacketPtr packet;         ///< 读到的包
     detail::SwrContextPtr resampler;  ///< 重采样上下文（→ float32 交织）
+    AVChannelLayout inLayout{};       ///< 当前重采样器配置的输入声道布局
+    qint32 inFormat{-1};              ///< 当前配置的输入采样格式
+    qint32 inRate{0};                 ///< 当前配置的输入采样率
     qint32 streamIndex{-1};           ///< 音轨下标
     qint32 outRate{0};                ///< 输出采样率
     qint32 outChannels{0};            ///< 输出声道数
     bool loop{true};                  ///< 到结尾是否回到开头
     bool havePacket{false};           ///< packet 里是否有一个待送的包
-    bool inputExhausted{false};       ///< 是否已读到文件尾并送过 flush 包
+    bool inputExhausted{false};       ///< 是否已读到文件尾
+    bool flushSent{false};            ///< 是否已成功送出 flush 包（EAGAIN 时要重送）
     bool loopRestartPending{false};   ///< 下一段是否需要加淡入
     qint64 durationMs{0};             ///< 音频总时长
     qint64 positionSamples{0};        ///< 已产出多少采样（帧数），用于报位置
@@ -126,6 +140,7 @@ bool AudioDecoder::Impl::restart(QString* error)
     }
     havePacket = false;
     inputExhausted = false;
+    flushSent = false;
     positionSamples = 0;
     producedSinceRestart = 0;
     loopRestartPending = true;
@@ -171,6 +186,65 @@ std::optional<AudioChunk> AudioDecoder::Impl::takeResamplerTail(QString* error)
     return chunk;
 }
 
+bool AudioDecoder::Impl::ensureResamplerForFrame(const AVFrame& sourceFrame, QString* error)
+{
+    if (resampler == nullptr || outChannels <= 0 || outRate <= 0)
+    {
+        detail::setError(error, QStringLiteral("音频重采样器未就绪"));
+        return false;
+    }
+    const qint32 frameRate = sourceFrame.sample_rate > 0 ? sourceFrame.sample_rate : inRate;
+    const bool sameFormat = sourceFrame.format == inFormat;
+    const bool sameRate = frameRate == inRate;
+    const bool sameLayout = sourceFrame.ch_layout.nb_channels <= 0 ||
+                            av_channel_layout_compare(&sourceFrame.ch_layout, &inLayout) == 0;
+    if (sameFormat && sameRate && sameLayout)
+    {
+        return true;
+    }
+
+    // 帧参数变了：按新参数重建（重建会丢掉重采样器里积压的样本，属于可接受的降级）
+    AVChannelLayout frameLayout{};
+    if (sourceFrame.ch_layout.nb_channels > 0)
+    {
+        av_channel_layout_copy(&frameLayout, &sourceFrame.ch_layout);
+    }
+    else
+    {
+        av_channel_layout_default(&frameLayout,
+                                  inLayout.nb_channels > 0 ? inLayout.nb_channels : 1);
+    }
+    AVChannelLayout outputLayout{};
+    av_channel_layout_default(&outputLayout, outChannels);
+    SwrContext* rawResampler = nullptr;
+    int result =
+        swr_alloc_set_opts2(&rawResampler, &outputLayout, AV_SAMPLE_FMT_FLT, outRate, &frameLayout,
+                            static_cast<AVSampleFormat>(sourceFrame.format), frameRate, 0, nullptr);
+    av_channel_layout_uninit(&outputLayout);
+    if (result < 0 || rawResampler == nullptr)
+    {
+        av_channel_layout_uninit(&frameLayout);
+        detail::setError(
+            error, QStringLiteral("重建音频重采样器失败：%1").arg(detail::avErrorString(result)));
+        return false;
+    }
+    resampler.reset(rawResampler);
+    result = swr_init(resampler.get());
+    if (result < 0)
+    {
+        av_channel_layout_uninit(&frameLayout);
+        detail::setError(
+            error, QStringLiteral("初始化音频重采样器失败：%1").arg(detail::avErrorString(result)));
+        return false;
+    }
+    av_channel_layout_uninit(&inLayout);
+    inLayout = frameLayout;
+    inFormat = sourceFrame.format;
+    inRate = frameRate;
+    qCInfo(lcAudioDecoder) << "audio stream format changed, resampler rebuilt:" << inRate << "Hz"
+                           << inLayout.nb_channels << "ch";
+    return true;
+}
 /**
  * @brief 构造解码器：只建一个空实现，不做任何 FFmpeg 调用。
  */
@@ -259,7 +333,7 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     m_impl->streamIndex = av_find_best_stream(rawFormat, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
     if (m_impl->streamIndex < 0)
     {
-        // 很多壁纸本身没有音轨：这是正常情况，不是错误（调用方按 hasAudio=false 处理）
+        // 很多壁纸本身没有音轨：这是正常情况，不是错误（调用方按「没有声音」降级处理）
         detail::setError(error, QStringLiteral("文件没有音轨"));
         close();
         return false;
@@ -314,6 +388,14 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     result = swr_alloc_set_opts2(&rawResampler, &outputLayout, AV_SAMPLE_FMT_FLT,
                                  options.sampleRate, &inputLayout, m_impl->codec->sample_fmt,
                                  m_impl->codec->sample_rate, 0, nullptr);
+    if (result >= 0 && rawResampler != nullptr)
+    {
+        // 记下初始的输入配置：解码过程中帧参数变化时据此判断要不要重建重采样器
+        av_channel_layout_uninit(&m_impl->inLayout);
+        av_channel_layout_copy(&m_impl->inLayout, &inputLayout);
+        m_impl->inFormat = m_impl->codec->sample_fmt;
+        m_impl->inRate = m_impl->codec->sample_rate;
+    }
     av_channel_layout_uninit(&inputLayout);
     av_channel_layout_uninit(&outputLayout);
     if (result < 0 || rawResampler == nullptr)
@@ -349,6 +431,7 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     m_impl->producedSinceRestart = 0;
     m_impl->havePacket = false;
     m_impl->inputExhausted = false;
+    m_impl->flushSent = false;
     m_impl->loopRestartPending = true;  // 第一段也做淡入：避免从 0 突然起音
     if (stream->duration > 0)
     {
@@ -377,6 +460,9 @@ void AudioDecoder::close()
         return;
     }
     m_impl->resampler.reset();
+    av_channel_layout_uninit(&m_impl->inLayout);
+    m_impl->inFormat = -1;
+    m_impl->inRate = 0;
     m_impl->frame.reset();
     m_impl->packet.reset();
     m_impl->codec.reset();
@@ -384,6 +470,7 @@ void AudioDecoder::close()
     m_impl->streamIndex = -1;
     m_impl->havePacket = false;
     m_impl->inputExhausted = false;
+    m_impl->flushSent = false;
     m_impl->loopRestartPending = false;
     m_impl->durationMs = 0;
     m_impl->positionSamples = 0;
@@ -413,19 +500,6 @@ qint64 AudioDecoder::durationMs() const
 }
 
 /**
- * @brief 从头开始播放（并清空解码器与重采样器的残留）。
- */
-void AudioDecoder::rewind()
-{
-    if (m_impl == nullptr)
-    {
-        return;
-    }
-    QString ignored;
-    m_impl->restart(&ignored);
-}
-
-/**
  * @brief 解码下一段。
  * @param error 失败原因，可为 nullptr。
  * @return 一段音频；`loop = false` 且已到结尾或出错返回 `nullopt`。
@@ -450,6 +524,12 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
             {
                 av_frame_unref(m_impl->frame.get());
                 continue;
+            }
+            // 流中途换格式（显式 SBR、换声道布局）：先让重采样器对齐这一帧的参数
+            if (!m_impl->ensureResamplerForFrame(*m_impl->frame, error))
+            {
+                av_frame_unref(m_impl->frame.get());
+                return std::nullopt;
             }
             const qint32 maxOutput = swr_get_out_samples(m_impl->resampler.get(), inputSamples);
             const qsizetype bytesPerFrame =
@@ -507,14 +587,12 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
 
         if (received == AVERROR_EOF)
         {
-            // 解码器已冲干：先把重采样器里积压的尾巴交出去，再决定循环还是结束
-            if (m_impl->producedSinceRestart > 0)
+            // 解码器已冲干：先把重采样器里积压的尾巴交出去，再决定循环还是结束。
+            // 不按 producedSinceRestart 设门槛：比滤波延迟还短的片段正是「一个采样都还没产出
+            // 但尾巴里有数据」的情形，设门槛会把它当成空音轨丢掉。
+            if (std::optional<AudioChunk> tail = m_impl->takeResamplerTail(error); tail.has_value())
             {
-                if (std::optional<AudioChunk> tail = m_impl->takeResamplerTail(error);
-                    tail.has_value())
-                {
-                    return tail;
-                }
+                return tail;
             }
             if (!m_impl->loop)
             {
@@ -539,11 +617,29 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
             return std::nullopt;
         }
 
-        // 2) 解码器要更多输入：读包（已读到尾就送 flush）
+        // 2) 解码器要更多输入：读包；已读到尾则送 flush 包
         if (m_impl->inputExhausted)
         {
-            // 送过 flush 却仍是 EAGAIN：理论上不会发生，保守按结束处理，避免死循环
-            return std::nullopt;
+            if (m_impl->flushSent)
+            {
+                // 已冲干却仍要输入：理论不会发生，保守按结束处理，避免死循环
+                return std::nullopt;
+            }
+            // flush 包也可能被拒（EAGAIN：解码器里还有输出没取完）：下一轮重送，
+            // 不能就此放弃，否则整段音频会静默停掉
+            const int flushResult = avcodec_send_packet(m_impl->codec.get(), nullptr);
+            if (flushResult == AVERROR(EAGAIN))
+            {
+                continue;
+            }
+            if (flushResult < 0)
+            {
+                detail::setError(error, QStringLiteral("冲干音频解码器失败：%1")
+                                            .arg(detail::avErrorString(flushResult)));
+                return std::nullopt;
+            }
+            m_impl->flushSent = true;
+            continue;
         }
 
         if (!m_impl->havePacket)
@@ -556,8 +652,8 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
             const int readResult = av_read_frame(m_impl->format.get(), m_impl->packet.get());
             if (readResult == AVERROR_EOF)
             {
+                // 置标志后回到循环顶部统一处理 flush（那里会看返回值并允许重送）
                 m_impl->inputExhausted = true;
-                avcodec_send_packet(m_impl->codec.get(), nullptr);
                 continue;
             }
             if (readResult < 0)

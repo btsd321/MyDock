@@ -105,6 +105,11 @@ bool parseMixFormat(const WAVEFORMATEX& mix, qint32* sampleRate, qint32* channel
  */
 struct AudioRender::Impl
 {
+    /**
+     * @brief 析构：停止并回收音频线程。
+     * @note 这里直接调用 `stopThread()`：`~AudioRender()` 已经持有类级互斥量，
+     *       而且这份实现此时只可能被本对象与（可能卡住的）音频线程持有。
+     */
     ~Impl()
     {
         stopThread();
@@ -116,9 +121,10 @@ struct AudioRender::Impl
     void threadMain();
 
     /**
-     * @brief 停止并回收音频线程，清空设备状态与待播缓冲（调用方必须持有 lifecycleMutex）。
-     * @note 等待上限是 `kAudioRenderStopTimeoutMs`：超时只告警并放弃这个 `QThread` 对象，
-     *       绝不析构仍在运行的线程。
+     * @brief 停止并回收音频线程；正常退出时清空设备状态与待播缓冲。
+     * @note 等待上限是 `kAudioRenderStopTimeoutMs`。超时说明线程卡在驱动里：置 `abandoned`
+     *       并**保留**所有状态（线程还在用它们），绝不析构仍在运行的线程；下一次 `start()`
+     *       会换一份全新实现，旧状态随卡住的线程一起释放。
      */
     void stopThread();
 
@@ -169,11 +175,13 @@ struct AudioRender::Impl
      * @brief 从环形缓冲取出一段 float 采样（不足部分补 0 并累计欠载）。
      * @param destination 目标缓冲区，至少 `frames * ringChannels` 个 float。
      * @param frames 要取的帧数。
-     * @param channelCount 环里的声道数（调用方从 ringChannels 取，保证与 ring 同步）。
+     * @return 取数成功返回 true；环未就绪（未启动 / 已停止）返回 false。
+     * @note 声道数在 `bufferMutex` 下从 `ringChannels` 读取：它与 `ring` 由同一把锁维护，
+     *       调用方不该用设备侧的 `channels` 当步长（两者在不同锁下更新，可能短暂不一致）。
      */
-    void pullFrames(float* destination, qint32 frames, qint32 channelCount);
+    bool pullFrames(float* destination, qint32 frames);
 
-    QMutex lifecycleMutex;                   ///< 串行化 start() / stop()
+    bool abandoned{false};                   ///< 线程卡住过：这份实现不可再复用
     QThread* thread{nullptr};                ///< 音频线程
     std::atomic<bool> stopRequested{false};  ///< 请求退出
     std::atomic<bool> active{false};         ///< 流是否已启动
@@ -429,17 +437,22 @@ void AudioRender::Impl::stopThread()
     }
     if (thread != nullptr)
     {
-        // 等待上限内没退出说明卡在驱动调用里：只告警并放弃（绝不析构运行中的 QThread）
+        // 等待上限内没退出说明卡在驱动调用里：放弃这份实现（状态不清空，线程还在用），
+        // 由下一次 start() 换一份全新的；旧线程结束后自己释放它持有的共享状态
         if (!thread->wait(static_cast<unsigned long>(kAudioRenderStopTimeoutMs)))
         {
-            qCWarning(lcAudioRender) << "audio thread did not exit in time, leaking it";
-            thread->setParent(nullptr);
+            qCWarning(lcAudioRender) << "audio thread did not exit in time, abandoning it";
+            abandoned = true;
+            thread = nullptr;
+            return;
         }
-        else
-        {
-            delete thread;
-        }
+        delete thread;
         thread = nullptr;
+    }
+    if (abandoned)
+    {
+        // 之前卡住过：不再清空、也不复用这份状态
+        return;
     }
     active = false;
     {
@@ -460,13 +473,18 @@ void AudioRender::Impl::stopThread()
     scratch.clear();
 }
 
-void AudioRender::Impl::pullFrames(float* destination, qint32 frames, qint32 channelCount)
+bool AudioRender::Impl::pullFrames(float* destination, qint32 frames)
 {
-    if (destination == nullptr || frames <= 0 || channelCount <= 0)
+    if (destination == nullptr || frames <= 0)
     {
-        return;
+        return false;
     }
     const QMutexLocker locker(&bufferMutex);
+    const qint32 channelCount = ringChannels;
+    if (channelCount <= 0 || ring.isEmpty() || capacityFrames <= 0)
+    {
+        return false;
+    }
     const qsizetype capacity = std::max<qsizetype>(1, capacityFrames);
     const qsizetype take = std::min<qsizetype>(static_cast<qsizetype>(frames), usedFrames);
     qsizetype readFrame = ((writeFrame - usedFrames) % capacity + capacity) % capacity;
@@ -488,6 +506,7 @@ void AudioRender::Impl::pullFrames(float* destination, qint32 frames, qint32 cha
         std::fill(destination + take * channelCount,
                   destination + static_cast<qsizetype>(frames) * channelCount, 0.0F);
     }
+    return true;
 }
 
 void AudioRender::Impl::writeFrames(quint8* destination, qint32 frames)
@@ -502,7 +521,11 @@ void AudioRender::Impl::writeFrames(quint8* destination, qint32 frames)
     {
         scratch.assign(static_cast<std::size_t>(sampleCount), 0.0F);
     }
-    pullFrames(scratch.data(), frames, static_cast<qint32>(channelCount));
+    if (!pullFrames(scratch.data(), frames))
+    {
+        // 环未就绪或声道数对不上（设备刚被换掉）：这一拍整块补静音，不碰设备格式
+        std::fill(scratch.begin(), scratch.begin() + sampleCount, 0.0F);
+    }
 
     // 音量在采样域相乘：不写 ISimpleAudioVolume，用户仍可在系统混音器里单独调本进程
     const float gain = std::clamp(volume.load(std::memory_order_relaxed), 0.0F, 1.0F);
@@ -549,7 +572,7 @@ void AudioRender::Impl::writeFrames(quint8* destination, qint32 frames)
 /**
  * @brief 构造渲染器：只建一个空实现，不做任何系统调用。
  */
-AudioRender::AudioRender() : m_impl(std::make_unique<Impl>())
+AudioRender::AudioRender() : m_impl(std::make_shared<Impl>())
 {
 }
 
@@ -561,6 +584,12 @@ AudioRender::~AudioRender()
     stop();
 }
 
+void AudioRender::replaceImpl()
+{
+    // 卡住的线程仍然持有旧实现（它是 shared_ptr 的另一个持有者），这里只是换一份干净的
+    m_impl = std::make_shared<Impl>();
+}
+
 /**
  * @brief 打开默认渲染设备并启动播放。
  * @param error 失败时写入可读原因，可为 nullptr。
@@ -568,7 +597,11 @@ AudioRender::~AudioRender()
  */
 bool AudioRender::start(QString* error)
 {
-    const QMutexLocker lifecycle(&m_impl->lifecycleMutex);
+    const QMutexLocker lifecycle(&m_mutex);
+    if (m_impl->abandoned)
+    {
+        replaceImpl();
+    }
     if (m_impl->thread != nullptr)
     {
         if (error != nullptr)
@@ -585,12 +618,14 @@ bool AudioRender::start(QString* error)
         m_impl->initOk = false;
         m_impl->error.clear();
     }
-    m_impl->thread = QThread::create(
-        [impl = m_impl.get()]()
+    // 线程持有共享状态：即使 join 超时、本对象被销毁，它也不会碰已释放的内存
+    std::shared_ptr<Impl> shared = m_impl;
+    QThread* thread = QThread::create(
+        [shared]()
         {
-            impl->threadMain();
+            shared->threadMain();
         });
-    if (m_impl->thread == nullptr)
+    if (thread == nullptr)
     {
         if (error != nullptr)
         {
@@ -598,7 +633,8 @@ bool AudioRender::start(QString* error)
         }
         return false;
     }
-    m_impl->thread->start();
+    m_impl->thread = thread;
+    thread->start();
 
     // 等音频线程报告初始化结果：正常几毫秒，没有设备时也立刻失败
     bool finished = false;
@@ -623,6 +659,10 @@ bool AudioRender::start(QString* error)
             *error = message;
         }
         m_impl->stopThread();  // 让可能还在跑的线程退出，避免下次 start() 看到非空线程
+        if (m_impl->abandoned)
+        {
+            replaceImpl();
+        }
         return false;
     }
     return true;
@@ -633,8 +673,12 @@ bool AudioRender::start(QString* error)
  */
 void AudioRender::stop()
 {
-    const QMutexLocker lifecycle(&m_impl->lifecycleMutex);
+    const QMutexLocker lifecycle(&m_mutex);
     m_impl->stopThread();
+    if (m_impl->abandoned)
+    {
+        replaceImpl();
+    }
 }
 
 /**

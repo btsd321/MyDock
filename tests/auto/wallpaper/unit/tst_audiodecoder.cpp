@@ -8,7 +8,6 @@
  * - 输出固定为 float32 交织，字节数与「帧数 × 声道 × 4」一致；
  * - 需要重采样时帧数按采样率比例变化；
  * - `loop = false` 时到结尾返回 `nullopt`，`loop = true` 时回到开头并置 `loopRestarted`；
- * - `rewind()` 把位置拉回 0。
  *
  * @note 只依赖 QtCore 与模块库，可在无 GUI 环境跑；没有音频设备也能通过。
  */
@@ -131,9 +130,6 @@ private slots:
 
     /// loop = true 时回到开头，并给出 loopRestarted 标记与归零的位置。
     void decodeWithLoop_restartsFromZero();
-
-    /// rewind() 把段位置拉回 0。
-    void rewind_resetsPosition();
 };
 
 void AudioDecoderTest::openMissingFile_fails()
@@ -291,27 +287,6 @@ void AudioDecoderTest::decodeWithLoop_restartsFromZero()
         }
     }
     QVERIFY2(sawRestart, "循环解码必须在回到开头时给出 loopRestarted");
-}
-
-void AudioDecoderTest::rewind_resetsPosition()
-{
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const QString path = writeWav(dir, QStringLiteral("rewind.wav"), makeSineWav(48000, 2, 4800));
-    AudioDecoder decoder;
-    AudioDecoder::Options options;
-    options.loop = false;
-    QString error;
-    QVERIFY2(decoder.open(path, options, &error), qPrintable(error));
-
-    // PCM WAV 整个文件通常只出一帧，读一段就把位置推到结尾附近
-    const std::optional<AudioChunk> first = decoder.nextChunk(&error);
-    QVERIFY2(first.has_value(), qPrintable(error));
-    decoder.rewind();
-    const std::optional<AudioChunk> afterRewind = decoder.nextChunk(&error);
-    QVERIFY2(afterRewind.has_value(), qPrintable(error));
-    QCOMPARE(afterRewind->positionMs, qint64(0));
-    QVERIFY(afterRewind->loopRestarted);
 }
 
 QTEST_GUILESS_MAIN(AudioDecoderTest)

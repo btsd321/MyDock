@@ -197,6 +197,7 @@ private:
     QString m_backend;                               ///< firstFrame 上报的后端
     QString m_videoPath;                             ///< 当前视频文件（音轨按它打开）
     AudioChannel m_audio;                            ///< 壁纸音轨（失败不影响出帧）
+    bool m_audioUnavailable{false};                  ///< 本次来源的音频打不开过：不再反复重试
     bool m_animated{false};                          ///< 是否持续出帧
     bool m_paused{false};                            ///< 是否暂停
     bool m_firstFrameSent{false};                    ///< 是否已发过 firstFrame

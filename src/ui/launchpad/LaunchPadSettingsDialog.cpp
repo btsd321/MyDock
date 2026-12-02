@@ -224,8 +224,8 @@ QString dialogStyleSheet(const render::SkinSpec& skin)
     const QString extra =
         QStringLiteral(
             "QFrame#panel QLabel#sectionTitle{font-size:12px;font-weight:600;}"
-            "QFrame#panel QLabel#percentValue, QFrame#panel QLabel#opacityValueLabel{"
-            "color:%1;font-size:12px;}"
+            "QFrame#panel QLabel#percentValue, QFrame#panel QLabel#opacityValueLabel,"
+            "QFrame#panel QLabel#audioValueLabel{"
             "QFrame#panel QLabel#backgroundCardTitle{font-size:13px;font-weight:600;}"
             "QFrame#panel QLabel#backgroundCardDetail{font-size:12px;color:%4;}"
             "QFrame#panel QFrame#backgroundSystemPage,"

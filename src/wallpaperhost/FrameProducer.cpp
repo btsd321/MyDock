@@ -126,6 +126,7 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
     m_animated = true;
     m_backend = wallpaper::videoBackendKey();
     m_videoPath = path;
+    m_audioUnavailable = false;  // 换了文件：重新给音轨一次机会
     qCInfo(lcFrameProducer) << "video opened, source" << m_decoder.sourceSize() << "frame"
                             << m_frameSize;
     syncAudio();
@@ -135,14 +136,10 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
 void FrameProducer::syncAudio()
 {
     // 音轨只在视频来源下有意义：场景的内嵌视频走的就是 openVideo，纯场景没有音轨
-    if (m_mode != Mode::Video || m_videoPath.isEmpty())
+    if (m_mode != Mode::Video || m_videoPath.isEmpty() || !m_spec.audioEnabled)
     {
         m_audio.stop();
-        return;
-    }
-    if (!m_spec.audioEnabled)
-    {
-        m_audio.stop();
+        m_audioUnavailable = false;  // 关掉声音后重新打开会再试一次
         return;
     }
     if (m_audio.isActive())
@@ -151,11 +148,18 @@ void FrameProducer::syncAudio()
         m_audio.setPaused(m_paused);
         return;
     }
+    // 失败只记一次：syncAudio() 会随每次 updateSpec（改尺寸 / 帧率 / 音量）被调用，
+    // 无声壁纸或没有音频设备时每次都重开设备会阻塞出帧线程。换文件或重新打开声音才重试。
+    if (m_audioUnavailable)
+    {
+        return;
+    }
     QString error;
     if (!m_audio.start(m_videoPath, m_spec.audioVolume, &error))
     {
         // 没有音轨 / 没有音频设备：静默降级，出帧照常
         qCInfo(lcFrameProducer).noquote() << "wallpaper audio unavailable:" << error;
+        m_audioUnavailable = true;
         return;
     }
     m_audio.setPaused(m_paused);
@@ -269,6 +273,7 @@ void FrameProducer::closeSource()
 {
     m_timer->stop();
     m_audio.stop();
+    m_audioUnavailable = false;
     m_videoPath.clear();
     m_decoder.close();
     m_renderer.close();

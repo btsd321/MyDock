@@ -3,8 +3,8 @@
  * @brief  FFmpeg 句柄的 RAII 封装：带自定义删除器的 `std::unique_ptr` 别名。
  *
  * @details
- * 把 AVFormatContext / AVCodecContext / AVFrame / AVPacket / SwsContext / AVBufferRef
- * 的释放函数收进删除器，调用方不再手写 free 配对，任何提前返回路径都不会泄漏。
+ * 把 AVFormatContext / AVCodecContext / AVFrame / AVPacket / SwsContext / SwrContext /
+ * AVBufferRef 的释放函数收进删除器，调用方不再手写 free 配对，任何提前返回路径都不会泄漏。
  *
  * @note
  * - 内部头：只允许被 VideoDecoder.cpp 与同目录实现文件包含，不得出现在对外头文件里，
