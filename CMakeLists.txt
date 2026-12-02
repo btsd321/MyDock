@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.24...4.0)
 
-project(my_dock VERSION 0.2.0 LANGUAGES CXX)
+project(my_dock VERSION 0.2.1 LANGUAGES CXX)
 
 # 中文版 MSVC 下修正 Ninja 头文件依赖前缀，否则改头文件不会触发重编
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MsvcShowIncludes.cmake)

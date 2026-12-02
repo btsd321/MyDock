@@ -59,7 +59,7 @@ MYDOCK_SIGNTOOL=
 
 ```powershell
 .\scripts\sign.ps1 -Files .\build\release\my_dock.exe -Force
-.\scripts\sign.ps1 -Files .\dist\my_dock-0.2.0-win64.msi
+.\scripts\sign.ps1 -Files .\dist\my_dock-0.2.1-win64.msi
 ```
 
 `sign.ps1` 使用 SHA-256 摘要和 RFC3161 时间戳，签完立即
