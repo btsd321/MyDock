@@ -72,9 +72,6 @@ constexpr qint32 kRetryIntervalMs = 1000;
 constexpr REFERENCE_TIME kBufferDuration = 20LL * 10000;
 /// `WAVEFORMATEXTENSIBLE` 的 cbSize 下限（22 字节扩展部分）。
 constexpr quint16 kExtensibleFormatSize = 22;
-/// IEEE float 与 PCM 在 `WAVEFORMATEXTENSIBLE::SubFormat` 里的 Data1 取值。
-constexpr quint32 kSubFormatPcm = 1;
-constexpr quint32 kSubFormatIeeeFloat = 3;
 
 /**
  * @brief 缓冲区归还守卫：`ReleaseBuffer` 必须在任何退出路径上执行。
@@ -149,37 +146,23 @@ private:
  * @param format `GetMixFormat` 返回的格式。
  * @param sampleFormat 受支持时写入采样格式。
  * @return 受支持返回 true；未知标签或位深返回 false。
+ * @note 判定本身在 `sampleFormatFromMixFormat()`（与渲染端共用一份），这里只负责从
+ *       `WAVEFORMATEX` / `WAVEFORMATEXTENSIBLE` 里取出三个关键字段。
  */
 bool detectSampleFormat(const WAVEFORMATEX& format, AudioSampleFormat& sampleFormat)
 {
     quint32 tag = format.wFormatTag;
+    quint32 subFormatTag = 0;
     if (tag == WAVE_FORMAT_EXTENSIBLE)
     {
-        // 可扩展格式把真实格式放在 SubFormat 的前 4 字节：1 = PCM，3 = IEEE float
         if (format.cbSize < kExtensibleFormatSize)
         {
             return false;
         }
         const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(&format);
-        tag = extensible->SubFormat.Data1;
+        subFormatTag = extensible->SubFormat.Data1;
     }
-
-    if (tag == kSubFormatIeeeFloat && format.wBitsPerSample == 32)
-    {
-        sampleFormat = AudioSampleFormat::Float32;
-        return true;
-    }
-    if (tag == kSubFormatPcm && format.wBitsPerSample == 16)
-    {
-        sampleFormat = AudioSampleFormat::Int16;
-        return true;
-    }
-    if (tag == kSubFormatPcm && format.wBitsPerSample == 32)
-    {
-        sampleFormat = AudioSampleFormat::Int32;
-        return true;
-    }
-    return false;
+    return sampleFormatFromMixFormat(tag, format.wBitsPerSample, subFormatTag, &sampleFormat);
 }
 
 }  // namespace

@@ -12,15 +12,18 @@ foreach(_wallpaper_test IN ITEMS backdropresolver wallpaperengineconfig wallpape
     )
 endforeach()
 
-# VideoDecoder：链接模块库 my_dock_wallpaper_media（FFmpeg 为其私有依赖，DLL 由 vcpkg applocal 部署）。
-# 测试样本在 data/ 下，用例里用 QFINDTESTDATA 按源码目录定位真实文件（FFmpeg 只读文件路径，不读 qrc）。
-mydock_add_test(
-    NAME    videodecoder
-    SOURCES tst_videodecoder.cpp
-    LIBS    my_dock_wallpaper_media
-    TESTLIB OFF
-    LABELS  unit
-)
+# VideoDecoder / AudioDecoder：链接模块库 my_dock_wallpaper_media（FFmpeg 为其私有依赖，
+# DLL 由 vcpkg applocal 部署）。视频测试样本在 data/ 下，用例里用 QFINDTESTDATA 按源码目录
+# 定位真实文件（FFmpeg 只读文件路径，不读 qrc）；音频用例在临时目录合成 WAV，不入库样本。
+foreach(_media_test IN ITEMS videodecoder audiodecoder)
+    mydock_add_test(
+        NAME    ${_media_test}
+        SOURCES tst_${_media_test}.cpp
+        LIBS    my_dock_wallpaper_media
+        TESTLIB OFF
+        LABELS  unit
+    )
+endforeach()
 
 # 格式解析用例的字节由 FormatTestBytes.hpp 合成，其中 LZ4 链用 lz4 库压缩；
 # lz4 的导入目标只在 src/wallpaper 目录作用域可见，这里需要再查找一次。

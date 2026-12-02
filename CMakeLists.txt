@@ -362,7 +362,8 @@ target_include_directories(my_dock_wallpaper PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
-# 只用 QCoreApplication + QImage：不链接 Widgets，进程里没有窗口
+# 只用 QCoreApplication + QImage：不链接 Widgets，进程里没有窗口。
+# my_dock_win_audio 只含 WASAPI 封装与 COM 小工具（不带 Widgets），壁纸音轨在这里出声。
 target_link_libraries(my_dock_wallpaper PRIVATE
     my_dock_ipc
     my_dock_wallpaper_client
@@ -371,6 +372,7 @@ target_link_libraries(my_dock_wallpaper PRIVATE
     my_dock_wallpaper_scene
     my_dock_wallpaper_format
     my_dock_core
+    my_dock_win_audio
     Qt6::Core
     Qt6::Gui
     Qt6::Network

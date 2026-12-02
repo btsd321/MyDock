@@ -82,7 +82,9 @@ target_link_libraries(my_dock_ffmpeg INTERFACE ${FFMPEG_LIBRARIES})
 
 mydock_add_module(
     NAME    my_dock_wallpaper_media
-    SOURCES media/FfmpegHandles.hpp
+    SOURCES media/AudioDecoder.cpp
+            media/AudioDecoder.hpp
+            media/FfmpegHandles.hpp
             media/FfmpegUtils.hpp
             media/FrameScaler.cpp
             media/FrameScaler.hpp

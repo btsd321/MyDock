@@ -18,7 +18,9 @@ extern "C"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/buffer.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/frame.h>
+#include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
 
@@ -122,10 +124,27 @@ struct BufferRefDeleter
     }
 };
 
+/// @brief SwrContext 删除器（音频重采样上下文）。
+struct SwrContextDeleter
+{
+    /**
+     * @brief 释放重采样上下文。
+     * @param context 待释放的上下文，可为空。
+     */
+    void operator()(SwrContext* context) const noexcept
+    {
+        if (context != nullptr)
+        {
+            swr_free(&context);
+        }
+    }
+};
+
 using FormatContextPtr = std::unique_ptr<AVFormatContext, FormatContextDeleter>;  ///< 封装上下文
 using CodecContextPtr = std::unique_ptr<AVCodecContext, CodecContextDeleter>;     ///< 解码器上下文
 using FramePtr = std::unique_ptr<AVFrame, FrameDeleter>;                          ///< 帧
 using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;                       ///< 数据包
 using SwsContextPtr = std::unique_ptr<SwsContext, SwsContextDeleter>;             ///< 缩放上下文
+using SwrContextPtr = std::unique_ptr<SwrContext, SwrContextDeleter>;             ///< 重采样上下文
 using BufferRefPtr = std::unique_ptr<AVBufferRef, BufferRefDeleter>;              ///< 缓冲引用
 }  // namespace my_dock::wallpaper::media::detail

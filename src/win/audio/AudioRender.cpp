@@ -1,0 +1,635 @@
+/**
+ * @file   AudioRender.cpp
+ * @brief  WASAPI 共享模式音频渲染实现（判据与生命周期见头文件）。
+ *
+ * @details
+ * 音频线程自己做三件事：打开默认渲染设备、按设备混音格式初始化事件驱动的流、在
+ * `WaitForMultipleObjects` 上等「系统要数据」或「调用方要求停止」。所有 WASAPI 调用都在
+ * 这条线程上完成（COM 对象有公寓亲和性），因此本类不要求调用线程先初始化 COM。
+ *
+ * 待播数据放在一个 float32 交织的环形缓冲里：解码线程 `pushSamples()` 写入，音频线程按
+ * 设备格式与音量转换后写进 `IAudioRenderClient`；缓冲不够就补静音并计数，绝不让音频线程
+ * 阻塞解码或出帧。
+ *
+ * @note 设备切换不自动重开：`AudioChannel` 用 `AudioDeviceWatcher` 发现变化后
+ *       `stop()` + `start()`，本类只对「当前这台设备」负责。
+ */
+#include <QDeadlineTimer>
+#include <QLoggingCategory>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QVector>
+#include <QWaitCondition>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <memory>
+#include <thread>
+#include <utility>
+#include <vector>
+
+// clang-format off
+// windows.h 必须先于 mmdeviceapi.h / audioclient.h，且不能被 clang-format 重排；
+// NOMINMAX 必须在**任何**会带进 windows.h 的头（包括 wrl/client.h）之前定义，
+// 否则 <algorithm> 里的 std::min/std::max 会被同名宏顶掉
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <mmreg.h>
+#include <wrl/client.h>
+// clang-format on
+
+#include "win/audio/AudioLoopback.hpp"  // AudioSampleFormat / sampleFormatFromMixFormat
+#include "win/audio/AudioRender.hpp"
+#include "win/common/ComApartment.hpp"
+#include "win/common/Win32ErrorText.hpp"
+
+Q_LOGGING_CATEGORY(lcAudioRender, "mydock.win.audio.render")
+
+namespace my_dock::win
+{
+namespace
+{
+/// 请求的共享模式缓冲区时长（100ns）：100ms。壁纸音轨对延迟不敏感，缓冲大一点更抗抖动。
+constexpr REFERENCE_TIME kRequestedBufferDuration = 100LL * 10000;
+/// `WAVEFORMATEXTENSIBLE` 的 cbSize 下限（22 字节扩展部分）。
+constexpr quint16 kExtensibleFormatSize = 22;
+/// 等设备的单次超时（毫秒）：既保证 stop() 及时响应，又不空转 CPU。
+constexpr DWORD kWaitSliceMs = 50;
+
+/**
+ * @brief 解析设备混音格式。
+ * @param mix `GetMixFormat` 返回的格式。
+ * @param sampleRate 输出：采样率。
+ * @param channels 输出：声道数。
+ * @param sampleFormat 输出：采样格式。
+ * @return 字段齐全且格式受支持返回 true。
+ */
+bool parseMixFormat(const WAVEFORMATEX& mix, qint32* sampleRate, qint32* channels,
+                    AudioSampleFormat* sampleFormat)
+{
+    if (sampleRate == nullptr || channels == nullptr || sampleFormat == nullptr ||
+        mix.nChannels == 0 || mix.nSamplesPerSec == 0)
+    {
+        return false;
+    }
+    quint32 subFormatTag = 0;
+    if (mix.wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+    {
+        if (mix.cbSize < kExtensibleFormatSize)
+        {
+            return false;
+        }
+        const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(&mix);
+        subFormatTag = extensible->SubFormat.Data1;
+    }
+    if (!sampleFormatFromMixFormat(mix.wFormatTag, mix.wBitsPerSample, subFormatTag, sampleFormat))
+    {
+        return false;
+    }
+    *sampleRate = static_cast<qint32>(mix.nSamplesPerSec);
+    *channels = static_cast<qint32>(mix.nChannels);
+    return true;
+}
+}  // namespace
+
+/**
+ * @brief `AudioRender` 的实现：音频线程、设备与环形缓冲。
+ */
+struct AudioRender::Impl
+{
+    ~Impl()
+    {
+        if (thread.joinable())
+        {
+            thread.join();
+        }
+    }
+
+    /**
+     * @brief 通知 `start()` 初始化已结束并广播（调用方必须持有 statusMutex）。
+     * @param ok 是否成功。
+     * @param message 失败原因，成功时为空。
+     */
+    void publishInit(bool ok, const QString& message)
+    {
+        initFinished = true;
+        initOk = ok;
+        if (!ok)
+        {
+            error = message;
+        }
+        statusChanged.wakeAll();
+    }
+
+    /**
+     * @brief 初始化失败的统一出口：发布原因并释放已创建的事件。
+     * @param message 失败原因。
+     * @param dataEvent 已创建的数据事件，可为空。
+     * @param wake 已创建的唤醒事件，可为空。
+     */
+    void fail(const QString& message, HANDLE dataEvent, HANDLE wake)
+    {
+        if (dataEvent != nullptr)
+        {
+            CloseHandle(dataEvent);
+        }
+        if (wake != nullptr)
+        {
+            CloseHandle(wake);
+        }
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, message);
+    }
+
+    /// 音频线程主体。
+    void run();
+
+    /**
+     * @brief 按设备格式把环形缓冲里的数据写进系统缓冲区。
+     * @param destination 目标缓冲区（由 `IAudioRenderClient::GetBuffer` 给出）。
+     * @param frames 要写的帧数。
+     */
+    void writeFrames(quint8* destination, qint32 frames);
+
+    /**
+     * @brief 从环形缓冲取出一段 float 采样（不足部分补 0 并累计欠载）。
+     * @param destination 目标缓冲区，至少 `frames * channels` 个 float。
+     * @param frames 要取的帧数。
+     */
+    void pullFrames(float* destination, qint32 frames);
+
+    std::thread thread;                      ///< 音频线程
+    std::atomic<bool> stopRequested{false};  ///< 请求退出
+    std::atomic<bool> active{false};          ///< 流是否已启动
+    QMutex statusMutex;                      ///< 保护 init / 格式 / deviceId / wakeEvent
+    QWaitCondition statusChanged;            ///< start() 等初始化结果
+    bool initFinished{false};                ///< 初始化是否已结束
+    bool initOk{false};                      ///< 初始化是否成功
+    QString error;                           ///< 失败原因
+    HANDLE wakeEvent{nullptr};               ///< 唤醒音频线程的事件（音频线程创建/关闭）
+
+    qint32 sampleRate{0};        ///< 设备混音采样率
+    qint32 channels{0};          ///< 设备混音声道数
+    AudioSampleFormat sampleFormat{AudioSampleFormat::Float32};  ///< 设备采样格式
+    QString deviceId;            ///< 设备端点 id
+
+    QMutex bufferMutex;          ///< 保护环形缓冲
+    QVector<float> ring;         ///< float32 交织样本
+    qsizetype capacityFrames{0};  ///< 环形缓冲容量（帧）
+    qsizetype writeFrame{0};      ///< 下一个写入位置（帧）
+    qsizetype usedFrames{0};      ///< 已占用帧数
+    std::vector<float> scratch;   ///< 音频线程的取数暂存（避免每次回调分配）
+
+    std::atomic<qint64> droppedFrames{0};   ///< 缓冲满丢弃的帧数
+    std::atomic<qint64> underrunFrames{0};  ///< 欠载补静音的帧数
+    std::atomic<float> volume{1.0F};        ///< 0..1 音量
+};
+
+void AudioRender::Impl::run()
+{
+    // 音频线程自建 MTA 公寓：COM 对象有公寓亲和性，不能借调用线程的公寓
+    const ComApartment apartment(ComApartment::Model::MultiThreaded);
+    if (!apartment.usable())
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("音频线程的 COM 初始化失败"));
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    HRESULT result = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                      IID_PPV_ARGS(&enumerator));
+    if (FAILED(result))
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("创建设备枚举器失败：%1").arg(hresultHex(static_cast<qint32>(result))));
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<IMMDevice> device;
+    result = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    if (FAILED(result))
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("没有可用的默认音频输出设备"));
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<IAudioClient> client;
+    result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &client);
+    if (FAILED(result))
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("激活音频客户端失败：%1").arg(hresultHex(static_cast<qint32>(result))));
+        return;
+    }
+
+    WAVEFORMATEX* mixFormat = nullptr;
+    result = client->GetMixFormat(&mixFormat);
+    if (FAILED(result) || mixFormat == nullptr)
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("读取混音格式失败"));
+        return;
+    }
+
+    qint32 deviceRate = 0;
+    qint32 deviceChannels = 0;
+    AudioSampleFormat deviceFormat = AudioSampleFormat::Float32;
+    const bool formatOk = parseMixFormat(*mixFormat, &deviceRate, &deviceChannels, &deviceFormat);
+
+    // Initialize 必须在释放 mixFormat 之前调用：WASAPI 在调用期间读取这份格式
+    result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                kRequestedBufferDuration, 0, mixFormat, nullptr);
+    CoTaskMemFree(mixFormat);
+    mixFormat = nullptr;
+    if (!formatOk)
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("设备混音格式不受支持"));
+        return;
+    }
+    if (FAILED(result))
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("初始化音频流失败：%1").arg(hresultHex(static_cast<qint32>(result))));
+        return;
+    }
+
+    Microsoft::WRL::ComPtr<IAudioRenderClient> render;
+    result = client->GetService(IID_PPV_ARGS(&render));
+    if (FAILED(result))
+    {
+        const QMutexLocker locker(&statusMutex);
+        publishInit(false, QStringLiteral("获取渲染接口失败：%1").arg(hresultHex(static_cast<qint32>(result))));
+        return;
+    }
+
+    HANDLE dataEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (dataEvent == nullptr || wake == nullptr)
+    {
+        fail(QStringLiteral("创建音频事件失败"), dataEvent, wake);
+        return;
+    }
+    result = client->SetEventHandle(dataEvent);
+    if (FAILED(result))
+    {
+        fail(QStringLiteral("设置音频事件失败：%1").arg(hresultHex(static_cast<qint32>(result))),
+             dataEvent, wake);
+        return;
+    }
+
+    UINT32 bufferFrames = 0;
+    result = client->GetBufferSize(&bufferFrames);
+    if (FAILED(result) || bufferFrames == 0)
+    {
+        fail(QStringLiteral("读取音频缓冲尺寸失败"), dataEvent, wake);
+        return;
+    }
+
+    // 待播环按「设备缓冲 + 一段余量」分配：太小会被解码抖动打断，太大会攒延迟
+    const qsizetype wantedFrames =
+        std::max<qsizetype>(static_cast<qsizetype>(bufferFrames),
+                            static_cast<qsizetype>(deviceRate) * kAudioRenderBufferMs / 1000);
+    {
+        const QMutexLocker bufferLocker(&bufferMutex);
+        capacityFrames = wantedFrames;
+        usedFrames = 0;
+        writeFrame = 0;
+        ring.assign(capacityFrames * deviceChannels, 0.0F);
+    }
+    scratch.assign(static_cast<std::size_t>(bufferFrames) * static_cast<std::size_t>(deviceChannels),
+                   0.0F);
+    droppedFrames = 0;
+    underrunFrames = 0;
+
+    result = client->Start();
+    if (FAILED(result))
+    {
+        fail(QStringLiteral("启动音频流失败：%1").arg(hresultHex(static_cast<qint32>(result))),
+             dataEvent, wake);
+        return;
+    }
+    active = true;
+
+    LPWSTR rawId = nullptr;
+    QString startedDeviceId;
+    if (SUCCEEDED(device->GetId(&rawId)) && rawId != nullptr)
+    {
+        startedDeviceId = QString::fromWCharArray(rawId);
+        CoTaskMemFree(rawId);
+    }
+
+    // 最后才登记设备信息与唤醒事件并通知 start()：那一刻起 stop() 才能叫醒本线程
+    {
+        const QMutexLocker locker(&statusMutex);
+        sampleRate = deviceRate;
+        channels = deviceChannels;
+        sampleFormat = deviceFormat;
+        deviceId = startedDeviceId;
+        wakeEvent = wake;
+        publishInit(true, QString());
+    }
+    qCInfo(lcAudioRender) << "audio render started, device" << startedDeviceId << deviceRate << "Hz"
+                          << deviceChannels << "ch, buffer" << bufferFrames << "frames";
+
+    const HANDLE handles[2] = {dataEvent, wake};
+    while (!stopRequested.load(std::memory_order_relaxed))
+    {
+        const DWORD waitResult = WaitForMultipleObjects(2, handles, FALSE, kWaitSliceMs);
+        if (waitResult == WAIT_OBJECT_0 + 1)
+        {
+            break;
+        }
+        if (waitResult != WAIT_OBJECT_0)
+        {
+            continue;  // 超时或事件错误：回到循环顶部重新判断停止标志
+        }
+
+        UINT32 padding = 0;
+        if (FAILED(client->GetCurrentPadding(&padding)))
+        {
+            continue;
+        }
+        const UINT32 available = bufferFrames > padding ? bufferFrames - padding : 0;
+        if (available == 0)
+        {
+            continue;
+        }
+        BYTE* destination = nullptr;
+        if (FAILED(render->GetBuffer(available, &destination)) || destination == nullptr)
+        {
+            continue;
+        }
+        writeFrames(destination, static_cast<qint32>(available));
+        render->ReleaseBuffer(available, 0);
+    }
+
+    active = false;
+    client->Stop();
+    {
+        // wakeEvent 由本线程创建与关闭：清空时要持锁，避免 stop() 在关闭后 SetEvent
+        const QMutexLocker locker(&statusMutex);
+        wakeEvent = nullptr;
+    }
+    CloseHandle(dataEvent);
+    CloseHandle(wake);
+    {
+        const QMutexLocker bufferLocker(&bufferMutex);
+        usedFrames = 0;
+        writeFrame = 0;
+    }
+    qCInfo(lcAudioRender) << "audio render stopped";
+}
+
+void AudioRender::Impl::pullFrames(float* destination, qint32 frames)
+{
+    if (destination == nullptr || frames <= 0)
+    {
+        return;
+    }
+    const QMutexLocker locker(&bufferMutex);
+    const qsizetype channelCount = channels > 0 ? channels : 1;
+    const qsizetype capacity = std::max<qsizetype>(1, capacityFrames);
+    const qsizetype take = std::min<qsizetype>(static_cast<qsizetype>(frames), usedFrames);
+    qsizetype readFrame = ((writeFrame - usedFrames) % capacity + capacity) % capacity;
+    for (qsizetype frame = 0; frame < take; ++frame)
+    {
+        for (qsizetype channel = 0; channel < channelCount; ++channel)
+        {
+            destination[frame * channelCount + channel] = ring.at(readFrame * channelCount + channel);
+        }
+        readFrame = (readFrame + 1) % capacity;
+    }
+    usedFrames -= take;
+    if (take < static_cast<qsizetype>(frames))
+    {
+        // 欠载：剩余部分补静音，并累计诊断计数
+        underrunFrames.fetch_add(static_cast<qint64>(frames) - static_cast<qint64>(take),
+                                 std::memory_order_relaxed);
+        std::fill(destination + take * channelCount, destination + static_cast<qsizetype>(frames) * channelCount,
+                  0.0F);
+    }
+}
+
+void AudioRender::Impl::writeFrames(quint8* destination, qint32 frames)
+{
+    if (destination == nullptr || frames <= 0 || channels <= 0)
+    {
+        return;
+    }
+    const qsizetype channelCount = channels;
+    const qsizetype sampleCount = static_cast<qsizetype>(frames) * channelCount;
+    if (scratch.size() < static_cast<std::size_t>(sampleCount))
+    {
+        scratch.assign(static_cast<std::size_t>(sampleCount), 0.0F);
+    }
+    pullFrames(scratch.data(), frames);
+
+    // 音量在采样域相乘：不写 ISimpleAudioVolume，用户仍可在系统混音器里单独调本进程
+    const float gain = std::clamp(volume.load(std::memory_order_relaxed), 0.0F, 1.0F);
+    switch (sampleFormat)
+    {
+        case AudioSampleFormat::Float32:
+        {
+            auto* samples = reinterpret_cast<float*>(destination);
+            for (qsizetype index = 0; index < sampleCount; ++index)
+            {
+                samples[index] =
+                    std::clamp(scratch[static_cast<std::size_t>(index)] * gain, -1.0F, 1.0F);
+            }
+            break;
+        }
+        case AudioSampleFormat::Int16:
+        {
+            auto* samples = reinterpret_cast<qint16*>(destination);
+            for (qsizetype index = 0; index < sampleCount; ++index)
+            {
+                const float value =
+                    std::clamp(scratch[static_cast<std::size_t>(index)] * gain, -1.0F, 1.0F);
+                samples[index] = static_cast<qint16>(std::lround(value * 32767.0F));
+            }
+            break;
+        }
+        case AudioSampleFormat::Int32:
+        {
+            auto* samples = reinterpret_cast<qint32*>(destination);
+            for (qsizetype index = 0; index < sampleCount; ++index)
+            {
+                const float value =
+                    std::clamp(scratch[static_cast<std::size_t>(index)] * gain, -1.0F, 1.0F);
+                samples[index] = static_cast<qint32>(std::llround(value * 2147483647.0F));
+            }
+            break;
+        }
+    }
+}
+
+AudioRender::AudioRender() : m_impl(std::make_unique<Impl>())
+{
+}
+
+AudioRender::~AudioRender()
+{
+    stop();
+}
+
+bool AudioRender::start(QString* error)
+{
+    {
+        const QMutexLocker locker(&m_impl->statusMutex);
+        if (m_impl->thread.joinable())
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("音频渲染已在运行");
+            }
+            return false;
+        }
+        m_impl->stopRequested = false;
+        m_impl->active = false;
+        m_impl->initFinished = false;
+        m_impl->initOk = false;
+        m_impl->error.clear();
+        m_impl->thread = std::thread(
+            [impl = m_impl.get()]()
+            {
+                impl->run();
+            });
+    }
+
+    // 等音频线程报告初始化结果：正常几毫秒，没有设备时也立刻失败
+    bool finished = false;
+    {
+        QMutexLocker locker(&m_impl->statusMutex);
+        QDeadlineTimer deadline(kAudioRenderInitTimeoutMs);
+        while (!m_impl->initFinished && !deadline.hasExpired())
+        {
+            m_impl->statusChanged.wait(&m_impl->statusMutex, deadline);
+        }
+        finished = m_impl->initFinished;
+        if (!finished)
+        {
+            m_impl->error = QStringLiteral("音频线程初始化超时");
+        }
+    }
+    if (!finished || !m_impl->initOk)
+    {
+        if (error != nullptr)
+        {
+            *error = m_impl->error;
+        }
+        stop();  // 让可能还在跑的线程退出，避免下次 start() 看到 joinable
+        return false;
+    }
+    return true;
+}
+
+void AudioRender::stop()
+{
+    {
+        const QMutexLocker locker(&m_impl->statusMutex);
+        m_impl->stopRequested = true;
+        if (m_impl->wakeEvent != nullptr)
+        {
+            SetEvent(m_impl->wakeEvent);
+        }
+    }
+    if (m_impl->thread.joinable())
+    {
+        m_impl->thread.join();
+    }
+    m_impl->active = false;
+}
+
+bool AudioRender::isActive() const
+{
+    return m_impl->active.load(std::memory_order_relaxed);
+}
+
+qint32 AudioRender::sampleRate() const
+{
+    const QMutexLocker locker(&m_impl->statusMutex);
+    return m_impl->sampleRate;
+}
+
+qint32 AudioRender::channelCount() const
+{
+    const QMutexLocker locker(&m_impl->statusMutex);
+    return m_impl->channels;
+}
+
+void AudioRender::setVolume(qreal volume)
+{
+    const qreal clamped = std::clamp(volume, 0.0, 1.0);
+    m_impl->volume.store(static_cast<float>(clamped), std::memory_order_relaxed);
+}
+
+void AudioRender::pushSamples(const float* samples, qint32 frames)
+{
+    if (samples == nullptr || frames <= 0)
+    {
+        return;
+    }
+    const QMutexLocker locker(&m_impl->bufferMutex);
+    const qsizetype channelCount = m_impl->channels > 0 ? m_impl->channels : 1;
+    const qsizetype incoming = frames;
+    if (m_impl->capacityFrames <= 0 || m_impl->ring.isEmpty())
+    {
+        // 设备还没就绪：数据没有意义，直接丢掉
+        m_impl->droppedFrames.fetch_add(incoming, std::memory_order_relaxed);
+        return;
+    }
+
+    // 只保留最新的一段：壁纸音轨宁可跳一点，也不要越攒越延迟
+    const qsizetype take = std::min(incoming, m_impl->capacityFrames);
+    const qsizetype free = m_impl->capacityFrames - m_impl->usedFrames;
+    if (take > free)
+    {
+        const qsizetype overflow = take - free;
+        m_impl->usedFrames -= overflow;
+        m_impl->droppedFrames.fetch_add(overflow, std::memory_order_relaxed);
+    }
+    const float* source = samples + (incoming - take) * channelCount;
+    for (qsizetype frame = 0; frame < take; ++frame)
+    {
+        for (qsizetype channel = 0; channel < channelCount; ++channel)
+        {
+            m_impl->ring[m_impl->writeFrame * channelCount + channel] =
+                source[frame * channelCount + channel];
+        }
+        m_impl->writeFrame = (m_impl->writeFrame + 1) % m_impl->capacityFrames;
+    }
+    m_impl->usedFrames += take;
+}
+
+qint64 AudioRender::droppedFrames() const
+{
+    return m_impl->droppedFrames.load(std::memory_order_relaxed);
+}
+
+qint64 AudioRender::underrunFrames() const
+{
+    return m_impl->underrunFrames.load(std::memory_order_relaxed);
+}
+
+qint32 AudioRender::queuedFrames() const
+{
+    const QMutexLocker locker(&m_impl->bufferMutex);
+    return static_cast<qint32>(m_impl->usedFrames);
+}
+
+QString AudioRender::deviceId() const
+{
+    const QMutexLocker locker(&m_impl->statusMutex);
+    return m_impl->deviceId;
+}
+}  // namespace my_dock::win
