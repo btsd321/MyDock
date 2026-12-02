@@ -6,15 +6,19 @@
  * 壁纸辅助进程（`my_dock_wallpaper.exe`）用它在启动台播放壁纸音轨。与 `AudioLoopback`
  * （采集）相反，这里做**输出**：
  * - 打开默认渲染设备（eRender / eConsole），用设备自己的混音格式（`IAudioClient::GetMixFormat`）；
- * - `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` + 独立线程 `WaitForSingleObject`：系统要数据时才填，
- *   不做定时轮询，也不会在 GUI/解码线程上阻塞；
+ * - `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` + `QThread` 里的 `WaitForMultipleObjects`（数据事件与
+ *   唤醒事件）：系统要数据时才填，不做定时轮询，也不会在调用方线程上阻塞；
  * - 写入时按设备格式（float32 / int16 / int32）与音量把 float 采样转换后交给
  *   `IAudioRenderClient`；缓冲欠载时补静音，绝不阻塞调用方；
- * - 设备切换 / 拔出不自动重开：由调用方（`wallpaperhost::AudioChannel`）用
- *   `AudioDeviceWatcher` 发现变化后 `stop()` 再 `start()`，本类只管「当前这台设备」。
+ * - 设备切换 / 拔出由调用方（`wallpaperhost::AudioChannel`）发现后 `stop()` 再 `start()`：
+ *   本类在读写设备失败码里识别 `AUDCLNT_E_DEVICE_INVALIDATED` 并主动结束音频线程。
  *
  * @note
- * - 所有公开方法线程安全；`start()` 会等音频线程报告初始化结果，最多阻塞 `kInitTimeoutMs`。
+ * - `start()` / `stop()` 由内部的生命周期互斥量串行化，可在多线程调用；`setVolume()` /
+ *   `pushSamples()` / 各个查询接口都可以在任意线程调用。
+ * - `start()` 会等音频线程报告初始化结果，最多阻塞 `kAudioRenderInitTimeoutMs`；
+ *   `stop()` 等待音频线程退出的上限是 `kAudioRenderStopTimeoutMs`，超时只告警并放弃等待
+ *   （不会析构仍在运行的 `QThread`）。
  * - 没有可用设备、混音格式不受支持、COM 初始化失败：`start()` 返回 false 并写 error，
  *   不抛异常、不阻塞等设备——壁纸应当照常出帧。
  * - 音频线程自己 `CoInitializeEx(COINIT_MULTITHREADED)`；本类不要求调用线程先做 COM 初始化。
@@ -36,7 +40,9 @@ namespace my_dock::win
 inline constexpr qint32 kAudioRenderInitTimeoutMs = 2000;
 
 /**
- * @brief 音频线程退出的上限等待时间（毫秒）。
+ * @brief 等待音频线程退出的上限（毫秒）。
+ * @note 超过它只告警：极少数驱动会卡在 `Initialize` / `Start` 里，此时宁可放弃等待，
+ *       也不让 `my_dock_wallpaper.exe` 关不掉。
  */
 inline constexpr qint32 kAudioRenderStopTimeoutMs = 3000;
 
@@ -73,7 +79,7 @@ public:
 
     /**
      * @brief 停止播放并等待音频线程退出。
-     * @note 可重复调用；返回后不会再写设备。
+     * @note 可重复调用；返回后不会再写设备，设备信息与待播缓冲一并清空。
      */
     void stop();
 
@@ -85,13 +91,13 @@ public:
 
     /**
      * @brief 当前设备的混音采样率。
-     * @return 采样率（Hz）；未启动时为 0。
+     * @return 采样率（Hz）；未启动或已停止时为 0。
      */
     qint32 sampleRate() const;
 
     /**
      * @brief 当前设备的混音声道数。
-     * @return 声道数；未启动时为 0。
+     * @return 声道数；未启动或已停止时为 0。
      */
     qint32 channelCount() const;
 
@@ -103,10 +109,10 @@ public:
     void setVolume(qreal volume);
 
     /**
-     * @brief 推入一段交织 float 采样（与 `channelCount()` 对齐）。
+     * @brief 推入一段交织 float 采样（声道数与 `channelCount()` 对齐）。
      * @param samples 采样指针；空或 `frames` 非正时为空操作。
      * @param frames 帧数（每帧含 `channelCount()` 个采样）。
-     * @note 缓冲满时丢弃最旧的数据并计数（见 `droppedFrames()`），调用方无需限速。
+     * @note 缓冲满时丢弃最旧的数据并计数（见 `droppedFrames()`）；未启动时整段丢弃。
      */
     void pushSamples(const float* samples, qint32 frames);
 
@@ -124,13 +130,13 @@ public:
 
     /**
      * @brief 待播缓冲里现有的帧数（近似值）。
-     * @return 帧数；未启动时为 0。
+     * @return 帧数；未启动或已停止时为 0。
      */
     qint32 queuedFrames() const;
 
     /**
      * @brief 当前设备的端点 id。
-     * @return 设备 id 字符串；未启动或打开失败时为空。
+     * @return 设备 id 字符串；未启动或已停止时为空。
      */
     QString deviceId() const;
 

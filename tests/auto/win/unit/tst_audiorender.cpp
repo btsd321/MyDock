@@ -11,8 +11,9 @@
  *
  * @note 「没有音频设备」是常态，本用例在两种环境下都必须通过。
  */
-#include <QtTest/QtTest>
 #include <cmath>
+
+#include <QtTest/QtTest>
 
 #include "win/audio/AudioLoopback.hpp"
 #include "win/audio/AudioRender.hpp"

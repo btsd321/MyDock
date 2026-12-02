@@ -29,6 +29,9 @@ namespace my_dock::wallpaperhost
 /// `start()` 等待初始化的上限（毫秒）：设备打开 + 解码器打开，正常几十毫秒。
 inline constexpr qint32 kAudioChannelStartTimeoutMs = 3000;
 
+/// 等待音频线程退出的上限（毫秒）：超时只告警，不析构仍在运行的线程。
+inline constexpr qint32 kAudioChannelStopTimeoutMs = 3000;
+
 /**
  * @brief 壁纸音轨通道。
  */

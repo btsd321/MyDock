@@ -9,16 +9,15 @@
  * 缓冲水位取「半秒」：壁纸音轨对延迟不敏感，水位高一点更抗解码抖动；渲染端内部还有
  * 1 秒环形缓冲与欠载补静音，两层都有上界，不会无限攒延迟。
  */
-#include <QAtomicInt>
-#include <QElapsedTimer>
+#include <QDeadlineTimer>
 #include <QLoggingCategory>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QThread>
 #include <QWaitCondition>
 #include <algorithm>
 #include <atomic>
 #include <memory>
-#include <thread>
 #include <utility>
 
 #include "wallpaper/media/AudioDecoder.hpp"
@@ -101,6 +100,35 @@ struct AudioChannel::Impl
     }
 
     /**
+     * @brief 停止并回收音频线程（调用方必须持有 lifecycleMutex）。
+     * @note 等待上限是 `kAudioChannelStopTimeoutMs`：超时只告警并放弃这个 `QThread` 对象，
+     *       绝不析构仍在运行的线程。
+     */
+    void stopThread()
+    {
+        {
+            QMutexLocker locker(&mutex);
+            stopRequested = true;
+            condition.wakeAll();
+        }
+        if (thread != nullptr)
+        {
+            if (!thread->wait(static_cast<unsigned long>(kAudioChannelStopTimeoutMs)))
+            {
+                qCWarning(lcAudioChannel)
+                    << "audio channel thread did not exit in time, leaking it";
+                thread->setParent(nullptr);
+            }
+            else
+            {
+                delete thread;
+            }
+            thread = nullptr;
+        }
+        active = false;
+    }
+
+    /**
      * @brief 通知 `start()` 初始化结果（调用方必须持有 mutex）。
      * @param ok 是否成功。
      * @param message 失败原因。
@@ -119,21 +147,22 @@ struct AudioChannel::Impl
     /// 音频线程主体。
     void run();
 
+    QMutex lifecycleMutex;                   ///< 串行化 start() / stop()
     QString path;                            ///< 当前音轨文件
     std::atomic<qint32> volume{70};          ///< 音量百分比
     std::atomic<bool> paused{false};         ///< 是否暂停
     std::atomic<bool> stopRequested{false};  ///< 请求停止
     std::atomic<bool> active{false};         ///< 是否在出声
-    std::thread thread;                      ///< 音频线程
+    QThread* thread{nullptr};                ///< 音频线程
 
-    QMutex mutex;                ///< 保护启动握手与等待
-    QWaitCondition condition;    ///< 唤醒音频线程 / 通知 start()
-    bool startFinished{false};   ///< 初始化是否已结束
-    bool startOk{false};         ///< 初始化是否成功
-    QString startError;          ///< 失败原因
+    QMutex mutex;               ///< 保护启动握手与等待
+    QWaitCondition condition;   ///< 唤醒音频线程 / 通知 start()
+    bool startFinished{false};  ///< 初始化是否已结束
+    bool startOk{false};        ///< 初始化是否成功
+    QString startError;         ///< 失败原因
 
-    win::AudioRender render;                  ///< WASAPI 输出
-    wallpaper::media::AudioDecoder decoder;              ///< FFmpeg 解码
+    win::AudioRender render;                 ///< WASAPI 输出
+    wallpaper::media::AudioDecoder decoder;  ///< FFmpeg 解码
 };
 
 void AudioChannel::Impl::run()
@@ -172,7 +201,8 @@ void AudioChannel::Impl::run()
             QString rebuildError;
             if (!openPipeline(&rebuildError))
             {
-                qCWarning(lcAudioChannel).noquote() << "audio device rebuild failed:" << rebuildError;
+                qCWarning(lcAudioChannel).noquote()
+                    << "audio device rebuild failed:" << rebuildError;
                 sleepFor(kDeviceRetryMs);
                 continue;
             }
@@ -222,7 +252,8 @@ AudioChannel::~AudioChannel()
 
 bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* error)
 {
-    stop();
+    const QMutexLocker lifecycle(&m_impl->lifecycleMutex);
+    m_impl->stopThread();
     {
         QMutexLocker locker(&m_impl->mutex);
         m_impl->path = path;
@@ -233,36 +264,44 @@ bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* err
         m_impl->startFinished = false;
         m_impl->startOk = false;
         m_impl->startError.clear();
-        m_impl->thread = std::thread(
-            [impl = m_impl.get()]()
-            {
-                impl->run();
-            });
     }
-
-    bool finished = false;
-    {
-        QMutexLocker locker(&m_impl->mutex);
-        QElapsedTimer timer;
-        timer.start();
-        while (!m_impl->startFinished && timer.elapsed() < kAudioChannelStartTimeoutMs)
+    m_impl->thread = QThread::create(
+        [impl = m_impl.get()]()
         {
-            m_impl->condition.wait(&m_impl->mutex,
-                                   static_cast<unsigned long>(kAudioChannelStartTimeoutMs));
-        }
-        finished = m_impl->startFinished;
-        if (!finished)
-        {
-            m_impl->startError = QStringLiteral("音频通道初始化超时");
-        }
-    }
-    if (!finished || !m_impl->startOk)
+            impl->run();
+        });
+    if (m_impl->thread == nullptr)
     {
         if (error != nullptr)
         {
-            *error = m_impl->startError;
+            *error = QStringLiteral("创建音频线程失败");
         }
-        stop();
+        return false;
+    }
+    m_impl->thread->start();
+
+    bool finished = false;
+    bool ok = false;
+    QString message;
+    {
+        QMutexLocker locker(&m_impl->mutex);
+        QDeadlineTimer deadline(kAudioChannelStartTimeoutMs);
+        while (!m_impl->startFinished && !deadline.hasExpired())
+        {
+            m_impl->condition.wait(&m_impl->mutex, deadline);
+        }
+        finished = m_impl->startFinished;
+        ok = m_impl->startOk;
+        // 在锁内拷出原因：超时后音频线程仍可能改写 startError
+        message = finished ? m_impl->startError : QStringLiteral("音频通道初始化超时");
+    }
+    if (!finished || !ok)
+    {
+        if (error != nullptr)
+        {
+            *error = message;
+        }
+        m_impl->stopThread();
         return false;
     }
     return true;
@@ -270,16 +309,8 @@ bool AudioChannel::start(const QString& path, qint32 volumePercent, QString* err
 
 void AudioChannel::stop()
 {
-    {
-        QMutexLocker locker(&m_impl->mutex);
-        m_impl->stopRequested = true;
-        m_impl->condition.wakeAll();
-    }
-    if (m_impl->thread.joinable())
-    {
-        m_impl->thread.join();
-    }
-    m_impl->active = false;
+    const QMutexLocker lifecycle(&m_impl->lifecycleMutex);
+    m_impl->stopThread();
 }
 
 bool AudioChannel::isActive() const

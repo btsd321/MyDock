@@ -178,8 +178,8 @@ void AudioDecoderTest::decodeMatchingFormat_producesFloatChunks()
     constexpr qint32 kSampleRate = 48000;
     constexpr qint32 kChannels = 2;
     constexpr qint32 kFrames = kSampleRate / 10;  // 100ms
-    const QString path = writeWav(dir, QStringLiteral("stereo.wav"),
-                                  makeSineWav(kSampleRate, kChannels, kFrames));
+    const QString path =
+        writeWav(dir, QStringLiteral("stereo.wav"), makeSineWav(kSampleRate, kChannels, kFrames));
     QVERIFY(!path.isEmpty());
 
     AudioDecoder decoder;
@@ -214,8 +214,8 @@ void AudioDecoderTest::resample44kMonoTo48kStereo_scalesFrames()
     QVERIFY(dir.isValid());
     constexpr qint32 kSourceRate = 44100;
     constexpr qint32 kSourceFrames = 4410;  // 100ms
-    const QString path = writeWav(dir, QStringLiteral("mono44k.wav"),
-                                  makeSineWav(kSourceRate, 1, kSourceFrames));
+    const QString path =
+        writeWav(dir, QStringLiteral("mono44k.wav"), makeSineWav(kSourceRate, 1, kSourceFrames));
     QVERIFY(!path.isEmpty());
 
     AudioDecoder decoder;

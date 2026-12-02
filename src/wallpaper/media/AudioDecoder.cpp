@@ -5,11 +5,15 @@
  * @details
  * 解码循环是一个「按需推进」的状态机：`nextChunk()` 反复
  * `avcodec_receive_frame()`，拿不到帧就 `av_read_frame()` 喂包；读到文件尾先
- * `avcodec_send_packet(nullptr)` 冲干解码器，冲干后按 `Options::loop` 决定 seek 回 0 还是结束。
- * 这样就不需要把「部分帧」留到下一次调用，链路简单、不会有跨帧越界。
+ * `avcodec_send_packet(nullptr)` 冲干解码器，再冲干重采样器取出滤波延迟里的尾巴，
+ * 最后按 `Options::loop` 决定 seek 回 0 还是结束。这样就不需要把「部分帧」留到下一次调用，
+ * 链路简单、不会有跨帧越界。
  *
- * 循环点：回到开头时给第一段加 3ms 淡入，避免接缝处的爆音；尾部的淡出没有做（要提前一段
- * 才能知道哪段是最后一段），作为后续可选项记在计划里。
+ * 循环点：回到开头时给第一段加 3ms 淡入，消掉接缝处的爆音。
+ *
+ * 输入加固：壁纸文件来自创意工坊，是不可信输入。打开时与 `VideoDecoder` 保持同一套约束——
+ * 限制 probe 大小 / 分析时长 / 流数，路径加 `file:` 前缀并把协议白名单收成只允许本地文件，
+ * 取一段期间的包扫描次数也有上限。
  */
 #include <QLoggingCategory>
 #include <algorithm>
@@ -34,6 +38,18 @@ Q_LOGGING_CATEGORY(lcAudioDecoder, "mydock.wallpaper.audio")
 
 /// 循环点淡入的时长（秒）：3ms 足够消掉阶跃，又不会被听成「渐强」。
 constexpr qreal kLoopFadeInSeconds = 0.003;
+
+/// 打开时的 probe 大小上限（字节），与 `VideoDecoder` 一致。
+constexpr qint64 kProbeSizeBytes = qint64{8} * 1024 * 1024;
+
+/// 打开时的流分析时长上限（微秒）。
+constexpr qint64 kAnalyzeDurationUs = 3000000;
+
+/// 封装里允许的最大流数。
+constexpr qint32 kMaxStreams = 32;
+
+/// 取一段音频期间允许扫描的包数：防止损坏 / 恶意文件让一次调用扫穿整个文件。
+constexpr qint32 kMaxPacketsPerChunk = 8192;
 }  // namespace
 
 /**
@@ -47,6 +63,15 @@ struct AudioDecoder::Impl
      * @return 成功返回 true。
      */
     bool restart(QString* error);
+
+    /**
+     * @brief 把重采样器里因滤波延迟积压的尾巴取出来。
+     * @param error 失败原因，可为 nullptr。
+     * @return 取到数据返回一段音频；没有积压返回 `nullopt`。
+     * @note 输入输出采样率不同时 swr 会缓存一部分样本，不冲干就会在每遍循环/结束时丢掉尾巴，
+     *       比滤波延迟还短的片段甚至会一个采样都产不出来。
+     */
+    std::optional<AudioChunk> takeResamplerTail(QString* error);
 
     detail::FormatContextPtr format;  ///< 封装上下文
     detail::CodecContextPtr codec;    ///< 解码器上下文
@@ -78,11 +103,10 @@ bool AudioDecoder::Impl::restart(QString* error)
     {
         seekResult = av_seek_frame(format.get(), streamIndex, 0, AVSEEK_FLAG_BACKWARD);
     }
-
     if (seekResult < 0)
     {
-        detail::setError(error, QStringLiteral("音频回到开头失败：%1")
-                                     .arg(detail::avErrorString(seekResult)));
+        detail::setError(
+            error, QStringLiteral("音频回到开头失败：%1").arg(detail::avErrorString(seekResult)));
         return false;
     }
     avcodec_flush_buffers(codec.get());
@@ -108,18 +132,84 @@ bool AudioDecoder::Impl::restart(QString* error)
     return true;
 }
 
+std::optional<AudioChunk> AudioDecoder::Impl::takeResamplerTail(QString* error)
+{
+    if (resampler == nullptr || outChannels <= 0)
+    {
+        return std::nullopt;
+    }
+    const qint32 tailOut = swr_get_out_samples(resampler.get(), 0);
+    if (tailOut <= 0)
+    {
+        return std::nullopt;
+    }
+    const qsizetype bytesPerFrame =
+        static_cast<qsizetype>(outChannels) * static_cast<qsizetype>(sizeof(float));
+    const qsizetype capacity = static_cast<qsizetype>(tailOut) * bytesPerFrame;
+    if (output.size() < capacity)
+    {
+        output.resize(capacity);
+    }
+    quint8* outputPointer = reinterpret_cast<quint8*>(output.data());
+    const qint32 produced = swr_convert(resampler.get(), &outputPointer, tailOut, nullptr, 0);
+    if (produced < 0)
+    {
+        detail::setError(
+            error, QStringLiteral("冲干音频重采样器失败：%1").arg(detail::avErrorString(produced)));
+        return std::nullopt;
+    }
+    if (produced == 0)
+    {
+        return std::nullopt;
+    }
+    AudioChunk chunk;
+    chunk.frames = produced;
+    chunk.positionMs = positionSamples * 1000 / std::max<qint32>(1, outRate);
+    chunk.samples = output.left(static_cast<qsizetype>(produced) * bytesPerFrame);
+    positionSamples += produced;
+    producedSinceRestart += produced;
+    return chunk;
+}
+
+/**
+ * @brief 构造解码器：只建一个空实现，不做任何 FFmpeg 调用。
+ */
 AudioDecoder::AudioDecoder() : m_impl(std::make_unique<Impl>())
 {
 }
 
+/**
+ * @brief 析构：`Impl` 的成员按 RAII 释放 FFmpeg 句柄。
+ */
 AudioDecoder::~AudioDecoder() = default;
 
+/**
+ * @brief 移动构造：被移动走的一方之后可以重新 `open()`（`open()` 会补建实现）。
+ * @param other 源对象。
+ */
 AudioDecoder::AudioDecoder(AudioDecoder&&) noexcept = default;
 
+/**
+ * @brief 移动赋值：同上，目标对象原有的实现被释放。
+ * @param other 源对象。
+ * @return 自身引用。
+ */
 AudioDecoder& AudioDecoder::operator=(AudioDecoder&&) noexcept = default;
 
+/**
+ * @brief 打开文件的音轨并按设备格式重采样。
+ * @param path 文件绝对路径。
+ * @param options 输出格式与循环策略。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
 bool AudioDecoder::open(const QString& path, const Options& options, QString* error)
 {
+    // 被移动走的实例重新建状态，仍可再次 open（与 VideoDecoder 一致）
+    if (m_impl == nullptr)
+    {
+        m_impl = std::make_unique<Impl>();
+    }
     close();
     if (path.trimmed().isEmpty())
     {
@@ -132,12 +222,27 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
         return false;
     }
 
-    AVFormatContext* rawFormat = nullptr;
-    int result = avformat_open_input(&rawFormat, path.toUtf8().constData(), nullptr, nullptr);
+    // 不可信输入：与 VideoDecoder 同一套约束（probe 上限、分析时长、流数、协议白名单）
+    AVFormatContext* rawFormat = avformat_alloc_context();
+    if (rawFormat == nullptr)
+    {
+        detail::setError(error, QStringLiteral("分配音频封装上下文失败"));
+        return false;
+    }
+    rawFormat->probesize = kProbeSizeBytes;
+    rawFormat->max_analyze_duration = kAnalyzeDurationUs;
+    rawFormat->max_streams = kMaxStreams;
+    // 显式 file: 前缀 + 协议白名单：路径不会被当成 URL，嵌套打开也只能读本地文件
+    const QByteArray url = QByteArrayLiteral("file:") + path.toUtf8();
+    AVDictionary* openOptions = nullptr;
+    av_dict_set(&openOptions, "protocol_whitelist", "file", 0);
+    // 失败时 avformat_open_input 会释放 raw 并置空
+    int result = avformat_open_input(&rawFormat, url.constData(), nullptr, &openOptions);
+    av_dict_free(&openOptions);
     if (result < 0 || rawFormat == nullptr)
     {
-        detail::setError(error, QStringLiteral("打开音频文件失败：%1")
-                                     .arg(detail::avErrorString(result)));
+        detail::setError(error,
+                         QStringLiteral("打开音频文件失败：%1").arg(detail::avErrorString(result)));
         return false;
     }
     m_impl->format.reset(rawFormat);
@@ -145,14 +250,13 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     result = avformat_find_stream_info(rawFormat, nullptr);
     if (result < 0)
     {
-        detail::setError(error, QStringLiteral("读取音频流信息失败：%1")
-                                     .arg(detail::avErrorString(result)));
+        detail::setError(
+            error, QStringLiteral("读取音频流信息失败：%1").arg(detail::avErrorString(result)));
         close();
         return false;
     }
 
-    m_impl->streamIndex =
-        av_find_best_stream(rawFormat, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    m_impl->streamIndex = av_find_best_stream(rawFormat, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
     if (m_impl->streamIndex < 0)
     {
         // 很多壁纸本身没有音轨：这是正常情况，不是错误（调用方按 hasAudio=false 处理）
@@ -179,16 +283,16 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     result = avcodec_parameters_to_context(m_impl->codec.get(), stream->codecpar);
     if (result < 0)
     {
-        detail::setError(error, QStringLiteral("复制音频解码参数失败：%1")
-                                     .arg(detail::avErrorString(result)));
+        detail::setError(
+            error, QStringLiteral("复制音频解码参数失败：%1").arg(detail::avErrorString(result)));
         close();
         return false;
     }
     result = avcodec_open2(m_impl->codec.get(), decoder, nullptr);
     if (result < 0)
     {
-        detail::setError(error, QStringLiteral("打开音频解码器失败：%1")
-                                     .arg(detail::avErrorString(result)));
+        detail::setError(
+            error, QStringLiteral("打开音频解码器失败：%1").arg(detail::avErrorString(result)));
         close();
         return false;
     }
@@ -214,8 +318,8 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     av_channel_layout_uninit(&outputLayout);
     if (result < 0 || rawResampler == nullptr)
     {
-        detail::setError(error, QStringLiteral("创建音频重采样器失败：%1")
-                                     .arg(detail::avErrorString(result)));
+        detail::setError(
+            error, QStringLiteral("创建音频重采样器失败：%1").arg(detail::avErrorString(result)));
         close();
         return false;
     }
@@ -223,8 +327,8 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     result = swr_init(m_impl->resampler.get());
     if (result < 0)
     {
-        detail::setError(error, QStringLiteral("初始化音频重采样器失败：%1")
-                                     .arg(detail::avErrorString(result)));
+        detail::setError(
+            error, QStringLiteral("初始化音频重采样器失败：%1").arg(detail::avErrorString(result)));
         close();
         return false;
     }
@@ -242,6 +346,7 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     m_impl->outChannels = options.channels;
     m_impl->loop = options.loop;
     m_impl->positionSamples = 0;
+    m_impl->producedSinceRestart = 0;
     m_impl->havePacket = false;
     m_impl->inputExhausted = false;
     m_impl->loopRestartPending = true;  // 第一段也做淡入：避免从 0 突然起音
@@ -262,8 +367,15 @@ bool AudioDecoder::open(const QString& path, const Options& options, QString* er
     return true;
 }
 
+/**
+ * @brief 关闭并释放全部 FFmpeg 资源。
+ */
 void AudioDecoder::close()
 {
+    if (m_impl == nullptr)
+    {
+        return;
+    }
     m_impl->resampler.reset();
     m_impl->frame.reset();
     m_impl->packet.reset();
@@ -275,25 +387,49 @@ void AudioDecoder::close()
     m_impl->loopRestartPending = false;
     m_impl->durationMs = 0;
     m_impl->positionSamples = 0;
+    m_impl->producedSinceRestart = 0;
+    m_impl->outRate = 0;
+    m_impl->outChannels = 0;
     m_impl->output.clear();
 }
 
+/**
+ * @brief 是否已打开。
+ * @return 封装、解码器与重采样器都在返回 true。
+ */
 bool AudioDecoder::isOpen() const
 {
-    return m_impl->format != nullptr && m_impl->codec != nullptr && m_impl->resampler != nullptr;
+    return m_impl != nullptr && m_impl->format != nullptr && m_impl->codec != nullptr &&
+           m_impl->resampler != nullptr;
 }
 
+/**
+ * @brief 音频总时长。
+ * @return 毫秒；未打开时为 0。
+ */
 qint64 AudioDecoder::durationMs() const
 {
-    return m_impl->durationMs;
+    return m_impl != nullptr ? m_impl->durationMs : 0;
 }
 
+/**
+ * @brief 从头开始播放（并清空解码器与重采样器的残留）。
+ */
 void AudioDecoder::rewind()
 {
+    if (m_impl == nullptr)
+    {
+        return;
+    }
     QString ignored;
     m_impl->restart(&ignored);
 }
 
+/**
+ * @brief 解码下一段。
+ * @param error 失败原因，可为 nullptr。
+ * @return 一段音频；`loop = false` 且已到结尾或出错返回 `nullopt`。
+ */
 std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
 {
     if (!isOpen())
@@ -302,6 +438,7 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
         return std::nullopt;
     }
 
+    qint32 scanned = 0;
     for (;;)
     {
         // 1) 先取已解码的帧
@@ -332,8 +469,9 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
             av_frame_unref(m_impl->frame.get());
             if (produced < 0)
             {
-                detail::setError(error, QStringLiteral("音频重采样失败：%1")
-                                             .arg(detail::avErrorString(produced)));
+                detail::setError(
+                    error,
+                    QStringLiteral("音频重采样失败：%1").arg(detail::avErrorString(produced)));
                 return std::nullopt;
             }
             if (produced == 0)
@@ -369,7 +507,15 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
 
         if (received == AVERROR_EOF)
         {
-            // 解码器已冲干：按设置回到开头或结束
+            // 解码器已冲干：先把重采样器里积压的尾巴交出去，再决定循环还是结束
+            if (m_impl->producedSinceRestart > 0)
+            {
+                if (std::optional<AudioChunk> tail = m_impl->takeResamplerTail(error);
+                    tail.has_value())
+                {
+                    return tail;
+                }
+            }
             if (!m_impl->loop)
             {
                 return std::nullopt;
@@ -388,8 +534,8 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
         }
         if (received != AVERROR(EAGAIN))
         {
-            detail::setError(error, QStringLiteral("音频解码失败：%1")
-                                         .arg(detail::avErrorString(received)));
+            detail::setError(
+                error, QStringLiteral("音频解码失败：%1").arg(detail::avErrorString(received)));
             return std::nullopt;
         }
 
@@ -397,19 +543,16 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
         if (m_impl->inputExhausted)
         {
             // 送过 flush 却仍是 EAGAIN：理论上不会发生，保守按结束处理，避免死循环
-            if (!m_impl->loop || m_impl->producedSinceRestart == 0)
-            {
-                return std::nullopt;
-            }
-            if (!m_impl->restart(error))
-            {
-                return std::nullopt;
-            }
-            continue;
+            return std::nullopt;
         }
 
         if (!m_impl->havePacket)
         {
+            if (++scanned > kMaxPacketsPerChunk)
+            {
+                detail::setError(error, QStringLiteral("音频包数量异常，停止解码"));
+                return std::nullopt;
+            }
             const int readResult = av_read_frame(m_impl->format.get(), m_impl->packet.get());
             if (readResult == AVERROR_EOF)
             {
@@ -419,8 +562,9 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
             }
             if (readResult < 0)
             {
-                detail::setError(error, QStringLiteral("读取音频包失败：%1")
-                                             .arg(detail::avErrorString(readResult)));
+                detail::setError(
+                    error,
+                    QStringLiteral("读取音频包失败：%1").arg(detail::avErrorString(readResult)));
                 return std::nullopt;
             }
             m_impl->havePacket = true;
@@ -433,14 +577,13 @@ std::optional<AudioChunk> AudioDecoder::nextChunk(QString* error)
             continue;
         }
 
-        const int sendResult =
-            avcodec_send_packet(m_impl->codec.get(), m_impl->packet.get());
+        const int sendResult = avcodec_send_packet(m_impl->codec.get(), m_impl->packet.get());
         av_packet_unref(m_impl->packet.get());
         m_impl->havePacket = false;
         if (sendResult < 0 && sendResult != AVERROR(EAGAIN))
         {
-            detail::setError(error, QStringLiteral("送入音频包失败：%1")
-                                         .arg(detail::avErrorString(sendResult)));
+            detail::setError(
+                error, QStringLiteral("送入音频包失败：%1").arg(detail::avErrorString(sendResult)));
             return std::nullopt;
         }
     }

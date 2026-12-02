@@ -9,6 +9,7 @@
  *
  * 每次 `nextChunk()` 产出一帧解码结果（通常 1024/2048 个采样，约 20–40ms）：
  * 不做「攒满固定时长」的拼包，避免跨帧边界的部分消费，链路更简单、延迟更低。
+ * 播到结尾时先冲干重采样器的滤波延迟，再按 `Options::loop` 回到开头（第一段加 3ms 淡入）。
  *
  * @note
  * - PIMPL：libav* 头文件只出现在实现文件里，对外只暴露 Qt 类型。
@@ -32,9 +33,9 @@ struct AudioChunk
 {
     /// float32 交织采样（本机字节序）：长度 = frames × options.channels × 4
     QByteArray samples;
-    qint32 frames{0};            ///< 帧数（每帧含 channels 个采样）
-    qint64 positionMs{0};        ///< 本段起点（毫秒，相对音频起点；每遍从 0 起）
-    bool loopRestarted{false};   ///< 本段是否是回到开头后的第一段
+    qint32 frames{0};           ///< 帧数（每帧含 channels 个采样）
+    qint64 positionMs{0};       ///< 本段起点（毫秒，相对音频起点；每遍从 0 起）
+    bool loopRestarted{false};  ///< 本段是否是回到开头后的第一段
 };
 
 /**
