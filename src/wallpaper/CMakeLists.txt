@@ -84,6 +84,8 @@ mydock_add_module(
     NAME    my_dock_wallpaper_media
     SOURCES media/AudioDecoder.cpp
             media/AudioDecoder.hpp
+            media/D3d11FrameScaler.cpp
+            media/D3d11FrameScaler.hpp
             media/FfmpegHandles.hpp
             media/FfmpegUtils.hpp
             media/FrameScaler.cpp

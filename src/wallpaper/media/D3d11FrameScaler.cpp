@@ -1,0 +1,526 @@
+/**
+ * @file   D3d11FrameScaler.cpp
+ * @brief  D3d11FrameScaler 实现：视频处理器创建、逐帧 Blt、staging 回读与 alpha 兜底。
+ *
+ * @details
+ * 设备、`ID3D11VideoDevice` 与 `ID3D11VideoContext` 都从 FFmpeg 的
+ * `AVD3D11VADeviceContext` 直接取用（FFmpeg 已经在设备初始化时 QueryInterface 好），
+ * 因此不需要自己建 D3D11 设备，解码纹理与本模块的纹理天然同设备。
+ *
+ * 视频处理器按「源尺寸 + 源格式 + 目标尺寸」缓存：三者不变时复用同一个
+ * enumerator / processor / 输出纹理 / staging 纹理，只有输入视图每帧新建（它绑定到
+ * 当帧的解码纹理与数组切片）。
+ *
+ * @note
+ * - `Map()` staging 纹理会阻塞到 GPU 完成 Blt + 拷贝，这是本路径唯一的同步点；回读的
+ *   是目标尺寸的小帧，所以总代价远低于「回读 4K 再用 swscale」。
+ * - 视频没有 alpha：正常输出 255；个别驱动给出 0 时在首帧探测到并补成不透明，
+ *   否则启动台按预乘合成会得到全透明画面。
+ */
+#include <QLoggingCategory>
+#include <array>
+#include <cstring>
+#include <utility>
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+extern "C"
+{
+#include <libavutil/buffer.h>
+#include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
+}
+
+#include "wallpaper/media/D3d11FrameScaler.hpp"
+#include "wallpaper/media/FfmpegUtils.hpp"
+#include "wallpaper/media/FrameScaler.hpp"
+
+using Microsoft::WRL::ComPtr;
+
+namespace my_dock::wallpaper::media::detail
+{
+namespace
+{
+Q_STATIC_LOGGING_CATEGORY(lcD3d11Scaler, "mydock.wallpaper.media")
+
+/// 视频处理器只有一路输入流。
+constexpr UINT kStreamIndex = 0;
+
+/// 每像素字节数（BGRA8）。
+constexpr qint32 kBytesPerPixel = 4;
+
+/// 输出纹理格式：与 `QImage::Format_ARGB32_Premultiplied` 的内存布局一致。
+constexpr DXGI_FORMAT kOutputFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+
+/**
+ * @brief 把 HRESULT 转成可读文本。
+ * @param result 返回值。
+ * @return 形如 `0x80070057` 的字符串。
+ */
+QString hresultText(HRESULT result)
+{
+    return QStringLiteral("0x%1")
+        .arg(static_cast<quint32>(result), 8, 16, QLatin1Char('0'))
+        .toUpper()
+        .replace(QStringLiteral("0X"), QStringLiteral("0x"));
+}
+
+/**
+ * @brief 按 DXGI 格式给出色度下采样对齐粒度。
+ * @param format 源纹理格式。
+ * @param alignX 横向对齐粒度输出。
+ * @param alignY 纵向对齐粒度输出。
+ * @note 只有 RGB 系格式没有色度平面；NV12 / P010 等都是 2×2 下采样。
+ */
+void chromaAlignment(DXGI_FORMAT format, qint32* alignX, qint32* alignY)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_B8G8R8A8_UNORM:
+        case DXGI_FORMAT_B8G8R8X8_UNORM:
+        case DXGI_FORMAT_R8G8B8A8_UNORM:
+        case DXGI_FORMAT_R10G10B10A2_UNORM:
+        case DXGI_FORMAT_R16G16B16A16_FLOAT:
+            *alignX = 1;
+            *alignY = 1;
+            return;
+        default:
+            *alignX = 2;
+            *alignY = 2;
+            return;
+    }
+}
+}  // namespace
+
+/**
+ * @brief D3D11 设备引用、视频处理器缓存与回读缓冲。
+ */
+struct D3d11FrameScaler::Impl
+{
+    ComPtr<ID3D11Device> device;                        ///< 解码器使用的设备
+    ComPtr<ID3D11DeviceContext> context;                ///< 立即上下文（Blt / 拷贝 / Map）
+    ComPtr<ID3D11VideoDevice> videoDevice;              ///< 视频处理器接口
+    ComPtr<ID3D11VideoContext> videoContext;            ///< 视频处理器命令接口
+    ComPtr<ID3D11VideoProcessorEnumerator> enumerator;  ///< 处理器能力枚举
+    ComPtr<ID3D11VideoProcessor> processor;             ///< 视频处理器
+    ComPtr<ID3D11Texture2D> outputTexture;              ///< 目标尺寸的 BGRA 输出
+    ComPtr<ID3D11VideoProcessorOutputView> outputView;  ///< 输出纹理的视图
+    ComPtr<ID3D11Texture2D> stagingTexture;             ///< CPU 可读的回读缓冲
+    QSize sourceSize;                                   ///< 当前处理器的源尺寸
+    QSize targetSize;                                   ///< 当前处理器的目标尺寸
+    DXGI_FORMAT sourceFormat{DXGI_FORMAT_UNKNOWN};      ///< 当前处理器的源格式
+    bool bound{false};                                  ///< 是否已取到设备接口
+    bool alphaChecked{false};                           ///< 是否已探测过输出 alpha
+    bool forceOpaqueAlpha{false};                       ///< 驱动输出 alpha 不是 255 时置位
+
+    /**
+     * @brief 从解码设备的硬件上下文取设备与视频处理器接口。
+     * @param deviceRef 解码设备（`AVD3D11VADeviceContext` 所在的缓冲引用）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool bind(const AVBufferRef* deviceRef, QString* error);
+
+    /// @brief 释放视频处理器、输出纹理与回读缓冲（设备引用保留）。
+    void releaseProcessor();
+
+    /**
+     * @brief 按源尺寸 / 源格式 / 目标尺寸准备视频处理器，参数不变时复用。
+     * @param source 源纹理尺寸。
+     * @param format 源纹理格式。
+     * @param target 输出尺寸。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool ensureProcessor(const QSize& source, DXGI_FORMAT format, const QSize& target,
+                         QString* error);
+
+    /**
+     * @brief 把一张硬解纹理 Blt 到输出纹理并回读成图像。
+     * @param frame `AV_PIX_FMT_D3D11` 帧。
+     * @param target 输出尺寸。
+     * @param image 输出图像。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool convertFrame(AVFrame* frame, const QSize& target, QImage* image, QString* error);
+
+    /**
+     * @brief 把输出纹理拷到 staging 并回读成 QImage。
+     * @param image 输出图像。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool readBack(QImage* image, QString* error);
+
+    /**
+     * @brief 首帧探测输出 alpha，必要时补成不透明。
+     * @param image 已回读的图像。
+     */
+    void fixAlpha(QImage* image);
+};
+
+bool D3d11FrameScaler::Impl::bind(const AVBufferRef* deviceRef, QString* error)
+{
+    if (bound)
+    {
+        return true;
+    }
+    if (deviceRef == nullptr || deviceRef->data == nullptr)
+    {
+        setError(error, QStringLiteral("没有可用的 D3D11 解码设备"));
+        return false;
+    }
+    const auto* hwDevice = reinterpret_cast<const AVHWDeviceContext*>(deviceRef->data);
+    if (hwDevice->type != AV_HWDEVICE_TYPE_D3D11VA || hwDevice->hwctx == nullptr)
+    {
+        setError(error, QStringLiteral("解码设备不是 d3d11va"));
+        return false;
+    }
+    auto* d3dContext = static_cast<AVD3D11VADeviceContext*>(hwDevice->hwctx);
+    if (d3dContext->device == nullptr || d3dContext->device_context == nullptr)
+    {
+        setError(error, QStringLiteral("d3d11va 设备没有初始化"));
+        return false;
+    }
+    if (d3dContext->video_device == nullptr || d3dContext->video_context == nullptr)
+    {
+        setError(error, QStringLiteral("设备不支持 D3D11 视频处理器"));
+        return false;
+    }
+    device = d3dContext->device;
+    context = d3dContext->device_context;
+    videoDevice = d3dContext->video_device;
+    videoContext = d3dContext->video_context;
+    bound = true;
+    return true;
+}
+
+void D3d11FrameScaler::Impl::releaseProcessor()
+{
+    stagingTexture.Reset();
+    outputView.Reset();
+    outputTexture.Reset();
+    processor.Reset();
+    enumerator.Reset();
+    sourceSize = QSize();
+    targetSize = QSize();
+    sourceFormat = DXGI_FORMAT_UNKNOWN;
+}
+
+bool D3d11FrameScaler::Impl::ensureProcessor(const QSize& source, DXGI_FORMAT format,
+                                             const QSize& target, QString* error)
+{
+    if (processor && sourceSize == source && sourceFormat == format && targetSize == target)
+    {
+        return true;
+    }
+    releaseProcessor();
+
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
+    content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    content.InputWidth = static_cast<UINT>(source.width());
+    content.InputHeight = static_cast<UINT>(source.height());
+    content.OutputWidth = static_cast<UINT>(target.width());
+    content.OutputHeight = static_cast<UINT>(target.height());
+    content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+    HRESULT result = videoDevice->CreateVideoProcessorEnumerator(&content, &enumerator);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("创建视频处理器枚举失败：%1").arg(hresultText(result)));
+        releaseProcessor();
+        return false;
+    }
+    // 输入格式必须在硬件支持列表里：不支持时用软解，别让 Blt 每帧失败
+    UINT support = 0;
+    result = enumerator->CheckVideoProcessorFormat(format, &support);
+    if (FAILED(result) || (support & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) == 0)
+    {
+        setError(error,
+                 QStringLiteral("视频处理器不支持输入格式 %1").arg(static_cast<qint32>(format)));
+        releaseProcessor();
+        return false;
+    }
+    support = 0;
+    result = enumerator->CheckVideoProcessorFormat(kOutputFormat, &support);
+    if (FAILED(result) || (support & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT) == 0)
+    {
+        setError(error, QStringLiteral("视频处理器不支持 BGRA 输出"));
+        releaseProcessor();
+        return false;
+    }
+    result = videoDevice->CreateVideoProcessor(enumerator.Get(), 0, &processor);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("创建视频处理器失败：%1").arg(hresultText(result)));
+        releaseProcessor();
+        return false;
+    }
+
+    D3D11_TEXTURE2D_DESC textureDesc{};
+    textureDesc.Width = static_cast<UINT>(target.width());
+    textureDesc.Height = static_cast<UINT>(target.height());
+    textureDesc.MipLevels = 1;
+    textureDesc.ArraySize = 1;
+    textureDesc.Format = kOutputFormat;
+    textureDesc.SampleDesc.Count = 1;
+    textureDesc.Usage = D3D11_USAGE_DEFAULT;
+    textureDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    result = device->CreateTexture2D(&textureDesc, nullptr, &outputTexture);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("创建输出纹理失败：%1").arg(hresultText(result)));
+        releaseProcessor();
+        return false;
+    }
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outputDesc{};
+    outputDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    outputDesc.Texture2D.MipSlice = 0;
+    result = videoDevice->CreateVideoProcessorOutputView(outputTexture.Get(), enumerator.Get(),
+                                                         &outputDesc, &outputView);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("创建输出视图失败：%1").arg(hresultText(result)));
+        releaseProcessor();
+        return false;
+    }
+
+    // 回读缓冲：默认用途的纹理不能 Map，必须单独建一块 staging
+    D3D11_TEXTURE2D_DESC stagingDesc = textureDesc;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    result = device->CreateTexture2D(&stagingDesc, nullptr, &stagingTexture);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("创建回读缓冲失败：%1").arg(hresultText(result)));
+        releaseProcessor();
+        return false;
+    }
+
+    sourceSize = source;
+    targetSize = target;
+    sourceFormat = format;
+    return true;
+}
+
+bool D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& target, QImage* image,
+                                          QString* error)
+{
+    auto* texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
+    if (texture == nullptr)
+    {
+        setError(error, QStringLiteral("硬解帧没有纹理"));
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC textureDesc{};
+    texture->GetDesc(&textureDesc);
+    // 硬解纹理按 coded / 对齐尺寸分配（1080p 常见 1920×1088），可见区域由帧尺寸与 crop_*
+    // 给出：拿纹理尺寸当源会把填充行一起缩放，画面被拉伸且边缘露出填充数据
+    const qint32 cropLeft = static_cast<qint32>(frame->crop_left);
+    const qint32 cropTop = static_cast<qint32>(frame->crop_top);
+    const qint32 visibleWidth =
+        qMax<qint32>(1, frame->width - cropLeft - static_cast<qint32>(frame->crop_right));
+    const qint32 visibleHeight =
+        qMax<qint32>(1, frame->height - cropTop - static_cast<qint32>(frame->crop_bottom));
+    const qint32 textureWidth = static_cast<qint32>(textureDesc.Width);
+    const qint32 textureHeight = static_cast<qint32>(textureDesc.Height);
+    const QSize source(qMin(visibleWidth, textureWidth), qMin(visibleHeight, textureHeight));
+    if (!ensureProcessor(source, textureDesc.Format, target, error))
+    {
+        return false;
+    }
+
+    // 解码纹理可能是数组纹理：data[1] 是切片下标；单纹理池强制用第 0 层
+    const qint32 slice = textureDesc.ArraySize > 1
+                             ? static_cast<qint32>(reinterpret_cast<intptr_t>(frame->data[1]))
+                             : 0;
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputDesc{};
+    inputDesc.FourCC = 0;
+    inputDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    inputDesc.Texture2D.MipSlice = 0;
+    inputDesc.Texture2D.ArraySlice = static_cast<UINT>(qMax(0, slice));
+    ComPtr<ID3D11VideoProcessorInputView> inputView;
+    HRESULT result = videoDevice->CreateVideoProcessorInputView(
+        texture, enumerator.Get(), &inputDesc, inputView.GetAddressOf());
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("创建输入视图失败：%1").arg(hresultText(result)));
+        return false;
+    }
+
+    // 色彩空间：与 FrameScaler 的系数选择一致——BT.601 系、以及「未标注且不足 720 行」
+    // 用 601，其余用 709。YCbCr_Matrix 表达不了 BT.2020，10-bit HDR 源按 709 处理
+    // （已知限制，见 docs/wallpaper-host.md）
+    const bool useBt601 = frame->colorspace == AVCOL_SPC_BT470BG ||
+                          frame->colorspace == AVCOL_SPC_SMPTE170M ||
+                          (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->height < 720);
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputColorSpace{};
+    inputColorSpace.RGB_Range = 0;
+    inputColorSpace.YCbCr_Matrix = useBt601 ? 0 : 1;
+    inputColorSpace.YCbCr_xvYCC = 0;
+    inputColorSpace.Nominal_Range = frame->color_range == AVCOL_RANGE_JPEG
+                                        ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
+                                        : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE outputColorSpace{};
+    outputColorSpace.RGB_Range = 0;  // 全范围 RGB：直接给 QPainter 用，不做 studio range 映射
+    outputColorSpace.YCbCr_Matrix = 1;
+    outputColorSpace.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+
+    // 「等比铺满 + 居中裁切」：源矩形交给硬件按目标尺寸拉满。矩形用的是纹理坐标，
+    // 因此要加上可见区域在纹理里的偏移（crop_left / crop_top）
+    qint32 alignX = 2;
+    qint32 alignY = 2;
+    chromaAlignment(textureDesc.Format, &alignX, &alignY);
+    const QRect crop = coverCropRect(source, target, alignX, alignY);
+    const qint32 sourceLeft = qMin(cropLeft + crop.x(), textureWidth);
+    const qint32 sourceTop = qMin(cropTop + crop.y(), textureHeight);
+    RECT sourceRect{static_cast<LONG>(sourceLeft), static_cast<LONG>(sourceTop),
+                    static_cast<LONG>(qMin(sourceLeft + crop.width(), textureWidth)),
+                    static_cast<LONG>(qMin(sourceTop + crop.height(), textureHeight))};
+    RECT destRect{0, 0, static_cast<LONG>(target.width()), static_cast<LONG>(target.height())};
+
+    videoContext->VideoProcessorSetStreamFrameFormat(processor.Get(), kStreamIndex,
+                                                     D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    videoContext->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), kStreamIndex, FALSE);
+    videoContext->VideoProcessorSetStreamOutputRate(
+        processor.Get(), kStreamIndex, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, FALSE, nullptr);
+    videoContext->VideoProcessorSetStreamColorSpace(processor.Get(), kStreamIndex,
+                                                    &inputColorSpace);
+    videoContext->VideoProcessorSetOutputColorSpace(processor.Get(), &outputColorSpace);
+    videoContext->VideoProcessorSetStreamSourceRect(processor.Get(), kStreamIndex, TRUE,
+                                                    &sourceRect);
+    videoContext->VideoProcessorSetStreamDestRect(processor.Get(), kStreamIndex, TRUE, &destRect);
+    videoContext->VideoProcessorSetOutputTargetRect(processor.Get(), FALSE, nullptr);
+
+    D3D11_VIDEO_PROCESSOR_STREAM stream{};
+    stream.Enable = TRUE;
+    stream.pInputSurface = inputView.Get();
+    result = videoContext->VideoProcessorBlt(processor.Get(), outputView.Get(), 0, 1, &stream);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("视频处理器缩放失败：%1").arg(hresultText(result)));
+        return false;
+    }
+    return readBack(image, error);
+}
+
+bool D3d11FrameScaler::Impl::readBack(QImage* image, QString* error)
+{
+    context->CopyResource(stagingTexture.Get(), outputTexture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    const HRESULT result = context->Map(stagingTexture.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+    if (FAILED(result))
+    {
+        setError(error, QStringLiteral("回读纹理失败：%1").arg(hresultText(result)));
+        return false;
+    }
+    const qint32 width = targetSize.width();
+    const qint32 height = targetSize.height();
+    const qsizetype rowBytes = qsizetype{width} * kBytesPerPixel;
+    QImage output(width, height, QImage::Format_ARGB32_Premultiplied);
+    if (output.isNull())
+    {
+        context->Unmap(stagingTexture.Get(), 0);
+        setError(error, QStringLiteral("分配输出图像失败"));
+        return false;
+    }
+    const auto* pixels = static_cast<const uchar*>(mapped.pData);
+    for (qint32 row = 0; row < height; ++row)
+    {
+        std::memcpy(output.scanLine(row),
+                    pixels + qsizetype{row} * static_cast<qsizetype>(mapped.RowPitch),
+                    static_cast<size_t>(rowBytes));
+    }
+    context->Unmap(stagingTexture.Get(), 0);
+    fixAlpha(&output);
+    *image = std::move(output);
+    return true;
+}
+
+void D3d11FrameScaler::Impl::fixAlpha(QImage* image)
+{
+    if (image == nullptr || image->isNull())
+    {
+        return;
+    }
+    if (!alphaChecked)
+    {
+        alphaChecked = true;
+        // 视频没有 alpha，正常输出应当全 255；个别驱动给 0，会让预乘合成整幅透明。
+        // 只在首帧采样几个点，命中异常才做整幅补写，正常路径零额外开销
+        const std::array<QPoint, 4> samples{QPoint(0, 0), QPoint(image->width() - 1, 0),
+                                            QPoint(0, image->height() - 1),
+                                            QPoint(image->width() / 2, image->height() / 2)};
+        for (const QPoint& sample : samples)
+        {
+            if (qAlpha(image->pixel(sample)) != 255)
+            {
+                forceOpaqueAlpha = true;
+                break;
+            }
+        }
+        if (forceOpaqueAlpha)
+        {
+            qCInfo(lcD3d11Scaler) << "video processor output alpha is not opaque, fixing up";
+        }
+    }
+    if (!forceOpaqueAlpha)
+    {
+        return;
+    }
+    for (qint32 row = 0; row < image->height(); ++row)
+    {
+        auto* line = reinterpret_cast<QRgb*>(image->scanLine(row));
+        for (qint32 column = 0; column < image->width(); ++column)
+        {
+            line[column] |= 0xff000000u;
+        }
+    }
+}
+
+D3d11FrameScaler::D3d11FrameScaler() : m_impl(std::make_unique<Impl>())
+{
+}
+
+D3d11FrameScaler::~D3d11FrameScaler() = default;
+
+bool D3d11FrameScaler::convert(const AVBufferRef* hardwareDevice, AVFrame* frame,
+                               const QSize& target, QImage* image, QString* error)
+{
+    if (image == nullptr)
+    {
+        setError(error, QStringLiteral("没有输出图像"));
+        return false;
+    }
+    if (!m_impl->bind(hardwareDevice, error))
+    {
+        return false;
+    }
+    if (frame == nullptr || frame->format != AV_PIX_FMT_D3D11)
+    {
+        setError(error, QStringLiteral("不是可缩放的硬解帧"));
+        return false;
+    }
+    if (!isFrameSizeValid(target))
+    {
+        setError(error, QStringLiteral("输出尺寸无效"));
+        return false;
+    }
+    return m_impl->convertFrame(frame, target, image, error);
+}
+
+void D3d11FrameScaler::reset()
+{
+    m_impl->releaseProcessor();
+    m_impl->videoContext.Reset();
+    m_impl->videoDevice.Reset();
+    m_impl->context.Reset();
+    m_impl->device.Reset();
+    m_impl->bound = false;
+    m_impl->alphaChecked = false;
+    m_impl->forceOpaqueAlpha = false;
+}
+}  // namespace my_dock::wallpaper::media::detail
