@@ -84,6 +84,7 @@
 #include "render/SkinLoader.hpp"
 #include "ui/common/IconWarmCache.hpp"
 #include "ui/common/UrlDropHandler.hpp"
+#include "ui/launchpad/BackdropPresenter.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
 #include "wallpaper/BackdropResolver.hpp"
@@ -413,50 +414,7 @@ private:
      */
     void applyWindowBlurBackdrop();
 
-    /**
-     * @brief 按当前背景来源解析并刷新背景：纯色直接取色，图片/视频/场景走位图或播放器。
-     * @note 静态位图只在成功后才记录缓存键，失败时保持键为空，下一次 resize / show 会重试。
-     */
-    void reloadBackground();
-
-    /**
-     * @brief 刷新静态背景位图（路径为空时清掉位图）。
-     * @param path 图片路径。
-     * @param blur 模糊强度（已夹到合法区间）。
-     */
-    void refreshStaticBackdrop(const QString& path, qint32 blur);
-
-    /**
-     * @brief 启动或更新动态背景播放器。
-     * @param descriptor 视频或场景描述。
-     * @param key 描述的身份键（同一来源只建一次播放器）。
-     * @param blur 模糊强度。
-     * @return 播放器在工作（或正在等首帧）返回 true；创建 / 启动失败返回 false。
-     */
-    bool startDynamicBackdrop(const wallpaper::WallpaperDescriptor& descriptor, const QString& key,
-                              qint32 blur);
-
     /// @brief 释放动态背景播放器与它的最新帧。
-    void stopDynamicBackdrop();
-
-    /**
-     * @brief 帧轮询：取播放器的最新帧；播放器失败时回退到系统壁纸。
-     * @note 入场动画期间只接收第一帧，动画结束后才连续更新。
-     */
-    void pollBackdropFrame();
-
-    /**
-     * @brief 当前窗口对应的播放参数。
-     * @param blur 模糊强度。
-     * @return 逻辑尺寸、像素比、模糊与帧率上限。
-     */
-    wallpaper::PlaybackSpec backdropSpec(qint32 blur) const;
-
-    /**
-     * @brief 启动台所在显示器在 Windows 枚举顺序里的序号（选 Wallpaper Engine 的对应显示器）。
-     * @return 序号；取不到屏幕时为 0。
-     */
-    qint32 backdropMonitorIndex() const;
 
     /**
      * @brief 排入一次分帧图标预热：从第一个条目开始，每轮最多解析一批。
@@ -767,7 +725,6 @@ private:
 #if defined(MYDOCK_TESTING)
     /// 注入条目的内存数据源（仅测试目标）：setEntries() 用它顶替真实数据源
     std::unique_ptr<launcher::LaunchPadSource> m_testSource;
-    qint32 m_backgroundReloadCount{0};  ///< 背景真正重新生成过几次（仅测试目标读）
     /// 最近一次绘制壁纸时叠加的不透明度（仅测试目标读；-1 表示最近一次绘制没有壁纸）
     qint32 m_lastPaintedBackgroundOpacity{-1};
 #endif                             // MYDOCK_TESTING
@@ -776,26 +733,10 @@ private:
     IconWarmCache m_iconCache;
     /// 用户从系统多图标里选定的那一个（按条目 id 索引；仅 iconIndex >= 0 且无自定义图标时使用）
     QHash<QString, QPixmap> m_indexedIcons;
-    /// 壁纸背景位图与其生成键（缓存规则见 LaunchPadBackdrop.hpp）
-    LaunchPadBackdrop m_backdrop;
-    /// 纯色背景颜色；无效表示当前来源不是纯色
-    QColor m_solidBackdrop;
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
-    /// 背景来源判定用的探测函数（偏好由 LaunchPadSettings::backgroundSource 给出）
-    wallpaper::BackdropProbes m_backdropProbes;
-    /// 动态背景播放器的创建函数（见 setBackdropPlayerFactory）
-    BackdropPlayerFactory m_playerFactory;
-    /// 动态背景播放器（视频 / 场景）；静态图片时为空
-    wallpaper::BackdropPlayerPtr m_player;
-    QString m_playerKey;         ///< 当前播放器对应来源的身份键
-    QString m_failedDynamicKey;  ///< 播放失败过的来源键：同一来源不再重试，直接用系统壁纸
-    /// 动态背景的最新帧（降采样尺寸，绘制时平滑放大到窗口）；首帧到达前为空
-    QImage m_backdropFrame;
-    /// 动态背景帧轮询定时器（间隔 = 1000 / 帧率上限）
-    QTimer m_framePollTimer;
-    /// 动态背景帧率上限：不超过绘制帧率与 kDefaultBackdropMaxFps
-    qint32 m_backdropMaxFps{wallpaper::kDefaultBackdropMaxFps};
+    /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
+    BackdropPresenter m_backdropPresenter;
     QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
     QHash<qint32, qsizetype> m_slotToIndex;

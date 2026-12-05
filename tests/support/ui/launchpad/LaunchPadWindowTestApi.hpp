@@ -172,19 +172,19 @@ struct LaunchPadWindowTestApi
     /// @brief 背景真正重新生成过几次。
     static qint32 backgroundReloadCount(const LaunchPadWindow& window)
     {
-        return window.m_backgroundReloadCount;
+        return window.m_backdropPresenter.reloadCount();
     }
 
     /// @brief 当前背景位图的缓存键（没有位图时为空串）。
     static QString backgroundKey(const LaunchPadWindow& window)
     {
-        return window.m_backdrop.key();
+        return window.m_backdropPresenter.staticBackdrop().key();
     }
 
     /// @brief 当前纯色背景颜色（不是纯色来源时无效）。
     static QColor solidBackdropColor(const LaunchPadWindow& window)
     {
-        return window.m_solidBackdrop;
+        return window.m_backdropPresenter.solidColor();
     }
 
     // ---- 动态背景 ----
@@ -196,43 +196,43 @@ struct LaunchPadWindowTestApi
      */
     static void setBackdropProbes(LaunchPadWindow& window, wallpaper::BackdropProbes probes)
     {
-        window.m_backdropProbes = std::move(probes);
+        window.m_backdropPresenter.probes() = std::move(probes);
     }
 
     /// @brief 当前动态背景帧（首帧到达前与静态背景时为空图）。
     static QImage backdropFrame(const LaunchPadWindow& window)
     {
-        return window.m_backdropFrame;
+        return window.m_backdropPresenter.frame();
     }
 
     /// @brief 是否有动态背景播放器在工作。
     static bool hasBackdropPlayer(const LaunchPadWindow& window)
     {
-        return window.m_player != nullptr;
+        return window.m_backdropPresenter.hasPlayer();
     }
 
     /// @brief 动态背景帧轮询定时器是否在运行。
     static bool framePollActive(const LaunchPadWindow& window)
     {
-        return window.m_framePollTimer.isActive();
+        return window.m_backdropPresenter.framePollActive();
     }
 
     /// @brief 动态背景帧率上限。
     static qint32 backdropMaxFps(const LaunchPadWindow& window)
     {
-        return window.m_backdropMaxFps;
+        return window.m_backdropPresenter.maxFps();
     }
 
     /// @brief 立即执行一次帧轮询（不等定时器）。
     static void pollBackdropFrame(LaunchPadWindow& window)
     {
-        window.pollBackdropFrame();
+        window.m_backdropPresenter.pollFrame();
     }
 
     /// @brief 立即执行一次背景刷新（不等去抖定时器）。
     static void reloadBackground(LaunchPadWindow& window)
     {
-        window.reloadBackground();
+        window.m_backdropPresenter.reload();
     }
 
     // ---- 几何与命中 ----

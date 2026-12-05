@@ -19,14 +19,15 @@
 #include <QDialog>
 #include <QPoint>
 #include <QString>
-#include <QStringList>
 
 #include "core/DockItem.hpp"
 #include "render/Skin.hpp"
+#include "ui/common/WindowDragMover.hpp"
 
 class QLabel;
 class QLineEdit;
 class QMouseEvent;
+
 class QShowEvent;
 
 namespace my_dock::win
@@ -36,40 +37,6 @@ class IconLoader;
 
 namespace my_dock::ui
 {
-/**
- * @brief 候选图标文件的分类结果。
- */
-enum class IconFileKind
-{
-    Image,      ///< 能被 Qt 解码的图片（png / ico / bmp / jpg / svg / webp …）
-    ShellIcon,  ///< 非图片，但能由 shell 提取图标（exe / dll / lnk / url / msc / cpl …）
-    Rejected,   ///< 既解不出像素、也不是 shell 图标源：接受它只会得到通用文件图标
-};
-
-/**
- * @brief 图片类候选图标的后缀（不带点，小写）。
- * @return 后缀列表；文件选择框的过滤器、校验提示与 `classifyIconFile()` 共用这一份。
- * @note 供其它需要「选图标」的对话框复用，避免各自维护一份会漂移的后缀表。
- */
-QStringList imageSuffixes();
-
-/**
- * @brief 非图片、但 shell 能提取专属图标的后缀（不带点，小写）。
- * @return 后缀列表；过滤器、白名单与提示文案都从这一份派生。
- */
-QStringList shellIconSuffixes();
-
-/**
- * @brief 判定候选图标文件属于哪一类。
- * @param path 候选文件路径。
- * @return 分类结果；文件不存在或为空时返回 Rejected。
- * @note 判定顺序：先要求图片真能解码（QImageReader 读一帧），再按扩展名认 shell 图标源
- *       （IconLoader 对非图片走 QFileIconProvider，哪些类型有专属图标由 shell 决定，
- *       这里的白名单是「已知有独立图标」的类型，不是从 loader 复制的规则）。
- *       抽成自由函数是为了能在用例里覆盖三类分支。
- */
-IconFileKind classifyIconFile(const QString& path);
-
 /**
  * @brief 图标设置对话框。
  */
@@ -160,13 +127,12 @@ private:
      */
     void resetIcon();
 
-    render::SkinSpec m_skin;     ///< 当前皮肤（预览图标的描边色与 dock 一致）
-    win::IconLoader& m_loader;   ///< 图标解析器（不拥有）
-    core::DockItem m_item;       ///< 编辑中的条目副本
-    QLabel* m_preview{nullptr};  ///< 128px 图标预览
-    QLabel* m_name{nullptr};     ///< 只读显示名
-    QLineEdit* m_path{nullptr};  ///< 只读目标路径
-    QPoint m_dragOffset;         ///< 拖动时「光标 - 窗口左上角」的偏移
-    bool m_dragging{false};      ///< 是否正在拖动窗口
+    render::SkinSpec m_skin;      ///< 当前皮肤（预览图标的描边色与 dock 一致）
+    win::IconLoader& m_loader;    ///< 图标解析器（不拥有）
+    core::DockItem m_item;        ///< 编辑中的条目副本
+    QLabel* m_preview{nullptr};   ///< 128px 图标预览
+    QLabel* m_name{nullptr};      ///< 只读显示名
+    QLineEdit* m_path{nullptr};   ///< 只读目标路径
+    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui

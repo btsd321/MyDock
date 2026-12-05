@@ -24,11 +24,11 @@
 
 #include <QDialog>
 #include <QMetaType>
-#include <QPoint>
 #include <QString>
 
 #include "launcher/LaunchPadItem.hpp"
 #include "render/Skin.hpp"
+#include "ui/common/WindowDragMover.hpp"
 
 class QLabel;
 class QLineEdit;
@@ -151,7 +151,6 @@ private:
     QLineEdit* m_path{nullptr};      ///< 可编辑的目标路径
     QLabel* m_hint{nullptr};         ///< 校验失败时的红色提示行
     QPushButton* m_save{nullptr};    ///< 「保存」，目标非法时禁用
-    QPoint m_dragOffset;             ///< 拖动时「光标 - 窗口左上角」的偏移
-    bool m_dragging{false};          ///< 是否正在拖动窗口
+    WindowDragMover m_dragMover;     ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui

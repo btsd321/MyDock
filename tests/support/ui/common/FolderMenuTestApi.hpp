@@ -54,7 +54,7 @@ struct FolderMenuTestApi
     /// @brief 当前可见条目数。
     static qsizetype visibleCount(const FolderMenu& menu)
     {
-        return menu.visibleCount();
+        return menu.m_layout.visibleCount();
     }
 
     /// @brief 当前生效的「一次最多显示」设置值（已夹到 1–20）。
@@ -71,7 +71,7 @@ struct FolderMenuTestApi
      */
     static QRect entryRect(const FolderMenu& menu, qsizetype index)
     {
-        return menu.entryRect(index);
+        return menu.m_layout.entryRect(index);
     }
 
     /**
@@ -82,19 +82,19 @@ struct FolderMenuTestApi
      */
     static qint32 pillWidth(const FolderMenu& menu, qsizetype index)
     {
-        return menu.pillWidth(index);
+        return menu.m_layout.pillWidth(index);
     }
 
     /// @brief 名称药丸矩形（窗口坐标）。
     static QRect pillRect(const FolderMenu& menu, qsizetype index)
     {
-        return menu.pillRect(index);
+        return menu.m_layout.pillRect(index);
     }
 
     /// @brief 子图标矩形（窗口坐标）。
     static QRect iconRect(const FolderMenu& menu, qsizetype index)
     {
-        return menu.iconRect(index);
+        return menu.m_layout.iconRect(index);
     }
 
     /// @brief 名称药丸与图标之间的固定间距。
@@ -117,7 +117,7 @@ struct FolderMenuTestApi
     /// @brief 当前排列是否横向（左右 dock）。
     static bool isHorizontal(const FolderMenu& menu)
     {
-        return menu.isHorizontal();
+        return menu.m_layout.isHorizontal();
     }
 
     /// @brief 单行高度（逻辑像素）。
