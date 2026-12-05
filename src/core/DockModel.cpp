@@ -90,6 +90,15 @@ QString keyAutoStart()
     return QStringLiteral("autoStart");
 }
 
+/**
+ * @brief `settings.desktopIconsHidden` 的 JSON 键名。
+ * @return `desktopIconsHidden`。
+ */
+QString keyDesktopIconsHidden()
+{
+    return QStringLiteral("desktopIconsHidden");
+}
+
 QString keyEdge()
 {
     return QStringLiteral("edge");
@@ -487,6 +496,9 @@ bool DockModel::load(QString* error)
     // 缺键 / 类型不符时保持默认关闭：老配置里没有自启动项，不能凭猜测写注册表
     loadedSettings.autoStart =
         settingsObject.value(keyAutoStart()).toBool(loadedSettings.autoStart);
+    // 缺键 / 类型不符时保持默认「不隐藏」：老配置没有这个偏好，不能擅自隐藏用户图标
+    loadedSettings.desktopIconsHidden =
+        settingsObject.value(keyDesktopIconsHidden()).toBool(loadedSettings.desktopIconsHidden);
     const QString edgeStr = settingsObject.value(keyEdge()).toString();
     if (!edgeStr.isEmpty())
     {
@@ -605,6 +617,7 @@ bool DockModel::save(QString* error) const
     settingsObject.insert(keyAutoHide(), normalized.autoHide);
     settingsObject.insert(keyReserveWorkArea(), normalized.reserveWorkArea);
     settingsObject.insert(keyAutoStart(), normalized.autoStart);
+    settingsObject.insert(keyDesktopIconsHidden(), normalized.desktopIconsHidden);
     settingsObject.insert(keyEdge(), edgeToString(normalized.edge));
     settingsObject.insert(keySkin(), normalized.skin);
     settingsObject.insert(keyCornerRadius(), normalized.cornerRadius);

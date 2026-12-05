@@ -107,6 +107,7 @@ Qt 运行库与插件会自动部署到 `build\release\`，该目录可以整体
 | 右键 dock →「隐藏Dock」 | 立即隐藏并进入免打扰：光标贴边不再自动唤出，按 `Alt+D` 或再次启动程序恢复 |
 | 右键 dock →「Dock设置 → 快捷键」 | 页内直接改 7 个全局快捷键，并按原生绑定检测冲突、标红说明；可「恢复默认」或「全部清空」。打开设置窗口期间全局快捷键会临时注销（避免抢走正在录入的按键），关闭窗口后按新配置重新注册 |
 | `Alt+D` / `Alt+Q` / `Alt+W` / `Alt+I` / `Alt+T` | 显示/隐藏 dock / 打开 **或关闭** 启动台 / 全部小部件 / 桌面图标 / 打开 Dock 设置（可在设置里改键或清空） |
+| `Alt+I` 隐藏桌面图标 | 选择会记住：退出 / 注销时仍恢复图标（避免留下空桌面），下次启动 dock 再自动隐藏；如果运行期间从桌面右键菜单手动显示了图标，视为取消隐藏，下次启动不再隐藏 |
 | 自动隐藏时把光标移到停靠边的边缘 | 唤出 dock；停在那条边上不动会一直保持，离开边缘与 dock 后才自动收起（不会反复上滑） |
 
 ## 配置
@@ -120,6 +121,7 @@ Qt 运行库与插件会自动部署到 `build\release\`，该目录可以整体
     "autoHide": true,
     "reserveWorkArea": false,
     "autoStart": false,
+    "desktopIconsHidden": false,
     "edge": "bottom",
     "skin": "default",
     "cornerRadius": -1,
@@ -154,6 +156,7 @@ Qt 运行库与插件会自动部署到 `build\release\`，该目录可以整体
 | `autoHide` | `true` / `false` | 鼠标离开后滑出隐藏，默认 `true` |
 | `reserveWorkArea` | `true` / `false` | 通过 AppBar 预留工作区，最大化窗口不再压住 dock；只在 `autoHide` 为 `false` 时生效，默认 `false` |
 | `autoStart` | `true` / `false` | 是否随 Windows 登录启动，默认 `false`；按当前用户写注册表 Run 项 `my_dock`，见下「常见问题」 |
+| `desktopIconsHidden` | `true` / `false` | 上次 `Alt+I` 的选择：`true` 表示启动时重新隐藏桌面图标，默认 `false`；退出 / 注销仍会恢复图标，只有再次 `Alt+I` 或手动从资源管理器显示图标才清除 |
 | `edge` | `bottom` / `top` / `left` / `right` | 停靠边，默认 `bottom` |
 | `skin` | 皮肤标识 | 当前皮肤，默认 `default`；见下文「皮肤」 |
 | `cornerRadius` | `-1` 或 0–48 | 圆角覆盖（逻辑像素），`-1` 表示跟随皮肤 |
