@@ -66,8 +66,8 @@ add_library(my_dock_ui STATIC
     dialogs/IconPickerDialog.hpp
     dialogs/IconSettingsDialog.cpp
     dialogs/IconSettingsDialog.hpp
-    common/EmptyState.cpp
-    common/EmptyState.hpp
+    dialogs/EmptyState.cpp
+    dialogs/EmptyState.hpp
     common/PageHeader.cpp
     common/PageHeader.hpp
     common/SegmentedControl.cpp
@@ -78,6 +78,8 @@ add_library(my_dock_ui STATIC
     common/FrameTimingProbe.hpp
     common/FolderMenu.cpp
     common/FolderMenu.hpp
+    common/IconFile.cpp
+    common/IconFile.hpp
     common/IconWarmCache.cpp
     common/IconWarmCache.hpp
     common/MagnifyAnimator.cpp
@@ -90,6 +92,8 @@ add_library(my_dock_ui STATIC
     common/PanelDialog.hpp
     common/UrlDropHandler.cpp
     common/UrlDropHandler.hpp
+    common/WindowDragMover.cpp
+    common/WindowDragMover.hpp
 )
 
 target_include_directories(my_dock_ui PUBLIC

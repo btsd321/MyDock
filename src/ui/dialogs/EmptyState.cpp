@@ -7,7 +7,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-#include "ui/common/EmptyState.hpp"
+#include "ui/dialogs/EmptyState.hpp"
 #include "ui/common/UiStyle.hpp"
 
 namespace my_dock::ui

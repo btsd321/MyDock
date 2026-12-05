@@ -26,6 +26,7 @@
 #include "render/Skin.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
+#include "ui/common/WindowDragMover.hpp"
 #include "ui/dialogs/IconPickerDialog.hpp"
 
 namespace my_dock::ui
@@ -338,11 +339,8 @@ void IconPickerDialog::mousePressEvent(QMouseEvent* event)
     // 不消费按下事件，会冒泡到这里，必须用 childAt() 确认命中的就是 panel
     QWidget* hit = childAt(event->position().toPoint());
     const bool onPanel = hit != nullptr && hit->objectName() == QStringLiteral("panel");
-    if (event->button() == Qt::LeftButton && onPanel)
+    if (m_dragMover.press(this, event, onPanel))
     {
-        m_dragging = true;
-        m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
-        event->accept();
         return;
     }
     QDialog::mousePressEvent(event);
@@ -350,10 +348,8 @@ void IconPickerDialog::mousePressEvent(QMouseEvent* event)
 
 void IconPickerDialog::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_dragging && (event->buttons() & Qt::LeftButton))
+    if (m_dragMover.move(this, event))
     {
-        move(event->globalPosition().toPoint() - m_dragOffset);
-        event->accept();
         return;
     }
     QDialog::mouseMoveEvent(event);
@@ -361,11 +357,7 @@ void IconPickerDialog::mouseMoveEvent(QMouseEvent* event)
 
 void IconPickerDialog::mouseReleaseEvent(QMouseEvent* event)
 {
-    // 只响应左键释放：拖动中再按一下右键，它的 release 不该结束拖动
-    if (event->button() == Qt::LeftButton)
-    {
-        m_dragging = false;
-    }
+    m_dragMover.release(event);
     QDialog::mouseReleaseEvent(event);
 }
 

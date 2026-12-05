@@ -40,7 +40,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PageHeader.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/SegmentedControl.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/common/EmptyState.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dialogs/EmptyState.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/AppCenterDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/win/input/StartMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconSettingsDialog.cpp
@@ -64,6 +64,8 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/ShellIcons.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/ThumbnailView.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/IconFile.cpp
                # ThumbnailView 的悬停放大走统一动画器：本目标不链 my_dock_ui，
                # 必须自己重编 MagnifyAnimator.cpp（也是 MYDOCK_TESTING 版本）
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp

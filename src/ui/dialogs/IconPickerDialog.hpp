@@ -28,6 +28,8 @@
 #include <QString>
 #include <QtGlobal>
 
+#include "ui/common/WindowDragMover.hpp"
+
 class QEvent;
 class QGridLayout;
 class QLabel;
@@ -172,8 +174,7 @@ private:
     QPushButton* m_acceptButton{nullptr};  ///< 「确定」，没有选中项时禁用
     qint32 m_columns{1};                   ///< 每行列数，至少 1
     bool m_placed{false};                  ///< 是否已经按父窗口定位过一次
-    bool m_dragging{false};                ///< 是否正在拖动窗口
-    QPoint m_dragOffset;                   ///< 拖动起点相对窗口左上角的偏移
+    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
     qint32 m_selected{-1};                 ///< 当前选中下标，-1 表示未选
 };
 }  // namespace my_dock::ui

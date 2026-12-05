@@ -22,10 +22,11 @@
 
 #include "core/PathText.hpp"
 #include "launcher/LaunchPadModel.hpp"
-#include "ui/common/EmptyState.hpp"
+#include "ui/dialogs/EmptyState.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PageHeader.hpp"
 #include "ui/common/UiStyle.hpp"
+#include "ui/common/WindowDragMover.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "win/shell/Shortcut.hpp"
 
@@ -267,12 +268,9 @@ AppCenterDialog::AppCenterDialog(const render::SkinSpec& skin, QWidget* parent)
 
 void AppCenterDialog::mousePressEvent(QMouseEvent* event)
 {
-    // 无标题栏：左键按在面板空白处即开始拖整窗；按钮 / 列表自己会消费掉按下事件
-    if (event->button() == Qt::LeftButton)
+    // 无边框窗口没有系统标题栏可拖：按在面板空白处即拖动整窗，子控件自己消费的事件不受影响
+    if (m_dragMover.press(this, event))
     {
-        m_dragging = true;
-        m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
-        event->accept();
         return;
     }
     QDialog::mousePressEvent(event);
@@ -280,10 +278,8 @@ void AppCenterDialog::mousePressEvent(QMouseEvent* event)
 
 void AppCenterDialog::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_dragging && (event->buttons() & Qt::LeftButton) != 0)
+    if (m_dragMover.move(this, event))
     {
-        move(event->globalPosition().toPoint() - m_dragOffset);
-        event->accept();
         return;
     }
     QDialog::mouseMoveEvent(event);
@@ -291,10 +287,7 @@ void AppCenterDialog::mouseMoveEvent(QMouseEvent* event)
 
 void AppCenterDialog::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton)
-    {
-        m_dragging = false;
-    }
+    m_dragMover.release(event);
     QDialog::mouseReleaseEvent(event);
 }
 

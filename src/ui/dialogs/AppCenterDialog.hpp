@@ -19,6 +19,7 @@
 #include <QList>
 #include <QPoint>
 
+#include "ui/common/WindowDragMover.hpp"
 #include "core/DockItem.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
@@ -132,8 +133,7 @@ private:
     void addBuiltin(const QString& name, core::ItemClass itemClass, const QString& target,
                     const QString& iconResource);
 
-    bool m_dragging{false};                         ///< 是否正在拖动窗口
-    QPoint m_dragOffset;                            ///< 拖动起点相对窗口左上角的偏移
+    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
     UiStyle m_style;                                ///< 由皮肤派生的窗口令牌
     QList<PageHeader*> m_headers;                   ///< 各页页头，换肤时统一刷新
     EmptyState* m_systemEmpty{nullptr};             ///< 系统应用无结果时的空态
