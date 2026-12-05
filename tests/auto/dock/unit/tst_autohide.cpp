@@ -25,6 +25,7 @@ private slots:
     void shouldReveal_top_insideTriggerStrip();
     void shouldReveal_left_insideTriggerStrip();
     void shouldReveal_right_insideTriggerStrip();
+    void shouldReveal_blockedWhenFullscreenAppFocused();
     void revealZone_matchesShouldRevealOnAllEdges();
     void keepAliveZone_coversDockAndStripOnly();
     void keepAliveZone_bottomDockAboveTaskbar_keepsStripAlive();
@@ -162,6 +163,19 @@ void AutoHideTest::shouldReveal_right_insideTriggerStrip()
     QVERIFY(my_dock::dock::AutoHide::shouldReveal(QPoint(2559, 500), screen, Qt::RightEdge));
     QVERIFY(my_dock::dock::AutoHide::shouldReveal(QPoint(2557, 500), screen, Qt::RightEdge));
     QVERIFY(!my_dock::dock::AutoHide::shouldReveal(QPoint(2556, 500), screen, Qt::RightEdge));
+}
+
+void AutoHideTest::shouldReveal_blockedWhenFullscreenAppFocused()
+{
+    const QRect screen(0, 0, 2560, 1440);
+    // 光标落在唤出条带里，但前台是铺满屏幕的应用（游戏 / 全屏视频）：不自动唤出
+    QVERIFY(
+        !my_dock::dock::AutoHide::shouldReveal(QPoint(100, 1439), screen, Qt::BottomEdge, true));
+    QVERIFY(!my_dock::dock::AutoHide::shouldReveal(QPoint(2559, 500), screen, Qt::RightEdge, true));
+    // 前台不再是全屏应用后恢复唤出，显式传 false 与用默认参数等价
+    QVERIFY(
+        my_dock::dock::AutoHide::shouldReveal(QPoint(100, 1439), screen, Qt::BottomEdge, false));
+    QVERIFY(my_dock::dock::AutoHide::shouldReveal(QPoint(100, 1439), screen, Qt::BottomEdge));
 }
 
 void AutoHideTest::revealZone_matchesShouldRevealOnAllEdges()

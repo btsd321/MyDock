@@ -88,8 +88,14 @@ QRect AutoHide::revealZone(const QRect& screenArea, Qt::Edge edge)
     }
 }
 
-bool AutoHide::shouldReveal(const QPoint& cursor, const QRect& screenArea, Qt::Edge edge)
+bool AutoHide::shouldReveal(const QPoint& cursor, const QRect& screenArea, Qt::Edge edge,
+                            bool fullscreenAppFocused)
 {
+    // 前台全屏应用聚焦时不自动唤出：dock 置顶，滑出会盖住游戏 / 视频画面
+    if (fullscreenAppFocused)
+    {
+        return false;
+    }
     return revealZone(screenArea, edge).contains(cursor);
 }
 

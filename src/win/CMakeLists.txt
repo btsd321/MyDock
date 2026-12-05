@@ -63,6 +63,8 @@ add_library(my_dock_win STATIC
     shell/DesktopIconsGuard.hpp
     system/DesktopWallpaper.cpp
     system/DesktopWallpaper.hpp
+    system/ForegroundScreen.cpp
+    system/ForegroundScreen.hpp
     input/GlobalHotkey.cpp
     input/GlobalHotkey.hpp
     shell/IconLoader.cpp
