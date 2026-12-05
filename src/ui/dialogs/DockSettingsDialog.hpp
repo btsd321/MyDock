@@ -30,11 +30,11 @@
 #include <QPoint>
 #include <functional>
 
-#include "ui/common/WindowDragMover.hpp"
 #include "core/DockSettings.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinManager.hpp"
 #include "ui/common/UiStyle.hpp"
+#include "ui/common/WindowDragMover.hpp"
 
 class QCheckBox;
 class QComboBox;
@@ -265,6 +265,6 @@ private:
     QLabel* m_hotkeyConflictLabel{nullptr};  ///< 快捷键页冲突提示，无内容时隐藏
     QCheckBox* m_autoStartBox{nullptr};      ///< 「行为」页的开机自启动开关
     QLabel* m_autoStartErrorLabel{nullptr};  ///< 自启动写入失败提示，无内容时隐藏
-    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
+    WindowDragMover m_dragMover;             ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui

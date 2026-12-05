@@ -33,9 +33,9 @@
 #include <QPoint>
 #include <QString>
 
-#include "ui/common/WindowDragMover.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
+#include "ui/common/WindowDragMover.hpp"
 
 class QCheckBox;
 class QFrame;
@@ -331,9 +331,9 @@ private:
     QPoint m_dockedPos;                                    ///< 滑入到位后的窗口位置
     bool m_docked{false};                                  ///< 是否已经算过 m_dockedPos
     WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
-    bool m_applying{false};     ///< 是否正在把设置回填到控件（期间忽略控件信号）
-    bool m_placed{false};       ///< 是否已定位过（滑入逻辑会自己置 true）
-    qint32 m_statusSource{-1};  ///< 上次刷新缩略图时的来源；-1 表示还没刷过
-    render::SkinSpec m_skin;    ///< 当前皮肤（换肤时重建整份样式表）
+    bool m_applying{false};       ///< 是否正在把设置回填到控件（期间忽略控件信号）
+    bool m_placed{false};         ///< 是否已定位过（滑入逻辑会自己置 true）
+    qint32 m_statusSource{-1};    ///< 上次刷新缩略图时的来源；-1 表示还没刷过
+    render::SkinSpec m_skin;      ///< 当前皮肤（换肤时重建整份样式表）
 };
 }  // namespace my_dock::ui

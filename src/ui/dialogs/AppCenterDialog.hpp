@@ -19,11 +19,11 @@
 #include <QList>
 #include <QPoint>
 
-#include "ui/common/WindowDragMover.hpp"
 #include "core/DockItem.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/UiStyle.hpp"
+#include "ui/common/WindowDragMover.hpp"
 #include "win/shell/IconLoader.hpp"
 
 class QLineEdit;
@@ -133,7 +133,7 @@ private:
     void addBuiltin(const QString& name, core::ItemClass itemClass, const QString& target,
                     const QString& iconResource);
 
-    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
+    WindowDragMover m_dragMover;                    ///< 无边框窗口拖动（ui/common/WindowDragMover）
     UiStyle m_style;                                ///< 由皮肤派生的窗口令牌
     QList<PageHeader*> m_headers;                   ///< 各页页头，换肤时统一刷新
     EmptyState* m_systemEmpty{nullptr};             ///< 系统应用无结果时的空态
