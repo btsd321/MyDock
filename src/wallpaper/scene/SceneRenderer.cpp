@@ -35,6 +35,7 @@
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/EffectChain.hpp"
+#include "wallpaper/scene/SceneAssetSource.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaper/scene/ShaderSource.hpp"
@@ -68,55 +69,6 @@ void setError(QString* error, const QString& message)
     {
         *error = message;
     }
-}
-
-/**
- * @brief 在根目录内解析一个相对路径。
- * @param root 根目录（绝对路径）；空串表示没有该根。
- * @param relative 资源引用的相对路径（来自不可信的场景文件）。
- * @return 绝对路径；根为空、引用为绝对路径或规范化后越出根目录时返回空串。
- * @note 包含检查按大小写敏感比较：规范化后 `joined` 的前缀就是 `base` 本身，与文件系统是否
- *       大小写敏感无关；大小写不敏感的比较会把 `/tmp/root` 之外的 `/tmp/ROOT/secret` 也放过。
- */
-QString resolveInside(const QString& root, const QString& relative)
-{
-    if (root.isEmpty() || relative.isEmpty() || QDir::isAbsolutePath(relative) ||
-        relative.contains(QLatin1Char(':')))
-    {
-        return {};
-    }
-    const QString base = QDir::cleanPath(QDir(root).absolutePath());
-    const QString joined = QDir::cleanPath(base + QLatin1Char('/') + relative);
-    if (!joined.startsWith(base + QLatin1Char('/')))
-    {
-        return {};
-    }
-    return joined;
-}
-
-/**
- * @brief 读一个文件（带大小上限）。
- * @param path 绝对路径。
- * @return 内容；不存在、不是普通文件、超过 `kMaxPkgEntryBytes` 或读失败返回 nullopt。
- */
-std::optional<QByteArray> readLimitedFile(const QString& path)
-{
-    const QFileInfo info(path);
-    if (path.isEmpty() || !info.isFile() || info.size() > format::kMaxPkgEntryBytes)
-    {
-        return std::nullopt;
-    }
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        return std::nullopt;
-    }
-    QByteArray bytes = file.readAll();
-    if (bytes.size() != info.size())
-    {
-        return std::nullopt;
-    }
-    return bytes;
 }
 
 /**
@@ -414,10 +366,9 @@ void writeUniform(const rhi::ShaderProgram& program, const QString& name, const 
  */
 struct SceneRenderer::Impl
 {
-    rhi::RenderDevicePtr device;                             ///< 渲染设备（最后析构）
-    std::unique_ptr<format::PkgArchive> archive;             ///< scene.pkg；松散目录为空
-    SceneSource source;                                      ///< 场景来源
-    SceneGraph graph;                                        ///< 场景图
+    rhi::RenderDevicePtr device;      ///< 渲染设备（最后析构）
+    detail::SceneAssetSource assets;  ///< 资源读取（scene.pkg / 项目目录 / WE assets）
+    SceneGraph graph;                 ///< 场景图
     QHash<QString, std::shared_ptr<TextureAsset>> textures;  ///< 纹理路径 → 资源
     QList<PreparedLayer> layers;                             ///< 绘制图层
     QHash<qint32, rhi::ShaderProgram> programs;              ///< 混合模式 → 着色器程序
@@ -437,38 +388,6 @@ struct SceneRenderer::Impl
     rhi::ScopedHandle<PipelineHandle> copyPipeline;         ///< 拷贝管线（不混合）
     std::map<EffectTargetKey, PooledTarget> effectTargets;  ///< effect 中间目标池（乒乓目标与 FBO）
     qsizetype effectTargetBytes{0};  ///< 目标池占用的字节数（上限 `kMaxEffectTargetBytes`）
-
-    /**
-     * @brief 按「scene.pkg → 项目目录 → WE assets」读一个资源。
-     * @param path 资源相对路径。
-     * @return 内容；都找不到返回 nullopt。
-     */
-    std::optional<QByteArray> readAsset(const QString& path) const
-    {
-        if (path.isEmpty())
-        {
-            return std::nullopt;
-        }
-        if (archive)
-        {
-            if (archive->find(path).has_value())
-            {
-                QString error;
-                std::optional<QByteArray> bytes = archive->read(path, &error);
-                if (bytes.has_value())
-                {
-                    return bytes;
-                }
-                qCWarning(lcSceneRenderer).noquote() << "读包内资源失败" << path << error;
-            }
-        }
-        if (std::optional<QByteArray> bytes =
-                readLimitedFile(resolveInside(source.projectDir, path)))
-        {
-            return bytes;
-        }
-        return readLimitedFile(resolveInside(source.weAssetsDir, path));
-    }
 
     /**
      * @brief 上传一张 RGBA8 / 块压缩图像。
@@ -707,7 +626,7 @@ struct SceneRenderer::Impl
         {
             return found->get();
         }
-        const std::optional<QByteArray> bytes = readAsset(path);
+        const std::optional<QByteArray> bytes = assets.read(path);
         if (!bytes.has_value())
         {
             setError(error, QStringLiteral("纹理缺失：%1").arg(path));
@@ -866,7 +785,7 @@ struct SceneRenderer::Impl
         }
         const AssetReader reader = [this](const QString& path)
         {
-            return readAsset(path);
+            return assets.read(path);
         };
         qint32 planned = 0;
         for (const format::SceneEffect& effect : std::as_const(prepared.layer.effects))
@@ -1232,26 +1151,16 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
 {
     close();
     auto impl = std::make_unique<Impl>();
-    impl->source = source;
-
-    if (!source.pkgPath.isEmpty())
+    // 资源读取器负责 scene.pkg 与三种来源的定位；失败原因由它写回 error
+    if (!impl->assets.open(source, error))
     {
-        impl->archive = format::PkgArchive::open(source.pkgPath, error);
-        if (!impl->archive)
-        {
-            return false;
-        }
-    }
-    else if (source.projectDir.isEmpty())
-    {
-        setError(error, QStringLiteral("场景来源既没有 scene.pkg 也没有项目目录"));
         return false;
     }
 
     // 场景主文件名取 project.json 的 file；缺失或不是 json 时用 scene.json
     QString sceneFile = kDefaultSceneFile;
     if (const std::optional<QByteArray> projectBytes =
-            readLimitedFile(resolveInside(source.projectDir, QStringLiteral("project.json"))))
+            impl->assets.read(QStringLiteral("project.json")))
     {
         const std::optional<wallpaper::source::WallpaperProject> project =
             wallpaper::source::parseWallpaperProject(*projectBytes, nullptr);
@@ -1261,10 +1170,10 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
             sceneFile = project->file;
         }
     }
-    std::optional<QByteArray> sceneBytes = impl->readAsset(sceneFile);
+    std::optional<QByteArray> sceneBytes = impl->assets.read(sceneFile);
     if (!sceneBytes.has_value() && sceneFile != kDefaultSceneFile)
     {
-        sceneBytes = impl->readAsset(kDefaultSceneFile);
+        sceneBytes = impl->assets.read(kDefaultSceneFile);
     }
     if (!sceneBytes.has_value())
     {
@@ -1282,7 +1191,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
     impl->graph = buildSceneGraph(*document,
                                   [reader](const QString& path)
                                   {
-                                      return reader->readAsset(path);
+                                      return reader->assets.read(path);
                                   });
     if (impl->graph.layers.isEmpty())
     {
