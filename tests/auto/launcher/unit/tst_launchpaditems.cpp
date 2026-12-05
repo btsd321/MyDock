@@ -399,6 +399,11 @@ private slots:
     void moveItemToSlot_swapsOccupiedSlot();
 
     /**
+     * @brief 放到空白槽位：只挪被拖条目，其它条目的槽位保持不变（原格留空）。
+     */
+    void moveItemToSlot_blankTargetKeepsOtherSlots();
+
+    /**
      * @brief addItemAtFirstFreeSlot 填最小的空槽位，而不是接在最大槽位之后。
      */
     void addItemAtFirstFreeSlot_fillsSmallestGap();
@@ -1297,13 +1302,15 @@ void LaunchPadItemsTest::addItemAtFirstFreeSlot_fillsSmallestGap()
         item.target = QStringLiteral("C:/%1.exe").arg(index);
         QVERIFY(items.addItem(item));
     }
-    // 把 B 拖到第 4 格：A(0) C(1) B(3)，槽位 2 空着——启动台允许中间留空
+    // 把 B(1) 拖到第 4 格：A(0) C(2) B(3)，槽位 1 空着。空白落点只挪被拖条目，
+    // C 的槽位必须保持 2——旧实现会把它前移一格（2→1），空白格之后的图标整体错位。
     QVERIFY(items.moveItemToSlot(1, 3));
     QCOMPARE(items.items().at(1).name, QStringLiteral("C"));
+    QCOMPARE(items.items().at(1).order, static_cast<qint32>(2));
     QCOMPARE(items.items().at(2).name, QStringLiteral("B"));
     QCOMPARE(items.items().at(2).order, static_cast<qint32>(3));
 
-    // 新条目必须落进那个空格子（槽位 2），不是接在最大槽位 3 之后
+    // 新条目必须落进那个空格子（槽位 1），不是接在最大槽位 3 之后
     LaunchPadItem dropped;
     dropped.name = QStringLiteral("D");
     dropped.target = QStringLiteral("C:/dropped.exe");
@@ -1312,13 +1319,13 @@ void LaunchPadItemsTest::addItemAtFirstFreeSlot_fillsSmallestGap()
     const QList<LaunchPadItem> stored = items.items();
     QCOMPARE(stored.size(), static_cast<qsizetype>(4));
     QCOMPARE(stored.at(0).name, QStringLiteral("A"));
-    QCOMPARE(stored.at(1).name, QStringLiteral("C"));
-    QCOMPARE(stored.at(2).name, QStringLiteral("D"));
+    QCOMPARE(stored.at(1).name, QStringLiteral("D"));
+    QCOMPARE(stored.at(2).name, QStringLiteral("C"));
     QCOMPARE(stored.at(3).name, QStringLiteral("B"));
-    QCOMPARE(stored.at(2).order, static_cast<qint32>(2));
-    QCOMPARE(items.entries().at(2).slot, static_cast<qint32>(2));
+    QCOMPARE(stored.at(1).order, static_cast<qint32>(1));
+    QCOMPARE(items.entries().at(1).slot, static_cast<qint32>(1));
 
-    // 对照：addItem 仍然排在最大槽位之后（槽位 2 已经被占时它跳到 4），口径不能被改掉
+    // 对照：addItem 仍然排在最大槽位之后（槽位 1 已经被占时它跳到 4），口径不能被改掉
     LaunchPadItem appended;
     appended.name = QStringLiteral("E");
     appended.target = QStringLiteral("C:/appended.exe");
@@ -1366,6 +1373,46 @@ void LaunchPadItemsTest::moveItemToSlot_swapsOccupiedSlot()
     QCOMPARE(orderOf(QStringLiteral("A")), static_cast<qint32>(2));
     QCOMPARE(orderOf(QStringLiteral("B")), static_cast<qint32>(0));
     QCOMPARE(orderOf(QStringLiteral("C")), static_cast<qint32>(1));
+}
+
+void LaunchPadItemsTest::moveItemToSlot_blankTargetKeepsOtherSlots()
+{
+    my_dock::launcher::LaunchPadItems items;
+    auto makeItem = [](const QString& id, const QString& name, qint32 order)
+    {
+        my_dock::launcher::LaunchPadItem item;
+        item.id = id;
+        item.name = name;
+        item.target = QStringLiteral("C:/%1.exe").arg(name);
+        item.order = order;
+        return item;
+    };
+    // 故意留两个空洞：A(0) B(2) C(5)
+    items.setItems({makeItem(QStringLiteral("blank001"), QStringLiteral("A"), 0),
+                    makeItem(QStringLiteral("blank002"), QStringLiteral("B"), 2),
+                    makeItem(QStringLiteral("blank003"), QStringLiteral("C"), 5)});
+
+    // 最后一个图标 C(5) 拖到前面的空白槽位 1：只挪 C，A/B 的槽位不变，原格 5 留空
+    QVERIFY(items.moveItemToSlot(2, 1));
+    QList<my_dock::launcher::LaunchPadItem> stored = items.items();
+    QCOMPARE(stored.size(), static_cast<qsizetype>(3));
+    QCOMPARE(stored.at(0).name, QStringLiteral("A"));
+    QCOMPARE(stored.at(1).name, QStringLiteral("C"));
+    QCOMPARE(stored.at(2).name, QStringLiteral("B"));
+    QCOMPARE(stored.at(0).order, static_cast<qint32>(0));
+    QCOMPARE(stored.at(1).order, static_cast<qint32>(1));
+    QCOMPARE(stored.at(2).order, static_cast<qint32>(2));
+
+    // 把最前面的 A 往后拖到空白槽位 4：同样只挪被拖的 A，C/B 不动
+    QVERIFY(items.moveItemToSlot(0, 4));
+    stored = items.items();
+    QCOMPARE(stored.size(), static_cast<qsizetype>(3));
+    QCOMPARE(stored.at(0).name, QStringLiteral("C"));
+    QCOMPARE(stored.at(1).name, QStringLiteral("B"));
+    QCOMPARE(stored.at(2).name, QStringLiteral("A"));
+    QCOMPARE(stored.at(0).order, static_cast<qint32>(1));
+    QCOMPARE(stored.at(1).order, static_cast<qint32>(2));
+    QCOMPARE(stored.at(2).order, static_cast<qint32>(4));
 }
 QTEST_GUILESS_MAIN(LaunchPadItemsTest)
 
