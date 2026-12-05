@@ -43,6 +43,7 @@
 
 #include "fakes/FakeWidgetHost.hpp"
 #include "widgets/host/WidgetHostSupervisor.hpp"
+#include "widgets/host/WidgetHostSupervisorTestApi.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
@@ -52,6 +53,7 @@ using my_dock::test::FakeHostMode;
 using my_dock::test::fakeHostModeName;
 using my_dock::widgets::tokenEnvironmentVariable;
 using my_dock::widgets::WidgetHostSupervisor;
+using my_dock::widgets::WidgetHostSupervisorTestApi;
 
 namespace
 {
@@ -152,7 +154,7 @@ void Fixture::build(FakeHostMode mode, qint32 budgetCount)
     options.crashBudgetWindowMs = kTestBudgetWindowMs;
     options.crashBudgetCount = budgetCount;
 
-    supervisor = std::make_unique<WidgetHostSupervisor>(options);
+    supervisor = WidgetHostSupervisorTestApi::create(options);
     // 用 lambda 计数而不是 QSignalSpy：枚举参数走 QVariant 取值的写法既脆弱又难读
     QObject::connect(supervisor.get(), &WidgetHostSupervisor::hostReady, supervisor.get(),
                      [this](qint32, QStringList)

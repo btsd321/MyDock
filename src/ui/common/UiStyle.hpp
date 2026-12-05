@@ -5,7 +5,7 @@
  * @details
  * 对话框与面板不参与 dock 的三段式背景绘制，但必须和 dock 同屏协调。这里把
  * `SkinSpec` 折算成一组语义化令牌（surface 0/1/2、border、text、textDim、accent），
- * 再叠加固定的圆角 / 间距 / 字号刻度，供 `PageHeader`、`SettingCard`、
+ * 再叠加固定的圆角 / 间距 / 字号刻度，供 `PageHeader`、
  * `SegmentedControl`、`EmptyState` 共用。
  *
  * @note 颜色一律走 `render::blendedOpacity()`，与 `MenuTheme` 同一口径：换肤或改

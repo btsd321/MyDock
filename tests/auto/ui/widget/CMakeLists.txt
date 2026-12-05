@@ -207,6 +207,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackground.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuActionIcons.cpp
@@ -292,6 +295,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackground.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
@@ -328,6 +334,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackground.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
@@ -372,6 +381,8 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
     LIBS    my_dock_ui
             Qt6::Widgets
+    # 解码次数观察接口在 tests/support/ui/common/MenuActionIconsTestApi.hpp
+    INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB OFF
