@@ -740,8 +740,8 @@ bool DockWindow::fullscreenAppFocused() const
         return false;
     }
     const qreal ratio = screen != nullptr ? screen->devicePixelRatio() : 1.0;
-    return win::foregroundCoversScreen(area, ratio,
-                                       static_cast<quintptr>(QGuiApplication::applicationPid()));
+    return win::foregroundIsFullscreenApp(area, ratio,
+                                          static_cast<quintptr>(QGuiApplication::applicationPid()));
 }
 
 void DockWindow::applyFrameRate(qint32 fps)

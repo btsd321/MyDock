@@ -74,7 +74,8 @@ public:
      * @param cursor     全局光标坐标。
      * @param screenArea 屏幕的物理边界（`QScreen::geometry()`，不是可用区域）。
      * @param edge       dock 停靠的屏幕边。
-     * @param fullscreenAppFocused 前台是否有铺满该屏的应用（游戏 / 全屏视频 / 幻灯片）。
+     * @param fullscreenAppFocused 前台是否有铺满该屏的全屏应用（游戏 / 全屏视频 / 幻灯片；
+     *                            普通最大化窗口不算）。
      * @return 光标位于停靠边 kPeekPx 条带内、且前台不是全屏应用时返回 true。
      * @note dock 是置顶窗口：前台全屏应用聚焦时自动滑出会直接盖在对方画面上，因此不唤出；
      *       热键 / 菜单等显式唤出不经过本函数，仍然可用。
