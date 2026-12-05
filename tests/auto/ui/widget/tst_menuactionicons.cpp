@@ -15,6 +15,7 @@
 #include <QtTest>
 
 #include "ui/common/MenuActionIcons.hpp"
+#include "ui/common/MenuActionIconsTestApi.hpp"
 #include "ui/common/MenuTheme.hpp"
 
 namespace
@@ -90,9 +91,9 @@ void MenuActionIconsTest::repeatedLookupIsStable()
     {
         const QIcon first = my_dock::ui::menuIcon(action);
         // 基线取在「第一次查完之后」：单独跑本用例时首查是 miss，取全局基线会误判
-        const qsizetype afterFirst = my_dock::ui::decodeCountForTesting();
+        const qsizetype afterFirst = my_dock::ui::MenuActionIconsTestApi::decodeCount();
         const QIcon second = my_dock::ui::menuIcon(action);
-        QCOMPARE(my_dock::ui::decodeCountForTesting(), afterFirst);
+        QCOMPARE(my_dock::ui::MenuActionIconsTestApi::decodeCount(), afterFirst);
         // QIcon 是隐式共享的：缓存命中时两次取到的是同一份数据
         QVERIFY2(first.cacheKey() == second.cacheKey(),
                  qPrintable(QStringLiteral("menu icon lookup not cached for action ") +

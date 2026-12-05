@@ -28,6 +28,7 @@
 #include <QString>
 
 #include "win/system/WindowBackdrop.hpp"
+#include "win/system/WindowCompositionAttribute.hpp"
 
 // clang-format off
 // windows.h 必须先于 dwmapi.h，且不能被 clang-format 重排
@@ -47,6 +48,9 @@ Q_LOGGING_CATEGORY(lcWindowBackdrop, "mydock.win")
 
 namespace
 {
+using detail::AccentState;
+using detail::setAccentPolicy;
+
 /// 亚克力能力门槛：Windows 11 22H2 的 build 号，`DWMWA_SYSTEMBACKDROP_TYPE` 从此版生效。
 constexpr qint32 kWin11_22H2Build = 22621;
 
@@ -65,77 +69,6 @@ constexpr DWORD kDwmsbtNone = 1;
 /// 必须给非零 alpha：GradientColor 全透明时 Win10 1803+ 与 Win11 会接受策略并返回成功，
 /// 但既不模糊也不叠色，看起来就是完全没有效果。
 constexpr DWORD kAcrylicGradientColor = 0x99101010;
-
-/**
- * @brief `SetWindowCompositionAttribute` 使用的窗口属性编号。
- * @note 该枚举未在 SDK 中导出，取值来自 Windows 内部实现（AccentPolicy = 19）。
- */
-enum class WindowCompositionAttribute : DWORD
-{
-    AccentPolicy = 19,  ///< 强调 / 模糊策略
-};
-
-/**
- * @brief 强调策略状态。
- */
-enum class AccentState : DWORD
-{
-    Normal = 1,                   ///< 普通窗口，不加模糊（内部名称 ACCENT_NORMAL / GRADIENT）
-    EnableBlurBehind = 3,         ///< 模糊（Win10 1803 之前的通用路径）
-    EnableAcrylicBlurBehind = 4,  ///< 亚克力（Win10 1803+）
-};
-
-/**
- * @brief 强调策略参数，字段布局必须与系统实现一致。
- */
-struct AccentPolicy
-{
-    AccentState state{AccentState::Normal};  ///< 策略状态
-    DWORD flags{0};                          ///< 策略标志位
-    DWORD gradientColor{0};                  ///< 渐变 / 亚克力底色（ABGR）
-    DWORD animationId{0};                    ///< 动画标识，未使用
-};
-
-/**
- * @brief `SetWindowCompositionAttribute` 的参数结构。
- */
-struct WindowCompositionAttributeData
-{
-    WindowCompositionAttribute attribute{WindowCompositionAttribute::AccentPolicy};  ///< 属性编号
-    void* data{nullptr};                                                             ///< 属性数据
-    SIZE_T sizeOfData{0};                                                            ///< 数据字节数
-};
-
-/**
- * @brief `SetWindowCompositionAttribute` 的函数原型。
- */
-using SetWindowCompositionAttributeFn = BOOL(WINAPI*)(HWND, WindowCompositionAttributeData*);
-
-/**
- * @brief 解析 `SetWindowCompositionAttribute`，失败返回 nullptr。
- * @return 函数指针；系统不提供该 API 时返回 nullptr。
- * @note 结果缓存在函数内静态变量里，只查一次 user32.dll 导出表。
- */
-SetWindowCompositionAttributeFn resolveSetWindowCompositionAttribute()
-{
-    static const SetWindowCompositionAttributeFn cached = []() -> SetWindowCompositionAttributeFn
-    {
-        const HMODULE module = ::GetModuleHandleW(L"user32.dll");
-        if (module == nullptr)
-        {
-            return nullptr;
-        }
-        const FARPROC procedure = ::GetProcAddress(module, "SetWindowCompositionAttribute");
-        if (procedure == nullptr)
-        {
-            return nullptr;
-        }
-        // 两步转换：FARPROC 直接转函数指针会触发 MSVC C4191，/W4 + /WX 下视为错误
-        return reinterpret_cast<SetWindowCompositionAttributeFn>(
-            reinterpret_cast<void*>(procedure));
-    }();
-    return cached;
-}
 
 /**
  * @brief 判断当前系统是否已经支持 DWM 系统背景属性。
@@ -174,33 +107,6 @@ bool setDwmBackdrop(HWND hwnd, DWORD backdropType)
     const HRESULT result = ::DwmSetWindowAttribute(hwnd, kDwmwaSystemBackdropType, &backdropType,
                                                    static_cast<DWORD>(sizeof(backdropType)));
     return SUCCEEDED(result);
-}
-
-/**
- * @brief 通过 `SetWindowCompositionAttribute` 设置强调策略。
- * @param hwnd 目标窗口句柄。
- * @param state 强调策略状态。
- * @param gradientColor 渐变 / 亚克力底色（AABBGGRR），普通窗口与普通模糊传 0。
- * @return 系统接受设置返回 true；系统不提供该 API 时返回 false。
- */
-bool setAccentPolicy(HWND hwnd, AccentState state, DWORD gradientColor)
-{
-    const SetWindowCompositionAttributeFn setAttribute = resolveSetWindowCompositionAttribute();
-    if (setAttribute == nullptr)
-    {
-        return false;
-    }
-
-    AccentPolicy policy;
-    policy.state = state;
-    policy.gradientColor = gradientColor;
-
-    WindowCompositionAttributeData data;
-    data.attribute = WindowCompositionAttribute::AccentPolicy;
-    data.data = &policy;
-    data.sizeOfData = sizeof(policy);
-
-    return setAttribute(hwnd, &data) != FALSE;
 }
 
 /**
@@ -265,7 +171,7 @@ bool WindowBackdrop::disable(qintptr hwnd)
     {
         return true;
     }
-    if (setAccentPolicy(window, AccentState::Normal, 0))
+    if (setAccentPolicy(window, AccentState::EnableGradient, 0))
     {
         return true;
     }

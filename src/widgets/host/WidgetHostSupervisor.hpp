@@ -70,6 +70,8 @@ inline constexpr qint32 kHostCrashBudgetCount = ipc::kDefaultCrashBudgetCount;
 /// 令牌字节数：128 位。
 inline constexpr qint32 kHostTokenBytes = ipc::kDefaultTokenBytes;
 
+struct WidgetHostSupervisorTestApi;  ///< 用例专用入口（tests/support/widgets/host/）
+
 /**
  * @brief 宿主监督者：dock 侧唯一的宿主生命周期与命令入口。
  *
@@ -132,16 +134,6 @@ public:
      * @note 构造不做任何 IO，也不启动宿主：必须显式调 `start()`。
      */
     explicit WidgetHostSupervisor(QObject* parent = nullptr);
-
-#ifdef MYDOCK_TESTING
-    /**
-     * @brief 用注入参数构造（只给用例用）。
-     * @param options 运行参数，按值保存。
-     * @param parent 可选的 QObject 父对象。
-     * @note 只在定义 `MYDOCK_TESTING` 的目标里可见，生产目标没有该宏，误用会直接编译失败。
-     */
-    explicit WidgetHostSupervisor(const Options& options, QObject* parent = nullptr);
-#endif
 
     /**
      * @brief 析构监督者：宿主还活着时会被强制结束。
@@ -297,6 +289,19 @@ signals:
     void commandFailed(QString method, QString errorCode, QString message);
 
 private:
+#ifdef MYDOCK_TESTING
+    // 注入参数的构造函数只给用例用：入口收在 WidgetHostSupervisorTestApi（tests/support），
+    // 生产目标没有 MYDOCK_TESTING，连这个构造函数都不存在。
+    friend struct WidgetHostSupervisorTestApi;
+
+    /**
+     * @brief 用注入参数构造（只给用例用，经 `WidgetHostSupervisorTestApi::create()`）。
+     * @param options 运行参数，按值保存。
+     * @param parent 可选的 QObject 父对象。
+     */
+    explicit WidgetHostSupervisor(const Options& options, QObject* parent = nullptr);
+#endif
+
     /**
      * @brief 按小部件参数建通用监督者并接线（两个构造函数共用）。
      */

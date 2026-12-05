@@ -52,6 +52,9 @@ add_library(my_dock_ui STATIC
     launchpad/LaunchPadSettingsDialog.hpp
     launchpad/LaunchPadWindow.cpp
     launchpad/LaunchPadWindow.hpp
+    launchpad/LaunchPadWindowBackground.cpp
+    launchpad/LaunchPadWindowInteraction.cpp
+    launchpad/LaunchPadWindowPaint.cpp
     launchpad/LaunchPadWindowActions.cpp
     dialogs/AppCenterDialog.cpp
     dialogs/AppCenterDialog.hpp
@@ -69,10 +72,9 @@ add_library(my_dock_ui STATIC
     common/PageHeader.hpp
     common/SegmentedControl.cpp
     common/SegmentedControl.hpp
-    common/SettingCard.cpp
-    common/SettingCard.hpp
     common/UiStyle.cpp
-    common/UiStyle.hpp    common/FrameTimingProbe.cpp
+    common/UiStyle.hpp
+    common/FrameTimingProbe.cpp
     common/FrameTimingProbe.hpp
     common/FolderMenu.cpp
     common/FolderMenu.hpp
