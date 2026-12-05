@@ -117,12 +117,13 @@ public:
     bool moveItem(qsizetype from, qsizetype to);
 
     /**
-     * @brief 把第 index 条放到指定网格槽位（插入式换位，不是互换）。
+     * @brief 把第 index 条放到指定网格槽位（目标格已有图标时插入式换位，不是互换）。
      * @param index 条目在列表中的下标。
      * @param slot 目标槽位（0 起，允许中间留空）。
      * @return 槽位真的变化返回 true。
-     * @note 目标格与原格之间的条目各前移一格，被拖条目落到目标格：A B C 里把 A 放到 C 的格子
-     *       得到 B C A（不是 C B A）。
+     * @note 目标格已有图标时，目标格与原格之间的条目各前移一格，被拖条目落到目标格：
+     *       A B C 里把 A 放到 C 的格子得到 B C A（不是 C B A）。目标格是空的则只挪
+     *       被拖条目，其它条目的槽位不变、原格留空。
      */
     bool moveItemToSlot(qsizetype index, qint32 slot);
 
