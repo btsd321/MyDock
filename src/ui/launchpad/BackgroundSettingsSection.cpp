@@ -50,7 +50,8 @@ BackgroundSettingsSection::BackgroundSettingsSection(QWidget* parent)
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
+    // 与对话框其余各段一致：段标题 / 来源选择器 / 详情栈 / 行卡片之间留 8px
+    layout->setSpacing(8);
 
     QWidget* panel = this;
     addSectionTitle(layout, tr("背景"));

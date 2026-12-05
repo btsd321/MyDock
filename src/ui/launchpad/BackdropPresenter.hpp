@@ -137,8 +137,6 @@ private:
     void stopDynamicBackdrop();
     /// @brief 生成播放参数。
     wallpaper::PlaybackSpec playbackSpec(qint32 blur) const;
-    /// @brief 当前窗口所在显示器下标。
-    qint32 monitorIndex() const;
     /// @brief 取当前设置副本。
     launcher::LaunchPadSettings currentSettings() const;
 

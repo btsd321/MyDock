@@ -287,15 +287,12 @@ private:
     // 几何常量由 FolderMenuLayout 统一持有；这里保留别名，绘制与交互侧的算式不变
     static constexpr qint32 kRowHeight = kFolderRowHeight;                ///< 单行高度
     static constexpr qint32 kIconSize = kFolderIconSize;                  ///< 图标边长
-    static constexpr qint32 kPillHeight = kFolderPillHeight;              ///< 名称药丸高度
     static constexpr qint32 kPillRadius = kFolderPillRadius;              ///< 名称药丸圆角
     static constexpr qint32 kPillPadH = kFolderPillPadH;                  ///< 药丸左右内边距
     static constexpr qint32 kPillMaxTextWidth = kFolderPillMaxTextWidth;  ///< 名称最大宽度
     static constexpr qint32 kPillGap = kFolderPillGap;                    ///< 药丸与图标间距
     static constexpr qint32 kEntryRadius = 8;                             ///< 悬停高亮圆角
-    static constexpr qint32 kSeparatorExtent = kFolderSeparatorExtent;    ///< 分隔线厚度
     static constexpr qint32 kPadding = kFolderPadding;                    ///< 面板内边距
-    static constexpr qint32 kGap = kFolderGap;                            ///< 菜单与锚点间距
     static constexpr qint32 kScrollBarWidth = kFolderScrollBarWidth;      ///< 滚动条粗细
     static constexpr qint32 kMaxItems = 50;                               ///< 单层最多显示条目数
     static constexpr qint32 kPollIntervalMs = 50;                         ///< 自动关闭轮询间隔

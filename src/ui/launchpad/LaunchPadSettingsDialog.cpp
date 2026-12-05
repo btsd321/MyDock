@@ -52,19 +52,7 @@ namespace
 {
 using detail::addSectionTitle;
 using detail::addSettingRow;
-using detail::applyThumbnail;
-using detail::kBackgroundCardHeight;
-using detail::kBrowseButtonWidth;
-using detail::kColorButtonWidth;
-using detail::kColorEditWidth;
-using detail::kPercentLabelWidth;
-using detail::kRowHMargin;
-using detail::kRowVMargin;
-using detail::kSliderWidth;
-using detail::kThumbSide;
 using detail::makeButton;
-using detail::makeThumbLabel;
-using detail::swatchStyle;
 /// 对话框宽度（逻辑像素）：最宽的一行是「图片 + 路径 + 浏览…」，420 刚好放得下。
 constexpr qint32 kDialogWidth = 420;
 /// 停靠成「左侧整列」时的最小宽度：内容更宽时按内容宽
@@ -247,6 +235,9 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     // 背景段整块是一个独立控件：来源 / 详情页 / 模糊 / 不透明度 / 声音都由它自己管，
     // 对话框只负责摆放、回填设置，并把它发出的 edited() 并进自己的 settingsEdited()
     m_backgroundSection = new BackgroundSettingsSection(layout->parentWidget());
+    // 首次打开时 setSkin() 还没被调用过：这里立刻套用一次，否则来源选择器与色块
+    // 会停留在默认皮肤配色，直到下次复用对话框才纠正
+    m_backgroundSection->setSkin(m_skin);
     layout->addWidget(m_backgroundSection);
     connect(m_backgroundSection, &BackgroundSettingsSection::edited, this,
             [this]()
