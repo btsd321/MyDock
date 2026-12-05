@@ -116,7 +116,9 @@ mydock_add_module(
             scene/ShaderPreprocessor.hpp
             scene/ShaderSource.cpp
             scene/ShaderSource.hpp
-            scene/WeShaderLexer.cpp
+            scene/WeShaderLayout.cpp
+    scene/WeShaderLayout.hpp
+    scene/WeShaderLexer.cpp
     scene/WeShaderLexer.hpp
     scene/WeShaderTranslator.cpp
             scene/WeShaderTranslator.hpp
