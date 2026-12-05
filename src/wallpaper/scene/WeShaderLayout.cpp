@@ -134,7 +134,10 @@ bool scanStage(const QByteArray& source, const QString& stage, StageScan* out, Q
                 seenExtensions.insert(trimmed);
                 out->extensions.append(trimmed);
             }
-            out->body.append(QByteArray());
+            // 保留指令之前的原文前缀：`*/ #extension ...` 这类行若整行丢弃，
+            // 前面块的 `/*` 就失去闭合，后面的 body 会被当成注释吞掉
+            const qsizetype directiveAt = code.indexOf(trimmed);
+            out->body.append(directiveAt > 0 ? lines.at(index).left(directiveAt) : QByteArray());
             continue;
         }
         Declaration declaration;
@@ -155,8 +158,17 @@ bool scanStage(const QByteArray& source, const QString& stage, StageScan* out, Q
         // 声明行只保留声明之前的原文前缀：`/* 说明 */ uniform ...`、`*/ uniform ...` 这类行
         // 里注释的开头 / 结尾与声明同行，整行丢弃会让注释失去闭合，保留前缀则注释仍然有效。
         // 声明本身由生成的 uniform 块替代，行号仍与原文对齐（前缀后内容为空）。
-        const qsizetype declarationAt = lines.at(index).indexOf(trimmed);
-        out->body.append(declarationAt > 0 ? lines.at(index).left(declarationAt) : QByteArray());
+        // 在原文里把声明本身遮成空格（而不是丢掉整行）：行内前后可能还有注释开头 / 结尾，
+        // 遮空既让注释配对保持完整，也让行号与列宽不变
+        const qsizetype declarationAt = code.indexOf(trimmed);
+        QByteArray bodyLine = lines.at(index);
+        if (declarationAt >= 0 && declarationAt < bodyLine.size())
+        {
+            const qsizetype blankCount =
+                qMin<qsizetype>(trimmed.size(), bodyLine.size() - declarationAt);
+            bodyLine.replace(declarationAt, blankCount, QByteArray(blankCount, ' '));
+        }
+        out->body.append(bodyLine);
         if (declaration.qualifier == "uniform")
         {
             if (declaration.type.startsWith("sampler"))

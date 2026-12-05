@@ -3,6 +3,7 @@
  * @brief  WE 着色器词法工具实现。
  */
 #include <QJsonDocument>
+#include <algorithm>
 
 #include "wallpaper/scene/WeShaderLexer.hpp"
 

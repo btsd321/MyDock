@@ -19,11 +19,9 @@
 #include <QDialog>
 #include <QPoint>
 #include <QString>
-#include <QStringList>
 
 #include "core/DockItem.hpp"
 #include "render/Skin.hpp"
-#include "ui/common/IconFile.hpp"
 #include "ui/common/WindowDragMover.hpp"
 
 class QLabel;

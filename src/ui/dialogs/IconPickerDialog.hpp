@@ -24,7 +24,6 @@
 #include <QDialog>
 #include <QIcon>
 #include <QList>
-#include <QPoint>
 #include <QString>
 #include <QtGlobal>
 

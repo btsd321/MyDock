@@ -187,7 +187,7 @@ void LaunchPadQueryMatcher::clearCache()
     m_cache.clear();
 }
 
-LaunchPadQueryMatcher::NameKeys LaunchPadQueryMatcher::nameKeysFor(const QString& name)
+LaunchPadQueryMatcher::NameKeys LaunchPadQueryMatcher::nameKeysFor(const QString& name) const
 {
     // 以名称为键：缓存内容完全由名称决定，因此不依赖条目 id 的非空与唯一性
     const auto it = m_cache.constFind(name);
@@ -253,7 +253,7 @@ LaunchPadQueryMatcher::MatchRank LaunchPadQueryMatcher::rankOf(const QString& na
 
 QList<LaunchEntry> LaunchPadQueryMatcher::filter(const QList<LaunchEntry>& entries,
                                                  const QString& query,
-                                                 const QHash<QString, qint32>& launchCounts)
+                                                 const QHash<QString, qint32>& launchCounts) const
 {
     const QString keyword = query.trimmed();
     if (keyword.isEmpty())

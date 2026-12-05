@@ -53,9 +53,6 @@ public:
      */
     void release(QMouseEvent* event);
 
-    /// @brief 是否正在拖动。
-    bool isDragging() const;
-
 private:
     bool m_dragging{false};  ///< 是否正在拖动窗口
     QPoint m_offset;         ///< 拖动时「光标全局坐标 - 窗口左上角」的偏移

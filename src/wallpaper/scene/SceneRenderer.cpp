@@ -13,9 +13,6 @@
  * - 本文件不区分后端：坐标与回读方向由 rhi 契约统一。
  */
 #include <QBuffer>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
 #include <QHash>
 #include <QImageReader>
 #include <QList>
@@ -31,7 +28,6 @@
 #include <QMatrix4x4>
 
 #include "wallpaper/format/FormatLimits.hpp"
-#include "wallpaper/format/PkgArchive.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/EffectChain.hpp"

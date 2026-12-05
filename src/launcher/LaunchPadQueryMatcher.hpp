@@ -45,7 +45,7 @@ public:
      * @return 过滤后的条目副本。
      */
     QList<LaunchEntry> filter(const QList<LaunchEntry>& entries, const QString& query,
-                              const QHash<QString, qint32>& launchCounts);
+                              const QHash<QString, qint32>& launchCounts) const;
 
     /// @brief 清空名称键缓存（索引重建后调用）。
     void clearCache();
@@ -79,11 +79,11 @@ private:
     };
 
     /// @brief 取名称键（带缓存）。
-    NameKeys nameKeysFor(const QString& name);
+    NameKeys nameKeysFor(const QString& name) const;
 
     /// @brief 计算名称相对查询键的匹配等级。
     MatchRank rankOf(const QString& name, const QueryKeys& query, const NameKeys& keys) const;
 
-    QHash<QString, NameKeys> m_cache;  ///< 名称 → 展开键的缓存
+    mutable QHash<QString, NameKeys> m_cache;  ///< 名称 → 展开键的缓存（const filter 也会填充）
 };
 }  // namespace my_dock::launcher

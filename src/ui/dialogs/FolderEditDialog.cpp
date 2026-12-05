@@ -15,11 +15,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
-#include <QStandardPaths>
 #include <QUuid>
 #include <QVBoxLayout>
 

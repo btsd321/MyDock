@@ -29,15 +29,13 @@ public:
     /**
      * @brief 扫描根目录集合。
      *
-     * @details 正常运行时由 `defaultRoots()` 填充；用例通过注入临时目录时把 `injected`
-     *          置 true，扫描不再读取系统默认位置。
+     * @details 正常运行时由 `defaultRoots()` 填充；用例直接构造它注入临时目录即可。
      */
     struct Roots
     {
         QStringList programs;  ///< 开始菜单根目录（递归）
         QStringList desktops;  ///< 桌面根目录（只扫当前层）
         QStringList pathDirs;  ///< PATH 目录（只扫当前层的 *.exe）
-        bool injected{false};  ///< 是否由测试注入；true 时只扫给定目录
     };
 
     /// @brief 扫描选项。

@@ -292,6 +292,6 @@ private:
     QHash<QString, qint32> m_launchCounts;  ///< 条目 id → 启动次数
     ScanRoots m_scanRoots;                  ///< 扫描根目录；默认空表示用系统位置
     /// 搜索匹配器（内部按名称缓存匹配键；索引重建时清空）
-    mutable LaunchPadQueryMatcher m_matcher;
+    LaunchPadQueryMatcher m_matcher;
 };
 }  // namespace my_dock::launcher

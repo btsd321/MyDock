@@ -110,11 +110,6 @@ void SceneAssetSource::close()
     m_source = SceneSource();
 }
 
-bool SceneAssetSource::isOpen() const
-{
-    return m_archive != nullptr || !m_source.projectDir.isEmpty();
-}
-
 std::optional<QByteArray> SceneAssetSource::readProjectFile(const QString& path) const
 {
     return readLimitedFile(resolveInside(m_source.projectDir, path));

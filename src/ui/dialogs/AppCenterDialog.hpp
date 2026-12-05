@@ -17,7 +17,6 @@
 #include <QDialog>
 #include <QHash>
 #include <QList>
-#include <QPoint>
 
 #include "core/DockItem.hpp"
 #include "launcher/LaunchPadModel.hpp"

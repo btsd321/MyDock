@@ -10,41 +10,27 @@
  */
 
 #include <QCheckBox>
-#include <QColorDialog>
 #include <QEasingCurve>
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
-#include <QImageReader>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMetaType>
 #include <QMouseEvent>
-#include <QPainter>
-#include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
-#include <QSignalBlocker>
-#include <QSlider>
 #include <QSpinBox>
-#include <QStackedWidget>
 #include <QVBoxLayout>
 
-#include "core/PathText.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
-#include "ui/common/SegmentedControl.hpp"
-#include "ui/common/UiStyle.hpp"
 #include "ui/common/WindowDragMover.hpp"
 #include "ui/launchpad/BackgroundSettingsSection.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
 #include "ui/launchpad/LaunchPadSettingsWidgets.hpp"
-#include "win/system/DesktopWallpaper.hpp"
 
 namespace my_dock::ui
 {
