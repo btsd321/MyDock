@@ -110,7 +110,9 @@ mydock_add_module(
             scene/EffectChain.hpp
             scene/SceneGraph.cpp
             scene/SceneGraph.hpp
-            scene/SceneRenderer.cpp
+            scene/SceneAssetSource.cpp
+    scene/SceneAssetSource.hpp
+    scene/SceneRenderer.cpp
             scene/SceneRenderer.hpp
             scene/ShaderPreprocessor.cpp
             scene/ShaderPreprocessor.hpp
