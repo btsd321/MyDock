@@ -42,40 +42,37 @@
 #include "ui/common/UiStyle.hpp"
 #include "ui/common/WindowDragMover.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
+#include "ui/launchpad/LaunchPadSettingsWidgets.hpp"
 #include "win/system/DesktopWallpaper.hpp"
 
 namespace my_dock::ui
 {
 namespace
 {
+using detail::addSectionTitle;
+using detail::addSettingRow;
+using detail::applyThumbnail;
+using detail::kBackgroundCardHeight;
+using detail::kBrowseButtonWidth;
+using detail::kColorButtonWidth;
+using detail::kColorEditWidth;
+using detail::kPercentLabelWidth;
+using detail::kRowHMargin;
+using detail::kRowVMargin;
+using detail::kSliderWidth;
+using detail::kThumbSide;
+using detail::makeButton;
+using detail::makeThumbLabel;
+using detail::swatchStyle;
 /// 对话框宽度（逻辑像素）：最宽的一行是「图片 + 路径 + 浏览…」，420 刚好放得下。
 constexpr qint32 kDialogWidth = 420;
 /// 停靠成「左侧整列」时的最小宽度：内容更宽时按内容宽
 constexpr qint32 kPanelMinWidth = 360;
 /// 面板左右内边距（与布局里的 setContentsMargins 一致）。
 constexpr qint32 kPanelMargin = 18;
-/// 行卡片的内边距：与 DockSettingsDialog 的 #row 卡片保持一致。
-constexpr qint32 kRowHMargin = 12;
-constexpr qint32 kRowVMargin = 8;
-/// 段标题上方的额外间距：把三段在视觉上分开，不必加分隔线。
-constexpr qint32 kSectionSpacing = 6;
 /// 数字框固定宽度：各行右边缘对齐，不随内容长短漂移。
 constexpr qint32 kControlWidth = 108;
-/// 滑杆固定宽度：0..100 的行程太窄不好拖，也太宽会把标签挤掉。
-constexpr qint32 kSliderWidth = 150;
-/// 模糊百分比读数的宽度：三位数 + `%` 固定住，拖动时标签不会左右跳动。
-constexpr qint32 kPercentLabelWidth = 40;
-/// 「浏览…」按钮宽度与顶部 ✕ 的边长。
-constexpr qint32 kBrowseButtonWidth = 64;
 constexpr qint32 kCloseButtonSide = 22;
-/// 背景来源选择器的高度由 SegmentedControl 自己决定。
-/// 来源详情卡的最小高度：四个页面切换时面板高度不跳。
-constexpr qint32 kBackgroundCardHeight = 64;
-/// 缩略图 / 色块的边长。
-constexpr qint32 kThumbSide = 44;
-/// 纯色十六进制输入框与「选择…」按钮的宽度。
-constexpr qint32 kColorEditWidth = 92;
-constexpr qint32 kColorButtonWidth = 64;
 /// 图标边长 / 槽位倍率 / 模糊强度 / 放置区域的范围一律取数据层共享常量
 /// （LaunchPadModel.hpp 的 kMin* / kMax*），面板放行的区间与落盘钳制口径保持一致。
 constexpr qint32 kIconSizeStep = 4;
@@ -83,126 +80,6 @@ constexpr qint32 kIconSizeStep = 4;
 constexpr qint32 kCellSizeStep = 5;
 /// 放置区域百分比的步长：直接复用数据层常量，避免「面板放行 10、落盘钳回 20」。
 constexpr qint32 kAreaStep = 5;
-
-/**
- * @brief 建一个统一样式的按钮。
- * @param parent 父窗口。
- * @param text 按钮文字。
- * @param objectName 供 QSS 与用例定位的对象名。
- * @return 按钮指针。
- * @note 统一关掉 autoDefault：QDialog 里焦点在别的按钮上按回车会误触，只有「关闭」重开。
- */
-QPushButton* makeButton(QWidget* parent, const QString& text, const QString& objectName)
-{
-    auto* button = new QPushButton(text, parent);
-    button->setObjectName(objectName);
-    button->setCursor(Qt::PointingHandCursor);
-    button->setAutoDefault(false);
-    return button;
-}
-
-/**
- * @brief 生成圆角缩略图（只按目标尺寸解码，不整图解码）。
- * @param path 图片路径；空路径返回空位图。
- * @param side 逻辑边长。
- * @param devicePixelRatio 目标像素比。
- * @return 已裁成正方形、带圆角与像素比的位图；读取 / 解码失败返回空位图。
- */
-QPixmap roundedThumbnail(const QString& path, qint32 side, qreal devicePixelRatio)
-{
-    if (path.isEmpty())
-    {
-        return {};
-    }
-    const qreal dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
-    const qint32 pixelSide = qMax<qint32>(1, qRound(static_cast<qreal>(side) * dpr));
-    const QSize targetPx(pixelSide, pixelSide);
-
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    const QSize sourceSize = reader.size();
-    if (sourceSize.isValid() && !sourceSize.isEmpty())
-    {
-        // 按「铺满目标方框」的尺寸解码，再由下面的裁剪取中心，避免整张 4K 壁纸进内存
-        reader.setScaledSize(sourceSize.scaled(targetPx, Qt::KeepAspectRatioByExpanding));
-    }
-    QImage image = reader.read();
-    if (image.isNull())
-    {
-        return {};
-    }
-    image = image.scaled(targetPx, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-    if (image.width() < targetPx.width() || image.height() < targetPx.height())
-    {
-        return {};
-    }
-    const QPoint offset((image.width() - targetPx.width()) / 2,
-                        (image.height() - targetPx.height()) / 2);
-    image = image.copy(QRect(offset, targetPx));
-
-    QPixmap rounded(targetPx);
-    rounded.fill(Qt::transparent);
-    QPainter painter(&rounded);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath clip;
-    const qreal radius = 8.0 * dpr;
-    clip.addRoundedRect(
-        QRectF(0.0, 0.0, static_cast<qreal>(pixelSide), static_cast<qreal>(pixelSide)), radius,
-        radius);
-    painter.setClipPath(clip);
-    painter.drawImage(0, 0, image);
-    painter.end();
-    rounded.setDevicePixelRatio(dpr);
-    return rounded;
-}
-
-/**
- * @brief 建一个固定边长、居中显示的缩略图标签。
- * @param parent 父窗口。
- * @param objectName 供 QSS 与用例定位的对象名。
- * @return 标签指针。
- */
-QLabel* makeThumbLabel(QWidget* parent, const QString& objectName)
-{
-    auto* label = new QLabel(parent);
-    label->setObjectName(objectName);
-    label->setFixedSize(kThumbSide, kThumbSide);
-    label->setAlignment(Qt::AlignCenter);
-    return label;
-}
-
-/**
- * @brief 把缩略图写进标签；路径不可用时显示占位文字。
- * @param label 目标标签。
- * @param path 图片路径。
- * @param fallback 读取失败时的占位文字。
- * @param devicePixelRatio 目标像素比。
- */
-void applyThumbnail(QLabel* label, const QString& path, const QString& fallback,
-                    qreal devicePixelRatio)
-{
-    const QPixmap thumbnail = roundedThumbnail(path, kThumbSide, devicePixelRatio);
-    if (thumbnail.isNull())
-    {
-        label->setPixmap(QPixmap());
-        label->setText(fallback);
-        return;
-    }
-    label->setText(QString());
-    label->setPixmap(thumbnail);
-}
-
-/**
- * @brief 由颜色生成色块的内联样式。
- * @param color 色块颜色。
- * @param border 边框颜色。
- * @return 可直接交给 `setStyleSheet()` 的样式。
- */
-QString swatchStyle(const QColor& color, const QColor& border)
-{
-    return QStringLiteral("background-color:%1;border:1px solid %2;border-radius:8px;")
-        .arg(color.name(QColor::HexRgb), border.name(QColor::HexRgb));
-}
 
 /**
  * @brief 由皮肤生成面板样式表。
@@ -330,7 +207,7 @@ void LaunchPadSettingsDialog::buildGridSection(QVBoxLayout* layout)
     // 关闭键盘跟踪：逐字符输入会逐次发信号，而每次改动都要重排网格并交给调用方
     m_areaSpin->setKeyboardTracking(false);
     m_areaSpin->setFixedWidth(kControlWidth);
-    addRow(layout, tr("放置区域"), m_areaSpin);
+    addSettingRow(layout, tr("放置区域"), m_areaSpin);
 }
 
 void LaunchPadSettingsDialog::buildIconSection(QVBoxLayout* layout)
@@ -346,7 +223,7 @@ void LaunchPadSettingsDialog::buildIconSection(QVBoxLayout* layout)
     m_iconSizeSpin->setValue(m_settings.iconSize);
     m_iconSizeSpin->setKeyboardTracking(false);
     m_iconSizeSpin->setFixedWidth(kControlWidth);
-    addRow(layout, tr("图标大小"), m_iconSizeSpin);
+    addSettingRow(layout, tr("图标大小"), m_iconSizeSpin);
 
     m_cellSizeSpin = new QSpinBox(panel);
     m_cellSizeSpin->setObjectName(QStringLiteral("cellSizeSpin"));
@@ -356,12 +233,12 @@ void LaunchPadSettingsDialog::buildIconSection(QVBoxLayout* layout)
     m_cellSizeSpin->setValue(m_settings.cellSizePercent);
     m_cellSizeSpin->setKeyboardTracking(false);
     m_cellSizeSpin->setFixedWidth(kControlWidth);
-    addRow(layout, tr("槽位倍率"), m_cellSizeSpin);
+    addSettingRow(layout, tr("槽位倍率"), m_cellSizeSpin);
 
     m_showNamesCheck = new QCheckBox(tr("显示名称"), panel);
     m_showNamesCheck->setObjectName(QStringLiteral("showNamesCheck"));
     m_showNamesCheck->setChecked(m_settings.showNames);
-    addRow(layout, tr("名称"), m_showNamesCheck);
+    addSettingRow(layout, tr("名称"), m_showNamesCheck);
 }
 
 void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
@@ -388,7 +265,7 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     m_blurValueLabel->setObjectName(QStringLiteral("percentValue"));
     m_blurValueLabel->setFixedWidth(kPercentLabelWidth);
     m_blurValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    addRow(layout, tr("模糊强度"), m_blurSlider, m_blurValueLabel);
+    addSettingRow(layout, tr("模糊强度"), m_blurSlider, m_blurValueLabel);
 
     // 背景不透明度：窗口是透明的，0 时只剩桌面、100 时与历史行为一致。
     // 读数标签用与模糊强度相同的 percentValue 样式，两行的视觉重量保持一致
@@ -402,7 +279,7 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     m_opacityValueLabel->setObjectName(QStringLiteral("opacityValueLabel"));
     m_opacityValueLabel->setFixedWidth(kPercentLabelWidth);
     m_opacityValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    addRow(layout, tr("背景不透明度"), m_backgroundOpacitySlider, m_opacityValueLabel);
+    addSettingRow(layout, tr("背景不透明度"), m_backgroundOpacitySlider, m_opacityValueLabel);
 
     // 壁纸声音：只有 Wallpaper Engine 的视频 / 场景壁纸自带音轨，其它来源整行置灰。
     // 默认关闭（与 Lively 的做法一致）：启动台一打开就出声是惊吓，不是功能。
@@ -427,7 +304,7 @@ void LaunchPadSettingsDialog::buildBackgroundSection(QVBoxLayout* layout)
     m_audioValueLabel->setFixedWidth(kPercentLabelWidth);
     m_audioValueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     audioLayout->addWidget(m_audioValueLabel, 0);
-    addRow(layout, tr("壁纸声音"), audioControls);
+    addSettingRow(layout, tr("壁纸声音"), audioControls);
 }
 
 void LaunchPadSettingsDialog::buildBackgroundSourceSelector(QVBoxLayout* layout)
@@ -597,40 +474,6 @@ void LaunchPadSettingsDialog::buildButtonRow(QVBoxLayout* layout)
     buttons->addStretch(1);
     buttons->addWidget(m_closeButton);
     layout->addLayout(buttons);
-}
-
-void LaunchPadSettingsDialog::addSectionTitle(QVBoxLayout* layout, const QString& text)
-{
-    auto* title = new QLabel(text, layout->parentWidget());
-    title->setObjectName(QStringLiteral("sectionTitle"));
-    layout->addSpacing(kSectionSpacing);
-    layout->addWidget(title);
-}
-
-QFrame* LaunchPadSettingsDialog::addRow(QVBoxLayout* layout, const QString& label, QWidget* control,
-                                        QWidget* trailing)
-{
-    QWidget* panel = layout->parentWidget();
-    auto* row = new QFrame(panel);
-    row->setObjectName(QStringLiteral("row"));
-    auto* rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(kRowHMargin, kRowVMargin, kRowHMargin, kRowVMargin);
-    rowLayout->setSpacing(8);
-    if (label.isEmpty())
-    {
-        rowLayout->addStretch(1);
-    }
-    else
-    {
-        rowLayout->addWidget(new QLabel(label, row), 1);
-    }
-    if (trailing != nullptr)
-    {
-        rowLayout->addWidget(trailing, 0);
-    }
-    rowLayout->addWidget(control, 0);
-    layout->addWidget(row);
-    return row;
 }
 
 void LaunchPadSettingsDialog::connectSignals()

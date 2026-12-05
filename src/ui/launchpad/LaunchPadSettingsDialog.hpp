@@ -226,24 +226,6 @@ private:
     void buildButtonRow(QVBoxLayout* layout);
 
     /**
-     * @brief 追加一个段标题。
-     * @param layout 面板的纵向布局。
-     * @param text 段标题文字。
-     */
-    void addSectionTitle(QVBoxLayout* layout, const QString& text);
-
-    /**
-     * @brief 追加一行「标签 + 控件」的行卡片。
-     * @param layout 面板的纵向布局。
-     * @param label 左侧标签文字；空串表示不占标签位（整行让给控件）。
-     * @param control 右侧控件。
-     * @param trailing 控件左侧的补充控件（如滑杆的百分比读数），可空。
-     * @return 行卡片指针。
-     */
-    QFrame* addRow(QVBoxLayout* layout, const QString& label, QWidget* control,
-                   QWidget* trailing = nullptr);
-
-    /**
      * @brief 连接全部控件信号（构造末尾调用一次）。
      */
     void connectSignals();
