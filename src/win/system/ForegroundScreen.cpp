@@ -1,50 +1,57 @@
 /**
  * @file   ForegroundScreen.cpp
- * @brief  ForegroundScreen 的实现：前台窗口过滤与「是否铺满屏幕」判定。
+ * @brief  ForegroundScreen 的实现：前台窗口过滤与「是否全屏应用」判定。
  *
  * @details
  * 判定顺序：前台句柄 → 进程（排除本进程）→ 可见 → 桌面外壳类名 → DWM cloaked →
- * 取真实可见矩形 → 与目标屏幕的原生矩形比较。
+ * 取真实可见矩形与窗口样式 → 与目标屏幕的原生矩形比较。
  *
  * @note 桌面（Progman / WorkerW）与任务栏（Shell_TrayWnd / Shell_SecondaryTrayWnd）都铺满
- *       屏幕，却都不是「用户正在操作的全屏应用」，必须先按类名排除。
+ *       屏幕，却都不是「用户正在操作的全屏应用」，先按类名排除；类名表来自
+ *       `core::shellWindowClasses()`，与运行指示判定共用同一份，避免两处漂移。
  */
-#include <dwmapi.h>
-#include <windows.h>
-
+#include <QString>
 #include <algorithm>
 #include <array>
-#include <string_view>
 
+#include "core/RunningMatch.hpp"
 #include "win/system/ForegroundScreen.hpp"
+
+// clang-format off
+// windows.h 必须先于 dwmapi.h，且不能被 clang-format 重排
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+// clang-format on
 
 namespace my_dock::win
 {
 namespace
 {
-/// 铺满屏幕但不代表「有全屏应用在前台」的桌面外壳窗口类名。
-constexpr std::array<const wchar_t*, 4> kShellWindowClasses{
-    L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"};
+/// 窗口类名缓冲长度：外壳与常见应用类名都远小于此值。
+constexpr qint32 kClassNameLength = 64;
 
 /**
  * @brief 判断窗口是不是桌面外壳（桌面、任务栏）。
  * @param hwnd 窗口句柄。
- * @return 类名命中白名单返回 true。
+ * @return 类名命中 `core::shellWindowClasses()` 返回 true。
  */
 bool isShellWindow(HWND hwnd)
 {
-    std::array<wchar_t, 64> className{};
-    const int length = ::GetClassNameW(hwnd, className.data(), static_cast<int>(className.size()));
+    std::array<wchar_t, kClassNameLength> className{};
+    const qint32 length =
+        static_cast<qint32>(::GetClassNameW(hwnd, className.data(), kClassNameLength));
     if (length <= 0)
     {
         return false;
     }
-    const std::wstring_view name(className.data(), static_cast<size_t>(length));
-    return std::any_of(kShellWindowClasses.cbegin(), kShellWindowClasses.cend(),
-                       [name](const wchar_t* candidate)
-                       {
-                           return name == candidate;
-                       });
+    const QString name = QString::fromWCharArray(className.data(), length);
+    return core::shellWindowClasses().contains(name);
 }
 
 /**
@@ -97,10 +104,34 @@ bool coversScreen(const QRect& windowRect, const QRect& screenRect, qint32 toler
            windowRect.bottom() >= screenRect.bottom() - slack;
 }
 
-bool foregroundCoversScreen(const QRect& screenGeometry, qreal devicePixelRatio,
-                            quintptr ownProcessId, qint32 tolerance)
+bool isFullscreenAppWindow(const QRect& windowRect, const QRect& screenRect, bool zoomed,
+                           bool hasCaption, qint32 tolerance)
+{
+    if (!coversScreen(windowRect, screenRect, tolerance))
+    {
+        return false;
+    }
+    // 最大化 + 有标题栏 = 普通窗口：任务栏自动隐藏或副屏没开「所有显示器显示任务栏」时
+    // 它也铺满整屏，但用户并没有进入全屏应用，dock 该照常贴边唤出
+    return !(zoomed && hasCaption);
+}
+
+QRect nativeScreenRect(const QRect& screenGeometry, qreal devicePixelRatio)
 {
     if (screenGeometry.isEmpty() || !(devicePixelRatio > 0.0))
+    {
+        return {};
+    }
+    const qreal width = static_cast<qreal>(screenGeometry.width()) * devicePixelRatio;
+    const qreal height = static_cast<qreal>(screenGeometry.height()) * devicePixelRatio;
+    return QRect(screenGeometry.topLeft(), QSize(qRound(width), qRound(height)));
+}
+
+bool foregroundIsFullscreenApp(const QRect& screenGeometry, qreal devicePixelRatio,
+                               quintptr ownProcessId, qint32 tolerance)
+{
+    const QRect nativeScreen = nativeScreenRect(screenGeometry, devicePixelRatio);
+    if (nativeScreen.isEmpty())
     {
         return false;
     }
@@ -125,9 +156,9 @@ bool foregroundCoversScreen(const QRect& screenGeometry, qreal devicePixelRatio,
     {
         return false;
     }
-    // Qt 在 Windows 上的屏幕原点就是原生坐标，只有宽高按像素比缩放
-    const QSize nativeSize(qRound(static_cast<qreal>(screenGeometry.width()) * devicePixelRatio),
-                           qRound(static_cast<qreal>(screenGeometry.height()) * devicePixelRatio));
-    return coversScreen(windowRect, QRect(screenGeometry.topLeft(), nativeSize), tolerance);
+    const LONG_PTR style = ::GetWindowLongPtrW(foreground, GWL_STYLE);
+    const bool hasCaption = (style & WS_CAPTION) == WS_CAPTION;
+    const bool zoomed = ::IsZoomed(foreground) != FALSE;
+    return isFullscreenAppWindow(windowRect, nativeScreen, zoomed, hasCaption, tolerance);
 }
 }  // namespace my_dock::win

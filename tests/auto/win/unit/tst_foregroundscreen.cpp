@@ -1,12 +1,14 @@
 /**
  * @file   tst_foregroundscreen.cpp
- * @brief  ForegroundScreen 单元测试：屏幕铺满判定的边界与容差、原生/逻辑像素换算。
+ * @brief  ForegroundScreen 单元测试：铺满判定、普通最大化窗口排除、像素比换算。
  *
  * @details
- * `coversScreen()` 不认识窗口句柄，用固定矩形覆盖「正好铺满、比屏幕大、差 1~2 像素（容差
- * 内）、差 3 像素（容差外）、第二块屏偏移、空矩形」这些分支。
- * `foregroundCoversScreen()` 依赖真实前台窗口，这里只验证它会拒绝无效输入与明显不相干的屏幕
- * 矩形，前台窗口的真实判定留给手测（用例跑在开发机上时前台是终端，不确定）。
+ * - `coversScreen()` 用固定矩形覆盖「正好铺满、比屏幕大、差 1~2 像素（容差内）、
+ *   差 3 像素（容差外）、第二块屏偏移、空矩形」这些分支；
+ * - `isFullscreenAppWindow()` 覆盖「最大化 + 标题栏 = 普通窗口」与「无边框全屏」四种组合；
+ * - `nativeScreenRect()` 覆盖 100% / 150% / 200% 像素比与无效输入。
+ * `foregroundIsFullscreenApp()` 依赖真实前台窗口，这里只验证它会拒绝无效输入与明显不相干
+ * 的屏幕矩形，真实前台判定留给手测（用例跑在开发机上时前台是终端，不确定）。
  */
 #include <QCoreApplication>
 
@@ -15,7 +17,9 @@
 #include "win/system/ForegroundScreen.hpp"
 
 using my_dock::win::coversScreen;
-using my_dock::win::foregroundCoversScreen;
+using my_dock::win::foregroundIsFullscreenApp;
+using my_dock::win::isFullscreenAppWindow;
+using my_dock::win::nativeScreenRect;
 
 class ForegroundScreenTest : public QObject
 {
@@ -26,7 +30,9 @@ private slots:
     void coversScreen_toleranceAllowsSmallGap();
     void coversScreen_secondMonitorOrigin();
     void coversScreen_rejectsPartialAndEmpty();
-    void foregroundCoversScreen_rejectsInvalidInput();
+    void isFullscreenAppWindow_excludesMaximizedNormalWindow();
+    void nativeScreenRect_scalesWithDevicePixelRatio();
+    void foregroundIsFullscreenApp_rejectsInvalidInput();
 };
 
 namespace
@@ -84,14 +90,46 @@ void ForegroundScreenTest::coversScreen_rejectsPartialAndEmpty()
     QVERIFY(!coversScreen(QRect(QPoint(0, -1600), QSize(2560, 1600)), screen));  // 在屏幕上方
 }
 
-void ForegroundScreenTest::foregroundCoversScreen_rejectsInvalidInput()
+void ForegroundScreenTest::isFullscreenAppWindow_excludesMaximizedNormalWindow()
+{
+    const QRect screen = primaryScreen();
+    // 无边框全屏（游戏 / 全屏视频）：铺满 + 没有标题栏，且通常不是最大化状态
+    QVERIFY(isFullscreenAppWindow(screen, screen, false, false));
+    // 最大化的无边框全屏：没有标题栏，仍然算全屏应用
+    QVERIFY(isFullscreenAppWindow(screen, screen, true, false));
+    // 贴满屏幕但不是最大化、带标题栏：用户自己拉大的，按全屏处理
+    QVERIFY(isFullscreenAppWindow(screen, screen, false, true));
+    // 最大化 + 标题栏 = 普通窗口：任务栏自动隐藏 / 副屏没有任务栏时它也铺满整屏
+    QVERIFY(!isFullscreenAppWindow(screen, screen, true, true));
+    // 没铺满屏幕的一律不算
+    QVERIFY(!isFullscreenAppWindow(QRect(0, 0, 1280, 800), screen, false, false));
+    // 放宽容差也不会把普通最大化窗口当成全屏应用
+    QVERIFY(!isFullscreenAppWindow(screen, screen, true, true, 8));
+}
+
+void ForegroundScreenTest::nativeScreenRect_scalesWithDevicePixelRatio()
+{
+    // 100%：原样
+    QCOMPARE(nativeScreenRect(QRect(0, 0, 2560, 1600), 1.0), QRect(0, 0, 2560, 1600));
+    // 150%：逻辑 1280×800 → 原生 1920×1200
+    QCOMPARE(nativeScreenRect(QRect(0, 0, 1280, 800), 1.5), QRect(0, 0, 1920, 1200));
+    // 200%：逻辑 1280×800 → 原生 2560×1600
+    QCOMPARE(nativeScreenRect(QRect(0, 0, 1280, 800), 2.0), QRect(0, 0, 2560, 1600));
+    // 副屏原点保持原生坐标，不随像素比缩放
+    QCOMPARE(nativeScreenRect(QRect(2560, 0, 1280, 800), 2.0), QRect(2560, 0, 2560, 1600));
+    // 无效输入返回空矩形
+    QVERIFY(nativeScreenRect(QRect(), 1.5).isEmpty());
+    QVERIFY(nativeScreenRect(QRect(0, 0, 2560, 1600), 0.0).isEmpty());
+}
+
+void ForegroundScreenTest::foregroundIsFullscreenApp_rejectsInvalidInput()
 {
     const quintptr ownProcessId = static_cast<quintptr>(QCoreApplication::applicationPid());
     // 无效输入直接判否，不去碰前台窗口
-    QVERIFY(!foregroundCoversScreen(QRect(), 1.0, ownProcessId));
-    QVERIFY(!foregroundCoversScreen(primaryScreen(), 0.0, ownProcessId));
+    QVERIFY(!foregroundIsFullscreenApp(QRect(), 1.0, ownProcessId));
+    QVERIFY(!foregroundIsFullscreenApp(primaryScreen(), 0.0, ownProcessId));
     // 不存在的屏幕区域：前台窗口不可能铺满它
-    QVERIFY(!foregroundCoversScreen(QRect(100000, 100000, 2560, 1600), 1.0, ownProcessId));
+    QVERIFY(!foregroundIsFullscreenApp(QRect(100000, 100000, 2560, 1600), 1.0, ownProcessId));
 }
 
 QTEST_GUILESS_MAIN(ForegroundScreenTest)

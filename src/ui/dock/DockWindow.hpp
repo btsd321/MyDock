@@ -603,10 +603,11 @@ private:
     void revealIfAutoHideTurnedOff(bool autoHideBefore);
 
     /**
-     * @brief 前台是否有铺满本屏的应用（游戏 / 全屏视频 / 幻灯片）。
-     * @return 前台窗口铺满 dock 所在屏幕返回 true。
-     * @note dock 是置顶窗口：为真时不自动贴边唤出，已贴边唤出的也会收起，
-     *       避免滑出盖在用户正在操作的全屏应用上。热键 / 菜单唤出不受影响。
+     * @brief 前台是否有铺满本屏的全屏应用（游戏 / 全屏视频 / 幻灯片）。
+     * @return 前台窗口是铺满 dock 所在屏幕的全屏应用时返回 true。
+     * @note 普通最大化窗口（带标题栏）不算：任务栏自动隐藏或副屏没有任务栏时它也铺满整屏。
+     *       dock 是置顶窗口，为真时不自动贴边唤出，已贴边唤出的也会收起，避免滑出盖在
+     *       用户正在操作的全屏应用上。热键 / 菜单唤出不受影响。
      */
     bool fullscreenAppFocused() const;
 
