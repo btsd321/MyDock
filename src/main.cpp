@@ -36,6 +36,7 @@
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QString>
+#include <QTimer>
 
 #include "core/AppInfo.hpp"
 #include "ui/dock/DockWindow.hpp"
@@ -48,6 +49,26 @@ namespace
 QByteArray revealMessage()
 {
     return QByteArrayLiteral("reveal");
+}
+
+/**
+ * @brief 启动时应用 Alt+I 的桌面图标偏好；桌面视图未就绪时做有限次重试。
+ * @param dock 目标 dock 窗口。
+ * @param remaining 还能重试几次。
+ * @note 登录自启时资源管理器可能尚未把桌面视图准备好，`isVisible()` 会返回 `nullopt`。
+ *       只重试失败路径；成功后不再延迟调用（避免把用户刚手动显示的图标又藏起来）。
+ */
+void applyDesktopIconsPreferenceWithRetry(my_dock::ui::DockWindow& dock, qint32 remaining)
+{
+    if (dock.applyDesktopIconsPreference(u"startup") || remaining <= 0)
+    {
+        return;
+    }
+    QTimer::singleShot(2000, &dock,
+                       [&dock, remaining]()
+                       {
+                           applyDesktopIconsPreferenceWithRetry(dock, remaining - 1);
+                       });
 }
 }  // namespace
 
@@ -125,6 +146,10 @@ int main(int argc, char* argv[])
                          }
                      });
     dock.show();
+    // 上次 Alt+I 选择的是「隐藏」时，登录 / 手动启动后重新隐藏。放在 show() 之后：
+    // 上面已先清掉崩溃残留的标记，此时窗口已显示。登录早期桌面视图可能还没就绪，
+    // 失败时做两次延迟重试（共 3 次），仍失败只记日志，不打断启动
+    applyDesktopIconsPreferenceWithRetry(dock, 2);
 
     return QApplication::exec();
 }

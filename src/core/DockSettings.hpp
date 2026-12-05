@@ -134,6 +134,10 @@ struct DockSettings
     /// 用 win::applyAutoStart() 把本值对账到 HKCU 的 Run 项；任务管理器记录的禁用状态
     /// 由系统单独保存，本值不反映它
     bool autoStart{false};
+    /// 上次 Alt+I 选择的桌面图标状态：true 表示 dock 运行期间隐藏桌面图标。退出 / 注销时
+    /// 仍会恢复图标（不把空桌面留给用户），但该值保留，下次启动再隐藏；只有再次 Alt+I
+    /// 显示，或用户在 dock 运行期间从资源管理器手动显示（退出时检测到已可见），才清除。
+    bool desktopIconsHidden{false};
     Qt::Edge edge{Qt::BottomEdge};            ///< dock 停靠的屏幕边
     QString skin{QStringLiteral("default")};  ///< 当前皮肤标识，空串按 "default" 处理
     qint32 cornerRadius{-1};                  ///< 圆角覆盖（0–48），-1 表示跟随皮肤

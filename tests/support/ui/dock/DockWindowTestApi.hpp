@@ -70,6 +70,16 @@ struct DockWindowTestApi
     }
 
     /**
+     * @brief 按持久化偏好应用一次桌面图标显隐（等价于启动时的 main.cpp 调用）。
+     * @param window 目标窗口。
+     * @return 与应用方法一致：偏好已满足或成功应用返回 true，查询 / 切换失败返回 false。
+     */
+    static bool applyDesktopIconsPreference(DockWindow& window)
+    {
+        return window.applyDesktopIconsPreference(u"test");
+    }
+
+    /**
      * @brief 立即重新应用一次皮肤（触发皮肤转发记录）。
      * @param window 目标窗口。
      */
