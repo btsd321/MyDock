@@ -116,7 +116,9 @@ mydock_add_module(
             scene/ShaderPreprocessor.hpp
             scene/ShaderSource.cpp
             scene/ShaderSource.hpp
-            scene/WeShaderTranslator.cpp
+            scene/WeShaderLexer.cpp
+    scene/WeShaderLexer.hpp
+    scene/WeShaderTranslator.cpp
             scene/WeShaderTranslator.hpp
             scene/opengl/GlRenderDevice.cpp
             scene/opengl/GlRenderDevice.hpp
