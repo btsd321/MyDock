@@ -233,6 +233,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackgroundSettingsSection.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
     # 不链接 my_dock_ui：本目标带 MYDOCK_TESTING 直接编译 LaunchPadWindow，
     # 再链不带该宏的静态库会出现两套类布局（ODR 冲突，启动即崩）；依赖改链组件库
@@ -275,6 +276,7 @@ mydock_add_test(
     NAME    launchpadsettingsdialog
     SOURCES tst_launchpadsettingsdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
+    MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackgroundSettingsSection.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PanelDialog.cpp
