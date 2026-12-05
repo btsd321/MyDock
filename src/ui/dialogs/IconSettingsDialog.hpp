@@ -21,10 +21,10 @@
 #include <QString>
 #include <QStringList>
 
-#include "ui/common/WindowDragMover.hpp"
 #include "core/DockItem.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/IconFile.hpp"
+#include "ui/common/WindowDragMover.hpp"
 
 class QLabel;
 class QLineEdit;
@@ -129,12 +129,12 @@ private:
      */
     void resetIcon();
 
-    render::SkinSpec m_skin;     ///< 当前皮肤（预览图标的描边色与 dock 一致）
-    win::IconLoader& m_loader;   ///< 图标解析器（不拥有）
-    core::DockItem m_item;       ///< 编辑中的条目副本
-    QLabel* m_preview{nullptr};  ///< 128px 图标预览
-    QLabel* m_name{nullptr};     ///< 只读显示名
-    QLineEdit* m_path{nullptr};  ///< 只读目标路径
+    render::SkinSpec m_skin;      ///< 当前皮肤（预览图标的描边色与 dock 一致）
+    win::IconLoader& m_loader;    ///< 图标解析器（不拥有）
+    core::DockItem m_item;        ///< 编辑中的条目副本
+    QLabel* m_preview{nullptr};   ///< 128px 图标预览
+    QLabel* m_name{nullptr};      ///< 只读显示名
+    QLineEdit* m_path{nullptr};   ///< 只读目标路径
     WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui

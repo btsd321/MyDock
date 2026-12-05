@@ -78,6 +78,9 @@ add_library(my_dock_ui STATIC
     common/FrameTimingProbe.hpp
     common/FolderMenu.cpp
     common/FolderMenu.hpp
+    common/FolderMenuEntry.hpp
+    common/FolderMenuLayout.cpp
+    common/FolderMenuLayout.hpp
     common/IconFile.cpp
     common/IconFile.hpp
     common/IconWarmCache.cpp

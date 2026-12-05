@@ -22,12 +22,12 @@
 
 #include "core/PathText.hpp"
 #include "launcher/LaunchPadModel.hpp"
-#include "ui/dialogs/EmptyState.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PageHeader.hpp"
 #include "ui/common/UiStyle.hpp"
 #include "ui/common/WindowDragMover.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
+#include "ui/dialogs/EmptyState.hpp"
 #include "win/shell/Shortcut.hpp"
 
 namespace my_dock::ui

@@ -42,6 +42,8 @@
 
 #include "core/DockItem.hpp"
 #include "render/Skin.hpp"
+#include "ui/common/FolderMenuEntry.hpp"
+#include "ui/common/FolderMenuLayout.hpp"
 
 namespace my_dock::win
 {
@@ -187,24 +189,14 @@ protected:
 
 private:
     /**
-     * @brief 一条可显示的菜单条目。
-     */
-    struct Entry
-    {
-        QString id;               ///< 子条目 id（右键动作按它回查模型）
-        QString name;             ///< 显示名称（常驻在药丸里）
-        QString target;           ///< 启动目标（判断「打开文件位置」是否可用）
-        QIcon icon;               ///< 预取图标（loadEntries 阶段填充）
-        bool isSeparator{false};  ///< true 时只绘制分隔线，不响应点击
-    };
-
-    /**
      * @brief 从子列表构建 m_entries（含图标预取）。
      */
     void loadEntries(const QList<core::DockChildItem>& children);
 
     /**
-     * @brief 计算窗口尺寸并按弹出方向定位，限制到屏幕可用区域。
+     * @brief 让 FolderMenuLayout 重算几何，并把窗口尺寸 / 位置应用上去。
+     * @param anchorRect 锚点图标的屏幕矩形。
+     * @param anchorEdge dock 停靠边。
      */
     void doLayout(const QRect& anchorRect, Qt::Edge anchorEdge);
 
@@ -223,17 +215,6 @@ private:
      * @brief 绘制滚动条指示（条目超过可见数时显示）。
      */
     void drawScrollBar(QPainter& painter) const;
-
-    /**
-     * @brief 返回 index 条目的本地矩形；不在可见范围内时返回空矩形。
-     * @param index 绝对下标。
-     */
-    QRect entryRect(qsizetype index) const;
-
-    /**
-     * @brief 命中测试：pos 落在哪个可见条目上，返回**绝对下标**；无则返回 -1。
-     */
-    qsizetype indexAt(const QPoint& pos) const;
 
     /**
      * @brief 按本地坐标构建右键菜单（条目上 → 子项动作；空白处 → 添加子条目）。
@@ -258,46 +239,11 @@ private:
      */
     void activate(qsizetype index);
 
-    /**
-     * @brief 名称药丸的矩形（窗口坐标）。
-     * @param index 绝对下标。
-     * @return 药丸矩形；分隔线或越界为空。
-     * @note 右边缘与图标保持固定间距 kPillGap：竖排时各行药丸右对齐、图标排成一列，
-     *       名字长短只影响药丸向左伸出的长度。
-     */
-    QRect pillRect(qsizetype index) const;
-
-    /**
-     * @brief 子图标在窗口里的矩形。
-     * @param index 绝对下标。
-     * @return 图标矩形；分隔线或越界为空。
-     * @note 图标贴条目矩形右边缘，因此竖排时整列对齐，并与 dock 上的锚点图标同列
-     *       （窗口横向位置由 doLayout() 反推，见那里的说明）。
-     */
-    QRect iconRect(qsizetype index) const;
-
-    /**
-     * @brief 名称药丸的宽度（已按上限截断文本）。
-     * @param index 绝对下标。
-     * @return 逻辑像素宽度；分隔线返回 0。
-     */
-    qint32 pillWidth(qsizetype index) const;
-
-    /**
-     * @brief 一条目在主轴上的内容长度（名称药丸 + 间距 + 图标）。
-     * @param index 绝对下标。
-     * @return 逻辑像素长度；分隔线返回 `kSeparatorExtent`。
-     */
-    qint32 contentExtent(qsizetype index) const;
-
     /// 当前排列是否横向（左右 dock）；否则竖排（上下 dock）。
-    bool isHorizontal() const;
 
     /// 当前可见条目数（条目总数与 maxVisibleItems 的较小值）。
-    qsizetype visibleCount() const;
 
     /// 条目在主轴上的长度：分隔线更薄；竖排固定行高，横排按内容宽度。
-    qint32 cellExtent(qsizetype index) const;
 
     /// 滚动 delta 个条目（正数向后），夹到合法区间并重绘。
     void scrollBy(qint32 delta);
@@ -309,7 +255,9 @@ private:
     bool pointerInsideKeepAlive(const QPoint& globalPosition) const;
 
     win::IconLoader& m_iconLoader;
-    QList<Entry> m_entries;
+    QList<FolderMenuEntry> m_entries;
+    /// 几何协作者：窗口尺寸 / 位置、可见范围与每个条目的矩形
+    FolderMenuLayout m_layout;
     qsizetype m_hoverIndex{-1};
     /// 当前皮肤（只用面板配色）；默认取内置 Default，避免默认构造的颜色无效导致什么都不画
     render::SkinSpec m_skin;
@@ -325,10 +273,6 @@ private:
     qint32 m_maxVisibleItems{5};
     /// 第一个可见条目的绝对下标（滚动位置）
     qsizetype m_firstVisible{0};
-    /// 本次布局实际能显示的条目数（还会被屏幕可用空间限制）；0 表示尚未计算
-    qsizetype m_visibleCountCache{0};
-    /// 本次布局的内容宽度（竖排时是各行共用的内宽，横排时是内容总长）
-    qint32 m_innerWidth{0};
     /// 离开保活区域后的自动关闭轮询
     QTimer m_autoCloseTimer;
     QElapsedTimer m_outsideClock;
@@ -340,20 +284,21 @@ private:
     bool m_testHasPointer{false};
     qint32 m_autoCloseDelayMs{kAutoCloseDelayMs};
 
-    static constexpr qint32 kRowHeight = 40;          ///< 单行高度（图标区 + 上下留白）
-    static constexpr qint32 kIconSize = 32;           ///< 图标边长
-    static constexpr qint32 kPillHeight = 24;         ///< 名称药丸高度
-    static constexpr qint32 kPillRadius = 12;         ///< 名称药丸圆角
-    static constexpr qint32 kPillPadH = 10;           ///< 名称药丸左右内边距
-    static constexpr qint32 kPillMaxTextWidth = 168;  ///< 名称文字最大宽度（超出省略号）
-    static constexpr qint32 kPillGap = 8;          ///< 药丸右边缘与图标左边缘之间的距离（逻辑像素）
-    static constexpr qint32 kEntryRadius = 8;      ///< 悬停高亮圆角
-    static constexpr qint32 kSeparatorExtent = 9;  ///< 分隔线在主轴上的厚度
-    static constexpr qint32 kPadding = 8;          ///< 面板内边距
-    static constexpr qint32 kGap = 6;              ///< 菜单与锚点之间的间距
-    static constexpr qint32 kScrollBarWidth = 3;   ///< 滚动条粗细
-    static constexpr qint32 kMaxItems = 50;        ///< 单层最多显示条目数
-    static constexpr qint32 kPollIntervalMs = 50;  ///< 自动关闭轮询间隔
+    // 几何常量由 FolderMenuLayout 统一持有；这里保留别名，绘制与交互侧的算式不变
+    static constexpr qint32 kRowHeight = kFolderRowHeight;                ///< 单行高度
+    static constexpr qint32 kIconSize = kFolderIconSize;                  ///< 图标边长
+    static constexpr qint32 kPillHeight = kFolderPillHeight;              ///< 名称药丸高度
+    static constexpr qint32 kPillRadius = kFolderPillRadius;              ///< 名称药丸圆角
+    static constexpr qint32 kPillPadH = kFolderPillPadH;                  ///< 药丸左右内边距
+    static constexpr qint32 kPillMaxTextWidth = kFolderPillMaxTextWidth;  ///< 名称最大宽度
+    static constexpr qint32 kPillGap = kFolderPillGap;                    ///< 药丸与图标间距
+    static constexpr qint32 kEntryRadius = 8;                             ///< 悬停高亮圆角
+    static constexpr qint32 kSeparatorExtent = kFolderSeparatorExtent;    ///< 分隔线厚度
+    static constexpr qint32 kPadding = kFolderPadding;                    ///< 面板内边距
+    static constexpr qint32 kGap = kFolderGap;                            ///< 菜单与锚点间距
+    static constexpr qint32 kScrollBarWidth = kFolderScrollBarWidth;      ///< 滚动条粗细
+    static constexpr qint32 kMaxItems = 50;                               ///< 单层最多显示条目数
+    static constexpr qint32 kPollIntervalMs = 50;                         ///< 自动关闭轮询间隔
     static constexpr qint32 kAutoCloseDelayMs = 350;  ///< 离开保活区域后的关闭延迟
     /// 输入不透明底的最低 alpha：透明顶层的透明像素会把点击漏给桌面，
     /// 药丸之间的空隙也必须能吃住点击与悬停。1 是能保持命中又能肉眼不可见的最小值

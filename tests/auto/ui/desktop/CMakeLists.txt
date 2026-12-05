@@ -36,6 +36,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/FolderEditDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FolderMenu.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/FolderMenuLayout.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/DockSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PageHeader.cpp
