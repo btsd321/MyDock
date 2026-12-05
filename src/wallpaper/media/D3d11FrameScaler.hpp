@@ -1,0 +1,68 @@
+/**
+ * @file   D3d11FrameScaler.hpp
+ * @brief  硬解帧的 GPU 缩放与回读：视频处理器把 4K 纹理缩到目标尺寸后再过内存总线。
+ *
+ * @details
+ * 硬解帧（`AV_PIX_FMT_D3D11`）本来躺在 GPU 纹理里，把它交给 `ID3D11VideoProcessor`：
+ * 1. 按「等比铺满 + 居中裁切」算出源矩形（与 CPU 路径共用 `coverCropRect()`）；
+ * 2. `VideoProcessorBlt()` 输出到目标尺寸的 BGRA 纹理——缩放、YUV→RGB 与色彩范围
+ *    全部由固定功能硬件完成；
+ * 3. `CopyResource()` 到 staging 纹理并 `Map()` 回读，只拷目标尺寸的像素。
+ *
+ * 这样每帧 CPU 只做一次行拷贝，不必再让 swscale 处理 4K 画面：实测 4K→2560×1600 的
+ * CPU 缩放要 12~17 ms，是 60fps 的主要障碍，而「硬解 + 回读 4K NV12 再缩放」比软解
+ * 还慢（NV12→BGRA 的 swscale 更吃 CPU）。
+ *
+ * @note
+ * - 内部头：只允许 media/ 下的实现文件包含。
+ * - 不自己建 D3D11 设备：用解码器已经建好的那个，纹理才能直接共用、不需要跨设备拷贝。
+ * - 输入视图直接用解码器输出的纹理（`D3D11_BIND_DECODER`）：解码纹理不能再叠加
+ *   `D3D11_BIND_RENDER_TARGET`，否则 `CreateTexture2D` 会以 `E_INVALIDARG` 失败。
+ * - 不是线程安全的：与所属 VideoDecoder 在同一线程使用。
+ */
+#pragma once
+
+#include <QImage>
+#include <QSize>
+#include <QString>
+#include <QtGlobal>
+#include <memory>
+
+struct AVBufferRef;
+struct AVFrame;
+
+namespace my_dock::wallpaper::media::detail
+{
+/**
+ * @brief 带缓存的 D3D11 视频处理器缩放器。
+ */
+class D3d11FrameScaler final
+{
+public:
+    D3d11FrameScaler();
+    ~D3d11FrameScaler();
+
+    D3d11FrameScaler(const D3d11FrameScaler&) = delete;
+    D3d11FrameScaler& operator=(const D3d11FrameScaler&) = delete;
+
+    /**
+     * @brief 把一张硬解纹理缩放到目标尺寸并回读成图像。
+     * @param hardwareDevice 解码器使用的 D3D11 设备（`AVD3D11VADeviceContext` 所在的
+     *                       `AVBufferRef`）；设备或视频处理器不可用时返回 false。
+     * @param frame `AV_PIX_FMT_D3D11` 格式的硬解帧。
+     * @param target 输出尺寸，调用方保证已通过尺寸校验。
+     * @param image 输出图像，格式为 `QImage::Format_ARGB32_Premultiplied`（视频不透明）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；失败时调用方应改用软解。
+     */
+    bool convert(const AVBufferRef* hardwareDevice, AVFrame* frame, const QSize& target,
+                 QImage* image, QString* error);
+
+    /// @brief 释放设备引用与视频处理器缓存，下一帧重新创建。
+    void reset();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;  ///< D3D11 状态与缓存
+};
+}  // namespace my_dock::wallpaper::media::detail
