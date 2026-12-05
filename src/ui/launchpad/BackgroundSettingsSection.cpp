@@ -33,6 +33,7 @@ using detail::addSectionTitle;
 using detail::addSettingRow;
 using detail::applyThumbnail;
 using detail::kBackgroundCardHeight;
+using detail::kBrowseButtonWidth;
 using detail::kColorButtonWidth;
 using detail::kColorEditWidth;
 using detail::kPercentLabelWidth;
@@ -40,7 +41,6 @@ using detail::kRowHMargin;
 using detail::kRowVMargin;
 using detail::kSliderWidth;
 using detail::kThumbSide;
-using detail::kBrowseButtonWidth;
 using detail::makeButton;
 using detail::makeThumbLabel;
 using detail::swatchStyle;
@@ -116,11 +116,11 @@ BackgroundSettingsSection::BackgroundSettingsSection(QWidget* parent)
     addSettingRow(layout, tr("壁纸声音"), audioControls);
 
     // 所有编辑类控件都走同一个出口 onControlEdited()
-    connect(m_blurSlider, &QSlider::valueChanged, this, &BackgroundSettingsSection::onControlEdited);
+    connect(m_blurSlider, &QSlider::valueChanged, this,
+            &BackgroundSettingsSection::onControlEdited);
     connect(m_backgroundOpacitySlider, &QSlider::valueChanged, this,
             &BackgroundSettingsSection::onControlEdited);
-    connect(m_audioToggle, &QCheckBox::toggled, this,
-            &BackgroundSettingsSection::onControlEdited);
+    connect(m_audioToggle, &QCheckBox::toggled, this, &BackgroundSettingsSection::onControlEdited);
     connect(m_audioVolumeSlider, &QSlider::valueChanged, this,
             &BackgroundSettingsSection::onControlEdited);
     connect(m_backgroundPathEdit, &QLineEdit::textChanged, this,
@@ -187,9 +187,9 @@ launcher::LaunchPadSettings BackgroundSettingsSection::backgroundSettings() cons
 
     // 来源只由分段选择器决定；没有选中项（理论上不会）时退回系统壁纸
     const qint32 sourceIndex = m_backgroundSourceControl->currentIndex();
-    settings.backgroundSource =
-        sourceIndex < 0 ? launcher::LaunchPadBackgroundSource::SystemWallpaper
-                        : static_cast<launcher::LaunchPadBackgroundSource>(sourceIndex);
+    settings.backgroundSource = sourceIndex < 0
+                                    ? launcher::LaunchPadBackgroundSource::SystemWallpaper
+                                    : static_cast<launcher::LaunchPadBackgroundSource>(sourceIndex);
 
     // 切到别的来源时保留图片路径，用户切回「图片」还能看到上次选的图；
     // 只有当前来源是图片时才把输入框里的新路径写回设置
@@ -281,7 +281,6 @@ void BackgroundSettingsSection::updateDerivedUi()
         refreshBackgroundStatus();
     }
 }
-
 
 void BackgroundSettingsSection::buildBackgroundSourceSelector(QVBoxLayout* layout)
 {

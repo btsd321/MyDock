@@ -26,6 +26,8 @@
 #include <functional>
 #include <optional>
 
+#include "launcher/LaunchPadQueryMatcher.hpp"
+
 namespace my_dock::launcher
 {
 struct LaunchPadModelTestApi;  ///< 用例专用入口（tests/support/launcher/）
@@ -266,18 +268,6 @@ public:
 
 private:
     /**
-     * @brief 过滤结果的匹配等级，数值越小越相关（排序时按升序）。
-     */
-    enum class MatchRank : qint32
-    {
-        None = -1,         ///< 不匹配
-        Substring = 3,     ///< 子串命中
-        Abbreviation = 2,  ///< 拉丁首字母缩写 / 词首字母 / 拼音首字母命中
-        Prefix = 1,        ///< 名称前缀命中
-        Exact = 0,         ///< 名称完全相等
-    };
-
-    /**
      * @brief 索引扫描根目录集合。
      *
      * @details 正常运行时由 defaultProgramRoots() 等函数填充；测试通过
@@ -292,49 +282,6 @@ private:
         bool injected{false};  ///< 是否由测试注入；true 时忽略系统默认位置
     };
 
-    /**
-     * @brief 一次过滤请求的预计算键。
-     *
-     * @details 关键词在整轮过滤里不变，先算好三种形态再逐条比较，避免每条目重复拆分。
-     */
-    struct QueryKeys
-    {
-        QString keyword;    ///< 去掉首尾空白后的关键词
-        QString compact;    ///< 去掉空白与标点并小写的关键词
-        QStringList words;  ///< 关键词按空白切分后的词（小写）
-    };
-
-    /**
-     * @brief 与名称相关的匹配键，供 filter() 复用。
-     *
-     * @details 每次按键都要对全部条目做匹配，逐条重算首字母（含拼音二分查表）与分词
-     *          会明显拖慢过滤；这些键只与显示名一一对应，按名称缓存后一次过滤只需
-     *          一次哈希查找。以名称为键（而不是条目 id）是为了不依赖 id 唯一性。
-     */
-    struct NameKeys
-    {
-        QString latinInitials;    ///< 名称中各拉丁词的首字母（小写）
-        QString pinyinInitials;   ///< 名称中汉字的拼音首字母（主读音，小写）
-        QString pinyinAlternate;  ///< 多音字按第二读音替换后的首字母（小写）
-        QStringList words;        ///< 名称按非字母数字切分后的词（小写）
-    };
-
-    /**
-     * @brief 取名称的匹配键，未缓存时先计算再缓存。
-     * @param name 条目显示名，同时作为缓存键（同名条目共用同一份键）。
-     * @return 匹配键副本；内部字段都是隐式共享容器，复制代价很低。
-     */
-    NameKeys nameKeysFor(const QString& name) const;
-
-    /**
-     * @brief 计算单条条目对关键词的匹配等级。
-     * @param name 条目显示名。
-     * @param query 关键词的预计算键。
-     * @param keys 名称的预计算键。
-     * @return 匹配等级；不匹配返回 MatchRank::None。
-     */
-    MatchRank rankOf(const QString& name, const QueryKeys& query, const NameKeys& keys) const;
-
     std::function<QString(const QString&)> m_shortcutResolver;  ///< 快捷方式解析器（可空）
     bool m_indexFilteringEnabled{false};                        ///< 是否过滤系统/卸载类入口
     /// @brief 按启动次数重排 m_entries（常用优先）；条目或计数变化后调用。
@@ -344,7 +291,7 @@ private:
     LaunchPadSettings m_settings;           ///< 外观设置
     QHash<QString, qint32> m_launchCounts;  ///< 条目 id → 启动次数
     ScanRoots m_scanRoots;                  ///< 扫描根目录；默认空表示用系统位置
-    /// 名称 → 匹配键缓存；rebuildIndex() / 测试注入条目时清空
-    mutable QHash<QString, NameKeys> m_nameKeyCache;
+    /// 搜索匹配器（内部按名称缓存匹配键；索引重建时清空）
+    mutable LaunchPadQueryMatcher m_matcher;
 };
 }  // namespace my_dock::launcher
