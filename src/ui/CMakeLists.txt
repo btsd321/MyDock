@@ -48,6 +48,8 @@ add_library(my_dock_ui STATIC
     launchpad/LaunchPadController.hpp
     launchpad/LaunchPadIconSettingsDialog.cpp
     launchpad/LaunchPadIconSettingsDialog.hpp
+    launchpad/BackgroundSettingsSection.cpp
+    launchpad/BackgroundSettingsSection.hpp
     launchpad/LaunchPadSettingsDialog.cpp
     launchpad/LaunchPadSettingsDialog.hpp
     launchpad/LaunchPadWindow.cpp

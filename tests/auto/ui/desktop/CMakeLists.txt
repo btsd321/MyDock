@@ -63,6 +63,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconPickerDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadIconSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackgroundSettingsSection.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/ShellIcons.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/ThumbnailView.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
