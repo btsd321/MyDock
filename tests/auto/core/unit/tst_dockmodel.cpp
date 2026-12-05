@@ -408,6 +408,8 @@ void DockModelTest::settings_defaultsOnFirstRun()
     QVERIFY(!model.settings().reserveWorkArea);
     // 首次运行不能默认写自启动项：注册表里什么都不该有
     QVERIFY(!model.settings().autoStart);
+    // 首次运行不能默认隐藏桌面图标
+    QVERIFY(!model.settings().desktopIconsHidden);
 }
 
 void DockModelTest::settings_roundTrip()
@@ -424,6 +426,7 @@ void DockModelTest::settings_roundTrip()
     settings.autoHide = false;
     settings.reserveWorkArea = true;
     settings.autoStart = true;
+    settings.desktopIconsHidden = true;
     model.setSettings(settings);
     QVERIFY2(model.save(&error), qPrintable(error));
 
@@ -432,6 +435,7 @@ void DockModelTest::settings_roundTrip()
     QVERIFY(!reloaded.settings().autoHide);
     QVERIFY(reloaded.settings().reserveWorkArea);
     QVERIFY(reloaded.settings().autoStart);
+    QVERIFY(reloaded.settings().desktopIconsHidden);
 }
 
 void DockModelTest::settings_legacyFileUsesDefaults()
@@ -452,6 +456,8 @@ void DockModelTest::settings_legacyFileUsesDefaults()
     QCOMPARE(model.items().size(), 1);
     QVERIFY(model.settings().autoHide);
     QVERIFY(!model.settings().reserveWorkArea);
+    // 老配置没有 desktopIconsHidden：必须按默认「不隐藏」处理，不能擅自藏图标
+    QVERIFY(!model.settings().desktopIconsHidden);
 }
 
 void DockModelTest::settings_autoStart_roundTripAndFallback()
@@ -481,13 +487,14 @@ void DockModelTest::settings_autoStart_roundTripAndFallback()
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(
-        R"({"version":3,"settings":{"autoStart":"yes"},"items":[{"id":"notepad","name":"记事本","class":"app","target":"C:/Windows/notepad.exe"}]})");
+        R"({"version":3,"settings":{"autoStart":"yes","desktopIconsHidden":"yes"},"items":[{"id":"notepad","name":"记事本","class":"app","target":"C:/Windows/notepad.exe"}]})");
     file.close();
 
     my_dock::core::DockModel model(path);
     QString error;
     QVERIFY2(model.load(&error), qPrintable(error));
     QVERIFY(!model.settings().autoStart);
+    QVERIFY(!model.settings().desktopIconsHidden);
 }
 
 void DockModelTest::load_migratesListMenuIcon()

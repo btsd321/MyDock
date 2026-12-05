@@ -13,11 +13,12 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QDesktopServices>
+#include <QDir>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLoggingCategory>
 #include <QMouseEvent>
 #include <QPair>
 #include <QPushButton>
@@ -28,12 +29,13 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QToolButton>
-#include <QUrl>
 #include <QVBoxLayout>
 #include <array>
+#include <utility>
 
 #include "core/AppInfo.hpp"
 #include "core/HotkeyText.hpp"
+#include "ui/common/ExplorerReveal.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PageHeader.hpp"
 #include "ui/common/SegmentedControl.hpp"
@@ -41,6 +43,8 @@
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "win/input/GlobalHotkey.hpp"
 #include "win/system/AutoStart.hpp"
+
+Q_LOGGING_CATEGORY(lcDockSettings, "mydock.ui.dock-settings")
 
 namespace my_dock::ui
 {
@@ -89,8 +93,9 @@ QKeySequence parseHotkeySequence(const QString& text)
 
 DockSettingsDialog::DockSettingsDialog(const core::DockSettings& settings,
                                        const QList<render::SkinInfo>& skins,
-                                       const render::SkinSpec& skin, QWidget* parent)
-    : QDialog(parent), m_settings(settings), m_skins(skins)
+                                       const render::SkinSpec& skin, QWidget* parent,
+                                       FolderOpener openFolder)
+    : QDialog(parent), m_settings(settings), m_skins(skins), m_openFolder(std::move(openFolder))
 {
     m_style = uiStyleFromSkin(skin);
     setObjectName(QStringLiteral("mydockPanelDialog"));
@@ -757,11 +762,44 @@ QWidget* DockSettingsDialog::buildAboutPage()
 
     QPushButton* openButton = makeButton(scroll->widget(), tr("打开数据目录"));
     connect(openButton, &QPushButton::clicked, this,
-            [dataDir]()
+            [this, dataDir]()
             {
-                QDesktopServices::openUrl(QUrl::fromLocalFile(dataDir));
+                QString error;
+                bool opened = false;
+                if (dataDir.trimmed().isEmpty())
+                {
+                    error = tr("数据目录路径为空");
+                }
+                else if (!QDir().mkpath(dataDir))
+                {
+                    error = tr("目录不存在且创建失败：%1").arg(QDir::toNativeSeparators(dataDir));
+                }
+                else
+                {
+                    // 与「打开文件位置」共用 ExplorerReveal：都走 explorer.exe，不经过
+                    // QDesktopServices 的 ShellExecute 链（该链对目录可能静默失败）
+                    opened = m_openFolder ? m_openFolder(dataDir) : openFolderInExplorer(dataDir);
+                }
+                if (opened)
+                {
+                    m_dataDirErrorLabel->clear();
+                    m_dataDirErrorLabel->hide();
+                    return;
+                }
+                const QString reason = error.isEmpty() ? tr("资源管理器启动失败") : error;
+                qCWarning(lcDockSettings).noquote() << "open data directory failed:" << reason;
+                m_dataDirErrorLabel->setText(tr("无法打开数据目录：%1").arg(reason));
+                m_dataDirErrorLabel->show();
             });
     addRow(layout, tr("数据目录"), openButton);
+
+    // 打开失败时的就地提示：不弹嵌套对话框，用户能看到具体原因而不是「点了没反应」
+    m_dataDirErrorLabel = new QLabel(scroll->widget());
+    m_dataDirErrorLabel->setObjectName(QStringLiteral("dataDirErrorLabel"));
+    m_dataDirErrorLabel->setWordWrap(true);
+    m_dataDirErrorLabel->setStyleSheet(conflictStyleSheet());
+    m_dataDirErrorLabel->hide();
+    layout->insertWidget(layout->count() - 1, m_dataDirErrorLabel);
     return scroll;
 }
 

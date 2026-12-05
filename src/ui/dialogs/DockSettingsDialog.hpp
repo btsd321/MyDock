@@ -59,14 +59,21 @@ class DockSettingsDialog : public QDialog
 
 public:
     /**
+     * @brief 打开文件夹的实现；返回 false 表示失败，原因由实现自己记日志或由调用方给默认文案。
+     * @note 默认走 `explorer.exe`。用例注入假实现，避免真的弹出资源管理器窗口。
+     */
+    using FolderOpener = std::function<bool(const QString& path)>;
+
+    /**
      * @brief 构造设置窗口。
      * @param settings 当前设置（对话框内部维护副本）。
      * @param skins 可选皮肤列表，用于「美化」页的下拉框。
      * @param skin 当前皮肤，决定面板配色。
      * @param parent 父窗口。
+     * @param openFolder 打开数据目录的实现；留空时使用资源管理器。
      */
     DockSettingsDialog(const core::DockSettings& settings, const QList<render::SkinInfo>& skins,
-                       const render::SkinSpec& skin, QWidget* parent);
+                       const render::SkinSpec& skin, QWidget* parent, FolderOpener openFolder = {});
 
 signals:
     /**
@@ -249,6 +256,8 @@ private:
     QList<PageHeader*> m_headers;            ///< 各页页头，换肤时统一刷新
     core::DockSettings m_settings;           ///< 编辑中的设置副本
     QList<render::SkinInfo> m_skins;         ///< 可选皮肤
+    FolderOpener m_openFolder;               ///< 「打开数据目录」的实现，空=资源管理器
+    QLabel* m_dataDirErrorLabel{nullptr};    ///< 打开数据目录失败提示，无内容时隐藏
     QStackedWidget* m_pages{nullptr};        ///< 五页堆栈
     QList<QKeySequenceEdit*> m_hotkeyEdits;  ///< 7 个按键编辑器，下标即 HotkeyAction 的枚举值
     QLabel* m_hotkeyHintLabel{nullptr};      ///< 快捷键页顶部说明（清理提示也用它）

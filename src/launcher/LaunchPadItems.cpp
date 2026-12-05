@@ -370,23 +370,34 @@ bool LaunchPadItems::moveItemToSlot(qsizetype index, qint32 slot)
     {
         return false;
     }
-    // 插入式换位（不是互换）：被拖条目先"抬起来"（它原来的格子视为空），
-    // 目标格到原格之间的图标整体前移一格，被拖条目落到目标格。
+    // 目标格已有图标才需要让位：被拖条目先"抬起来"，目标格到原格之间的图标整体前移一格，
+    // 被拖条目落到目标格。
     //   往后拖（slot > current）：(current, slot] 里的图标各前移一格（槽位 -1）
     //   往前拖（slot < current）：[slot, current) 里的图标各后移一格（槽位 +1）
-    for (LaunchPadItem& other : m_items)
+    // 目标格是空的就直接落位：其它条目的槽位一个都不动，原格留空。这与 README 的
+    // 「落到空格子就直接放那里」一致；否则拖最后一个图标到前面空白格时，空白格之后的
+    // 图标会整体 +1，用户看到的编号全部错位。
+    const bool targetOccupied = std::any_of(m_items.cbegin(), m_items.cend(),
+                                            [slot](const LaunchPadItem& item)
+                                            {
+                                                return item.order == slot;
+                                            });
+    if (targetOccupied)
     {
-        if (&other == &m_items[index])
+        for (LaunchPadItem& other : m_items)
         {
-            continue;
-        }
-        if (slot > current && other.order > current && other.order <= slot)
-        {
-            --other.order;
-        }
-        else if (slot < current && other.order >= slot && other.order < current)
-        {
-            ++other.order;
+            if (&other == &m_items[index])
+            {
+                continue;
+            }
+            if (slot > current && other.order > current && other.order <= slot)
+            {
+                --other.order;
+            }
+            else if (slot < current && other.order >= slot && other.order < current)
+            {
+                ++other.order;
+            }
         }
     }
     m_items[index].order = slot;

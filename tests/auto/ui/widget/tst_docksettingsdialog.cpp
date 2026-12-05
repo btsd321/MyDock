@@ -27,6 +27,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QToolButton>
 #include <QtTest>
 
@@ -238,6 +239,11 @@ private slots:
      * @brief 注册表写入失败时，回填开关要退回旧值、显示原因，且不能自己再发设置改动。
      */
     void setAutoStartState_revertsDisplayAndExplains();
+
+    /**
+     * @brief 「关于」页打开数据目录失败时要在页内显示原因，成功后隐藏提示。
+     */
+    void aboutPage_openDataDirFailureIsReported();
 
     /**
      * @brief 快捷键页构造后 7 个编辑框应显示当前设置里的序列。
@@ -493,6 +499,57 @@ void DockSettingsDialogTest::setAutoStartState_revertsDisplayAndExplains()
     dialog.setAutoStartState(true, QString());
     QVERIFY(box->isChecked());
     QVERIFY(label->isHidden());
+}
+
+void DockSettingsDialogTest::aboutPage_openDataDirFailureIsReported()
+{
+    if (qEnvironmentVariableIsEmpty("MYDOCK_GUI_TESTS"))
+    {
+        QSKIP("GUI 用例需要 MYDOCK_GUI_TESTS=1");
+    }
+
+    // 点击会真的 mkpath 数据目录：把标准路径重定向到 Qt 测试目录，避免污染本机配置
+    QStandardPaths::setTestModeEnabled(true);
+
+    const my_dock::render::SkinSpec skin = my_dock::render::SkinLoader::defaultSpec();
+    const my_dock::core::DockSettings settings;
+
+    QString openedPath;
+    bool openResult = false;
+    qRegisterMetaType<my_dock::core::DockSettings>();
+    my_dock::ui::DockSettingsDialog dialog(settings, {}, skin, nullptr,
+                                           [&openedPath, &openResult](const QString& path)
+                                           {
+                                               openedPath = path;
+                                               return openResult;
+                                           });
+
+    auto* label = dialog.findChild<QLabel*>(QStringLiteral("dataDirErrorLabel"));
+    QVERIFY2(label != nullptr, "关于页没有数据目录错误提示标签");
+    QVERIFY2(label->isHidden(), "初始状态不能显示错误提示");
+
+    QPushButton* openButton = nullptr;
+    const QList<QPushButton*> buttons = dialog.findChildren<QPushButton*>();
+    for (QPushButton* button : buttons)
+    {
+        if (button->text() == QStringLiteral("打开数据目录"))
+        {
+            openButton = button;
+            break;
+        }
+    }
+    QVERIFY2(openButton != nullptr, "关于页没有打开数据目录按钮");
+
+    const QString expected = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    openButton->click();
+    QCOMPARE(openedPath, expected);
+    QVERIFY2(!label->isHidden(), "打开失败时必须显示原因，不能像旧实现一样静默");
+    QCOMPARE(label->text(), QStringLiteral("无法打开数据目录：资源管理器启动失败"));
+
+    // 成功路径要收起上次的错误提示
+    openResult = true;
+    openButton->click();
+    QVERIFY2(label->isHidden(), "打开成功后错误提示必须收起");
 }
 
 void DockSettingsDialogTest::hotkeyPage_showsCurrentValues()
