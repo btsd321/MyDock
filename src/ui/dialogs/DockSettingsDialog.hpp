@@ -30,6 +30,7 @@
 #include <QPoint>
 #include <functional>
 
+#include "ui/common/WindowDragMover.hpp"
 #include "core/DockSettings.hpp"
 #include "render/Skin.hpp"
 #include "render/SkinManager.hpp"
@@ -264,7 +265,6 @@ private:
     QLabel* m_hotkeyConflictLabel{nullptr};  ///< 快捷键页冲突提示，无内容时隐藏
     QCheckBox* m_autoStartBox{nullptr};      ///< 「行为」页的开机自启动开关
     QLabel* m_autoStartErrorLabel{nullptr};  ///< 自启动写入失败提示，无内容时隐藏
-    QPoint m_dragOffset;                     ///< 拖动时「光标全局坐标 - 窗口左上角」的偏移
-    bool m_dragging{false};                  ///< 是否正在拖动窗口
+    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui

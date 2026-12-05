@@ -40,6 +40,7 @@
 #include "ui/common/PageHeader.hpp"
 #include "ui/common/SegmentedControl.hpp"
 #include "ui/common/UiStyle.hpp"
+#include "ui/common/WindowDragMover.hpp"
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "win/input/GlobalHotkey.hpp"
 #include "win/system/AutoStart.hpp"
@@ -157,16 +158,9 @@ DockSettingsDialog::DockSettingsDialog(const core::DockSettings& settings,
 
 void DockSettingsDialog::mousePressEvent(QMouseEvent* event)
 {
-    // 无边框窗口（Qt::FramelessWindowHint）没有系统标题栏可以拖，必须自己实现：
-    // 记住「光标全局坐标 - 窗口左上角」的偏移，移动时用它反推新的左上角。
-    // 只吃左键；右击 / 中键交给基类。拖动只在标题行与面板空白处生效——标题 QLabel 与
-    // 面板 QFrame 默认不接受鼠标事件，按在它们上面的事件会冒泡到这里，
-    // 而 QSpinBox / QComboBox / QScrollArea / 按钮自己接受事件，交互不受影响。
-    if (event->button() == Qt::LeftButton)
+    // 无边框窗口没有系统标题栏可拖：按在面板空白处即拖动整窗，子控件自己消费的事件不受影响
+    if (m_dragMover.press(this, event))
     {
-        m_dragging = true;
-        m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
-        event->accept();
         return;
     }
     QDialog::mousePressEvent(event);
@@ -174,10 +168,8 @@ void DockSettingsDialog::mousePressEvent(QMouseEvent* event)
 
 void DockSettingsDialog::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_dragging && (event->buttons() & Qt::LeftButton) != 0)
+    if (m_dragMover.move(this, event))
     {
-        move(event->globalPosition().toPoint() - m_dragOffset);
-        event->accept();
         return;
     }
     QDialog::mouseMoveEvent(event);
@@ -185,11 +177,7 @@ void DockSettingsDialog::mouseMoveEvent(QMouseEvent* event)
 
 void DockSettingsDialog::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton)
-    {
-        // 不结束拖动会让标志一直为真，之后任何移动都会把窗口带走
-        m_dragging = false;
-    }
+    m_dragMover.release(event);
     QDialog::mouseReleaseEvent(event);
 }
 

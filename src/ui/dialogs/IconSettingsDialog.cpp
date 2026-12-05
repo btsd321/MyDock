@@ -25,6 +25,7 @@
 #include "core/PathText.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
+#include "ui/common/WindowDragMover.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"
 #include "win/shell/IconLoader.hpp"
 
@@ -38,72 +39,6 @@ constexpr qint32 kPreviewSize = 128;
 /// 校验图片时解码到的尺寸：图标最终只有几十像素，没必要整图解码。
 constexpr qint32 kIconValidationSize = 64;
 }  // namespace
-
-QStringList imageSuffixes()
-{
-    return {QStringLiteral("png"), QStringLiteral("ico"), QStringLiteral("bmp"),
-            QStringLiteral("jpg"), QStringLiteral("jpeg")};
-}
-
-QStringList shellIconSuffixes()
-{
-    // 常见文档 / 压缩包 / 脚本也有各自的 shell 图标；不在这里列出的类型（如 .txt）
-    // 只会拿到通用文件图标，仍然拒绝
-    return {QStringLiteral("exe"),       QStringLiteral("dll"),  QStringLiteral("lnk"),
-            QStringLiteral("url"),       QStringLiteral("msc"),  QStringLiteral("cpl"),
-            QStringLiteral("appref-ms"), QStringLiteral("pdf"),  QStringLiteral("zip"),
-            QStringLiteral("7z"),        QStringLiteral("rar"),  QStringLiteral("msi"),
-            QStringLiteral("bat"),       QStringLiteral("cmd"),  QStringLiteral("ps1"),
-            QStringLiteral("doc"),       QStringLiteral("docx"), QStringLiteral("xls"),
-            QStringLiteral("xlsx"),      QStringLiteral("ppt"),  QStringLiteral("pptx"),
-            QStringLiteral("mp3"),       QStringLiteral("mp4")};
-}
-
-IconFileKind classifyIconFile(const QString& path)
-{
-    const QFileInfo info(path);
-    if (path.isEmpty() || !info.exists() || !info.isFile())
-    {
-        return IconFileKind::Rejected;
-    }
-    // 图片：必须真能解码（canRead() 只看文件头，截断 / 损坏的 png 会漏过）。
-    // 按图标尺寸缩放解码：整图解码在大图 / 解压炸弹上会卡顿甚至触发 Qt 的分配上限，
-    // 那种情况下合法的大图会被误判成「无法解码」
-    QImageReader reader(path);
-    if (reader.canRead())
-    {
-        const QSize source = reader.size();
-        const bool knownSize = source.isValid() && !source.isEmpty();
-        // 尺寸过大直接拒绝：PNG/BMP 的 setScaledSize() 只是解码后缩放，
-        // 真正的大图（或解压炸弹）会在 GUI 线程里整图解码
-        constexpr qint32 kMaxIconDimension = 8192;
-        if (knownSize &&
-            (source.width() > kMaxIconDimension || source.height() > kMaxIconDimension))
-        {
-            return IconFileKind::Rejected;
-        }
-        // 只往小里缩：小图放大解码没有意义，还会多一次重采样
-        if (knownSize &&
-            (source.width() > kIconValidationSize || source.height() > kIconValidationSize))
-        {
-            // KeepAspectRatio 对超长图会算出 0（1x2000 → 0x64），空尺寸会让 read() 返回空图
-            QSize scaled =
-                source.scaled(QSize(kIconValidationSize, kIconValidationSize), Qt::KeepAspectRatio);
-            scaled = QSize(qMax<qint32>(1, scaled.width()), qMax<qint32>(1, scaled.height()));
-            reader.setScaledSize(scaled);
-        }
-        if (!reader.read().isNull())
-        {
-            return IconFileKind::Image;
-        }
-        // 解码失败一律拒绝：超大图（PNG 会在缩放前整图解码）在 IconLoader 侧同样解不出来，
-        // 存下路径只会让 dock 渲染成空白图标，不如让用户换一张图
-    }
-    // 非图片：只有这些类型能由 shell 提取出有意义的图标；其余文件（txt 等）
-    // 只会得到通用文档图标，接受它等于把用户的图标换成一张废图
-    return shellIconSuffixes().contains(info.suffix().toLower()) ? IconFileKind::ShellIcon
-                                                                 : IconFileKind::Rejected;
-}
 
 IconSettingsDialog::IconSettingsDialog(const core::DockItem& item, win::IconLoader& loader,
                                        const render::SkinSpec& skin, QWidget* parent)
@@ -288,34 +223,11 @@ void IconSettingsDialog::chooseTarget()
 
 void IconSettingsDialog::chooseIconFile()
 {
-    const QString startDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-    // 过滤器与下面的提示都从同一份后缀清单生成：三处各写一份就会漂移
-    const QString imageFilter =
-        QStringLiteral("*.%1").arg(imageSuffixes().join(QStringLiteral(" *.")));
-    const QString shellFilter =
-        QStringLiteral("*.%1").arg(shellIconSuffixes().join(QStringLiteral(" *.")));
-    const QString path = QFileDialog::getOpenFileName(
-        this, tr("选择图标文件"), startDir,
-        tr("图标与图片 (%1);;可提取图标的文件 (%2);;所有文件 (*.*)").arg(imageFilter, shellFilter));
-    if (path.isEmpty())
+    // 选择 + 后缀过滤 + 可用性校验（含拒绝提示）都在 ui/common/IconFile 里，
+    // 与文件夹编辑对话框共用一份
+    const QString absolute = pickIconFile(this, tr("选择图标文件"));
+    if (absolute.isEmpty())
     {
-        return;
-    }
-
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    // 与 classifyIconFile() 共用同一套判定（不在这里再维护一份后缀表）：
-    // 图片必须真能解码，非图片只接受 shell 能提取图标的类型
-    const IconFileKind kind = classifyIconFile(absolute);
-    if (kind == IconFileKind::Rejected)
-    {
-        // 不传父窗口：面板样式表会沿 parentWidget 链继承给子对话框，消息框没有
-        // QFrame#panel 背景，会变成「浅色文字 + 系统默认底色」的不可读组合
-        QMessageBox box(QMessageBox::Warning, tr("选择图标"),
-                        tr("请选择能解码的图片（%1）或可提取图标的文件（%2）：%3")
-                            .arg(imageSuffixes().join(QStringLiteral(" / ")),
-                                 shellIconSuffixes().join(QStringLiteral(" / ")), absolute),
-                        QMessageBox::Ok, nullptr);
-        box.exec();
         return;
     }
     // 不再单独用 QIcon 判空：classifyIconFile() 已经真解码过一帧，两处走同一套插件
@@ -338,11 +250,9 @@ void IconSettingsDialog::showEvent(QShowEvent* event)
 
 void IconSettingsDialog::mousePressEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton)
+    // 无边框窗口没有系统标题栏可拖：按在面板空白处即拖动整窗，子控件自己消费的事件不受影响
+    if (m_dragMover.press(this, event))
     {
-        m_dragging = true;
-        m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
-        event->accept();
         return;
     }
     QDialog::mousePressEvent(event);
@@ -350,10 +260,8 @@ void IconSettingsDialog::mousePressEvent(QMouseEvent* event)
 
 void IconSettingsDialog::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_dragging && (event->buttons() & Qt::LeftButton) != 0)
+    if (m_dragMover.move(this, event))
     {
-        move(event->globalPosition().toPoint() - m_dragOffset);
-        event->accept();
         return;
     }
     QDialog::mouseMoveEvent(event);
@@ -361,10 +269,7 @@ void IconSettingsDialog::mouseMoveEvent(QMouseEvent* event)
 
 void IconSettingsDialog::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton)
-    {
-        m_dragging = false;
-    }
+    m_dragMover.release(event);
     QDialog::mouseReleaseEvent(event);
 }
 }  // namespace my_dock::ui

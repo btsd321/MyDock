@@ -33,6 +33,7 @@
 #include <QPoint>
 #include <QString>
 
+#include "ui/common/WindowDragMover.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
 
@@ -329,8 +330,7 @@ private:
     QPropertyAnimation* m_slide{nullptr};                  ///< 水平滑入/滑出动画
     QPoint m_dockedPos;                                    ///< 滑入到位后的窗口位置
     bool m_docked{false};                                  ///< 是否已经算过 m_dockedPos
-    QPoint m_dragOffset;                                   ///< 拖动时「光标 - 窗口左上角」的偏移
-    bool m_dragging{false};                                ///< 是否正在拖动窗口
+    WindowDragMover m_dragMover;  ///< 无边框窗口拖动（ui/common/WindowDragMover）
     bool m_applying{false};     ///< 是否正在把设置回填到控件（期间忽略控件信号）
     bool m_placed{false};       ///< 是否已定位过（滑入逻辑会自己置 true）
     qint32 m_statusSource{-1};  ///< 上次刷新缩略图时的来源；-1 表示还没刷过

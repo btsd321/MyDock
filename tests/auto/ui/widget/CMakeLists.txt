@@ -93,9 +93,10 @@ mydock_add_test(
     NAME    appcenterdialog
     SOURCES tst_appcenterdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/dialogs/AppCenterDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PageHeader.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/common/EmptyState.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dialogs/EmptyState.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinLoader.cpp
@@ -120,6 +121,7 @@ mydock_add_test(
     NAME    docksettingsdialog
     SOURCES tst_docksettingsdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/dialogs/DockSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PageHeader.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/SegmentedControl.cpp
@@ -145,6 +147,7 @@ mydock_add_test(
     NAME    iconpickerdialog
     SOURCES tst_iconpickerdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconPickerDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinLoader.cpp
@@ -159,6 +162,7 @@ mydock_add_test(
     NAME    iconsettingsdialog
     SOURCES tst_iconsettingsdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PanelDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
@@ -229,6 +233,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
     # 不链接 my_dock_ui：本目标带 MYDOCK_TESTING 直接编译 LaunchPadWindow，
     # 再链不带该宏的静态库会出现两套类布局（ODR 冲突，启动即崩）；依赖改链组件库
     LIBS    my_dock_core
@@ -256,6 +261,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp
                ${CMAKE_SOURCE_DIR}/src/render/SkinLoader.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/ShellIcons.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
     LIBS    my_dock_ui
             Qt6::Widgets
     # TestShortcut.hpp（测试专用 .lnk 创建工具）在 tests/support 下
@@ -269,6 +275,7 @@ mydock_add_test(
     NAME    launchpadsettingsdialog
     SOURCES tst_launchpadsettingsdialog.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/MenuTheme.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PanelDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/SegmentedControl.cpp

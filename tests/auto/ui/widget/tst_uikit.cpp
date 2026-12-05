@@ -15,7 +15,7 @@
 #include <QtTest>
 
 #include "render/Skin.hpp"
-#include "ui/common/EmptyState.hpp"
+#include "ui/dialogs/EmptyState.hpp"
 #include "ui/common/PageHeader.hpp"
 #include "ui/common/SegmentedControl.hpp"
 #include "ui/common/UiStyle.hpp"
