@@ -1,0 +1,156 @@
+/**
+ * @file   BackdropPresenter.hpp
+ * @brief  启动台背景的取景协作者：静态图片位图、动态壁纸播放器与帧轮询。
+ *
+ * @details
+ * 从 `LaunchPadWindow` 抽出来的背景管线：来源解析（系统壁纸 / 纯色 / 当前壁纸 / 指定图片）、
+ * 静态位图生成与缓存（`LaunchPadBackdrop`）、动态播放器的启动 / 暂停 / 失败回退、帧轮询。
+ * 窗口只负责把「多大、几个像素、要不要模糊、是否入场中」告诉它，并接收 `repaint()` 回调。
+ *
+ * @note 数据层与播放器都不依赖 QWidget；窗口通过 Callbacks 注入尺寸、设置与重绘动作，
+ *       因此这个类可以在无窗口用例里单独驱动（帧轮询与失败回退都不需要真实窗口）。
+ */
+#pragma once
+
+#include <QColor>
+#include <QImage>
+#include <QObject>
+#include <QSize>
+#include <QString>
+#include <QTimer>
+#include <functional>
+#include <memory>
+
+#include "launcher/LaunchPadModel.hpp"
+#include "ui/launchpad/LaunchPadBackdrop.hpp"
+#include "wallpaper/BackdropPlayer.hpp"
+#include "wallpaper/BackdropResolver.hpp"
+#include "wallpaper/WallpaperTypes.hpp"
+
+namespace my_dock::ui
+{
+/**
+ * @brief 启动台背景的取景与播放。
+ */
+class BackdropPresenter final : public QObject
+{
+    Q_OBJECT
+
+public:
+    /// @brief 播放器创建函数（上层控制器在这里接入壁纸辅助进程）。
+    using PlayerFactory = std::function<wallpaper::BackdropPlayerPtr(
+        const wallpaper::WallpaperDescriptor& descriptor)>;
+
+    /// @brief 窗口注入的上下文回调。
+    struct Callbacks
+    {
+        std::function<QSize()> logicalSize;                     ///< 背景位图的目标逻辑尺寸
+        std::function<qreal()> devicePixelRatio;                ///< 目标像素比
+        std::function<launcher::LaunchPadSettings()> settings;  ///< 当前设置（返回副本）
+        std::function<bool()> openingAnimation;                 ///< 是否正在播放入场动画
+        std::function<void()> repaint;                          ///< 请求窗口重绘
+        std::function<void()> applyWindowBlur;                  ///< 让窗口刷新系统模糊兜底
+        std::function<qint32()> monitorIndex;                   ///< 窗口所在显示器下标
+        std::function<bool()> isVisible;                        ///< 窗口是否可见（决定是否轮询）
+    };
+
+    /**
+     * @brief 构造取景器：装配帧轮询定时器。
+     * @param parent 父对象。
+     */
+    explicit BackdropPresenter(QObject* parent = nullptr);
+
+    ~BackdropPresenter() override;
+
+    /**
+     * @brief 注入窗口上下文回调（构造后设置一次）。
+     * @param callbacks 回调集合。
+     */
+    void setCallbacks(Callbacks callbacks);
+
+    /**
+     * @brief 设置播放器创建函数。
+     * @param factory 创建函数；为空表示不支持动态背景，只回退静态壁纸。
+     * @note 设置后清空失败键：允许重新尝试之前失败过的来源。
+     */
+    void setPlayerFactory(PlayerFactory factory);
+
+    /**
+     * @brief 设置动态背景帧率上限（并按它重设定时器与下发新 spec）。
+     * @param maxFps 帧率上限；会被夹到 1 以上。
+     */
+    void setMaxFps(qint32 maxFps);
+
+    /// @brief 帧轮询定时器是否在运行（测试读）。
+    bool framePollActive() const;
+
+    /// @brief 当前帧率上限。
+    qint32 maxFps() const;
+
+    /**
+     * @brief 按当前设置重新解析来源并准备背景（纯色 / 静态位图 / 动态播放）。
+     */
+    void reload();
+
+    /**
+     * @brief 从播放器取一帧（帧轮询定时器的槽）。
+     */
+    void pollFrame();
+
+    /// @brief 窗口显示：恢复播放器并开始轮询。
+    void startPlayback();
+
+    /// @brief 窗口隐藏：暂停播放器并停止轮询。
+    void pausePlayback();
+
+    /// @brief 彻底停止播放并清掉动态帧（保留静态位图）。
+    void stop();
+
+    /// @brief 当前纯色背景；不是纯色来源时返回无效颜色。
+    QColor solidColor() const;
+
+    /// @brief 当前动态帧；没有时为空图。
+    QImage frame() const;
+
+    /// @brief 静态背景位图（缓存规则见 LaunchPadBackdrop）。
+    const LaunchPadBackdrop& staticBackdrop() const;
+
+    /// @brief 是否有运行中的播放器。
+    bool hasPlayer() const;
+
+    /// @brief 当前播放器对应的来源键；没有播放器时为空。
+    QString playerKey() const;
+
+    /// @brief 背景位图真正重新生成过的次数（仅测试目标读取）。
+    qint32 reloadCount() const;
+
+    /// @brief 探测函数集合（用例可注入，替换本机 Wallpaper Engine 探测）。
+    wallpaper::BackdropProbes& probes();
+
+private:
+    /// @brief 刷新静态位图（路径为空时清空）。
+    void refreshStaticBackdrop(const QString& path, qint32 blur);
+    /// @brief 启动动态播放器；失败返回 false。
+    bool startDynamicBackdrop(const wallpaper::WallpaperDescriptor& descriptor, const QString& key,
+                              qint32 blur);
+    /// @brief 停止动态播放器并清掉当前帧。
+    void stopDynamicBackdrop();
+    /// @brief 生成播放参数。
+    wallpaper::PlaybackSpec playbackSpec(qint32 blur) const;
+    /// @brief 取当前设置副本。
+    launcher::LaunchPadSettings currentSettings() const;
+
+    Callbacks m_callbacks;                               ///< 窗口上下文
+    LaunchPadBackdrop m_backdrop;                        ///< 静态背景位图与缓存键
+    QColor m_solidBackdrop;                              ///< 纯色背景
+    PlayerFactory m_playerFactory;                       ///< 播放器创建函数（可空）
+    wallpaper::BackdropPlayerPtr m_player;               ///< 动态播放器
+    QString m_playerKey;                                 ///< 当前播放器对应来源的身份键
+    QString m_failedDynamicKey;                          ///< 播放失败过的来源键
+    QImage m_backdropFrame;                              ///< 最近一帧动态画面
+    QTimer m_framePollTimer;                             ///< 动态帧轮询
+    wallpaper::BackdropProbes m_probes;                  ///< 壁纸探测函数
+    qint32 m_maxFps{wallpaper::kDefaultBackdropMaxFps};  ///< 帧率上限
+    qint32 m_reloadCount{0};                             ///< 位图重新生成次数（测试读）
+};
+}  // namespace my_dock::ui

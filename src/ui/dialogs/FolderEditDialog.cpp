@@ -15,16 +15,15 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
-#include <QStandardPaths>
 #include <QUuid>
 #include <QVBoxLayout>
 
 #include "core/ItemClassTraits.hpp"
 #include "core/PathText.hpp"
+#include "ui/common/IconFile.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
@@ -336,37 +335,16 @@ void FolderEditDialog::onTypeChanged()
 
 void FolderEditDialog::onPickIcon()
 {
-    const QString startDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-    // 过滤器与提示都从共享的后缀清单生成（与图标设置同一份，避免两处漂移）
-    const QString imageFilter =
-        QStringLiteral("*.%1").arg(imageSuffixes().join(QStringLiteral(" *.")));
-    const QString shellFilter =
-        QStringLiteral("*.%1").arg(shellIconSuffixes().join(QStringLiteral(" *.")));
-    const QString path = QFileDialog::getOpenFileName(
-        this, tr("选择图标文件"), startDir,
-        tr("图标与图片 (%1);;可提取图标的文件 (%2);;所有文件 (*.*)").arg(imageFilter, shellFilter));
-    if (path.isEmpty())
+    // 选择 + 后缀过滤 + 可用性校验（含拒绝提示）都在 ui/common/IconFile 里，
+    // 与图标设置对话框共用一份
+    const QString absolute = pickIconFile(this, tr("选择图标文件"));
+    if (absolute.isEmpty())
     {
-        return;
-    }
-    const QString absolute = QFileInfo(path).absoluteFilePath();
-    // 与图标设置共用同一套判定：图片必须真能解码，非图片只接受 shell 能提取图标的类型
-    if (classifyIconFile(absolute) == IconFileKind::Rejected)
-    {
-        // 不传父窗口：面板样式表会沿 parentWidget 链继承给子对话框，消息框没有
-        // QFrame#panel 背景，会变成「浅色文字 + 系统默认底色」的不可读组合
-        QMessageBox box(QMessageBox::Warning, tr("选择图标"),
-                        tr("请选择能解码的图片（%1）或可提取图标的文件（%2）：%3")
-                            .arg(imageSuffixes().join(QStringLiteral(" / ")),
-                                 shellIconSuffixes().join(QStringLiteral(" / ")), absolute),
-                        QMessageBox::Ok, nullptr);
-        box.exec();
         return;
     }
     m_iconPath = absolute;
     refreshPreview();
 }
-
 void FolderEditDialog::onResetIcon()
 {
     m_iconPath.clear();

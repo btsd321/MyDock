@@ -152,10 +152,13 @@ QList<MenuAction> allMenuActions()
 }
 
 #ifdef MYDOCK_TESTING
-qsizetype decodeCountForTesting()
+namespace detail
+{
+qsizetype menuIconDecodeCount()
 {
     return gDecodeCount;
 }
+}  // namespace detail
 #endif
 
 QIcon menuIcon(MenuAction action, const QColor& tint, qreal dpr)

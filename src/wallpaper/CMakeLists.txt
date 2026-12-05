@@ -110,13 +110,19 @@ mydock_add_module(
             scene/EffectChain.hpp
             scene/SceneGraph.cpp
             scene/SceneGraph.hpp
-            scene/SceneRenderer.cpp
+            scene/SceneAssetSource.cpp
+    scene/SceneAssetSource.hpp
+    scene/SceneRenderer.cpp
             scene/SceneRenderer.hpp
             scene/ShaderPreprocessor.cpp
             scene/ShaderPreprocessor.hpp
             scene/ShaderSource.cpp
             scene/ShaderSource.hpp
-            scene/WeShaderTranslator.cpp
+            scene/WeShaderLayout.cpp
+    scene/WeShaderLayout.hpp
+    scene/WeShaderLexer.cpp
+    scene/WeShaderLexer.hpp
+    scene/WeShaderTranslator.cpp
             scene/WeShaderTranslator.hpp
             scene/opengl/GlRenderDevice.cpp
             scene/opengl/GlRenderDevice.hpp

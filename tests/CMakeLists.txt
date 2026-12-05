@@ -28,7 +28,9 @@ add_library(my_dock_testlib STATIC
     ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadGrid.cpp
     ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadItems.cpp
     ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadItemsStore.cpp
+    ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadIndexScanner.cpp
     ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadQueryMatcher.cpp
     ${CMAKE_SOURCE_DIR}/src/launcher/PinyinTable.cpp
 )
 

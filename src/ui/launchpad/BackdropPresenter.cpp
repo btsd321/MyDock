@@ -1,0 +1,395 @@
+/**
+ * @file   BackdropPresenter.cpp
+ * @brief  背景取景实现：来源解析、静态位图生成、动态播放器生命周期与帧轮询。
+ */
+#include <QLoggingCategory>
+#include <QScreen>
+#include <QWidget>
+#include <optional>
+#include <utility>
+#include <variant>
+
+#include "ui/launchpad/BackdropPresenter.hpp"
+#include "win/system/DesktopWallpaper.hpp"
+#include "win/system/WallpaperEngineProbe.hpp"
+
+namespace my_dock::ui
+{
+namespace
+{
+Q_LOGGING_CATEGORY(lcBackdrop, "mydock.launchpad.backdrop")
+
+/// @brief 由壁纸描述生成「来源 + 显示器」的身份键。
+QString backdropSourceKey(const wallpaper::WallpaperDescriptor& descriptor)
+{
+    QString key = std::visit(
+        [](const auto& source) -> QString
+        {
+            using Source = std::decay_t<decltype(source)>;
+            if constexpr (std::is_same_v<Source, wallpaper::ImageSource>)
+            {
+                return QStringLiteral("image|") + source.path;
+            }
+            else if constexpr (std::is_same_v<Source, wallpaper::VideoSource>)
+            {
+                return QStringLiteral("video|") + source.path;
+            }
+            else
+            {
+                return QStringLiteral("scene|") + source.projectDir + QLatin1Char('|') +
+                       source.pkgPath;
+            }
+        },
+        descriptor.source);
+    key += QLatin1Char('|');
+    key += descriptor.monitorKey;
+    return key;
+}
+
+/// @brief 取静态图片来源的路径；不是图片来源时为空。
+QString staticImagePath(const wallpaper::WallpaperDescriptor& descriptor)
+{
+    if (const auto* image = std::get_if<wallpaper::ImageSource>(&descriptor.source))
+    {
+        return image->path;
+    }
+    return {};
+}
+
+/// @brief 把界面层的背景来源映射成解析器偏好。
+wallpaper::BackdropPreference backdropPreference(launcher::LaunchPadBackgroundSource source)
+{
+    switch (source)
+    {
+        case launcher::LaunchPadBackgroundSource::WallpaperEngine:
+            return wallpaper::BackdropPreference::WallpaperEngine;
+        case launcher::LaunchPadBackgroundSource::CustomImage:
+            return wallpaper::BackdropPreference::CustomImage;
+        case launcher::LaunchPadBackgroundSource::SolidColor:
+        case launcher::LaunchPadBackgroundSource::SystemWallpaper:
+        default:
+            return wallpaper::BackdropPreference::SystemWallpaper;
+    }
+}
+}  // namespace
+
+BackdropPresenter::BackdropPresenter(QObject* parent) : QObject(parent)
+{
+    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算。
+    // 必须用精确定时器：Windows 的默认定时器精度是 15.625ms，33ms 的 CoarseTimer 会被量化成
+    // 46.875ms（=21.3fps），于是「设 30fps 实际只有 21fps」，看起来就是动一下卡一下。
+    m_framePollTimer.setTimerType(Qt::PreciseTimer);
+    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_maxFps));
+    connect(&m_framePollTimer, &QTimer::timeout, this, &BackdropPresenter::pollFrame);
+    m_probes = win::makeBackdropProbes();
+#if defined(MYDOCK_TESTING)
+    // 测试目标默认不读本机 Wallpaper Engine：来源判定退化为「自定义背景 → 系统壁纸」，
+    // 与接入动态背景之前的行为一致；需要 WE 来源的用例经 TestApi 注入探测函数
+    m_probes.wallpaperEngineInstallDir = []()
+    {
+        return QString();
+    };
+#endif  // MYDOCK_TESTING
+}
+
+BackdropPresenter::~BackdropPresenter() = default;
+
+void BackdropPresenter::setCallbacks(Callbacks callbacks)
+{
+    m_callbacks = std::move(callbacks);
+}
+
+void BackdropPresenter::setPlayerFactory(PlayerFactory factory)
+{
+    m_playerFactory = std::move(factory);
+    // 换了创建函数：之前失败过的来源允许重新尝试
+    m_failedDynamicKey.clear();
+}
+
+void BackdropPresenter::setMaxFps(qint32 maxFps)
+{
+    const qint32 clamped = qMax<qint32>(1, maxFps);
+    if (m_maxFps == clamped)
+    {
+        return;
+    }
+    m_maxFps = clamped;
+    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_maxFps));
+    if (m_player != nullptr && m_callbacks.settings != nullptr)
+    {
+        const launcher::LaunchPadSettings settings = currentSettings();
+        m_player->updateSpec(playbackSpec(settings.backgroundBlur));
+    }
+}
+
+bool BackdropPresenter::framePollActive() const
+{
+    return m_framePollTimer.isActive();
+}
+
+qint32 BackdropPresenter::maxFps() const
+{
+    return m_maxFps;
+}
+
+void BackdropPresenter::reload()
+{
+    const launcher::LaunchPadSettings current = currentSettings();
+    const qint32 blur = qBound<qint32>(launcher::kMinBackgroundBlur, current.backgroundBlur,
+                                       launcher::kMaxBackgroundBlur);
+
+    if (current.backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor)
+    {
+        // 纯色不读盘、不解码：停掉动态播放器并清掉静态位图，避免旧背景叠在纯色上
+        stopDynamicBackdrop();
+        m_failedDynamicKey.clear();
+        refreshStaticBackdrop(QString(), blur);
+        m_solidBackdrop = QColor(current.backgroundColor);
+        if (!m_solidBackdrop.isValid())
+        {
+            m_solidBackdrop = QColor(launcher::defaultBackgroundColor());
+        }
+        if (m_callbacks.applyWindowBlur != nullptr)
+        {
+            m_callbacks.applyWindowBlur();
+        }
+        if (m_callbacks.repaint != nullptr)
+        {
+            m_callbacks.repaint();
+        }
+        return;
+    }
+
+    m_solidBackdrop = QColor();
+    wallpaper::BackdropRequest request;
+    request.preference = backdropPreference(current.backgroundSource);
+    request.customPath = current.backgroundPath;
+    request.monitorIndex = m_callbacks.monitorIndex != nullptr ? m_callbacks.monitorIndex() : 0;
+    QString diagnostics;
+    const std::optional<wallpaper::WallpaperDescriptor> descriptor =
+        wallpaper::resolveBackdrop(request, m_probes, &diagnostics);
+    qCDebug(lcBackdrop).noquote() << "backdrop resolve:" << diagnostics;
+
+    if (!descriptor.has_value())
+    {
+        stopDynamicBackdrop();
+        refreshStaticBackdrop(QString(), blur);
+        return;
+    }
+    if (wallpaper::isStaticImageSource(descriptor->source))
+    {
+        stopDynamicBackdrop();
+        refreshStaticBackdrop(staticImagePath(*descriptor), blur);
+        return;
+    }
+
+    const QString key = backdropSourceKey(*descriptor);
+    if (key != m_failedDynamicKey && startDynamicBackdrop(*descriptor, key, blur))
+    {
+        // 动态背景工作中：不保留静态位图，首帧到达前按「没有背景」画深色渐变
+        refreshStaticBackdrop(QString(), blur);
+        return;
+    }
+    // 动态来源不可用（没有创建函数、启动失败或之前播放失败过）：回退到系统壁纸
+    m_failedDynamicKey = key;
+    stopDynamicBackdrop();
+    refreshStaticBackdrop(m_probes.systemWallpaperPath ? m_probes.systemWallpaperPath() : QString(),
+                          blur);
+}
+
+void BackdropPresenter::refreshStaticBackdrop(const QString& path, qint32 blur)
+{
+    LaunchPadBackdropRequest request;
+    request.path = path;
+    request.logicalSize = m_callbacks.logicalSize != nullptr ? m_callbacks.logicalSize() : QSize();
+    request.devicePixelRatio =
+        m_callbacks.devicePixelRatio != nullptr ? m_callbacks.devicePixelRatio() : 1.0;
+    request.blur = blur;
+    if (m_backdrop.refresh(request))
+    {
+        ++m_reloadCount;
+    }
+}
+
+bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescriptor& descriptor,
+                                             const QString& key, qint32 blur)
+{
+    const wallpaper::PlaybackSpec spec = playbackSpec(blur);
+    if (m_player != nullptr && m_playerKey == key)
+    {
+        // 同一来源：只下发新的尺寸 / 模糊 / 帧率，播放器自己判断要不要重建共享内存
+        m_player->updateSpec(spec);
+        return !m_player->hasFailed(nullptr);
+    }
+    stopDynamicBackdrop();
+    if (!m_playerFactory)
+    {
+        return false;
+    }
+    m_player = m_playerFactory(descriptor);
+    if (m_player == nullptr)
+    {
+        return false;
+    }
+    QString error;
+    if (!m_player->start(spec, &error))
+    {
+        qCWarning(lcBackdrop).noquote() << "dynamic backdrop start failed:" << error;
+        m_player.reset();
+        return false;
+    }
+    m_playerKey = key;
+    // 刚 start() 的播放器已经在出帧：这里只决定要不要开始轮询，
+    // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍
+    if (m_callbacks.isVisible == nullptr || m_callbacks.isVisible())
+    {
+        m_framePollTimer.start();
+    }
+    qCInfo(lcBackdrop).noquote() << "dynamic backdrop started:" << key;
+    return true;
+}
+
+void BackdropPresenter::stopDynamicBackdrop()
+{
+    m_framePollTimer.stop();
+    m_player.reset();
+    m_playerKey.clear();
+    m_backdropFrame = QImage();
+}
+
+void BackdropPresenter::pollFrame()
+{
+    if (m_player == nullptr)
+    {
+        m_framePollTimer.stop();
+        return;
+    }
+    QString error;
+    if (m_player->hasFailed(&error))
+    {
+        // 播放中失败（辅助进程放弃、解码 / 渲染致命错误）：同一来源不再重试，回退到系统壁纸
+        qCWarning(lcBackdrop).noquote() << "dynamic backdrop failed:" << error;
+        m_failedDynamicKey = m_playerKey;
+        stopDynamicBackdrop();
+        const launcher::LaunchPadSettings settings = currentSettings();
+        refreshStaticBackdrop(
+            m_probes.systemWallpaperPath ? m_probes.systemWallpaperPath() : QString(),
+            qBound<qint32>(launcher::kMinBackgroundBlur, settings.backgroundBlur,
+                           launcher::kMaxBackgroundBlur));
+        if (m_callbacks.applyWindowBlur != nullptr)
+        {
+            m_callbacks.applyWindowBlur();
+        }
+        if (m_callbacks.repaint != nullptr)
+        {
+            m_callbacks.repaint();
+        }
+        return;
+    }
+    // 入场动画期间只接收第一帧：整屏换帧会和逐列滑入争同一帧的绘制时间
+    const bool opening = m_callbacks.openingAnimation != nullptr && m_callbacks.openingAnimation();
+    if (opening && !m_backdropFrame.isNull())
+    {
+        return;
+    }
+    std::optional<QImage> frame = m_player->takeFrame();
+    if (!frame.has_value())
+    {
+        return;
+    }
+    const bool first = m_backdropFrame.isNull();
+    m_backdropFrame = std::move(*frame);
+    if (first && m_callbacks.applyWindowBlur != nullptr)
+    {
+        // 有了可用帧：系统模糊兜底不再需要
+        m_callbacks.applyWindowBlur();
+    }
+    if (m_callbacks.repaint != nullptr)
+    {
+        m_callbacks.repaint();
+    }
+}
+
+wallpaper::PlaybackSpec BackdropPresenter::playbackSpec(qint32 blur) const
+{
+    const launcher::LaunchPadSettings settings = currentSettings();
+    wallpaper::PlaybackSpec spec;
+    spec.logicalSize = m_callbacks.logicalSize != nullptr ? m_callbacks.logicalSize() : QSize();
+    spec.devicePixelRatio =
+        m_callbacks.devicePixelRatio != nullptr ? m_callbacks.devicePixelRatio() : 1.0;
+    spec.blur = blur;
+    spec.maxFps = m_maxFps;
+    // 壁纸音轨：静态来源（系统壁纸 / 纯色 / 指定图片）本来就没有音轨，宿主会忽略这两个字段
+    spec.audioEnabled = settings.backgroundAudioEnabled;
+    spec.audioVolume = settings.backgroundAudioVolume;
+    return spec;
+}
+
+launcher::LaunchPadSettings BackdropPresenter::currentSettings() const
+{
+    if (m_callbacks.settings != nullptr)
+    {
+        return m_callbacks.settings();
+    }
+    return launcher::LaunchPadSettings();
+}
+
+void BackdropPresenter::startPlayback()
+{
+    if (m_player == nullptr)
+    {
+        return;
+    }
+    m_player->resume();
+    m_framePollTimer.start();
+}
+
+void BackdropPresenter::pausePlayback()
+{
+    m_framePollTimer.stop();
+    if (m_player != nullptr)
+    {
+        m_player->pause();
+    }
+}
+
+void BackdropPresenter::stop()
+{
+    stopDynamicBackdrop();
+}
+
+QColor BackdropPresenter::solidColor() const
+{
+    return m_solidBackdrop;
+}
+
+QImage BackdropPresenter::frame() const
+{
+    return m_backdropFrame;
+}
+
+const LaunchPadBackdrop& BackdropPresenter::staticBackdrop() const
+{
+    return m_backdrop;
+}
+
+bool BackdropPresenter::hasPlayer() const
+{
+    return m_player != nullptr;
+}
+
+QString BackdropPresenter::playerKey() const
+{
+    return m_playerKey;
+}
+
+qint32 BackdropPresenter::reloadCount() const
+{
+    return m_reloadCount;
+}
+
+wallpaper::BackdropProbes& BackdropPresenter::probes()
+{
+    return m_probes;
+}
+}  // namespace my_dock::ui

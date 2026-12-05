@@ -51,7 +51,7 @@ struct LaunchPadModelTestApi
     static void setEntries(LaunchPadModel& model, const QList<LaunchEntry>& entries)
     {
         model.m_entries = entries;
-        model.m_nameKeyCache.clear();
+        model.m_matcher.clearCache();
         model.sortEntriesByPopularity();
     }
 

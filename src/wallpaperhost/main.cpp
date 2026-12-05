@@ -92,9 +92,8 @@ int main(int argc, char* argv[])
     }
 
     QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(my_dock::core::appName());
-    QGuiApplication::setOrganizationName(my_dock::core::appName());
-    QGuiApplication::setApplicationVersion(my_dock::core::appVersion());
+    // 三个进程入口共用同一份元数据（配置目录 / 日志分类 / 版本号都从它来）
+    my_dock::core::applyApplicationMetadata();
     // 本进程没有窗口：不因「最后一个窗口关闭」退出，只由连接决定生命周期
     QGuiApplication::setQuitOnLastWindowClosed(false);
 

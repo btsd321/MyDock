@@ -30,6 +30,8 @@ add_library(my_dock_ui STATIC
     dock/DockVisibilityController.hpp
     dock/DockWidgetHost.cpp
     dock/DockWidgetHost.hpp
+    dock/DockWorkAreaController.cpp
+    dock/DockWorkAreaController.hpp
     dock/DockWindow.cpp
     dock/DockWindow.hpp
     dock/DockWindowDrop.cpp
@@ -48,10 +50,16 @@ add_library(my_dock_ui STATIC
     launchpad/LaunchPadController.hpp
     launchpad/LaunchPadIconSettingsDialog.cpp
     launchpad/LaunchPadIconSettingsDialog.hpp
+    launchpad/BackgroundSettingsSection.cpp
+    launchpad/BackgroundSettingsSection.hpp
     launchpad/LaunchPadSettingsDialog.cpp
     launchpad/LaunchPadSettingsDialog.hpp
+    launchpad/BackdropPresenter.cpp
+    launchpad/BackdropPresenter.hpp
     launchpad/LaunchPadWindow.cpp
     launchpad/LaunchPadWindow.hpp
+    launchpad/LaunchPadWindowInteraction.cpp
+    launchpad/LaunchPadWindowPaint.cpp
     launchpad/LaunchPadWindowActions.cpp
     dialogs/AppCenterDialog.cpp
     dialogs/AppCenterDialog.hpp
@@ -63,19 +71,23 @@ add_library(my_dock_ui STATIC
     dialogs/IconPickerDialog.hpp
     dialogs/IconSettingsDialog.cpp
     dialogs/IconSettingsDialog.hpp
-    common/EmptyState.cpp
-    common/EmptyState.hpp
+    dialogs/EmptyState.cpp
+    dialogs/EmptyState.hpp
     common/PageHeader.cpp
     common/PageHeader.hpp
     common/SegmentedControl.cpp
     common/SegmentedControl.hpp
-    common/SettingCard.cpp
-    common/SettingCard.hpp
     common/UiStyle.cpp
-    common/UiStyle.hpp    common/FrameTimingProbe.cpp
+    common/UiStyle.hpp
+    common/FrameTimingProbe.cpp
     common/FrameTimingProbe.hpp
     common/FolderMenu.cpp
     common/FolderMenu.hpp
+    common/FolderMenuEntry.hpp
+    common/FolderMenuLayout.cpp
+    common/FolderMenuLayout.hpp
+    common/IconFile.cpp
+    common/IconFile.hpp
     common/IconWarmCache.cpp
     common/IconWarmCache.hpp
     common/MagnifyAnimator.cpp
@@ -88,6 +100,8 @@ add_library(my_dock_ui STATIC
     common/PanelDialog.hpp
     common/UrlDropHandler.cpp
     common/UrlDropHandler.hpp
+    common/WindowDragMover.cpp
+    common/WindowDragMover.hpp
 )
 
 target_include_directories(my_dock_ui PUBLIC

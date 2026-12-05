@@ -89,6 +89,7 @@
 #include "ui/dock/DockFramePacer.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
+#include "ui/dock/DockWorkAreaController.hpp"
 #include "ui/dock/ThumbnailView.hpp"
 #include "ui/launchpad/LaunchPadController.hpp"
 #include "widgets/host/WidgetHostSupervisor.hpp"
@@ -98,7 +99,6 @@
 #include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/IconLoader.hpp"
 #include "win/shell/RecycleBin.hpp"
-#include "win/system/AppBar.hpp"
 
 class QMenu;
 class QScreen;
@@ -601,6 +601,15 @@ private:
      *       先唤出再重建会让动画停在旧位置上。
      */
     void revealIfAutoHideTurnedOff(bool autoHideBefore);
+
+    /**
+     * @brief 前台是否有铺满本屏的全屏应用（游戏 / 全屏视频 / 幻灯片）。
+     * @return 前台窗口是铺满 dock 所在屏幕的全屏应用时返回 true。
+     * @note 普通最大化窗口（带标题栏）不算：任务栏自动隐藏或副屏没有任务栏时它也铺满整屏。
+     *       dock 是置顶窗口，为真时不自动贴边唤出，已贴边唤出的也会收起，避免滑出盖在
+     *       用户正在操作的全屏应用上。热键 / 菜单唤出不受影响。
+     */
+    bool fullscreenAppFocused() const;
 
     /**
      * @brief 按 reserveWorkArea + autoHide 重新申请 / 释放工作区预留（AppBar）。
@@ -1131,7 +1140,7 @@ protected:
     win::IconLoader m_iconLoader;       ///< shell 图标解析
     /// 图标位图预热缓存（与启动台共用同一实现）：键规则、DPR 失效与负缓存都收在里
     IconWarmCache m_iconCache;
-    win::AppBar m_appBar;  ///< 工作区预留（仅在关闭自动隐藏时启用）
+    DockWorkAreaController m_workArea;  ///< 工作区预留（仅在关闭自动隐藏时启用）
     /// 桌面图标显隐与「由 dock 隐藏」标记：Alt+I 切换与退出 / 启动时的恢复都经过它
     win::DesktopIconsGuard m_desktopIcons;
     win::RecycleBinMonitor m_recycleBin;    ///< 回收站空 / 满监听，只在配置含回收站条目时启动

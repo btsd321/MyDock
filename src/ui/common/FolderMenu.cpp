@@ -164,7 +164,6 @@ void FolderMenu::refresh(const QList<core::DockChildItem>& children)
         return;
     }
     // 条目集合变了：可见数需要按新内容重新计算（doLayout 内部会夹 firstVisible）
-    m_visibleCountCache = 0;
     doLayout(m_anchorRect, m_anchorEdge);
     update();
 }
@@ -182,7 +181,6 @@ void FolderMenu::setMaxVisibleItems(qint32 count)
     {
         return;
     }
-    m_visibleCountCache = 0;
     doLayout(m_anchorRect, m_anchorEdge);
     update();
 }
@@ -210,7 +208,6 @@ void FolderMenu::openAt(const QList<core::DockChildItem>& children, const QRect&
     }
     m_hoverIndex = -1;
     m_firstVisible = 0;
-    m_visibleCountCache = 0;
     // 记下锚点：追加子项后 refresh() 要按同一锚点重新定位
     m_anchorRect = anchorRect;
     m_dockRect = dockRect;
@@ -231,7 +228,6 @@ void FolderMenu::dismiss()
     // 锚点跟着一起失效：隐藏后再 refresh() 不能凭空把菜单弹回来
     m_anchorRect = QRect();
     m_dockRect = QRect();
-    m_innerWidth = 0;
     m_dropActive = false;
     m_outsideTracking = false;
     m_hoverIndex = -1;
@@ -256,7 +252,7 @@ void FolderMenu::loadEntries(const QList<core::DockChildItem>& children)
         {
             break;
         }
-        Entry entry;
+        FolderMenuEntry entry;
         entry.id = child.id;
         entry.name = child.name;
         entry.target = child.target;
@@ -284,219 +280,19 @@ void FolderMenu::loadEntries(const QList<core::DockChildItem>& children)
     }
 }
 
-bool FolderMenu::isHorizontal() const
-{
-    return m_anchorEdge == Qt::LeftEdge || m_anchorEdge == Qt::RightEdge;
-}
-
-qsizetype FolderMenu::visibleCount() const
-{
-    if (m_visibleCountCache > 0)
-    {
-        return std::min<qsizetype>(m_entries.size(), m_visibleCountCache);
-    }
-    return std::min<qsizetype>(m_entries.size(), std::max<qint32>(1, m_maxVisibleItems));
-}
-
-qint32 FolderMenu::pillWidth(qsizetype index) const
-{
-    if (index < 0 || index >= m_entries.size() || m_entries.at(index).isSeparator)
-    {
-        return 0;
-    }
-    // 名称再长也只在药丸里显示前 kPillMaxTextWidth 像素，绘制时按同一上限省略
-    const qint32 textWidth =
-        std::min(fontMetrics().horizontalAdvance(m_entries.at(index).name), kPillMaxTextWidth);
-    return textWidth + kPillPadH * 2;
-}
-
-QRect FolderMenu::pillRect(qsizetype index) const
-{
-    const qint32 pill = pillWidth(index);
-    if (pill <= 0)
-    {
-        return {};
-    }
-    const QRect row = entryRect(index);
-    if (row.isEmpty())
-    {
-        return {};
-    }
-    // 药丸紧贴图标左侧、间距固定；名字长短只让它向左伸长，
-    // 于是竖排时各行药丸右边缘对齐，图标排成一列
-    const qint32 pillRight = row.right() + 1 - kIconSize - kPillGap;
-    return QRect(pillRight - pill + 1, row.center().y() - kPillHeight / 2, pill, kPillHeight);
-}
-
-QRect FolderMenu::iconRect(qsizetype index) const
-{
-    const QRect row = entryRect(index);
-    if (row.isEmpty() || index < 0 || index >= m_entries.size() || m_entries.at(index).isSeparator)
-    {
-        return {};
-    }
-    // 贴条目右边缘：竖排时整列对齐（滚动条宽度已经算进内宽，不会压住图标）
-    return QRect(row.right() + 1 - kIconSize, row.center().y() - kIconSize / 2, kIconSize,
-                 kIconSize);
-}
-
-qint32 FolderMenu::contentExtent(qsizetype index) const
-{
-    if (index < 0 || index >= m_entries.size())
-    {
-        return 0;
-    }
-    if (m_entries.at(index).isSeparator)
-    {
-        return kSeparatorExtent;
-    }
-    // 一条内容 = 名称药丸 + 间距 + 图标
-    return pillWidth(index) + kPillGap + kIconSize;
-}
-
-qint32 FolderMenu::cellExtent(qsizetype index) const
-{
-    if (index < 0 || index >= m_entries.size())
-    {
-        return 0;
-    }
-    if (m_entries.at(index).isSeparator)
-    {
-        return kSeparatorExtent;
-    }
-    // 竖排时主轴是高度：每行等高，宽度由内宽统一；横排时主轴是宽度，按各自内容长度
-    return isHorizontal() ? contentExtent(index) : kRowHeight;
-}
-
 void FolderMenu::doLayout(const QRect& anchorRect, Qt::Edge anchorEdge)
 {
-    const bool horizontal = anchorEdge == Qt::LeftEdge || anchorEdge == Qt::RightEdge;
-
-    // 获取屏幕可用区域：可见条目数要同时被「设置上限」和「屏幕能放下多少」限制，
-    // 否则 20 个图标在小屏/高 DPI 上会被裁到屏幕外，而滚轮又滚不到被裁的部分
+    // 屏幕可用区域决定「屏幕能放下多少」：可见条目数要被它和设置上限一起限制，
+    // 否则 20 个图标在小屏 / 高 DPI 上会被裁到屏幕外，而滚轮又滚不到被裁的部分
     const QScreen* screen = QGuiApplication::screenAt(anchorRect.center());
-    const QRect avail = screen != nullptr ? screen->availableGeometry()
-                                          : QGuiApplication::primaryScreen()->availableGeometry();
-    const qint32 budget =
-        std::max<qint32>(kRowHeight, (horizontal ? avail.width() : avail.height()) - kPadding * 2);
-    const qsizetype requested =
-        std::min<qsizetype>(m_entries.size(), std::max<qint32>(1, m_maxVisibleItems));
-    // 先按「设置上限」把起点夹回合法区间：条目被删/刷新变少时，旧起点可能已经超过
-    // 新的 maxFirst；若直接从旧起点数可见数，会把起点留在越界位置（永远看不到前面的条目）
-    m_firstVisible = std::clamp(m_firstVisible, qsizetype(0),
-                                std::max<qsizetype>(0, m_entries.size() - requested));
-
-    qsizetype fit = 0;
-    qint32 axis = 0;
-    for (qsizetype i = m_firstVisible; i < m_entries.size() && fit < requested; ++i)
-    {
-        const qint32 extent = cellExtent(i);
-        if (fit > 0 && axis + extent > budget)
-        {
-            break;
-        }
-        axis += extent;
-        ++fit;
-    }
-    if (fit == 0 && !m_entries.isEmpty())
-    {
-        fit = 1;
-    }
-    m_visibleCountCache = fit;
-    const qsizetype maxFirst = std::max<qsizetype>(0, m_entries.size() - fit);
-    m_firstVisible = std::clamp(m_firstVisible, qsizetype(0), maxFirst);
-
-    // 竖排时内宽取「所有条目」的最大内容宽度（不只看可见条目：滚动时宽度不该跳），
-    // 横排时内宽是当前可见内容的总长。需要滚动时给右侧滚动条留出宽度——
-    // 图标是贴右边缘排的，不留位置 3px 的滚动条会正好压在图标上
-    qint32 inner = 0;
-    qint32 visibleExtent = 0;
-    for (qsizetype i = 0; i < m_entries.size(); ++i)
-    {
-        inner = std::max(inner, contentExtent(i));
-        if (i >= m_firstVisible && i < m_firstVisible + fit)
-        {
-            visibleExtent += cellExtent(i);
-        }
-    }
-    m_innerWidth = std::max<qint32>(kIconSize, horizontal ? visibleExtent : inner);
-    if (!horizontal && m_entries.size() > fit)
-    {
-        m_innerWidth += kScrollBarWidth + 1;
-    }
-
-    const qint32 w = m_innerWidth + kPadding * 2;
-    const qint32 h = (horizontal ? kRowHeight : visibleExtent) + kPadding * 2;
-    resize(w, h);
-
-    // 按弹出方向定位；交叉轴方向与锚点图标居中对齐
-    qint32 x = 0;
-    qint32 y = 0;
-    // 竖排时子图标要与 dock 上的锚点图标**同列**：图标列贴窗口右边缘（内边距 + 图标），
-    // 因此窗口左边 = 锚点中心 - 窗口宽 + 右边距 + 半个图标，图标中心正好落在锚点中心上。
-    // 名字长短只改变窗口向左伸出的长度，图标列不动
-    const qint32 anchoredX = anchorRect.center().x() - w + kPadding + kIconSize / 2;
-    switch (anchorEdge)
-    {
-        case Qt::TopEdge:
-            // 向下弹出
-            x = anchoredX;
-            y = anchorRect.bottom() + kGap;
-            break;
-        case Qt::LeftEdge:
-            // 向右弹出
-            x = anchorRect.right() + kGap;
-            y = anchorRect.center().y() - h / 2;
-            break;
-        case Qt::RightEdge:
-            // 向左弹出
-            x = anchorRect.left() - w - kGap;
-            y = anchorRect.center().y() - h / 2;
-            break;
-        case Qt::BottomEdge:
-        default:
-            // 向上弹出（默认：底部 dock）
-            x = anchoredX;
-            y = anchorRect.top() - h - kGap;
-            break;
-    }
-
-    // 夹紧到屏幕可用区域：贴边时对齐会让位（宁可偏一点也不能跑到屏幕外）
-    x = std::clamp(x, avail.left(), std::max(avail.left(), avail.right() - w + 1));
-    y = std::clamp(y, avail.top(), std::max(avail.top(), avail.bottom() - h + 1));
-    move(x, y);
-}
-
-QRect FolderMenu::entryRect(qsizetype index) const
-{
-    if (index < m_firstVisible || index >= m_firstVisible + visibleCount() || index < 0 ||
-        index >= m_entries.size())
-    {
-        return {};
-    }
-    const bool horizontal = isHorizontal();
-    qint32 offset = kPadding;
-    for (qsizetype i = m_firstVisible; i < index; ++i)
-    {
-        offset += cellExtent(i);
-    }
-    const qint32 extent = cellExtent(index);
-    // 竖排：每行占满整条内宽（药丸靠左、图标靠右对齐成一列）；横排：按各自内容宽度排开
-    return horizontal ? QRect(offset, kPadding, extent, kRowHeight)
-                      : QRect(kPadding, offset, m_innerWidth, extent);
-}
-
-qsizetype FolderMenu::indexAt(const QPoint& pos) const
-{
-    const qsizetype end = std::min<qsizetype>(m_entries.size(), m_firstVisible + visibleCount());
-    for (qsizetype i = m_firstVisible; i < end; ++i)
-    {
-        if (entryRect(i).contains(pos))
-        {
-            return i;
-        }
-    }
-    return -1;
+    const QRect available = screen != nullptr
+                                ? screen->availableGeometry()
+                                : QGuiApplication::primaryScreen()->availableGeometry();
+    m_layout.compute(m_entries, fontMetrics(), m_maxVisibleItems, m_firstVisible, anchorEdge,
+                     anchorRect, available);
+    m_firstVisible = m_layout.firstVisible();
+    resize(m_layout.windowRect().size());
+    move(m_layout.windowRect().topLeft());
 }
 
 void FolderMenu::paintEvent(QPaintEvent* event)
@@ -513,7 +309,8 @@ void FolderMenu::paintEvent(QPaintEvent* event)
     p.fillRect(rect(), QColor(0, 0, 0, kInputFloorAlpha));
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 
-    const qsizetype end = std::min<qsizetype>(m_entries.size(), m_firstVisible + visibleCount());
+    const qsizetype end =
+        std::min<qsizetype>(m_entries.size(), m_firstVisible + m_layout.visibleCount());
     for (qsizetype i = m_firstVisible; i < end; ++i)
     {
         drawEntry(p, i);
@@ -534,7 +331,7 @@ void FolderMenu::drawDropLine(QPainter& painter) const
     pen.setCapStyle(Qt::FlatCap);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
-    if (isHorizontal())
+    if (m_layout.isHorizontal())
     {
         const qint32 x = width() - kPadding / 2 - 1;
         painter.drawLine(x, kPadding, x, height() - kPadding);
@@ -549,7 +346,7 @@ void FolderMenu::drawDropLine(QPainter& painter) const
 void FolderMenu::drawScrollBar(QPainter& painter) const
 {
     const qsizetype total = m_entries.size();
-    const qsizetype visible = visibleCount();
+    const qsizetype visible = m_layout.visibleCount();
     if (total <= visible)
     {
         return;
@@ -561,7 +358,7 @@ void FolderMenu::drawScrollBar(QPainter& painter) const
     qint32 track = 0;
     for (qsizetype i = 0; i < total; ++i)
     {
-        const qint32 extent = cellExtent(i);
+        const qint32 extent = m_layout.cellExtent(i);
         totalExtent += extent;
         if (i < m_firstVisible)
         {
@@ -586,7 +383,7 @@ void FolderMenu::drawScrollBar(QPainter& painter) const
     const QColor color = render::blendedOpacity(m_skin.colors.selection, m_skin.opacity);
     painter.setPen(Qt::NoPen);
     painter.setBrush(color);
-    if (isHorizontal())
+    if (m_layout.isHorizontal())
     {
         const qint32 y = height() - kPadding - kScrollBarWidth;
         painter.drawRoundedRect(QRect(kPadding + offset, y, thumb, kScrollBarWidth),
@@ -602,17 +399,17 @@ void FolderMenu::drawScrollBar(QPainter& painter) const
 
 void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
 {
-    const QRect r = entryRect(index);
+    const QRect r = m_layout.entryRect(index);
     if (r.isEmpty())
     {
         return;
     }
-    const Entry& entry = m_entries.at(index);
+    const FolderMenuEntry& entry = m_entries.at(index);
 
     if (entry.isSeparator)
     {
         painter.setPen(QPen(render::blendedOpacity(m_skin.colors.separator, m_skin.opacity), 1));
-        if (isHorizontal())
+        if (m_layout.isHorizontal())
         {
             const qint32 midX = r.left() + r.width() / 2;
             painter.drawLine(midX, kPadding, midX, height() - kPadding);
@@ -636,8 +433,8 @@ void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
     }
 
     // 名称药丸：深色底 + 白字，不跟皮肤走（截图的样式，任何壁纸上都可读）。
-    // 位置由 pillRect() 统一算：右边缘与图标保持固定间距，名字长短只向左伸长
-    const QRect pill = pillRect(index);
+    // 位置由 m_layout.pillRect() 统一算：右边缘与图标保持固定间距，名字长短只向左伸长
+    const QRect pill = m_layout.pillRect(index);
     if (!pill.isEmpty())
     {
         painter.setPen(Qt::NoPen);
@@ -655,7 +452,7 @@ void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
     // 图标贴右边缘（竖排时因此对齐成一列）；已在 loadEntries 预取，无 IO
     if (!entry.icon.isNull())
     {
-        const QRect icon = iconRect(index);
+        const QRect icon = m_layout.iconRect(index);
         if (!icon.isEmpty())
         {
             entry.icon.paint(&painter, icon, Qt::AlignCenter);
@@ -702,7 +499,7 @@ void FolderMenu::setAutoCloseHold(bool hold)
 
 QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
 {
-    const qsizetype index = indexAt(localPosition);
+    const qsizetype index = m_layout.indexAt(localPosition);
     const bool onRow = index >= 0 && index < m_entries.size();
     const bool onSeparator = onRow && m_entries.at(index).isSeparator;
     const bool onItem = onRow && !onSeparator;
@@ -717,7 +514,7 @@ QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
 
     if (onRow)
     {
-        const Entry entry = m_entries.at(index);
+        const FolderMenuEntry& entry = m_entries.at(index);
         // 分隔线也是子条目：可以上下移、可以删除，只是没有图标设置与打开位置
         if (onItem)
         {
@@ -791,7 +588,7 @@ void FolderMenu::mouseReleaseEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton)
     {
-        const qsizetype i = indexAt(event->position().toPoint());
+        const qsizetype i = m_layout.indexAt(event->position().toPoint());
         if (i >= 0)
         {
             activate(i);
@@ -806,7 +603,7 @@ void FolderMenu::mouseReleaseEvent(QMouseEvent* event)
 
 void FolderMenu::mouseMoveEvent(QMouseEvent* event)
 {
-    const qsizetype i = indexAt(event->position().toPoint());
+    const qsizetype i = m_layout.indexAt(event->position().toPoint());
     if (i != m_hoverIndex)
     {
         // 名称常驻在药丸里，不再弹 tooltip
@@ -838,7 +635,7 @@ void FolderMenu::leaveEvent(QEvent* event)
 
 void FolderMenu::scrollBy(qint32 delta)
 {
-    const qsizetype maxFirst = std::max<qsizetype>(0, m_entries.size() - visibleCount());
+    const qsizetype maxFirst = std::max<qsizetype>(0, m_entries.size() - m_layout.visibleCount());
     if (maxFirst <= 0)
     {
         return;
@@ -968,7 +765,7 @@ void FolderMenu::activate(qsizetype index)
         return;
     }
 
-    const Entry& entry = m_entries.at(index);
+    const FolderMenuEntry& entry = m_entries.at(index);
 
     // 分隔线：不响应点击
     if (entry.isSeparator)

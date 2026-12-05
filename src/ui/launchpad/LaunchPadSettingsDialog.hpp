@@ -35,25 +35,21 @@
 
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
+#include "ui/common/WindowDragMover.hpp"
 
 class QCheckBox;
-class QFrame;
 class QKeyEvent;
-class QLabel;
 class QPropertyAnimation;
-class QLineEdit;
 class QMouseEvent;
 class QPushButton;
 class QShowEvent;
-class QSlider;
 class QSpinBox;
-class QStackedWidget;
 class QVBoxLayout;
 
 namespace my_dock::ui
 {
-class SegmentedControl;
-}
+class BackgroundSettingsSection;
+}  // namespace my_dock::ui
 
 namespace my_dock::render
 {
@@ -188,59 +184,10 @@ private:
     void buildBackgroundSection(QVBoxLayout* layout);
 
     /**
-     * @brief 建四个来源的分段选择器。
-     * @param layout 面板的纵向布局。
-     * @note 复用 `ui/common/SegmentedControl`：左右方向键、Home / End 与焦点框都是现成的。
-     */
-    void buildBackgroundSourceSelector(QVBoxLayout* layout);
-
-    /**
-     * @brief 建「系统壁纸」详情页。
-     * @param stack 来源详情栈。
-     */
-    void buildSystemBackgroundPage(QStackedWidget* stack);
-
-    /**
-     * @brief 建「纯色」详情页。
-     * @param stack 来源详情栈。
-     */
-    void buildSolidBackgroundPage(QStackedWidget* stack);
-
-    /**
-     * @brief 建「Wallpaper Engine 当前壁纸」详情页。
-     * @param stack 来源详情栈。
-     */
-    void buildEngineBackgroundPage(QStackedWidget* stack);
-
-    /**
-     * @brief 建「指定图片」详情页。
-     * @param stack 来源详情栈。
-     */
-    void buildImageBackgroundPage(QStackedWidget* stack);
-
-    /**
      * @brief 建底部按钮行：「恢复默认」在左、「关闭」在右。
      * @param layout 面板的纵向布局。
      */
     void buildButtonRow(QVBoxLayout* layout);
-
-    /**
-     * @brief 追加一个段标题。
-     * @param layout 面板的纵向布局。
-     * @param text 段标题文字。
-     */
-    void addSectionTitle(QVBoxLayout* layout, const QString& text);
-
-    /**
-     * @brief 追加一行「标签 + 控件」的行卡片。
-     * @param layout 面板的纵向布局。
-     * @param label 左侧标签文字；空串表示不占标签位（整行让给控件）。
-     * @param control 右侧控件。
-     * @param trailing 控件左侧的补充控件（如滑杆的百分比读数），可空。
-     * @return 行卡片指针。
-     */
-    QFrame* addRow(QVBoxLayout* layout, const QString& label, QWidget* control,
-                   QWidget* trailing = nullptr);
 
     /**
      * @brief 连接全部控件信号（构造末尾调用一次）。
@@ -262,21 +209,6 @@ private:
     void syncFromWidgets();
 
     /**
-     * @brief 刷新派生状态：来源页、模糊 / 壁纸声音的可用性、颜色块、读数、系统壁纸文件名与缩略图。
-     */
-    void updateDerivedUi();
-
-    /**
-     * @brief 按当前颜色刷新色块与输入框的显示。
-     */
-    void updateColorSwatch();
-
-    /**
-     * @brief 刷新系统壁纸文件名 / 缩略图与指定图片缩略图。
-     */
-    void refreshBackgroundStatus();
-
-    /**
      * @brief 任一控件改动后的统一出口：读控件 → 刷新派生状态 → 发出 `settingsEdited()`。
      * @note `m_applying` 为真时直接返回，避免回填控件时发出成串信号。
      */
@@ -288,52 +220,24 @@ private:
     void resetToDefaults();
 
     /**
-     * @brief 「选择…」：弹颜色选择框，选中后写回颜色输入框。
-     */
-    void chooseBackgroundColor();
-
-    /**
-     * @brief 「浏览…」：弹文件选择框挑背景图片，选中后写回路径输入框。
-     */
-    void chooseBackgroundImage();
-
-    /**
      * @brief 把窗口摆到 parent 中央；没有 parent 时摆到当前屏幕可用区中央。
      */
     void centerOverParent();
 
-    launcher::LaunchPadSettings m_settings;                ///< 编辑中的设置副本
-    QSpinBox* m_areaSpin{nullptr};                         ///< 放置区域占窗口宽高的百分比（20–100）
-    QSpinBox* m_iconSizeSpin{nullptr};                     ///< 图标边长
-    QSpinBox* m_cellSizeSpin{nullptr};                     ///< 槽位相对图标的百分比（100–200）
-    QCheckBox* m_showNamesCheck{nullptr};                  ///< 是否显示名称
-    SegmentedControl* m_backgroundSourceControl{nullptr};  ///< 四个背景来源的分段选择器
-    QStackedWidget* m_backgroundStack{nullptr};            ///< 来源专属设置页
-    QLabel* m_backgroundSystemThumb{nullptr};              ///< 系统壁纸缩略图
-    QLabel* m_backgroundSystemDetail{nullptr};             ///< 系统壁纸文件名 / 未检测到提示
-    QLabel* m_backgroundColorSwatch{nullptr};              ///< 纯色色块
-    QLineEdit* m_backgroundColorEdit{nullptr};             ///< 纯色十六进制输入
-    QPushButton* m_backgroundColorButton{nullptr};         ///< 「选择…」颜色
-    QLabel* m_backgroundImageThumb{nullptr};               ///< 指定图片缩略图
-    QLineEdit* m_backgroundPathEdit{nullptr};              ///< 只读的图片路径
-    QPushButton* m_backgroundBrowseButton{nullptr};        ///< 「浏览…」
-    QSlider* m_blurSlider{nullptr};                        ///< 壁纸模糊强度 0..100
-    QLabel* m_blurValueLabel{nullptr};                     ///< 模糊强度的百分比读数
-    QSlider* m_backgroundOpacitySlider{nullptr};           ///< 背景不透明度 0..100
-    QLabel* m_opacityValueLabel{nullptr};                  ///< 背景不透明度的百分比读数
-    QCheckBox* m_audioToggle{nullptr};                     ///< 是否播放壁纸声音
-    QSlider* m_audioVolumeSlider{nullptr};                 ///< 壁纸声音音量 0..100
-    QLabel* m_audioValueLabel{nullptr};                    ///< 壁纸声音音量的百分比读数
-    QPushButton* m_resetButton{nullptr};                   ///< 「恢复默认」
-    QPushButton* m_closeButton{nullptr};                   ///< 「关闭」
-    QPropertyAnimation* m_slide{nullptr};                  ///< 水平滑入/滑出动画
-    QPoint m_dockedPos;                                    ///< 滑入到位后的窗口位置
-    bool m_docked{false};                                  ///< 是否已经算过 m_dockedPos
-    QPoint m_dragOffset;                                   ///< 拖动时「光标 - 窗口左上角」的偏移
-    bool m_dragging{false};                                ///< 是否正在拖动窗口
-    bool m_applying{false};     ///< 是否正在把设置回填到控件（期间忽略控件信号）
-    bool m_placed{false};       ///< 是否已定位过（滑入逻辑会自己置 true）
-    qint32 m_statusSource{-1};  ///< 上次刷新缩略图时的来源；-1 表示还没刷过
-    render::SkinSpec m_skin;    ///< 当前皮肤（换肤时重建整份样式表）
+    BackgroundSettingsSection* m_backgroundSection{nullptr};  ///< 背景段控件（来源 / 模糊 / 声音）
+    launcher::LaunchPadSettings m_settings;                   ///< 编辑中的设置副本
+    QSpinBox* m_areaSpin{nullptr};         ///< 放置区域占窗口宽高的百分比（20–100）
+    QSpinBox* m_iconSizeSpin{nullptr};     ///< 图标边长
+    QSpinBox* m_cellSizeSpin{nullptr};     ///< 槽位相对图标的百分比（100–200）
+    QCheckBox* m_showNamesCheck{nullptr};  ///< 是否显示名称
+    QPushButton* m_resetButton{nullptr};   ///< 「恢复默认」
+    QPushButton* m_closeButton{nullptr};   ///< 「关闭」
+    QPropertyAnimation* m_slide{nullptr};  ///< 水平滑入/滑出动画
+    QPoint m_dockedPos;                    ///< 滑入到位后的窗口位置
+    bool m_docked{false};                  ///< 是否已经算过 m_dockedPos
+    WindowDragMover m_dragMover;           ///< 无边框窗口拖动（ui/common/WindowDragMover）
+    bool m_applying{false};                ///< 是否正在把设置回填到控件（期间忽略控件信号）
+    bool m_placed{false};                  ///< 是否已定位过（滑入逻辑会自己置 true）
+    render::SkinSpec m_skin;               ///< 当前皮肤（换肤时重建整份样式表）
 };
 }  // namespace my_dock::ui
