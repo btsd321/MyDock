@@ -115,6 +115,8 @@ void FrameProducer::openSource(const wallpaper::WallpaperDescriptor& descriptor,
 
 bool FrameProducer::openVideo(const QString& path, QString* error)
 {
+    // 硬解优先（Options 默认 preferHardware）：硬解帧在 GPU 上缩放到目标尺寸后只回读小帧，
+    // 4K 源比软解快一倍以上；设备或视频处理器不可用时解码器自行回退到自适应线程的软解
     wallpaper::media::VideoDecoder::Options options;
     options.targetSize = m_frameSize;
     options.loop = true;

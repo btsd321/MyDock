@@ -20,12 +20,14 @@
 #include <QImage>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QtGlobal>
 #include <optional>
 
 #include "wallpaper/media/VideoDecoder.hpp"
 
 using my_dock::wallpaper::media::DecodedFrame;
+using my_dock::wallpaper::media::softwareDecodeThreads;
 using my_dock::wallpaper::media::VideoDecoder;
 
 namespace
@@ -138,7 +140,9 @@ private slots:
     void close_resetsState();
     void open_twice_reopensCleanly();
     void preferHardware_fallsBackAndDecodes();
+    void softwareThreads_followSourceSize();
     void moveConstruct_keepsOpenState();
+    void realSample_gpuMatchesSoftware();
     void realSample_benchmark();
 };
 
@@ -440,6 +444,20 @@ void VideoDecoderTest::preferHardware_fallsBackAndDecodes()
     const std::optional<DecodedFrame> frame = decoder.nextFrame(&error);
     QVERIFY2(frame.has_value(), qPrintable(error));
     QVERIFY(isNear(frame->image.pixel(32, 24), kGreen));
+    // mpeg4 没有 d3d11va 配置：必须落到软解，而不是硬解半途失败
+    QVERIFY(!decoder.hardwareActive());
+}
+
+void VideoDecoderTest::softwareThreads_followSourceSize()
+{
+    // 线程数按源分辨率封顶：4K 用得上多线程，小分辨率不该占满核心
+    const qint32 uhd = softwareDecodeThreads(QSize(3840, 2160));
+    QVERIFY2(uhd >= 4 && uhd <= 8, qPrintable(QString::number(uhd)));
+    const qint32 hd = softwareDecodeThreads(QSize(1920, 1080));
+    QVERIFY2(hd >= 2 && hd <= 4, qPrintable(QString::number(hd)));
+    QCOMPARE(softwareDecodeThreads(QSize(640, 480)), qint32{2});
+    // 同一台机器上分辨率越高线程数不减
+    QVERIFY(uhd >= hd);
 }
 
 void VideoDecoderTest::moveConstruct_keepsOpenState()
@@ -457,6 +475,70 @@ void VideoDecoderTest::moveConstruct_keepsOpenState()
     QVERIFY(decoder.open(patternPath(), softwareOptions(QSize(64, 48)), &error));
 }
 
+/**
+ * @brief 真实样本：硬解 + GPU 缩放与软解的结果应一致。
+ * @note 只在设置 MYDOCK_WE_SAMPLE_VIDEO 时运行。机器没有可用硬解时两个解码器都走软解，
+ *       用例仍会验证回退路径不报错。
+ */
+void VideoDecoderTest::realSample_gpuMatchesSoftware()
+{
+    const QString path = qEnvironmentVariable("MYDOCK_WE_SAMPLE_VIDEO");
+    if (path.isEmpty())
+    {
+        QSKIP("设置 MYDOCK_WE_SAMPLE_VIDEO 为本机视频路径后运行");
+    }
+    const QSize target(1280, 720);
+    VideoDecoder softwareDecoder;
+    VideoDecoder hardwareDecoder;
+    VideoDecoder::Options options;
+    options.targetSize = target;
+    options.preferHardware = false;
+    QString error;
+    QVERIFY2(softwareDecoder.open(path, options, &error), qPrintable(error));
+    options.preferHardware = true;
+    QVERIFY2(hardwareDecoder.open(path, options, &error), qPrintable(error));
+    qInfo().noquote() << "hardware active:" << hardwareDecoder.hardwareActive();
+
+    constexpr qint32 kCompareFrames = 8;
+    /// 硬件色彩矩阵与 swscale 有细微差别，按平均绝对误差判定
+    constexpr qreal kMaxMeanDifference = 12.0;
+    for (qint32 index = 0; index < kCompareFrames; ++index)
+    {
+        const std::optional<DecodedFrame> reference = softwareDecoder.nextFrame(&error);
+        QVERIFY2(reference.has_value(), qPrintable(error));
+        const std::optional<DecodedFrame> scaled = hardwareDecoder.nextFrame(&error);
+        QVERIFY2(scaled.has_value(), qPrintable(error));
+        QCOMPARE(scaled->timestampMs, reference->timestampMs);
+        QCOMPARE(scaled->image.size(), reference->image.size());
+        QCOMPARE(scaled->image.format(), QImage::Format_ARGB32_Premultiplied);
+        QCOMPARE(qAlpha(scaled->image.pixel(0, 0)), 255);
+
+        qint64 difference = 0;
+        qint32 samples = 0;
+        for (qint32 y = 3; y < target.height(); y += 29)
+        {
+            for (qint32 x = 5; x < target.width(); x += 31)
+            {
+                const QRgb expected = reference->image.pixel(x, y);
+                const QRgb actual = scaled->image.pixel(x, y);
+                difference += qAbs(qRed(actual) - qRed(expected)) +
+                              qAbs(qGreen(actual) - qGreen(expected)) +
+                              qAbs(qBlue(actual) - qBlue(expected));
+                ++samples;
+            }
+        }
+        QVERIFY(samples > 0);
+        const qreal mean = static_cast<qreal>(difference) / (3.0 * static_cast<qreal>(samples));
+        QVERIFY2(
+            mean <= kMaxMeanDifference,
+            qPrintable(QStringLiteral("frame %1: 平均通道差 %2").arg(index).arg(mean, 0, 'f', 2)));
+    }
+}
+
+/**
+ * @brief 真实样本的性能基准。
+ * @note 只在设置 MYDOCK_WE_SAMPLE_VIDEO 时运行，结果只打印不断言。
+ */
 void VideoDecoderTest::realSample_benchmark()
 {
     const QString path = qEnvironmentVariable("MYDOCK_WE_SAMPLE_VIDEO");
@@ -489,6 +571,10 @@ void VideoDecoderTest::realSample_benchmark()
             const qint64 firstMs = timer.elapsed();
             QCOMPARE(frame->image.size(), target);
             QCOMPARE(frame->image.format(), QImage::Format_ARGB32_Premultiplied);
+            // 两条路径都必须给出不透明画面：预乘合成里 alpha 为 0 等于整幅透明
+            QCOMPARE(qAlpha(frame->image.pixel(0, 0)), 255);
+            const QString decodePath =
+                decoder.hardwareActive() ? QStringLiteral("d3d11va") : QStringLiteral("software");
 
             timer.restart();
             for (qint32 i = 0; i < kBenchmarkFrames; ++i)
@@ -501,13 +587,14 @@ void VideoDecoderTest::realSample_benchmark()
                 static_cast<qreal>(timer.nsecsElapsed()) / 1.0e6 / kBenchmarkFrames;
             qInfo().noquote() << QStringLiteral(
                                      "benchmark source=%1x%2 target=%3x%4 preferHardware=%5 "
-                                     "open=%6ms first=%7ms avg=%8ms/frame over %9 frames")
+                                     "path=%6 open=%7ms first=%8ms avg=%9ms/frame over %10 frames")
                                      .arg(decoder.sourceSize().width())
                                      .arg(decoder.sourceSize().height())
                                      .arg(target.width())
                                      .arg(target.height())
                                      .arg(hardware ? QStringLiteral("true")
                                                    : QStringLiteral("false"))
+                                     .arg(decodePath)
                                      .arg(openMs)
                                      .arg(firstMs)
                                      .arg(averageMs, 0, 'f', 2)
