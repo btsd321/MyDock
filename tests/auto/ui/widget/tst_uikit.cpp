@@ -15,11 +15,10 @@
 #include <QtTest>
 
 #include "render/Skin.hpp"
-#include "ui/common/EmptyState.hpp"
 #include "ui/common/PageHeader.hpp"
 #include "ui/common/SegmentedControl.hpp"
-#include "ui/common/SettingCard.hpp"
 #include "ui/common/UiStyle.hpp"
+#include "ui/dialogs/EmptyState.hpp"
 
 namespace
 {
@@ -68,7 +67,6 @@ private slots:
     void tokens_accentFollowsSkin();
     void segmented_clampsAndEmits();
     void segmented_itemsRoundTrip();
-    void settingCard_exposesContentLayout();
     void pageHeader_sizeHintFitsTitle();
     void emptyState_actionVisibility();
 };
@@ -123,16 +121,6 @@ void UiKitTest::segmented_itemsRoundTrip()
     control.setItems({QStringLiteral("皮肤"), QStringLiteral("透明度")});
     QCOMPARE(control.items().size(), 2);
     QVERIFY(control.sizeHint().height() >= 32);
-}
-
-void UiKitTest::settingCard_exposesContentLayout()
-{
-    my_dock::ui::SettingCard card;
-    card.setStyle(darkStyle());
-    card.setTitle(QStringLiteral("外观"));
-    card.setDescription(QStringLiteral("选择皮肤与透明度"));
-    QVERIFY(card.contentLayout() != nullptr);
-    QVERIFY(card.sizeHint().height() > 0);
 }
 
 void UiKitTest::pageHeader_sizeHintFitsTitle()

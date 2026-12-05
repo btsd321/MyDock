@@ -240,7 +240,10 @@ bool desktopIconsHiddenByDock()
 /**
  * @brief 取桌面视图并清掉「不显示图标」标志。
  * @return 成功返回 `S_OK`，否则返回失败步骤的 HRESULT。
- * @note 取视图链与 `src/win/shell/DesktopIcons.cpp` 相同：ShellWindows → FindWindowSW →
+ * @note 【有意重复】本 DLL 明确**不链接 Qt**（见 src/installer/CMakeLists.txt），因此不能复用
+ *       my_dock_win 里的 openDesktopFolderView()；这条 COM 取视图链在本文件保留一份副本，
+ *       改动时两处要一起改。
+ * @note 取视图链与 src/win/shell/DesktopIcons.cpp 相同：ShellWindows → FindWindowSW →
  *       IServiceProvider → IShellBrowser → IShellView → IFolderView2。调用前需已初始化 COM。
  */
 HRESULT showDesktopIcons()

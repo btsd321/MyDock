@@ -63,6 +63,8 @@ add_library(my_dock_win STATIC
     shell/DesktopIconsGuard.hpp
     system/DesktopWallpaper.cpp
     system/DesktopWallpaper.hpp
+    system/ForegroundScreen.cpp
+    system/ForegroundScreen.hpp
     input/GlobalHotkey.cpp
     input/GlobalHotkey.hpp
     shell/IconLoader.cpp
@@ -84,6 +86,7 @@ add_library(my_dock_win STATIC
     system/WallpaperEngineProbe.hpp
     system/WindowBackdrop.cpp
     system/WindowBackdrop.hpp
+    system/WindowCompositionAttribute.hpp
     # 宿主进程用的系统数据源：电池、系统统计、定位。
     # 宿主与测试共用这里的实现（静态库只抽取被引用的对象）。
     system/LocationCache.cpp

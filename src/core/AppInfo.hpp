@@ -10,6 +10,7 @@
  */
 #pragma once
 
+#include <QCoreApplication>
 #include <QString>
 
 #include "my_dock/Version.hpp"
@@ -35,5 +36,18 @@ inline QString appName()
 inline QString appVersion()
 {
     return QStringLiteral(MYDOCK_VERSION);
+}
+
+/**
+ * @brief 把应用名、组织名与版本号写到 QCoreApplication。
+ * @note 每个进程入口（dock / 小部件宿主 / 壁纸宿主）都要在构造 QCoreApplication 之后
+ *       调用一次。组织名与进程名一致，`QStandardPaths` 的配置目录因此固定落在
+ *       `%LOCALAPPDATA%/my_dock` 下；三行设置只此一份，避免入口各写一遍。
+ */
+inline void applyApplicationMetadata()
+{
+    QCoreApplication::setApplicationName(appName());
+    QCoreApplication::setOrganizationName(appName());
+    QCoreApplication::setApplicationVersion(appVersion());
 }
 }  // namespace my_dock::core

@@ -87,7 +87,9 @@ void reportStepFailure(QString* error, const QString& step, HRESULT result)
 }
 
 /**
- * @brief 取桌面视图的 `IFolderView2`。
+ * @brief 取桌面视图的 IFolderView2。
+ * @note installer/UninstallActions.cpp 里有一份**有意保留**的副本：卸载 DLL 不许链接 Qt，
+ *       用不了本函数；改动取视图链时两处一起改。
  * @param view 输出参数，成功时写入接口指针（引用计数为 1）。
  * @param error 可选错误输出，失败时写入「第几步 + HRESULT」。
  * @return 成功返回 `S_OK`；失败返回对应的 HRESULT，并已在 error 里写清步骤。

@@ -119,6 +119,8 @@ target_include_directories(tst_hostsupervisor PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_BINARY_DIR}/generated
+    # WidgetHostSupervisorTestApi.hpp 等测试专用入口在 tests/support
+    ${CMAKE_SOURCE_DIR}/tests/support
 )
 
 # WidgetStore.cpp 用 QGuiApplication / QScreen 采集屏幕信息（本用例不调用，只为链接）；

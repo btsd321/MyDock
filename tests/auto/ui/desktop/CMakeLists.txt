@@ -22,6 +22,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWorkAreaController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowDrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMagnify.cpp
@@ -36,11 +37,12 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/FolderEditDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FolderMenu.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/FolderMenuLayout.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/DockSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UiStyle.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/PageHeader.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/SegmentedControl.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/common/EmptyState.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dialogs/EmptyState.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/AppCenterDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/win/input/StartMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconSettingsDialog.cpp
@@ -50,6 +52,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowActions.cpp
                ${CMAKE_SOURCE_DIR}/src/launcher/LaunchPadItemJson.cpp
@@ -59,8 +64,11 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dialogs/IconPickerDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadIconSettingsDialog.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadSettingsDialog.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackgroundSettingsSection.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/ShellIcons.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/ThumbnailView.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/WindowDragMover.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/common/IconFile.cpp
                # ThumbnailView 的悬停放大走统一动画器：本目标不链 my_dock_ui，
                # 必须自己重编 MagnifyAnimator.cpp（也是 MYDOCK_TESTING 版本）
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp
