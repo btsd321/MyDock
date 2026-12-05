@@ -30,6 +30,8 @@ add_library(my_dock_ui STATIC
     dock/DockVisibilityController.hpp
     dock/DockWidgetHost.cpp
     dock/DockWidgetHost.hpp
+    dock/DockWorkAreaController.cpp
+    dock/DockWorkAreaController.hpp
     dock/DockWindow.cpp
     dock/DockWindow.hpp
     dock/DockWindowDrop.cpp

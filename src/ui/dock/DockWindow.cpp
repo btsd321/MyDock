@@ -506,9 +506,9 @@ void DockWindow::updateScreenGeometry()
     {
         setGeometry(m_visibleRect);
     }
-    if (m_appBar.isAttached())
+    if (m_workArea.isAttached())
     {
-        m_appBar.reserve(m_visibleRect, edge);
+        m_workArea.apply(static_cast<quintptr>(winId()), m_visibleRect, edge);
     }
 
     // 条目增删、跨屏（像素比变化）都会走到这里：在绘制路径之外预热图标位图
@@ -1090,11 +1090,8 @@ void DockWindow::showEvent(QShowEvent* event)
 
 void DockWindow::releaseWorkAreaReservation()
 {
-    if (m_appBar.isAttached())
-    {
-        m_appBar.detach();
-        updateScreenGeometry();
-    }
+    // 释放与几何重算走同一个出口：控制器 detach 后发 released()，窗口统一重算
+    m_workArea.release();
 }
 
 void DockWindow::refreshWorkAreaReservation()
@@ -1107,34 +1104,15 @@ void DockWindow::refreshWorkAreaReservation()
         settings.reserveWorkArea && !settings.autoHide && !m_visibility.isHidden();
     if (!wantReserve)
     {
-        if (m_appBar.isAttached())
-        {
-            qCInfo(lcDock) << "AppBar detached";
-        }
-        // 释放与几何重算走同一入口：隐藏路径也用它，两处逻辑不会漂移
         releaseWorkAreaReservation();
         return;
     }
+    // 窗口还没显示时 winId() 会强制创建原生窗口并绑到错误的屏幕：交给 showEvent
     if (!isVisible())
     {
-        // 窗口还没显示时 winId() 会强制创建原生窗口并绑到错误的屏幕，留给 showEvent 处理
         return;
     }
-    if (!m_appBar.isAttached() &&
-        !m_appBar.attach(reinterpret_cast<HWND>(static_cast<quintptr>(winId()))))
-    {
-        qCWarning(lcDock) << "AppBar attach failed";
-        return;
-    }
-    QRect applied;
-    if (m_appBar.reserve(m_visibleRect, dockEdge(), &applied))
-    {
-        qCInfo(lcDock) << "AppBar reserved" << applied;
-    }
-    else
-    {
-        qCWarning(lcDock) << "AppBar reserve failed";
-    }
+    m_workArea.apply(static_cast<quintptr>(winId()), m_visibleRect, dockEdge());
 }
 
 void DockWindow::scheduleSettingsSave()
@@ -1145,7 +1123,7 @@ void DockWindow::scheduleSettingsSave()
 
 void DockWindow::closeEvent(QCloseEvent* event)
 {
-    m_appBar.detach();
+    m_workArea.release();
 
     // 契约 §10.4 的卸载顺序：先放开全局热键（系统级资源，进程退出前就该还回去），
     // 再让宿主正常退出（发 host.shutdown，异步；2 秒内没退出由监督者 kill），
@@ -1190,9 +1168,9 @@ bool DockWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
         restoreHiddenDesktopIcons(u"endSession");
     }
 
-    if (m_appBar.isAttached() && m_appBar.callbackMessage() != 0)
+    if (m_workArea.isAttached() && m_workArea.callbackMessage() != 0)
     {
-        if (msg->message == m_appBar.callbackMessage())
+        if (msg->message == m_workArea.callbackMessage())
         {
             // ABN_POSCHANGED: 任务栏移动或屏幕工作区变化，重新申请 AppBar 位置
             if (msg->lParam == ABN_POSCHANGED)
