@@ -611,12 +611,19 @@ std::optional<DecodedFrame> VideoDecoder::Impl::pull(QString* error)
             return std::nullopt;
         }
         DecodedFrame out;
-        // FFmpeg 可能自行从硬解退回软解（get_format 拒绝了 d3d11）：按帧的真实格式判断，
-        // 只把真正的硬解帧交给视频处理器，其余直接走软解缩放，不必重开文件
+        // FFmpeg 可能自行从硬解退回软解（get_format 拒绝了 d3d11）。这种上下文是用
+        // thread_count = 1 打开的，继续用会退化成单线程软解，必须重开一次才能用上
+        // softwareDecodeThreads() 给的线程数
         if (hardwareActive && decoded->format != AV_PIX_FMT_D3D11)
         {
-            qCInfo(lcVideoDecoder) << "hardware decode fell back to software";
-            hardwareActive = false;
+            qCInfo(lcVideoDecoder) << "hardware decode fell back to software, reopening";
+            gpuScaler.reset();
+            const QString reopenPath = path;
+            if (!openFile(reopenPath, false, error))
+            {
+                return std::nullopt;
+            }
+            continue;
         }
         if (hardwareActive)
         {
@@ -630,9 +637,10 @@ std::optional<DecodedFrame> VideoDecoder::Impl::pull(QString* error)
                     return std::nullopt;
                 }
                 // 视频处理器用不了（驱动不支持该格式 / 设备不匹配）：重开为软解，
-                // 软解线程数按源分辨率给
+                // 软解线程数按源分辨率给；同时放掉已缓存的视频处理器与回读纹理
                 qCWarning(lcVideoDecoder)
                     << "gpu scaling failed, reopening in software:" << scaleError;
+                gpuScaler.reset();
                 const QString reopenPath = path;
                 if (!openFile(reopenPath, false, error))
                 {

@@ -317,8 +317,17 @@ bool D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& target, Q
     }
     D3D11_TEXTURE2D_DESC textureDesc{};
     texture->GetDesc(&textureDesc);
-    const QSize source(static_cast<qint32>(textureDesc.Width),
-                       static_cast<qint32>(textureDesc.Height));
+    // 硬解纹理按 coded / 对齐尺寸分配（1080p 常见 1920×1088），可见区域由帧尺寸与 crop_*
+    // 给出：拿纹理尺寸当源会把填充行一起缩放，画面被拉伸且边缘露出填充数据
+    const qint32 cropLeft = static_cast<qint32>(frame->crop_left);
+    const qint32 cropTop = static_cast<qint32>(frame->crop_top);
+    const qint32 visibleWidth =
+        qMax<qint32>(1, frame->width - cropLeft - static_cast<qint32>(frame->crop_right));
+    const qint32 visibleHeight =
+        qMax<qint32>(1, frame->height - cropTop - static_cast<qint32>(frame->crop_bottom));
+    const qint32 textureWidth = static_cast<qint32>(textureDesc.Width);
+    const qint32 textureHeight = static_cast<qint32>(textureDesc.Height);
+    const QSize source(qMin(visibleWidth, textureWidth), qMin(visibleHeight, textureHeight));
     if (!ensureProcessor(source, textureDesc.Format, target, error))
     {
         return false;
@@ -342,11 +351,15 @@ bool D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& target, Q
         return false;
     }
 
-    // 色彩空间：按流的标注选系数，未标注时按 BT.709（与 CPU 路径的判定一致）
+    // 色彩空间：与 FrameScaler 的系数选择一致——BT.601 系、以及「未标注且不足 720 行」
+    // 用 601，其余用 709。YCbCr_Matrix 表达不了 BT.2020，10-bit HDR 源按 709 处理
+    // （已知限制，见 docs/wallpaper-host.md）
+    const bool useBt601 = frame->colorspace == AVCOL_SPC_BT470BG ||
+                          frame->colorspace == AVCOL_SPC_SMPTE170M ||
+                          (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->height < 720);
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE inputColorSpace{};
     inputColorSpace.RGB_Range = 0;
-    inputColorSpace.YCbCr_Matrix =
-        frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M ? 0 : 1;
+    inputColorSpace.YCbCr_Matrix = useBt601 ? 0 : 1;
     inputColorSpace.YCbCr_xvYCC = 0;
     inputColorSpace.Nominal_Range = frame->color_range == AVCOL_RANGE_JPEG
                                         ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255
@@ -356,14 +369,17 @@ bool D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& target, Q
     outputColorSpace.YCbCr_Matrix = 1;
     outputColorSpace.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
 
-    // 「等比铺满 + 居中裁切」：源矩形交给硬件按目标尺寸拉满
+    // 「等比铺满 + 居中裁切」：源矩形交给硬件按目标尺寸拉满。矩形用的是纹理坐标，
+    // 因此要加上可见区域在纹理里的偏移（crop_left / crop_top）
     qint32 alignX = 2;
     qint32 alignY = 2;
     chromaAlignment(textureDesc.Format, &alignX, &alignY);
     const QRect crop = coverCropRect(source, target, alignX, alignY);
-    RECT sourceRect{static_cast<LONG>(crop.x()), static_cast<LONG>(crop.y()),
-                    static_cast<LONG>(crop.x() + crop.width()),
-                    static_cast<LONG>(crop.y() + crop.height())};
+    const qint32 sourceLeft = qMin(cropLeft + crop.x(), textureWidth);
+    const qint32 sourceTop = qMin(cropTop + crop.y(), textureHeight);
+    RECT sourceRect{static_cast<LONG>(sourceLeft), static_cast<LONG>(sourceTop),
+                    static_cast<LONG>(qMin(sourceLeft + crop.width(), textureWidth)),
+                    static_cast<LONG>(qMin(sourceTop + crop.height(), textureHeight))};
     RECT destRect{0, 0, static_cast<LONG>(target.width()), static_cast<LONG>(target.height())};
 
     videoContext->VideoProcessorSetStreamFrameFormat(processor.Get(), kStreamIndex,
@@ -405,7 +421,7 @@ bool D3d11FrameScaler::Impl::readBack(QImage* image, QString* error)
     const qint32 height = targetSize.height();
     const qsizetype rowBytes = qsizetype{width} * kBytesPerPixel;
     QImage output(width, height, QImage::Format_ARGB32_Premultiplied);
-    if (output.isNull() || output.bytesPerLine() != rowBytes)
+    if (output.isNull())
     {
         context->Unmap(stagingTexture.Get(), 0);
         setError(error, QStringLiteral("分配输出图像失败"));
