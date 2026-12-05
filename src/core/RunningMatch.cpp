@@ -13,12 +13,6 @@
 
 namespace my_dock::core
 {
-namespace
-{
-/**
- * @brief 属于系统外壳本身、不代表「用户打开了资源管理器」的窗口类名。
- * @return 类名列表（比较时大小写敏感，与 GetClassName 返回值一致）。
- */
 const QStringList& shellWindowClasses()
 {
     static const QStringList classes = {
@@ -29,7 +23,6 @@ const QStringList& shellWindowClasses()
     };
     return classes;
 }
-}  // namespace
 
 QString processPathKey(const QString& path)
 {

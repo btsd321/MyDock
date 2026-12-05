@@ -19,6 +19,7 @@
 
 #include <QSet>
 #include <QString>
+#include <QStringList>
 
 namespace my_dock::core
 {
@@ -50,6 +51,14 @@ QString processPathKey(const QString& path);
  * @return 折叠后的文件名，如 "notepad.exe"。
  */
 QString processNameKey(const QString& pathKey);
+
+/**
+ * @brief 桌面外壳窗口的窗口类名（桌面与任务栏）。
+ * @return 类名列表；比较时大小写敏感，与 `GetClassName` 的返回值一致。
+ * @note 这些窗口属于 explorer.exe 并铺满屏幕，既不该计入运行指示，也不是「全屏应用」；
+ *       win 层的前台全屏判定与运行指示共用这一份表，避免两处各抄一遍。
+ */
+const QStringList& shellWindowClasses();
 
 /**
  * @brief 判断窗口是否属于「用户可切换的应用窗口」（近似 Alt+Tab 列表）。
