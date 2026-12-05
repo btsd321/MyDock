@@ -52,9 +52,10 @@ add_library(my_dock_ui STATIC
     launchpad/BackgroundSettingsSection.hpp
     launchpad/LaunchPadSettingsDialog.cpp
     launchpad/LaunchPadSettingsDialog.hpp
+    launchpad/BackdropPresenter.cpp
+    launchpad/BackdropPresenter.hpp
     launchpad/LaunchPadWindow.cpp
     launchpad/LaunchPadWindow.hpp
-    launchpad/LaunchPadWindowBackground.cpp
     launchpad/LaunchPadWindowInteraction.cpp
     launchpad/LaunchPadWindowPaint.cpp
     launchpad/LaunchPadWindowActions.cpp

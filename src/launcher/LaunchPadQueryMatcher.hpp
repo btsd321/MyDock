@@ -16,8 +16,6 @@
 #include <QString>
 #include <QStringList>
 
-
-
 namespace my_dock::launcher
 {
 struct LaunchEntry;  ///< 条目类型（定义在 LaunchPadModel.hpp，避免头文件循环）
@@ -74,10 +72,10 @@ private:
     /// @brief 名称的三种展开形式。
     struct NameKeys
     {
-        QStringList words;         ///< 名称分词
-        QString latinInitials;     ///< 拉丁首字母缩写
-        QString pinyinInitials;    ///< 拼音首字母（主读音）
-        QString pinyinAlternate;   ///< 拼音首字母（多音字第二读音）
+        QStringList words;        ///< 名称分词
+        QString latinInitials;    ///< 拉丁首字母缩写
+        QString pinyinInitials;   ///< 拼音首字母（主读音）
+        QString pinyinAlternate;  ///< 拼音首字母（多音字第二读音）
     };
 
     /// @brief 取名称键（带缓存）。

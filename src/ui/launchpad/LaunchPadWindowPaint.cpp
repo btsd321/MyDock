@@ -58,11 +58,11 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
     // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
     // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
-    const bool hasDynamicFrame = !m_backdropFrame.isNull();
-    const bool hasStaticBackdrop = !m_backdrop.isNull();
+    const bool hasDynamicFrame = !m_backdropPresenter.frame().isNull();
+    const bool hasStaticBackdrop = !m_backdropPresenter.staticBackdrop().isNull();
     // 纯色不需要读盘：首帧可能在去抖的 reloadBackground() 之前就画了，这里直接按设置取色，
     // 避免先闪一下深色渐变再变成用户选的纯色
-    QColor solidBackdrop = m_solidBackdrop;
+    QColor solidBackdrop = m_backdropPresenter.solidColor();
     if (!solidBackdrop.isValid() &&
         settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor)
     {
@@ -85,11 +85,11 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         painter.setOpacity(static_cast<qreal>(opacity) / 100.0);
         if (hasDynamicFrame)
         {
-            painter.drawImage(QRectF(rect()), m_backdropFrame);
+            painter.drawImage(QRectF(rect()), m_backdropPresenter.frame());
         }
         else if (hasStaticBackdrop)
         {
-            painter.drawPixmap(QPointF(0.0, 0.0), m_backdrop.pixmap());
+            painter.drawPixmap(QPointF(0.0, 0.0), m_backdropPresenter.staticBackdrop().pixmap());
         }
         else
         {

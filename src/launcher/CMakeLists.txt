@@ -16,6 +16,7 @@ add_library(my_dock_launcher STATIC
     LaunchPadItemsStore.hpp
     LaunchPadLayout.cpp
     LaunchPadLayout.hpp
+    LaunchPadLogging.hpp
     LaunchPadIndexScanner.cpp
     LaunchPadIndexScanner.hpp
     LaunchPadModel.cpp
