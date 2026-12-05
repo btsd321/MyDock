@@ -38,6 +38,7 @@
 #include "core/ErrorReport.hpp"
 #include "core/PathText.hpp"
 #include "launcher/LaunchPadIndexScanner.hpp"
+#include "launcher/LaunchPadLogging.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/LaunchPadQueryMatcher.hpp"
 #include "launcher/PinyinTable.hpp"

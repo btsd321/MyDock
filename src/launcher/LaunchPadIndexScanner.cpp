@@ -8,7 +8,6 @@
 #include <QFileInfo>
 #include <QSet>
 #include <QStandardPaths>
-
 #include <algorithm>
 #include <utility>
 
@@ -20,6 +19,10 @@ namespace my_dock::launcher
 {
 namespace
 {
+/// 条目 id 取 SHA-1 十六进制串的前若干位：16 位十六进制即 64 bit，碰撞概率可忽略。
+constexpr qsizetype kIdHexLength = 16;
+/// PATH 扫描收录上限：系统 PATH 很长，不设上限会让索引爆炸到上万条。
+constexpr qsizetype kMaxPathEntries = 500;
 /**
  * @brief 判断文件后缀是否为可启动的条目类型。
  * @param suffix 不带点号的后缀。

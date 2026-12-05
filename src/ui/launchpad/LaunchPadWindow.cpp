@@ -69,6 +69,43 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     // 分批预热的硬上界：达到上限后 warm() 返回 false，本轮立即结束
     m_iconCache.setEntryLimit(kMaxIconCacheEntries);
 
+    // 背景取景：尺寸 / 像素比 / 设置 / 入场状态 / 重绘都由窗口注入，窗口只在回调里刷新自己
+    BackdropPresenter::Callbacks backdropCallbacks;
+    backdropCallbacks.logicalSize = [this]()
+    {
+        return size();
+    };
+    backdropCallbacks.devicePixelRatio = [this]()
+    {
+        return devicePixelRatioF();
+    };
+    backdropCallbacks.settings = [this]()
+    {
+        return settings();
+    };
+    backdropCallbacks.openingAnimation = [this]()
+    {
+        return m_slidePhase == SlidePhase::Opening;
+    };
+    backdropCallbacks.repaint = [this]()
+    {
+        update();
+    };
+    backdropCallbacks.applyWindowBlur = [this]()
+    {
+        applyWindowBlurBackdrop();
+    };
+    backdropCallbacks.monitorIndex = [this]()
+    {
+        const QScreen* current = screen();
+        return current == nullptr ? 0 : win::monitorIndexAt(current->geometry().topLeft());
+    };
+    backdropCallbacks.isVisible = [this]()
+    {
+        return isVisible();
+    };
+    m_backdropPresenter.setCallbacks(std::move(backdropCallbacks));
+
     // 背景 / 图标刷新去抖：滑杆连续拖动只解码最后一次，避免几十次全屏解码排队
     m_backgroundRefreshTimer.setSingleShot(true);
     m_backgroundRefreshTimer.setInterval(kBackgroundRefreshDelayMs);
@@ -80,7 +117,7 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
                 {
                     return;
                 }
-                reloadBackground();
+                m_backdropPresenter.reload();
                 scheduleIconWarm();
                 applyWindowBlurBackdrop();
                 update();
@@ -112,24 +149,6 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     connect(&m_dropAnimationTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceDropAnimation);
     m_slideTimer.setInterval(kSlideFrameMs);
     connect(&m_slideTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceSlideAnimation);
-
-    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算。
-    // 必须用精确定时器：Windows 的默认定时器精度是 15.625ms，33ms 的 CoarseTimer 会被量化成
-    // 46.875ms（=21.3fps），于是「设 30fps 实际只有 21fps」，看起来就是动一下卡一下。
-    m_framePollTimer.setTimerType(Qt::PreciseTimer);
-    m_slideTimer.setTimerType(Qt::PreciseTimer);
-    m_dropAnimationTimer.setTimerType(Qt::PreciseTimer);
-    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_backdropMaxFps));
-    connect(&m_framePollTimer, &QTimer::timeout, this, &LaunchPadWindow::pollBackdropFrame);
-    m_backdropProbes = win::makeBackdropProbes();
-#if defined(MYDOCK_TESTING)
-    // 测试目标默认不读本机 Wallpaper Engine：来源判定退化为「自定义背景 → 系统壁纸」，
-    // 与接入动态背景之前的行为一致；需要 WE 来源的用例经 TestApi 注入探测函数
-    m_backdropProbes.wallpaperEngineInstallDir = []()
-    {
-        return QString();
-    };
-#endif  // MYDOCK_TESTING
 
     updateLayout();
 }
@@ -219,22 +238,14 @@ void LaunchPadWindow::setRenderFps(qint32 fps)
     m_slideTimer.setInterval(intervalMs);
     m_dropAnimationTimer.setInterval(intervalMs);
     // 动态背景帧率不超过绘制帧率，也不超过默认上限（全屏视频按 30fps 足够，省 CPU / GPU）
-    m_backdropMaxFps = qMin<qint32>(snapped, wallpaper::kDefaultBackdropMaxFps);
-    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_backdropMaxFps));
-    if (m_player != nullptr)
-    {
-        m_player->updateSpec(
-            backdropSpec(qBound<qint32>(launcher::kMinBackgroundBlur, settings().backgroundBlur,
-                                        launcher::kMaxBackgroundBlur)));
-    }
+    m_backdropPresenter.setMaxFps(qMin<qint32>(snapped, wallpaper::kDefaultBackdropMaxFps));
 }
 
 void LaunchPadWindow::setBackdropPlayerFactory(BackdropPlayerFactory factory)
 {
-    m_playerFactory = std::move(factory);
+    m_backdropPresenter.setPlayerFactory(std::move(factory));
     // 换了创建函数：旧播放器与失败记录都作废，下次刷新背景时按新函数重建
-    stopDynamicBackdrop();
-    m_failedDynamicKey.clear();
+    m_backdropPresenter.stop();
 }
 
 bool LaunchPadWindow::slideAnimationEnabled() const
@@ -395,11 +406,7 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     scheduleBackgroundRefresh();
 
     // 动态背景：恢复出帧并开始轮询；上次的最后一帧仍在，入场期间先显示它
-    if (m_player != nullptr)
-    {
-        m_player->resume();
-        m_framePollTimer.start();
-    }
+    m_backdropPresenter.startPlayback();
 
     // 入场波浪：按 dock 所在边整体滑入，格子按「列」依次起步（同一列的图标同时出现）
     stopSlideAnimation();
@@ -425,11 +432,7 @@ void LaunchPadWindow::hideEvent(QHideEvent* event)
     }
     stopSlideAnimation();
     // 隐藏期间没人看背景：让辅助进程停止出帧，dock 也不再轮询
-    m_framePollTimer.stop();
-    if (m_player != nullptr)
-    {
-        m_player->pause();
-    }
+    m_backdropPresenter.pausePlayback();
 }
 
 void LaunchPadWindow::closeEvent(QCloseEvent* event)
@@ -862,4 +865,28 @@ void LaunchPadWindow::activateEntry(qsizetype index)
     // 启动逻辑与右键菜单的「打开」共用一份实现（记录启动次数 → 打开 → 发 entryLaunched → 收起）
     launchEntry(m_filtered.at(index));
 }
+void LaunchPadWindow::scheduleBackgroundRefresh()
+{
+    // 去抖：每次请求都重启同一个单次定时器。滑杆连续拖动会连发几十次 settingsEdited，
+    // 只有最后一次（松手前的最终值）会真正解码壁纸，不会排队几十次全屏解码
+    m_backgroundRefreshTimer.start();
+}
+
+void LaunchPadWindow::applyWindowBlurBackdrop()
+{
+    // 壁纸拿不到（无壁纸或路径失效）且用户要求模糊时用系统模糊兜底；纯色背景不需要模糊，
+    // 其余情况明确关闭，避免上一次打开时开启的强调策略残留。失败（系统不支持 / 无头平台）
+    // 只记调试日志
+    // 「没有可用背景帧」= 动态背景还没出首帧且没有静态位图与纯色
+    const bool solid =
+        settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor;
+    const bool wantBlur = !solid && m_backdropPresenter.frame().isNull() &&
+                          m_backdropPresenter.staticBackdrop().isNull() &&
+                          settings().backgroundBlur > 0;
+    if (!win::setWindowBlurBehind(static_cast<quintptr>(winId()), wantBlur) && wantBlur)
+    {
+        qCDebug(lcLaunchpad) << "window blur unavailable, using solid backdrop";
+    }
+}
+
 }  // namespace my_dock::ui
