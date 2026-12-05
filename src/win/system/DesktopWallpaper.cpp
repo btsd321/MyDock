@@ -210,20 +210,19 @@ bool setWindowBlurBehind(quintptr windowHandle, bool enabled)
 
     AccentState state = AccentState::Disabled;
     DWORD gradientColor = 0;
-    if (!enabled)
-    {
-        state = AccentState::Disabled;
-    }
-    else if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
+    if (enabled)
     {
         // Win11 上 ACCENT_ENABLE_BLURBEHIND 被系统忽略：调用返回成功但没有任何模糊，
         // 亚克力策略仍然生效，所以按系统版本二选一
-        state = AccentState::EnableAcrylicBlurBehind;
-        gradientColor = kAcrylicGradientColor;
-    }
-    else
-    {
-        state = AccentState::EnableBlurBehind;
+        if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
+        {
+            state = AccentState::EnableAcrylicBlurBehind;
+            gradientColor = kAcrylicGradientColor;
+        }
+        else
+        {
+            state = AccentState::EnableBlurBehind;
+        }
     }
 
     return detail::setAccentPolicy(reinterpret_cast<HWND>(static_cast<quintptr>(windowHandle)),

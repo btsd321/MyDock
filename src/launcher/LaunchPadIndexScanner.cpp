@@ -8,7 +8,6 @@
 #include <QFileInfo>
 #include <QSet>
 #include <QStandardPaths>
-#include <algorithm>
 #include <utility>
 
 #include "core/PathText.hpp"

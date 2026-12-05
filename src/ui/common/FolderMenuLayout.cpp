@@ -14,10 +14,12 @@ void FolderMenuLayout::compute(const QList<FolderMenuEntry>& entries, const QFon
 {
     m_horizontal = anchorEdge == Qt::LeftEdge || anchorEdge == Qt::RightEdge;
     m_pillWidths.clear();
+    m_separators.clear();
     m_entryRects = QList<QRect>(entries.size());
     m_pillWidths.reserve(entries.size());
     for (const FolderMenuEntry& entry : entries)
     {
+        m_separators.append(entry.isSeparator);
         if (entry.isSeparator)
         {
             m_pillWidths.append(0);
@@ -51,10 +53,6 @@ void FolderMenuLayout::compute(const QList<FolderMenuEntry>& entries, const QFon
         }
         axis += extent;
         ++fit;
-    }
-    if (fit == 0 && !entries.isEmpty())
-    {
-        fit = 1;
     }
     m_visibleCount = fit;
     const qsizetype maxFirst = std::max<qsizetype>(0, entries.size() - fit);
@@ -140,11 +138,6 @@ qsizetype FolderMenuLayout::visibleCount() const
     return m_visibleCount;
 }
 
-qint32 FolderMenuLayout::innerWidth() const
-{
-    return m_innerWidth;
-}
-
 bool FolderMenuLayout::isHorizontal() const
 {
     return m_horizontal;
@@ -176,7 +169,7 @@ QRect FolderMenuLayout::pillRect(qsizetype index) const
 QRect FolderMenuLayout::iconRect(qsizetype index) const
 {
     const QRect row = entryRect(index);
-    if (row.isEmpty() || index < 0 || index >= m_pillWidths.size() || m_pillWidths.at(index) <= 0)
+    if (row.isEmpty() || index < 0 || index >= m_separators.size() || m_separators.at(index))
     {
         return {};
     }
@@ -200,7 +193,7 @@ qint32 FolderMenuLayout::contentExtent(qsizetype index) const
     {
         return 0;
     }
-    if (m_pillWidths.at(index) <= 0)
+    if (m_separators.at(index))
     {
         return kFolderSeparatorExtent;
     }
@@ -213,7 +206,7 @@ qint32 FolderMenuLayout::cellExtent(qsizetype index) const
     {
         return 0;
     }
-    if (m_pillWidths.at(index) <= 0)
+    if (m_separators.at(index))
     {
         return kFolderSeparatorExtent;
     }

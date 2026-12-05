@@ -27,7 +27,6 @@
 #include <QDialog>
 #include <QKeySequence>
 #include <QList>
-#include <QPoint>
 #include <functional>
 
 #include "core/DockSettings.hpp"

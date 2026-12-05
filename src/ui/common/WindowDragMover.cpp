@@ -55,8 +55,4 @@ void WindowDragMover::release(QMouseEvent* event)
     }
 }
 
-bool WindowDragMover::isDragging() const
-{
-    return m_dragging;
-}
 }  // namespace my_dock::ui

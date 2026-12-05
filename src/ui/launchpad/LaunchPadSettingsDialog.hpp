@@ -38,23 +38,17 @@
 #include "ui/common/WindowDragMover.hpp"
 
 class QCheckBox;
-class QFrame;
 class QKeyEvent;
-class QLabel;
 class QPropertyAnimation;
-class QLineEdit;
 class QMouseEvent;
 class QPushButton;
 class QShowEvent;
-class QSlider;
 class QSpinBox;
-class QStackedWidget;
 class QVBoxLayout;
 
 namespace my_dock::ui
 {
 class BackgroundSettingsSection;
-class SegmentedControl;
 }  // namespace my_dock::ui
 
 namespace my_dock::render

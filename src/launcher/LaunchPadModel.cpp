@@ -20,28 +20,17 @@
  *
  * @warning 拼音首字母表是静态常量表（PinyinTable.cpp），不要在过滤路径里重建。
  */
-#include <QCryptographicHash>
-#include <QDir>
-#include <QDirIterator>
-#include <QFile>
-#include <QFileInfo>
-#include <QFileInfoList>
 #include <QLoggingCategory>
-#include <QSet>
-#include <QStandardPaths>
-#include <QStringList>
 #include <QtGlobal>
 #include <algorithm>
 #include <limits>
 #include <utility>
 
 #include "core/ErrorReport.hpp"
-#include "core/PathText.hpp"
 #include "launcher/LaunchPadIndexScanner.hpp"
 #include "launcher/LaunchPadLogging.hpp"
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/LaunchPadQueryMatcher.hpp"
-#include "launcher/PinyinTable.hpp"
 
 Q_LOGGING_CATEGORY(lcLauncher, "mydock.launcher")
 
@@ -224,7 +213,6 @@ bool LaunchPadModel::rebuildIndex(QString* error)
     setError(error, QString());
 
     LaunchPadIndexScanner::Roots roots;
-    roots.injected = m_scanRoots.injected;
     if (m_scanRoots.injected)
     {
         roots.programs = m_scanRoots.programs;

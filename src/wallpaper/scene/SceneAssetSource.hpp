@@ -52,9 +52,6 @@ public:
     /// @brief 释放已打开的资源。
     void close();
 
-    /// @brief 是否已打开。
-    bool isOpen() const;
-
     /**
      * @brief 按「pkg → 项目目录 → WE assets」读一个资源。
      * @param path 资源相对路径。

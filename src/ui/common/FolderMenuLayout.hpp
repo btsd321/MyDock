@@ -73,9 +73,6 @@ public:
     /// @brief 本次布局实际显示的条目数。
     qsizetype visibleCount() const;
 
-    /// @brief 内宽（竖排时各行共用的内容宽度，横排时是可见内容总长）。
-    qint32 innerWidth() const;
-
     /// @brief 是否横排（左右 dock）。
     bool isHorizontal() const;
 
@@ -126,6 +123,7 @@ private:
     qint32 contentExtent(qsizetype index) const;
 
     QList<qint32> m_pillWidths;   ///< 每个条目的药丸宽度（分隔线为 0）
+    QList<bool> m_separators;     ///< 每个条目是否是分隔线（不靠宽度推断）
     QList<QRect> m_entryRects;    ///< 每个可见条目的矩形（不可见为空）
     QRect m_windowRect;           ///< 窗口矩形（屏幕坐标）
     qsizetype m_firstVisible{0};  ///< 夹紧后的滚动起点

@@ -24,7 +24,6 @@
 
 #include <QDialog>
 #include <QMetaType>
-#include <QPoint>
 #include <QString>
 
 #include "launcher/LaunchPadItem.hpp"

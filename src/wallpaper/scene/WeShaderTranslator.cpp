@@ -32,7 +32,6 @@ namespace
 {
 using detail::Declaration;
 using detail::MergedUniform;
-using detail::setError;
 using detail::StageScan;
 /// 用户属性对象（`{"value": ...}`）的最大解包层数。
 constexpr qint32 kMaxValueUnwrapDepth = 4;
