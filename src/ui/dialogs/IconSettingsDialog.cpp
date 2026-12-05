@@ -10,15 +10,12 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
-#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
 #include <QSet>
-#include <QStandardPaths>
 #include <QVBoxLayout>
 
 #include "core/ItemClassTraits.hpp"
@@ -36,8 +33,6 @@ namespace
 /// 预览图标边长（逻辑像素）。
 constexpr qint32 kPreviewSize = 128;
 
-/// 校验图片时解码到的尺寸：图标最终只有几十像素，没必要整图解码。
-constexpr qint32 kIconValidationSize = 64;
 }  // namespace
 
 IconSettingsDialog::IconSettingsDialog(const core::DockItem& item, win::IconLoader& loader,

@@ -1160,7 +1160,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
     // 场景主文件名取 project.json 的 file；缺失或不是 json 时用 scene.json
     QString sceneFile = kDefaultSceneFile;
     if (const std::optional<QByteArray> projectBytes =
-            impl->assets.read(QStringLiteral("project.json")))
+            impl->assets.readProjectFile(QStringLiteral("project.json")))
     {
         const std::optional<wallpaper::source::WallpaperProject> project =
             wallpaper::source::parseWallpaperProject(*projectBytes, nullptr);

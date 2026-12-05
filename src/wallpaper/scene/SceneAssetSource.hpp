@@ -62,6 +62,15 @@ public:
      */
     std::optional<QByteArray> read(const QString& path) const;
 
+    /**
+     * @brief 只从项目目录读一个文件（不查 scene.pkg 与 WE assets）。
+     * @param path 相对路径。
+     * @return 内容；项目目录缺失或文件不可读时返回 nullopt。
+     * @note 项目描述文件（project.json）必须来自松散目录：包内的同名文件不应改写
+     *       场景主文件的选择。
+     */
+    std::optional<QByteArray> readProjectFile(const QString& path) const;
+
 private:
     std::unique_ptr<format::PkgArchive> m_archive;  ///< scene.pkg；松散目录为空
     SceneSource m_source;                           ///< 场景来源

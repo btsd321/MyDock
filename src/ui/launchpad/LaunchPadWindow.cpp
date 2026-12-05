@@ -147,6 +147,9 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     // 让位动画：默认 16ms 推进一帧（setRenderFps() 会按绘制帧率改步进），只在进度没到 0 / 1 时运行
     m_dropAnimationTimer.setInterval(kDropAnimationFrameMs);
     connect(&m_dropAnimationTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceDropAnimation);
+    // 30fps 的 CoarseTimer 会被 Windows 量化成 ~46.9ms（~21fps），动画必须用精确定时器
+    m_slideTimer.setTimerType(Qt::PreciseTimer);
+    m_dropAnimationTimer.setTimerType(Qt::PreciseTimer);
     m_slideTimer.setInterval(kSlideFrameMs);
     connect(&m_slideTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceSlideAnimation);
 

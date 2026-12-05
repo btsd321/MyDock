@@ -86,7 +86,6 @@ SceneAssetSource::~SceneAssetSource() = default;
 bool SceneAssetSource::open(const SceneSource& source, QString* error)
 {
     close();
-    m_source = source;
     if (!source.pkgPath.isEmpty())
     {
         m_archive = format::PkgArchive::open(source.pkgPath, error);
@@ -100,6 +99,8 @@ bool SceneAssetSource::open(const SceneSource& source, QString* error)
         setError(error, QStringLiteral("场景来源为空"));
         return false;
     }
+    // 校验通过后才记来源：失败时 isOpen() 必须仍为 false
+    m_source = source;
     return true;
 }
 
@@ -112,6 +113,11 @@ void SceneAssetSource::close()
 bool SceneAssetSource::isOpen() const
 {
     return m_archive != nullptr || !m_source.projectDir.isEmpty();
+}
+
+std::optional<QByteArray> SceneAssetSource::readProjectFile(const QString& path) const
+{
+    return readLimitedFile(resolveInside(m_source.projectDir, path));
 }
 
 std::optional<QByteArray> SceneAssetSource::read(const QString& path) const

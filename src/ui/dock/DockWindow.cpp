@@ -82,6 +82,9 @@ DockWindow::DockWindow(QWidget* parent)
     : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
 {
     initWindowFlags();
+    // 工作区预留释放后统一重算屏幕几何：隐藏路径与设置路径共用这一个出口
+    connect(&m_workArea, &DockWorkAreaController::released, this,
+            &DockWindow::updateScreenGeometry);
 
     // 拖放控制器：布局几何、重绘与自动隐藏状态机都通过回调交给窗口，控制器本身不依赖窗口
     m_drop.configure({[this]()

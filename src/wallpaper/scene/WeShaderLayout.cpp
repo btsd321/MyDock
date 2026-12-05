@@ -3,6 +3,10 @@
  * @brief  声明扫描与 std140 布局实现。
  */
 #include <QJsonValue>
+#include <QRegularExpression>
+#include <QSet>
+#include <QStringList>
+#include <algorithm>
 
 #include "wallpaper/scene/WeShaderLayout.hpp"
 #include "wallpaper/scene/WeShaderLexer.hpp"

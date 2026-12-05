@@ -252,15 +252,15 @@ void FolderMenu::loadEntries(const QList<core::DockChildItem>& children)
         {
             break;
         }
-        FolderMenuEntry FolderMenuEntry;
-        FolderMenuEntry.id = child.id;
-        FolderMenuEntry.name = child.name;
-        FolderMenuEntry.target = child.target;
+        FolderMenuEntry entry;
+        entry.id = child.id;
+        entry.name = child.name;
+        entry.target = child.target;
 
         if (child.itemClass == core::ItemClass::Separator)
         {
-            FolderMenuEntry.isSeparator = true;
-            m_entries.append(FolderMenuEntry);
+            entry.isSeparator = true;
+            m_entries.append(entry);
             ++count;  // Separator 也计入上限，防止 JSON 中大量分隔线撑高菜单
             continue;
         }
@@ -274,8 +274,8 @@ void FolderMenu::loadEntries(const QList<core::DockChildItem>& children)
 
         // 预取图标：在 loadEntries 阶段完成 IO，drawEntry 只做绘制。
         // 用 IconLoader 的窄重载，避免为了复用缓存伪造一个 DockItem
-        FolderMenuEntry.icon = m_iconLoader.icon(child.target, child.iconPath, child.itemClass);
-        m_entries.append(FolderMenuEntry);
+        entry.icon = m_iconLoader.icon(child.target, child.iconPath, child.itemClass);
+        m_entries.append(entry);
         ++count;
     }
 }
@@ -404,9 +404,9 @@ void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
     {
         return;
     }
-    const FolderMenuEntry& FolderMenuEntry = m_entries.at(index);
+    const FolderMenuEntry& entry = m_entries.at(index);
 
-    if (FolderMenuEntry.isSeparator)
+    if (entry.isSeparator)
     {
         painter.setPen(QPen(render::blendedOpacity(m_skin.colors.separator, m_skin.opacity), 1));
         if (m_layout.isHorizontal())
@@ -444,18 +444,18 @@ void FolderMenu::drawEntry(QPainter& painter, qsizetype index) const
         painter.drawRoundedRect(pill, kPillRadius, kPillRadius);
 
         const QString text =
-            fontMetrics().elidedText(FolderMenuEntry.name, Qt::ElideRight, kPillMaxTextWidth);
+            fontMetrics().elidedText(entry.name, Qt::ElideRight, kPillMaxTextWidth);
         painter.setPen(QColor(kPillTextR, kPillTextG, kPillTextB, kPillTextAlpha));
         painter.drawText(pill, Qt::AlignCenter, text);
     }
 
     // 图标贴右边缘（竖排时因此对齐成一列）；已在 loadEntries 预取，无 IO
-    if (!FolderMenuEntry.icon.isNull())
+    if (!entry.icon.isNull())
     {
         const QRect icon = m_layout.iconRect(index);
         if (!icon.isEmpty())
         {
-            FolderMenuEntry.icon.paint(&painter, icon, Qt::AlignCenter);
+            entry.icon.paint(&painter, icon, Qt::AlignCenter);
         }
     }
 }
@@ -514,26 +514,26 @@ QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
 
     if (onRow)
     {
-        const FolderMenuEntry FolderMenuEntry = m_entries.at(index);
+        const FolderMenuEntry& entry = m_entries.at(index);
         // 分隔线也是子条目：可以上下移、可以删除，只是没有图标设置与打开位置
         if (onItem)
         {
             QAction* editAction = menu->addAction(
                 menuIcon(MenuAction::IconSettings, textColor, dpr), tr("图标设置…"));
             connect(editAction, &QAction::triggered, this,
-                    [this, FolderMenuEntry]()
+                    [this, entry]()
                     {
-                        emit childEditRequested(FolderMenuEntry.id);
+                        emit childEditRequested(entry.id);
                     });
 
             QAction* revealAction = menu->addAction(tr("打开文件位置"));
             // 与 dock 的右键菜单同一判据：只有本地绝对路径才能「定位」，URI 置灰而不是隐藏
-            revealAction->setEnabled(core::analyzeLaunchTarget(FolderMenuEntry.target).kind ==
+            revealAction->setEnabled(core::analyzeLaunchTarget(entry.target).kind ==
                                      core::LaunchTargetKind::LocalPath);
             connect(revealAction, &QAction::triggered, this,
-                    [this, FolderMenuEntry]()
+                    [this, entry]()
                     {
-                        emit childRevealRequested(FolderMenuEntry.id);
+                        emit childRevealRequested(entry.id);
                     });
 
             menu->addSeparator();
@@ -542,17 +542,17 @@ QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
         QAction* upAction = menu->addAction(tr("上移"));
         upAction->setEnabled(index > 0);
         connect(upAction, &QAction::triggered, this,
-                [this, FolderMenuEntry]()
+                [this, entry]()
                 {
-                    emit childMoveRequested(FolderMenuEntry.id, -1);
+                    emit childMoveRequested(entry.id, -1);
                 });
 
         QAction* downAction = menu->addAction(tr("下移"));
         downAction->setEnabled(index + 1 < m_entries.size());
         connect(downAction, &QAction::triggered, this,
-                [this, FolderMenuEntry]()
+                [this, entry]()
                 {
-                    emit childMoveRequested(FolderMenuEntry.id, 1);
+                    emit childMoveRequested(entry.id, 1);
                 });
 
         menu->addSeparator();
@@ -560,9 +560,9 @@ QMenu* FolderMenu::createContextMenu(const QPoint& localPosition)
         QAction* removeAction =
             menu->addAction(menuIcon(MenuAction::DeleteIcon, textColor, dpr), tr("删除子条目"));
         connect(removeAction, &QAction::triggered, this,
-                [this, FolderMenuEntry]()
+                [this, entry]()
                 {
-                    emit childRemoveRequested(FolderMenuEntry.id);
+                    emit childRemoveRequested(entry.id);
                 });
     }
     else
@@ -765,20 +765,20 @@ void FolderMenu::activate(qsizetype index)
         return;
     }
 
-    const FolderMenuEntry& FolderMenuEntry = m_entries.at(index);
+    const FolderMenuEntry& entry = m_entries.at(index);
 
     // 分隔线：不响应点击
-    if (FolderMenuEntry.isSeparator)
+    if (entry.isSeparator)
     {
         return;
     }
 
     // 启动条目
-    if (!FolderMenuEntry.target.isEmpty())
+    if (!entry.target.isEmpty())
     {
-        const QFileInfo info(FolderMenuEntry.target);
-        const QUrl url = info.exists() ? QUrl::fromLocalFile(info.absoluteFilePath())
-                                       : QUrl(FolderMenuEntry.target);
+        const QFileInfo info(entry.target);
+        const QUrl url =
+            info.exists() ? QUrl::fromLocalFile(info.absoluteFilePath()) : QUrl(entry.target);
         QDesktopServices::openUrl(url);
     }
     // 激活后关闭菜单：排队发射，避免持有者在事件回调栈内同步 delete 本对象
