@@ -167,6 +167,9 @@ public:
      *         下一个时机再试，原因已写日志）。
      * @note 幂等：成功一次后标记被删除，后续时机只读一次注册表就返回，不再切换桌面。
      *       标记按登录会话隔离（值名带会话号），所以只恢复本会话藏的图标。
+     *       退出 / 注销路径（`close` / `queryEndSession` / `endSession`）发现图标已可见时，
+     *       视为用户手动显示过，清除 `settings.desktopIconsHidden` 偏好；`startup` 与
+     *       `aboutToQuit` 不据此清偏好（前者是崩溃残留，后者可能是失败重试）。
      *       调用方：`startup` 由 main.cpp 在窗口显示前调用（残留标记说明上次没有正常退出）；
      *       `close` 由本窗口的 closeEvent 调用；`queryEndSession` / `endSession` 由本窗口的
      *       nativeEvent（`WM_QUERYENDSESSION` / `WM_ENDSESSION`）调用；`aboutToQuit` 由 main.cpp
@@ -175,6 +178,18 @@ public:
      *       **不放进构造函数**：桌面用例构造 DockWindow 时不应去碰真实桌面。
      */
     bool restoreHiddenDesktopIcons(QStringView trigger);
+
+    /**
+     * @brief 启动时按持久化的 Alt+I 偏好恢复桌面图标的隐藏状态。
+     * @param trigger 触发时机（目前为 `startup`），只用于日志。
+     * @return 偏好为显示或图标已隐藏时返回 true；配置未加载成功、查询 / 切换失败返回 false。
+     *         桌面已隐藏但标记写入失败（`AppliedMarkerFailed`）仍返回 true，原因只写日志。
+     * @note 只在 `main.cpp` 的 `dock.show()` 之后调用一次：此时窗口已显示，桌面视图可用，
+     *       而 `restoreHiddenDesktopIcons("startup")` 已先清掉上次崩溃留下的残留标记。
+     *       隐藏成功后照常写「由 dock 隐藏」标记，退出 / 注销时恢复图标；偏好本身不清除，
+     *       所以下次启动还会隐藏。
+     */
+    bool applyDesktopIconsPreference(QStringView trigger);
 
     /**
      * @brief 采纳 MSI 安装向导写入的一次性自启动选项（`InstallerAutoStart`）。
@@ -963,6 +978,14 @@ private:
      *       切换经 `m_desktopIcons`：隐藏成功写「由 dock 隐藏」标记，显示成功删标记。
      */
     void toggleDesktopIcons();
+
+    /**
+     * @brief 把 Alt+I 的当前选择写进设置并立即落盘。
+     * @param hidden true 表示 dock 运行期间隐藏桌面图标。
+     * @note 立即保存而不是走 `scheduleSettingsSave()`：退出 / 注销路径上事件循环可能
+     *       很快结束，防抖定时器来不及触发。Alt+I 是低频操作，多写一次配置的代价可以接受。
+     */
+    void updateDesktopIconsPreference(bool hidden);
 
     /**
      * @brief 打开 Windows 设置（`ms-settings:`）。

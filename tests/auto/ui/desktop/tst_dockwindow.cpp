@@ -596,6 +596,26 @@ private slots:
      * @brief 有标记时恢复一次，重复触发不再切换；无标记时不动用户自己藏的图标。
      */
     void restoreHiddenDesktopIcons_isIdempotent();
+
+    /**
+     * @brief Alt+I 的隐藏 / 显示结果要写进设置，供下次启动恢复。
+     */
+    void toggleDesktopIcons_updatesPreference();
+
+    /**
+     * @brief 偏好为隐藏时，启动应用会隐藏图标并写标记；偏好为显示时不动桌面。
+     */
+    void applyDesktopIconsPreference_hidesWhenSaved();
+
+    /**
+     * @brief 启动隐藏 → 退出恢复后偏好仍在，下次启动还会隐藏。
+     */
+    void applyDesktopIconsPreference_restoreKeepsPreference();
+
+    /**
+     * @brief 标记还在但图标已可见（用户手动显示过）：恢复时清除隐藏偏好。
+     */
+    void restoreHiddenDesktopIcons_manualShowClearsPreference();
 };
 
 void DockWindowTest::initTestCase()
@@ -2368,6 +2388,112 @@ void DockWindowTest::restoreHiddenDesktopIcons_isIdempotent()
     QVERIFY(window.restoreHiddenDesktopIcons(u"startup"));
     QVERIFY(!desktop.visible);
     QCOMPARE(desktop.setVisibleCalls, 1);
+}
+
+void DockWindowTest::toggleDesktopIcons_updatesPreference()
+{
+    FakeDesktopIcons desktop;
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setDesktopIconsOps(window, desktop.ops());
+
+    my_dock::core::DockSettings settings = DockWindowTestApi::settings(window);
+    settings.desktopIconsHidden = false;
+    DockWindowTestApi::setSettings(window, settings);
+
+    DockWindowTestApi::toggleDesktopIcons(window);
+    QVERIFY(!desktop.visible);
+    QVERIFY2(DockWindowTestApi::settings(window).desktopIconsHidden,
+             "Alt+I hiding must persist the hidden preference for the next start");
+
+    DockWindowTestApi::toggleDesktopIcons(window);
+    QVERIFY(desktop.visible);
+    QVERIFY2(!DockWindowTestApi::settings(window).desktopIconsHidden,
+             "Alt+I showing must clear the hidden preference");
+}
+
+void DockWindowTest::applyDesktopIconsPreference_hidesWhenSaved()
+{
+    FakeDesktopIcons desktop;
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setDesktopIconsOps(window, desktop.ops());
+
+    my_dock::core::DockSettings settings = DockWindowTestApi::settings(window);
+    settings.desktopIconsHidden = true;
+    DockWindowTestApi::setSettings(window, settings);
+
+    QVERIFY(DockWindowTestApi::applyDesktopIconsPreference(window));
+    QVERIFY(!desktop.visible);
+    QVERIFY2(desktop.marker, "startup hiding must set the hidden-by-dock marker");
+    QCOMPARE(desktop.setVisibleCalls, 1);
+
+    // 图标本来就是隐藏的：不再切换、也不写标记（dock 没有改变桌面）
+    desktop.visible = false;
+    desktop.marker = false;
+    desktop.setVisibleCalls = 0;
+    QVERIFY(DockWindowTestApi::applyDesktopIconsPreference(window));
+    QCOMPARE(desktop.setVisibleCalls, 0);
+    QVERIFY(!desktop.marker);
+
+    // 偏好为显示时启动不能动桌面
+    settings.desktopIconsHidden = false;
+    DockWindowTestApi::setSettings(window, settings);
+    desktop.visible = true;
+    desktop.marker = false;
+    desktop.setVisibleCalls = 0;
+    QVERIFY(DockWindowTestApi::applyDesktopIconsPreference(window));
+    QCOMPARE(desktop.setVisibleCalls, 0);
+    QVERIFY(desktop.visible);
+}
+
+void DockWindowTest::applyDesktopIconsPreference_restoreKeepsPreference()
+{
+    FakeDesktopIcons desktop;
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setDesktopIconsOps(window, desktop.ops());
+
+    my_dock::core::DockSettings settings = DockWindowTestApi::settings(window);
+    settings.desktopIconsHidden = true;
+    DockWindowTestApi::setSettings(window, settings);
+
+    QVERIFY(DockWindowTestApi::applyDesktopIconsPreference(window));
+    QVERIFY(!desktop.visible);
+    QVERIFY(desktop.marker);
+
+    // 退出恢复图标，但不能清偏好：否则下次启动（含开机自启）就不会再隐藏
+    QVERIFY(window.restoreHiddenDesktopIcons(u"close"));
+    QVERIFY(desktop.visible);
+    QVERIFY(!desktop.marker);
+    QVERIFY2(DockWindowTestApi::settings(window).desktopIconsHidden,
+             "restoring icons on close must keep the hidden preference");
+
+    // 下一次启动还会按偏好隐藏
+    QVERIFY(DockWindowTestApi::applyDesktopIconsPreference(window));
+    QVERIFY(!desktop.visible);
+    QVERIFY(desktop.marker);
+}
+
+void DockWindowTest::restoreHiddenDesktopIcons_manualShowClearsPreference()
+{
+    FakeDesktopIcons desktop;
+    // 标记还在、图标已经可见 = 用户自己从资源管理器手动显示过
+    desktop.visible = true;
+    desktop.marker = true;
+    my_dock::ui::DockWindow window;
+    DockWindowTestApi::setHostAutoStart(window, false);
+    DockWindowTestApi::setDesktopIconsOps(window, desktop.ops());
+
+    my_dock::core::DockSettings settings = DockWindowTestApi::settings(window);
+    settings.desktopIconsHidden = true;
+    DockWindowTestApi::setSettings(window, settings);
+
+    QVERIFY(window.restoreHiddenDesktopIcons(u"close"));
+    QVERIFY(desktop.visible);
+    QVERIFY(!desktop.marker);
+    QVERIFY2(!DockWindowTestApi::settings(window).desktopIconsHidden,
+             "manual showing must cancel the startup-hide preference");
 }
 
 QTEST_MAIN(DockWindowTest)
