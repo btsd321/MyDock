@@ -243,7 +243,7 @@ MSI 的产品图标复用同一份 ICO。构建需要 PowerShell 7（`pwsh`）�
 `.github/workflows/release.yml` **只在推送 `v*` 标签时**触发（没有 `workflow_dispatch`：
 需要重跑某次发布时用该次运行的 "Re-run jobs"），流程为：
 检出 → 写 `\.env`（vswhere 找 VS、`VCPKG_INSTALLATION_ROOT` 作为 `VCPKG_ROOT`）→
-缓存 `build/release/vcpkg_installed` 加速后续 Qt 构建 → 校验标签与 `project(VERSION)` 一致 →
+缓存仓库根 `vcpkg_installed` 加速后续 Qt 构建 → 校验标签与 `project(VERSION)` 一致 →
 `build.ps1 -Preset release` → `pack-runtime.ps1` → 装 WiX →
 `package.ps1 -SkipBuild -SkipRuntime` → 上传 `dist/*` 并创建 / 更新 GitHub Release。
 首次在 CI 上构建 Qt 需要较长时间；缓存命中后是分钟级。发布前先在本机跑一遍
