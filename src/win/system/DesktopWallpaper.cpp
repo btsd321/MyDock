@@ -26,6 +26,7 @@
 #include <array>
 
 #include "win/system/DesktopWallpaper.hpp"
+#include "win/system/WindowCompositionAttribute.hpp"
 
 // clang-format off
 // windows.h 只能按此顺序单独引入，且不能被 clang-format 重排
@@ -42,6 +43,7 @@ namespace my_dock::win
 {
 namespace
 {
+using detail::AccentState;
 /// 壁纸路径缓冲区字符数：取值覆盖长路径（> MAX_PATH），API 返回 0 表示没有壁纸。
 constexpr qint32 kWallpaperPathChars = 4096;
 /// 模糊的最大降采样倍数：强度 100 时把壁纸缩到 1/16 再放大，接近强高斯模糊。
@@ -53,78 +55,6 @@ constexpr qint32 kMaxBlurStrength = 100;
 /// 会「既不明显模糊、也不叠色」，调用却返回成功，看起来就是完全没效果。
 constexpr DWORD kAcrylicGradientColor = 0x99101010;
 
-/**
- * @brief `SetWindowCompositionAttribute` 使用的窗口属性编号。
- * @note 该枚举未在 SDK 中导出，取值来自 Windows 内部实现（AccentPolicy = 19）。
- */
-enum class WindowCompositionAttribute : DWORD
-{
-    AccentPolicy = 19,  ///< 强调 / 模糊策略
-};
-
-/**
- * @brief 强调策略状态。
- */
-enum class AccentState : DWORD
-{
-    Disabled = 0,                   ///< 关闭
-    EnableGradient = 1,             ///< 渐变
-    EnableTransparentGradient = 2,  ///< 透明渐变
-    EnableBlurBehind = 3,           ///< 模糊（Win10）
-    EnableAcrylicBlurBehind = 4,    ///< 亚克力（Win10 1803+）
-};
-
-/**
- * @brief 强调策略参数，字段布局必须与系统实现一致。
- */
-struct AccentPolicy
-{
-    AccentState state{AccentState::Disabled};  ///< 策略状态
-    DWORD flags{0};                            ///< 策略标志位
-    DWORD gradientColor{0};                    ///< 渐变 / 亚克力底色（ABGR）
-    DWORD animationId{0};                      ///< 动画标识，未使用
-};
-
-/**
- * @brief `SetWindowCompositionAttribute` 的参数结构。
- */
-struct WindowCompositionAttributeData
-{
-    WindowCompositionAttribute attribute{WindowCompositionAttribute::AccentPolicy};  ///< 属性编号
-    void* data{nullptr};                                                             ///< 属性数据
-    SIZE_T sizeOfData{0};                                                            ///< 数据字节数
-};
-
-/**
- * @brief `SetWindowCompositionAttribute` 的函数原型。
- */
-using SetWindowCompositionAttributeFn = BOOL(WINAPI*)(HWND, WindowCompositionAttributeData*);
-
-/**
- * @brief 解析 `SetWindowCompositionAttribute`，失败返回 nullptr。
- * @return 函数指针；系统不提供该 API 时返回 nullptr。
- * @note 结果缓存在函数内静态变量里，只查一次 user32.dll 导出表。
- */
-SetWindowCompositionAttributeFn resolveSetWindowCompositionAttribute()
-{
-    static const SetWindowCompositionAttributeFn cached = []() -> SetWindowCompositionAttributeFn
-    {
-        const HMODULE module = ::GetModuleHandleW(L"user32.dll");
-        if (module == nullptr)
-        {
-            return nullptr;
-        }
-        const FARPROC procedure = ::GetProcAddress(module, "SetWindowCompositionAttribute");
-        if (procedure == nullptr)
-        {
-            return nullptr;
-        }
-        // 两步转换：FARPROC 直接转函数指针会触发 MSVC C4191，/W4 + /WX 下视为错误
-        return reinterpret_cast<SetWindowCompositionAttributeFn>(
-            reinterpret_cast<void*>(procedure));
-    }();
-    return cached;
-}
 /**
  * @brief 按统一配置解码一张图片：EXIF 方向自动转正 + 可选缩放解码。
  * @param path 图片路径。
@@ -278,35 +208,24 @@ bool setWindowBlurBehind(quintptr windowHandle, bool enabled)
         return false;
     }
 
-    const SetWindowCompositionAttributeFn setAttribute = resolveSetWindowCompositionAttribute();
-    if (setAttribute == nullptr)
-    {
-        return false;
-    }
-
-    AccentPolicy policy;
-    if (!enabled)
-    {
-        policy.state = AccentState::Disabled;
-    }
-    else if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
+    AccentState state = AccentState::Disabled;
+    DWORD gradientColor = 0;
+    if (enabled)
     {
         // Win11 上 ACCENT_ENABLE_BLURBEHIND 被系统忽略：调用返回成功但没有任何模糊，
         // 亚克力策略仍然生效，所以按系统版本二选一
-        policy.state = AccentState::EnableAcrylicBlurBehind;
-        policy.gradientColor = kAcrylicGradientColor;
-    }
-    else
-    {
-        policy.state = AccentState::EnableBlurBehind;
+        if (QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11)
+        {
+            state = AccentState::EnableAcrylicBlurBehind;
+            gradientColor = kAcrylicGradientColor;
+        }
+        else
+        {
+            state = AccentState::EnableBlurBehind;
+        }
     }
 
-    WindowCompositionAttributeData data;
-    data.attribute = WindowCompositionAttribute::AccentPolicy;
-    data.data = &policy;
-    data.sizeOfData = sizeof(policy);
-
-    const HWND hwnd = reinterpret_cast<HWND>(static_cast<quintptr>(windowHandle));
-    return setAttribute(hwnd, &data) != FALSE;
+    return detail::setAccentPolicy(reinterpret_cast<HWND>(static_cast<quintptr>(windowHandle)),
+                                   state, gradientColor);
 }
 }  // namespace my_dock::win

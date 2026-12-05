@@ -86,6 +86,7 @@ add_library(my_dock_win STATIC
     system/WallpaperEngineProbe.hpp
     system/WindowBackdrop.cpp
     system/WindowBackdrop.hpp
+    system/WindowCompositionAttribute.hpp
     # 宿主进程用的系统数据源：电池、系统统计、定位。
     # 宿主与测试共用这里的实现（静态库只抽取被引用的对象）。
     system/LocationCache.cpp

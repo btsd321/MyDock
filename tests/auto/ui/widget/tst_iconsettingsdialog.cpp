@@ -17,6 +17,7 @@
 #include <QtTest>
 
 #include "render/SkinLoader.hpp"
+#include "ui/common/IconFile.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"
 #include "win/shell/IconLoader.hpp"
 

@@ -89,6 +89,7 @@
 #include "ui/dock/DockFramePacer.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
+#include "ui/dock/DockWorkAreaController.hpp"
 #include "ui/dock/ThumbnailView.hpp"
 #include "ui/launchpad/LaunchPadController.hpp"
 #include "widgets/host/WidgetHostSupervisor.hpp"
@@ -98,7 +99,6 @@
 #include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/IconLoader.hpp"
 #include "win/shell/RecycleBin.hpp"
-#include "win/system/AppBar.hpp"
 
 class QMenu;
 class QScreen;
@@ -1140,7 +1140,7 @@ protected:
     win::IconLoader m_iconLoader;       ///< shell 图标解析
     /// 图标位图预热缓存（与启动台共用同一实现）：键规则、DPR 失效与负缓存都收在里
     IconWarmCache m_iconCache;
-    win::AppBar m_appBar;  ///< 工作区预留（仅在关闭自动隐藏时启用）
+    DockWorkAreaController m_workArea;  ///< 工作区预留（仅在关闭自动隐藏时启用）
     /// 桌面图标显隐与「由 dock 隐藏」标记：Alt+I 切换与退出 / 启动时的恢复都经过它
     win::DesktopIconsGuard m_desktopIcons;
     win::RecycleBinMonitor m_recycleBin;    ///< 回收站空 / 满监听，只在配置含回收站条目时启动

@@ -76,12 +76,15 @@ QList<MenuAction> allMenuActions();
 QIcon menuIcon(MenuAction action, const QColor& tint = QColor(), qreal dpr = 0.0);
 
 #ifdef MYDOCK_TESTING
+namespace detail
+{
 /**
- * @brief 实际执行过解码（未命中缓存）的次数，仅测试目标可见。
+ * @brief 实际执行过解码（未命中缓存）的次数。
  * @return 累计解码次数。
- * @note 用例用它证明「重复取同一个动作命中缓存」，而不是只看 QIcon 内容是否相同
- *       （QIcon::cacheKey 对相同内容也会相同，无法区分是否重建）。
+ * @note 仅供 `tests/support/ui/common/MenuActionIconsTestApi.hpp` 转发；用例通过
+ *       `MenuActionIconsTestApi::decodeCount()` 访问，生产代码不要调用。
  */
-qsizetype decodeCountForTesting();
+qsizetype menuIconDecodeCount();
+}  // namespace detail
 #endif
 }  // namespace my_dock::ui

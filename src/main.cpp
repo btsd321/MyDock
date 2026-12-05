@@ -86,9 +86,7 @@ int main(int argc, char* argv[])
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
     QApplication app(argc, argv);
-    QApplication::setApplicationName(my_dock::core::appName());
-    QApplication::setOrganizationName(my_dock::core::appName());
-    QApplication::setApplicationVersion(my_dock::core::appVersion());
+    my_dock::core::applyApplicationMetadata();
     // 应用图标编译在资源系统里（assets/icons/app/ 的玻璃砖图标之一）
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app/app-launcher.png")));
 

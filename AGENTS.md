@@ -158,6 +158,11 @@ GUI 用例内部仍按 `MYDOCK_GUI_TESTS=1` 门控；`widget` 层的目标由 `m
 - 成员 `m_` 前缀，常量 `k` 前缀；不要定义命名空间级 `QString` 常量，改用返回 `QStringLiteral` 的函数。
 - 每个文件有中文 Doxygen 文件头，每个函数有中文注释；用户可见文本走 `tr()`。
 - 日志用 `QLoggingCategory`；耗时操作用 `QtConcurrent` / `QFutureWatcher`，不阻塞 GUI 线程。
+- **大文件先抽协作类，不要按 TU 切同一个类**：一个类一个文件对；文件过长时把可分离的职责
+  抽成独立类（各自 `.hpp` / `.cpp`，内部头用 `detail` 命名空间），而不是把同一个类的方法搬到
+  `XxxPaint.cpp` / `XxxLayout.cpp`。参考 Qt Creator（`texteditor.cpp` 14000+ 行但拆出去的是
+  `textdocumentlayout` 等独立类）、Krita（一文件一类 + 少量 `*_p.h`）与 qBittorrent。
+  确实无法抽类、只能按职责分文件的胶水代码，在文件头说明为什么。
 - 格式与静态检查：
 
 ```powershell
