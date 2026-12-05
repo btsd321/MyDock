@@ -16,9 +16,11 @@
 #include <QByteArray>
 #include <QFileInfo>
 #include <QLoggingCategory>
+#include <QThread>
 #include <algorithm>
 
 #include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/media/D3d11FrameScaler.hpp"
 #include "wallpaper/media/FfmpegHandles.hpp"
 #include "wallpaper/media/FfmpegUtils.hpp"
 #include "wallpaper/media/FrameScaler.hpp"
@@ -41,9 +43,6 @@ Q_STATIC_LOGGING_CATEGORY(lcVideoDecoder, "mydock.wallpaper.media")
 using detail::avErrorString;
 using detail::isFrameSizeValid;
 using detail::setError;
-
-/// 软解线程数：壁纸解码不该占满 CPU，少量线程即可。
-constexpr qint32 kDecoderThreads = 2;
 
 /// 打开时的探测字节上限：防止恶意文件让 avformat 无限读取。
 constexpr qint64 kProbeSizeBytes = qint64{8} * 1024 * 1024;
@@ -153,8 +152,8 @@ struct VideoDecoder::Impl
     detail::BufferRefPtr hardwareDevice;  ///< D3D11VA 设备上下文（软解时为空）
     detail::PacketPtr packet;             ///< 复用的数据包
     detail::FramePtr decoded;             ///< 解码输出，硬解时是 GPU 帧
-    detail::FramePtr systemFrame;         ///< 硬解帧回传系统内存后的帧
-    detail::FrameScaler scaler;           ///< cover 裁切与缩放
+    detail::D3d11FrameScaler gpuScaler;   ///< 硬解帧的 GPU 缩放与回读
+    detail::FrameScaler scaler;           ///< 软解帧的 cover 裁切与缩放
     qint32 streamIndex{-1};               ///< 视频流下标
     AVRational timeBase{0, 1};            ///< 视频流时间基
     qint64 startTimestamp{0};             ///< 视频流起点时间戳（流时间基单位）
@@ -176,7 +175,6 @@ struct VideoDecoder::Impl
     Fetch fetchFrame(QString* error);
     bool feedPacket(qint32* decodeErrors, QString* error);
     bool restartStream(QString* error);
-    AVFrame* toSystemMemory(QString* error);
     void stampFrame(const AVFrame& frame, DecodedFrame* out);
     std::optional<DecodedFrame> pull(QString* error);
 };
@@ -216,8 +214,7 @@ bool VideoDecoder::Impl::openFile(const QString& filePath, bool useHardware, QSt
     }
     packet.reset(av_packet_alloc());
     decoded.reset(av_frame_alloc());
-    systemFrame.reset(av_frame_alloc());
-    if (!packet || !decoded || !systemFrame)
+    if (!packet || !decoded)
     {
         setError(error, QStringLiteral("分配解码缓冲失败"));
         release();
@@ -374,12 +371,15 @@ bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& deco
         return false;
     }
     context->pkt_timebase = stream.time_base;
-    context->thread_count = kDecoderThreads;
+    // 硬解不用多线程解码器；软解按源分辨率给线程数（4K 用 2 线程只有 8 线程的三分之一吞吐）
+    context->thread_count = hardware ? 1 : softwareDecodeThreads(sourceSize);
     context->max_pixels = kMaxBackdropFramePixels;
     detail::BufferRefPtr device;
     if (hardware)
     {
         AVBufferRef* rawDevice = nullptr;
+        // 解码纹理只能带 D3D11_BIND_DECODER：再加 RENDER_TARGET 会让 CreateTexture2D 直接失败。
+        // 视频处理器的输入视图接受解码器纹理，不需要别的标志
         rc = av_hwdevice_ctx_create(&rawDevice, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
         device.reset(rawDevice);
         if (rc < 0)
@@ -410,13 +410,14 @@ bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& deco
 /// @brief 释放全部 FFmpeg 资源并复位状态；解码器先于设备上下文与封装释放。
 void VideoDecoder::Impl::release()
 {
+    // 先放掉引用 D3D11 设备的对象（GPU 缩放器、软解缩放器），再放设备本身
+    gpuScaler.reset();
     scaler.reset();
     codec.reset();
     hardwareDevice.reset();
     format.reset();
     packet.reset();
     decoded.reset();
-    systemFrame.reset();
     path.clear();
     streamIndex = -1;
     timeBase = AVRational{0, 1};
@@ -549,31 +550,6 @@ bool VideoDecoder::Impl::restartStream(QString* error)
 }
 
 /**
- * @brief 取得可读的系统内存帧：硬解帧回传到 systemFrame，软解帧原样返回。
- * @param error 失败原因，可为 nullptr。
- * @return 系统内存帧；回传失败返回 nullptr。
- */
-AVFrame* VideoDecoder::Impl::toSystemMemory(QString* error)
-{
-    if (decoded->hw_frames_ctx == nullptr)
-    {
-        return decoded.get();
-    }
-    av_frame_unref(systemFrame.get());
-    qint32 rc = av_hwframe_transfer_data(systemFrame.get(), decoded.get(), 0);
-    if (rc >= 0)
-    {
-        rc = av_frame_copy_props(systemFrame.get(), decoded.get());
-    }
-    if (rc < 0)
-    {
-        setError(error, QStringLiteral("硬解帧回传失败：%1").arg(avErrorString(rc)));
-        return nullptr;
-    }
-    return systemFrame.get();
-}
-
-/**
  * @brief 按帧时间戳填写时间戳、显示时长与循环标记。
  * @param frame 解码帧（带时间戳与时长）。
  * @param out 输出帧。
@@ -611,9 +587,11 @@ void VideoDecoder::Impl::stampFrame(const AVFrame& frame, DecodedFrame* out)
 }
 
 /**
- * @brief 取一帧并转换成输出；硬解回传失败时改用软解重新打开再取。
+ * @brief 取一帧并转换成输出；GPU 缩放不可用时改用软解重新打开再取。
  * @param error 失败原因，可为 nullptr。
  * @return 输出帧；播完（不循环）或出错时返回 nullopt。
+ * @note 硬解帧不再回读到系统内存再用 swscale（4K 源的 NV12→BGRA 转换比软解还慢），
+ *       而是交给视频处理器在 GPU 上缩放到目标尺寸，只回读小帧。
  */
 std::optional<DecodedFrame> VideoDecoder::Impl::pull(QString* error)
 {
@@ -632,30 +610,42 @@ std::optional<DecodedFrame> VideoDecoder::Impl::pull(QString* error)
         {
             return std::nullopt;
         }
-        QString transferError;
-        AVFrame* frame = toSystemMemory(&transferError);
-        if (frame == nullptr)
-        {
-            if (!hardwareActive || attempt > 0)
-            {
-                setError(error, transferError);
-                return std::nullopt;
-            }
-            qCWarning(lcVideoDecoder)
-                << "hardware frame transfer failed, reopening in software:" << transferError;
-            const QString reopenPath = path;
-            if (!openFile(reopenPath, false, error))
-            {
-                return std::nullopt;
-            }
-            continue;
-        }
         DecodedFrame out;
-        if (!scaler.convert(frame, options.targetSize, &out.image, error))
+        // FFmpeg 可能自行从硬解退回软解（get_format 拒绝了 d3d11）：按帧的真实格式判断，
+        // 只把真正的硬解帧交给视频处理器，其余直接走软解缩放，不必重开文件
+        if (hardwareActive && decoded->format != AV_PIX_FMT_D3D11)
+        {
+            qCInfo(lcVideoDecoder) << "hardware decode fell back to software";
+            hardwareActive = false;
+        }
+        if (hardwareActive)
+        {
+            QString scaleError;
+            if (!gpuScaler.convert(hardwareDevice.get(), decoded.get(), options.targetSize,
+                                   &out.image, &scaleError))
+            {
+                if (attempt > 0)
+                {
+                    setError(error, scaleError);
+                    return std::nullopt;
+                }
+                // 视频处理器用不了（驱动不支持该格式 / 设备不匹配）：重开为软解，
+                // 软解线程数按源分辨率给
+                qCWarning(lcVideoDecoder)
+                    << "gpu scaling failed, reopening in software:" << scaleError;
+                const QString reopenPath = path;
+                if (!openFile(reopenPath, false, error))
+                {
+                    return std::nullopt;
+                }
+                continue;
+            }
+        }
+        else if (!scaler.convert(decoded.get(), options.targetSize, &out.image, error))
         {
             return std::nullopt;
         }
-        stampFrame(*frame, &out);
+        stampFrame(*decoded, &out);
         return out;
     }
     return std::nullopt;
@@ -706,6 +696,26 @@ bool VideoDecoder::isOpen() const
 QSize VideoDecoder::sourceSize() const
 {
     return m_impl ? m_impl->sourceSize : QSize();
+}
+
+bool VideoDecoder::hardwareActive() const
+{
+    return m_impl && m_impl->hardwareActive;
+}
+
+qint32 softwareDecodeThreads(const QSize& sourceSize)
+{
+    const qint32 cores = qMax<qint32>(1, QThread::idealThreadCount());
+    const qint64 pixels = qint64{sourceSize.width()} * qint64{sourceSize.height()};
+    if (pixels >= qint64{3840} * 2160)
+    {
+        return qBound<qint32>(4, cores / 2, 8);
+    }
+    if (pixels >= qint64{1920} * 1080)
+    {
+        return qBound<qint32>(2, cores / 4, 4);
+    }
+    return 2;
 }
 
 void VideoDecoder::setTargetSize(const QSize& targetSize)

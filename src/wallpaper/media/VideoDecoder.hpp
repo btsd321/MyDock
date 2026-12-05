@@ -12,8 +12,9 @@
  *   `FfmpegUtils.hpp`、`FrameScaler.hpp` 与本文件的实现），对外只暴露 Qt 类型；
  *   FFmpeg 的句柄全部用带自定义删除器的 `std::unique_ptr` 管理。
  * - 不是线程安全的：一个实例只在一个工作线程里使用。
- * - 硬解（d3d11va）是可选增强：`Options::preferHardware` 为 true 时尝试（默认
- * false），失败静默回退软解。
+ * - 硬解（d3d11va）默认开启：硬解帧交给 `D3d11FrameScaler` 在 GPU 上缩放后只回读目标
+ * 尺寸的小帧，大分辨率源比软解便宜。设备、视频处理器不可用或缩放出错时重开为软解，
+ * 软解线程数按源分辨率与逻辑核数给（见 `softwareDecodeThreads()`）。
  */
 #pragma once
 
@@ -39,6 +40,16 @@ struct DecodedFrame
 };
 
 /**
+ * @brief 软件解码线程数：按源分辨率与逻辑核数决定。
+ * @param sourceSize 源视频像素尺寸。
+ * @return 4K 及以上取 `min(核数/2, 8)`、至少 4；1080p 及以上取 `min(核数/4, 4)`、
+ *         至少 2；更小的源取 2（上限 32）。
+ * @note 实测 4K H.264 用 2 线程解码要 15 ms/帧、8 线程只要 4.5 ms；线程再多只会跟
+ *       dock 与壁纸本体抢核心，因此按分辨率封顶而不是用满核心。
+ */
+qint32 softwareDecodeThreads(const QSize& sourceSize);
+
+/**
  * @brief 循环视频解码器。
  */
 class VideoDecoder final
@@ -51,7 +62,7 @@ public:
     {
         QSize targetSize;  ///< 输出尺寸（像素），必须非空
         bool preferHardware{
-            false};       ///< 是否尝试 d3d11va 硬解（每帧要拷回内存，实测比软解慢，默认关）
+            true};        ///< 是否尝试 d3d11va 硬解（失败、或 GPU 缩放不可用时自动回退软解）
         bool loop{true};  ///< 播到结尾是否回到开头
     };
 
@@ -79,6 +90,9 @@ public:
 
     /// @brief 源视频的原始像素尺寸（打开成功后有效）。
     QSize sourceSize() const;
+
+    /// @brief 当前是否走 D3D11 硬解（软解回退、或设备不可用时为 false）。
+    bool hardwareActive() const;
 
     /**
      * @brief 修改输出尺寸（下一帧生效）。

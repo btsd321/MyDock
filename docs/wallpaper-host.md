@@ -89,7 +89,32 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   一帧。渲染失败（设备丢失）时重建渲染器，最多 3 次，之后报 `backend_unavailable`。
 - 暂停时停定时器与播放时钟；`updateSpec` 后补出一帧，暂停中或静态场景也能拿到新尺寸。
 
-### 5.1 壁纸音轨
+### 5.1 解码与缩放（硬解优先）
+
+视频壁纸要处理「4K 源 → 2K 窗口」的帧，解码与缩放都在辅助进程里完成：
+
+- **硬解优先**：`VideoDecoder::Options::preferHardware` 默认 true，先建 D3D11VA 设备
+  （`av_hwdevice_ctx_create`）；设备创建失败、解码器没有 d3d11va 配置、或该格式解不了时
+  静默回退软解。
+- **GPU 缩放**：硬解帧是 GPU 纹理（`AV_PIX_FMT_D3D11`），交给 `media/D3d11FrameScaler`
+  用 `ID3D11VideoProcessor` 按「等比铺满 + 居中裁切」缩放到 `backdropFrameSize(spec)` 并转成
+  BGRA，再 `CopyResource` 到 staging 纹理回读——只有目标尺寸的像素过内存总线，CPU 不做
+  4K 缩放。设备、`ID3D11VideoDevice` 与 `ID3D11VideoContext` 都取自 FFmpeg 的
+  `AVD3D11VADeviceContext`，不另建 D3D11 设备。
+- **回退**：设备创建失败、驱动不支持该输入格式、输入视图或 `VideoProcessorBlt` 失败、
+  以及 FFmpeg 在 `get_format` 里自行退回软解，都改走软解；`pull()` 按帧的真实像素格式判断，
+  不会把软解帧当硬解帧。硬解中途缩放失败时重开一次软解解码器。
+- **软解线程数**：`softwareDecodeThreads(源尺寸)` 按分辨率与逻辑核数给：4K 及以上取
+  `min(核数/2, 8)`（至少 4），1080p 及以上取 `min(核数/4, 4)`（至少 2），更小的源固定 2。
+- 实测（Ryzen 9 8945HX + RTX 5070 Laptop，3840×2160 60fps H.264，输出 2560×1440）：
+  硬解 + GPU 缩放 8.1 ms/帧；软解（8 线程）+ swscale 17.9 ms/帧；改动前的 2 线程软解
+  24~26 ms/帧。`Map()` 回读 staging 纹理是本路径唯一的同步点。
+- 硬解纹理只能带 `D3D11_BIND_DECODER`（叠加 `RENDER_TARGET` 会让 `CreateTexture2D`
+  以 `E_INVALIDARG` 失败）；视频处理器的输入视图直接接受解码器纹理。
+- 色彩：按 `AVFrame::colorspace` / `color_range` 设置视频处理器的输入色彩空间，输出全范围
+  BGRA，系数选择与 swscale 路径一致；输出 alpha 不是 255 的驱动会在首帧探测到并补成不透明。
+
+### 5.2 壁纸音轨
 
 启动台可以给视频壁纸播放它自带的音轨（默认关闭，见启动台设置里的「壁纸声音」）。
 
@@ -141,8 +166,10 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 | `tst_audiodecoder` | 合成 WAV 解码：float32 交织输出、重采样比例、循环与 `rewind()`、空音轨不死循环 |
 | `tst_audiochannel` | 音轨通道：无文件 / 非音频文件降级、有设备时的启停与音量暂停、重复 start 换音轨 |
 | `tst_audiorender` | 混音格式判定、无设备降级、启动 / 推样本 / 停止幂等、音量越界夹取 |
+| `tst_videodecoder` | 打开校验、cover 裁切、输出格式 / 不透明度、时间戳与循环、硬解回退、软解线程数按分辨率封顶；真实样本用例（需 `MYDOCK_WE_SAMPLE_VIDEO`）比对「硬解 + GPU 缩放」与软解逐像素一致，并打印两档尺寸的每帧耗时 |
 
 用例不拉起真实辅助进程、不读本机 Wallpaper Engine（测试目标默认清空 WE 安装目录探测）。
+GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软解分支，不跳过也不失败。
 
 ## 8. 需要真机验证的事项与已知限制
 
@@ -155,3 +182,7 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   不完全一致；单个 effect 规划或编译失败时只跳过该 effect。
 - 内嵌视频缓存不随卸载清理（位于用户缓存目录）。
 - 静态图片在启动台里仍由 `LaunchPadBackdrop` 生成，`StaticImagePlayer` 目前只供工厂与用例使用。
+- 视频硬解与 GPU 缩放依赖 D3D11 视频处理器：远程会话、虚拟显示驱动或很老的 GPU 上可能创建
+  失败，此时整条链路回退软解（大分辨率会更吃 CPU，画面与色彩不受影响）。
+- 10-bit / HDR 源不做色调映射：视频处理器与 swscale 都直接转到 8 位 BGRA，HDR 素材看起来
+  会比播放器偏灰，与引入硬解之前的行为一致。
