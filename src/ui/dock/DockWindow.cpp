@@ -71,6 +71,7 @@
 #include "win/shell/DesktopIcons.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/shell/Taskbar.hpp"
+#include "win/system/ForegroundScreen.hpp"
 #include "win/system/PowerActions.hpp"
 #include "win/system/WindowBackdrop.hpp"
 
@@ -259,7 +260,8 @@ DockWindow::DockWindow(QWidget* parent)
                     // 滑出动画还没结束也不唤出，否则会从半路把窗口拉回去
                     if (!m_visibility.isDoNotDisturb() &&
                         m_slide.state() != QAbstractAnimation::Running &&
-                        dock::AutoHide::shouldReveal(cursor, m_revealArea, dockEdge()))
+                        dock::AutoHide::shouldReveal(cursor, m_revealArea, dockEdge(),
+                                                     fullscreenAppFocused()))
                     {
                         showDock();
                         // 记录来源：只有贴边唤出的 dock 才由本定时器负责「离开就收起」，
@@ -270,6 +272,16 @@ DockWindow::DockWindow(QWidget* parent)
                 }
                 if (!m_edgeRevealed)
                 {
+                    return;
+                }
+                // 前台切到全屏应用（游戏启动、全屏视频开始播放）：贴边唤出的 dock 让开，
+                // 不要压在用户正在操作的画面上
+                if (fullscreenAppFocused())
+                {
+                    if (!m_visibility.isHidePending())
+                    {
+                        scheduleHide();
+                    }
                     return;
                 }
                 // 保持区 = 当前窗口矩形 ∪ 唤出条带（贴边不动时光标就停在条带里，不在 dock 上）。
@@ -704,6 +716,32 @@ void DockWindow::revealIfAutoHideTurnedOff(bool autoHideBefore)
         m_revealTimer.stop();
     }
     m_lastAutoHide = m_model.settings().autoHide;
+}
+
+bool DockWindow::fullscreenAppFocused() const
+{
+    // 屏幕来源与 updateScreenGeometry() 一致：优先记住的屏幕，没有就用窗口 / 光标 / 主屏
+    const QScreen* screen = m_screen.data();
+    if (screen == nullptr && windowHandle() != nullptr)
+    {
+        screen = windowHandle()->screen();
+    }
+    if (screen == nullptr)
+    {
+        screen = QGuiApplication::screenAt(QCursor::pos());
+    }
+    if (screen == nullptr)
+    {
+        screen = QGuiApplication::primaryScreen();
+    }
+    const QRect area = screen != nullptr ? screen->geometry() : m_revealArea;
+    if (area.isEmpty())
+    {
+        return false;
+    }
+    const qreal ratio = screen != nullptr ? screen->devicePixelRatio() : 1.0;
+    return win::foregroundCoversScreen(area, ratio,
+                                       static_cast<quintptr>(QGuiApplication::applicationPid()));
 }
 
 void DockWindow::applyFrameRate(qint32 fps)

@@ -603,6 +603,14 @@ private:
     void revealIfAutoHideTurnedOff(bool autoHideBefore);
 
     /**
+     * @brief 前台是否有铺满本屏的应用（游戏 / 全屏视频 / 幻灯片）。
+     * @return 前台窗口铺满 dock 所在屏幕返回 true。
+     * @note dock 是置顶窗口：为真时不自动贴边唤出，已贴边唤出的也会收起，
+     *       避免滑出盖在用户正在操作的全屏应用上。热键 / 菜单唤出不受影响。
+     */
+    bool fullscreenAppFocused() const;
+
+    /**
      * @brief 按 reserveWorkArea + autoHide 重新申请 / 释放工作区预留（AppBar）。
      * @note 设置窗口允许运行中切换这两项，因此必须能在 showEvent() 之外调用。
      */
