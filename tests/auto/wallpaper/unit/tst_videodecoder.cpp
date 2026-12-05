@@ -20,7 +20,6 @@
 #include <QImage>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QThread>
 #include <QtGlobal>
 #include <optional>
 
