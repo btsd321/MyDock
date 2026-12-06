@@ -11,6 +11,8 @@
  * - 共享内存写端在 `openSource()` / `applySpec()` 时按 `SurfaceInfo` 打开，尺寸与代号
  *   由写端逐项核对，任何一项不符都上报 `surface_invalid`。
  */
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QTimer>
@@ -27,28 +29,24 @@ namespace my_dock::wallpaperhost
 namespace
 {
 Q_STATIC_LOGGING_CATEGORY(lcFrameProducer, "mydock.wallpaper.host")
-
-/**
- * @brief 帧率上限对应的定时器间隔。
- * @param maxFps 帧率上限。
- * @return 毫秒，至少 1。
- */
-qint32 intervalForFps(qint32 maxFps)
-{
-    return qMax<qint32>(1, 1000 / wallpaper::clampBackdropFps(maxFps));
-}
 }  // namespace
 
 FrameProducer::FrameProducer(QString cacheDir, QObject* parent)
     : QObject(parent), m_cacheDir(std::move(cacheDir))
 {
-    // 定时器以本对象为父：moveToThread 时一起进入工作线程
+    // 节拍用单调时钟：系统时间被校正（向前或向后跳）时定时器不该跟着跳
+    m_pacerClock.start();
+    // 定时器以本对象为父：moveToThread 时一起进入工作线程。
+    // 用单次触发而不是重复触发：每拍结束后按绝对截止时刻自己排下一拍，
+    // 单拍内的耗时会被下一拍的等待吸收，发布间隔不会随负载漂移
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
+    m_timer->setSingleShot(true);
     connect(m_timer, &QTimer::timeout, this,
             [this]()
             {
                 produce(false);
+                armNextTick();
             });
 }
 
@@ -313,19 +311,37 @@ qint64 FrameProducer::playedMs() const
     return m_playedBeforeMs + (m_clock.isValid() ? m_clock.elapsed() : 0);
 }
 
+bool FrameProducer::canTick() const
+{
+    return m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
+}
+
+qint64 FrameProducer::pacerNowMs() const
+{
+    return m_pacerClock.isValid() ? m_pacerClock.elapsed() : 0;
+}
+
 void FrameProducer::updateTimer()
 {
-    const bool run = m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
-    if (!run)
+    if (!canTick())
     {
         m_timer->stop();
         return;
     }
-    m_timer->setInterval(intervalForFps(m_spec.maxFps));
-    if (!m_timer->isActive())
+    // 节拍器跟着 spec 的帧率上限走；每次重新起表都从当前时刻对齐，避免上一次暂停的旧相位
+    m_publishPacer.setMaxFps(m_spec.maxFps);
+    m_publishPacer.align(pacerNowMs());
+    m_timer->start(m_publishPacer.intervalMs());
+}
+
+void FrameProducer::armNextTick()
+{
+    if (!canTick())
     {
-        m_timer->start();
+        // 本拍里来源已关闭 / 已暂停：不要再排下一拍
+        return;
     }
+    m_timer->start(m_publishPacer.waitAfter(pacerNowMs()));
 }
 
 std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
@@ -405,6 +421,9 @@ bool FrameProducer::produce(bool force)
         m_firstFrameSent = true;
         emit firstFrame(m_animated, m_backend);
     }
+    // 发布成功就通知 dock 取帧：消费端不再按固定周期轮询，相位碰撞从根上消失。
+    // 序号取自写端（与共享内存头的 published 一致），dock 侧可以只对更新的帧重绘
+    emit framePublished(m_writer->sequence());
     return true;
 }
 

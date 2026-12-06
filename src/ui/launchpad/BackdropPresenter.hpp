@@ -76,12 +76,14 @@ public:
     void setPlayerFactory(PlayerFactory factory);
 
     /**
-     * @brief 设置动态背景帧率上限（并按它重设定时器与下发新 spec）。
+     * @brief 设置动态背景帧率上限（只影响下发给宿主的 spec）。
      * @param maxFps 帧率上限；会被夹到 1 以上。
+     * @note dock 不再按帧率轮询共享内存：取帧由宿主的「帧就绪」事件驱动，
+     *       兜底轮询间隔与帧率无关。
      */
     void setMaxFps(qint32 maxFps);
 
-    /// @brief 帧轮询定时器是否在运行（测试读）。
+    /// @brief 兜底轮询定时器是否在运行（测试读）。
     bool framePollActive() const;
 
     /// @brief 当前帧率上限。
@@ -93,9 +95,13 @@ public:
     void reload();
 
     /**
-     * @brief 从播放器取一帧（帧轮询定时器的槽）。
+     * @brief 从播放器取一帧（帧就绪回调的槽，也用作 250ms 兜底轮询的槽）。
+     * @note 没有新帧、或入场动画期间已有首帧时为空操作。
      */
     void pollFrame();
+
+    /// @brief 把「帧就绪」回调挂到当前播放器上（暂停时摘掉，恢复时重挂）。
+    void attachFrameReadyCallback();
 
     /// @brief 窗口显示：恢复播放器并开始轮询。
     void startPlayback();
@@ -148,7 +154,8 @@ private:
     QString m_playerKey;                                 ///< 当前播放器对应来源的身份键
     QString m_failedDynamicKey;                          ///< 播放失败过的来源键
     QImage m_backdropFrame;                              ///< 最近一帧动态画面
-    QTimer m_framePollTimer;                             ///< 动态帧轮询
+    QTimer m_framePollTimer;                             ///< 兜底轮询（事件丢失时补取）
+    bool m_frameTakePending{false};                      ///< 是否已排入一次队列化的取帧
     wallpaper::BackdropProbes m_probes;                  ///< 壁纸探测函数
     qint32 m_maxFps{wallpaper::kDefaultBackdropMaxFps};  ///< 帧率上限
     qint32 m_reloadCount{0};                             ///< 位图重新生成次数（测试读）

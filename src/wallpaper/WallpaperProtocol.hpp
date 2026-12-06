@@ -13,6 +13,7 @@
  * | `wallpaper.close` | dock → 宿主 | — | — |
  * | `host.ping` / `host.shutdown` | dock → 宿主 | — | — |
  * | `wallpaper.firstFrame` | 宿主 → dock（事件） | animated、backend | — |
+ * | `wallpaper.frameReady` | 宿主 → dock（事件） | sequence | — |
  * | `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
  *
  * 帧数据**不走管道**：每帧经 `ipc::SharedFrameBuffer` 发布，管道只传控制命令。
@@ -67,7 +68,9 @@ enum class WallpaperMethod : qint32
     Resume = 3,      ///< dock → 宿主：恢复出帧
     Close = 4,       ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
     FirstFrame = 5,  ///< 宿主 → dock 事件：第一帧已发布
-    Error = 6        ///< 宿主 → dock 事件：出错
+    Error = 6,       ///< 宿主 → dock 事件：出错
+    FrameReady = 7,  ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
+    Count = 8        ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
 };
 
 /**
@@ -91,10 +94,15 @@ inline QString wallpaperMethodName(WallpaperMethod method)
             return QStringLiteral("wallpaper.close");
         case WallpaperMethod::FirstFrame:
             return QStringLiteral("wallpaper.firstFrame");
+        case WallpaperMethod::FrameReady:
+            return QStringLiteral("wallpaper.frameReady");
         case WallpaperMethod::Error:
-        default:
             return QStringLiteral("wallpaper.error");
+        case WallpaperMethod::Count:
+            break;  // 哨兵不在线上使用
     }
+    // 没有 default 分支：漏写新枚举时 /W4 的 C4061 会把它变成编译错误
+    return QStringLiteral("wallpaper.error");
 }
 
 /**

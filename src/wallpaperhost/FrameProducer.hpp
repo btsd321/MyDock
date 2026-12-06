@@ -7,12 +7,16 @@
  * GUI 线程经 `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` 调用：
  * - `openSource()`：打开来源（视频走 `VideoDecoder`；场景先找作者内嵌 MP4，找不到再用
  *   `SceneRenderer`）、打开共享内存写端，并立即出第一帧、发 `firstFrame()`；
+ * - 之后每次发布成功都会发 `framePublished(sequence)`：dock 收到就取帧，不再按固定周期
+ *   轮询共享内存（`applySpec()` 补出的那一帧同样会发）；
  * - `applySpec()`：输出参数变化，按新的 `SurfaceInfo` 重开写端；尺寸变化时调整解码 / 渲染尺寸，
  *   并补出一帧（静态场景、暂停中的来源也能拿到新尺寸的画面）；
  * - `setPaused()`：暂停时停掉出帧定时器与播放时钟，恢复时接着播；
  * - `closeSource()`：释放解码器、渲染器与写端。
  *
- * 节拍：定时器间隔 = 1000 / maxFps。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
+ * 节拍：标称间隔 = 1000 / maxFps，出帧定时器是单次触发，每拍结束后由 `PublishPacer` 按绝对
+ * 截止时刻排下一拍（只等「截止时刻 − 现在」，单拍耗时被下一次等待吸收；越过截止时刻则重新
+ * 对齐，不连发补拍）。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
  * **只把该显示的那一帧**缩放 + 回读，因此每拍至多回读一次（本拍还没到下一帧的显示时间时
  * 一次都不回读）；60fps 素材在 30fps 输出下要跨两帧，被跨过的那帧只花解码的 0.2 ms。
  * 静态场景（`SceneRenderer::isAnimated()` 为 false）只出一帧，之后不再启动定时器。
@@ -36,6 +40,7 @@
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
+#include "wallpaperhost/PublishPacer.hpp"
 
 class QTimer;
 
@@ -97,6 +102,15 @@ signals:
     void firstFrame(bool animated, QString backend);
 
     /**
+     * @brief 又发布了一帧（含第一帧）。
+     * @param sequence 帧序号（与共享内存头里的 `published` 序号一致；同一块映射内单调递增，
+     *        帧尺寸 / 模糊变化重建映射后会从新映射头的序号重新起算）。
+     * @note dock 收到这个事件就去取帧，因此不再需要按固定周期轮询共享内存 ——
+     *       这是「生产端通知、消费端取帧」的跨进程版本（对应 mpv 的 render update callback）。
+     */
+    void framePublished(quint64 sequence);
+
+    /**
      * @brief 出错。
      * @param code 错误码线上字符串。
      * @param message 可读说明（只进日志）。
@@ -146,7 +160,7 @@ private:
     bool openWriter(const wallpaper::SurfaceInfo& surface, QString* error);
 
     /**
-     * @brief 出一帧并发布（第一帧额外发 `firstFrame()`）。
+     * @brief 出一帧并发布（第一帧额外发 `firstFrame()`，每次发布成功都发 `framePublished()`）。
      * @param force true 时视频也必须产出一帧（不按墙钟跳过）。
      * @return 发布成功或本拍无需新帧返回 true；出错返回 false（已上报并关闭来源）。
      */
@@ -170,8 +184,19 @@ private:
     /// @brief 当前播放时间（毫秒，暂停不计）。
     qint64 playedMs() const;
 
+    /// @brief 现在是否可以继续出帧（定时器该不该跑）。
+    /// @return 有来源、会持续出帧、未暂停且写端就绪时返回 true。
+    bool canTick() const;
+
     /// @brief 按当前状态启动或停止定时器。
     void updateTimer();
+
+    /// @brief 节拍器用的单调毫秒时刻（不受系统时间调整影响）。
+    /// @return 自本对象构造起经过的毫秒数。
+    qint64 pacerNowMs() const;
+
+    /// @brief 一拍结束后按绝对截止时刻排下一拍（已停用或静态场景时为空操作）。
+    void armNextTick();
 
     /**
      * @brief 上报失败并关闭来源。
@@ -180,13 +205,14 @@ private:
      */
     void fail(wallpaper::WallpaperErrorCode code, const QString& message);
 
-    QString m_cacheDir;                              ///< 内嵌视频缓存目录
-    QTimer* m_timer{nullptr};                        ///< 出帧定时器（随本对象进入工作线程）
-    Mode m_mode{Mode::None};                         ///< 当前出帧方式
-    wallpaper::media::VideoDecoder m_decoder;        ///< 视频解码器
-    wallpaper::scene::SceneRenderer m_renderer;      ///< 场景渲染器
-    wallpaper::SceneSource m_sceneSource;            ///< 当前场景（设备丢失后重建渲染器用）
-    qint32 m_rendererRebuilds{0};                    ///< 当前场景已重建渲染器的次数
+    QString m_cacheDir;                          ///< 内嵌视频缓存目录
+    QTimer* m_timer{nullptr};                    ///< 出帧定时器（单次触发，随本对象进入工作线程）
+    PublishPacer m_publishPacer;                 ///< 发帧节拍（绝对截止时刻，误差不累积）
+    Mode m_mode{Mode::None};                     ///< 当前出帧方式
+    wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
+    wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
+    wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
+    qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数
     std::optional<ipc::SharedFrameWriter> m_writer;  ///< 共享内存写端
     wallpaper::PlaybackSpec m_spec;                  ///< 当前播放参数
     QSize m_frameSize;                               ///< 当前帧尺寸
@@ -198,6 +224,7 @@ private:
     bool m_paused{false};                            ///< 是否暂停
     bool m_firstFrameSent{false};                    ///< 是否已发过 firstFrame
     QElapsedTimer m_clock;                           ///< 播放时钟（暂停时不计）
+    QElapsedTimer m_pacerClock;                      ///< 发帧节拍的单调时钟
     qint64 m_playedBeforeMs{0};                      ///< 本次计时之前累计的播放毫秒数
     wallpaper::media::VideoPacing m_pacing;          ///< 视频解码位置与单拍推进决策
 };

@@ -95,6 +95,13 @@ public:
      */
     std::optional<QImage> takeFrame() override;
 
+    /**
+     * @brief 注册「宿主又发布了一帧」回调。
+     * @param callback 回调（GUI 线程）；为空表示取消。
+     * @note 对应辅助进程的 `wallpaper.frameReady` 事件；未注册时调用方只能自己轮询 `takeFrame()`。
+     */
+    void setFrameReadyCallback(FrameReadyCallback callback) override;
+
 private:
     /**
      * @brief 按帧尺寸重建共享内存（generation 加一）。
@@ -119,6 +126,8 @@ private:
     WallpaperDescriptor m_descriptor;                ///< 壁纸描述
     WallpaperHostLink* m_link{nullptr};              ///< 辅助进程链路（不持有）
     PlaybackSpec m_spec;                             ///< 当前输出参数
+    FrameReadyCallback m_frameReadyCallback;         ///< 宿主发布新帧时的回调（可空）
+    QMetaObject::Connection m_frameReadyConnection;  ///< 宿主 frameReady 事件
     std::optional<ipc::SharedFrameReader> m_reader;  ///< 共享内存读端
     quint32 m_generation{0};                         ///< 最近一次映射的代号
     bool m_started{false};                           ///< 是否已 start

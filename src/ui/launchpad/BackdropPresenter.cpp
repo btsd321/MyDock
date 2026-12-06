@@ -19,6 +19,9 @@ namespace
 {
 Q_LOGGING_CATEGORY(lcBackdrop, "mydock.launchpad.backdrop")
 
+/// 兜底轮询间隔（毫秒）：正常取帧由播放器的「帧就绪」回调驱动，这个间隔只在事件丢失时补取。
+constexpr qint32 kFrameFallbackPollMs = 250;
+
 /// @brief 由壁纸描述生成「来源 + 显示器」的身份键。
 QString backdropSourceKey(const wallpaper::WallpaperDescriptor& descriptor)
 {
@@ -75,11 +78,12 @@ wallpaper::BackdropPreference backdropPreference(launcher::LaunchPadBackgroundSo
 
 BackdropPresenter::BackdropPresenter(QObject* parent) : QObject(parent)
 {
-    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算。
-    // 必须用精确定时器：Windows 的默认定时器精度是 15.625ms，33ms 的 CoarseTimer 会被量化成
-    // 46.875ms（=21.3fps），于是「设 30fps 实际只有 21fps」，看起来就是动一下卡一下。
-    m_framePollTimer.setTimerType(Qt::PreciseTimer);
-    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_maxFps));
+    // 动态背景的帧由播放器的「帧就绪」回调送达；这个定时器只是兜底：
+    // 事件丢失或宿主重启期间没有通知时，最迟 250ms 补取一次。
+    // 兜底间隔是几百毫秒，用粗粒度定时器即可：精确定时器会抬高系统定时器精度、
+    // 破坏定时器合并，白白增加唤醒与功耗
+    m_framePollTimer.setTimerType(Qt::CoarseTimer);
+    m_framePollTimer.setInterval(kFrameFallbackPollMs);
     connect(&m_framePollTimer, &QTimer::timeout, this, &BackdropPresenter::pollFrame);
     m_probes = win::makeBackdropProbes();
 #if defined(MYDOCK_TESTING)
@@ -114,7 +118,8 @@ void BackdropPresenter::setMaxFps(qint32 maxFps)
         return;
     }
     m_maxFps = clamped;
-    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_maxFps));
+    // 帧率只随 spec 下发给宿主，dock 侧不按它轮询。这里必须有设置回调才算得出完整 spec，
+    // 否则会用默认值把宿主当前的参数覆盖掉；没有回调时只记录、不下发
     if (m_player != nullptr && m_callbacks.settings != nullptr)
     {
         const launcher::LaunchPadSettings settings = currentSettings();
@@ -239,7 +244,9 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
         return false;
     }
     m_playerKey = key;
-    // 刚 start() 的播放器已经在出帧：这里只决定要不要开始轮询，
+    // 帧就绪由播放器回调驱动：宿主每发布一帧就叫醒 dock 取帧，dock 不再按固定周期采样
+    attachFrameReadyCallback();
+    // 刚 start() 的播放器已经在出帧：这里只决定要不要开始兜底轮询，
     // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍
     if (m_callbacks.isVisible == nullptr || m_callbacks.isVisible())
     {
@@ -252,9 +259,43 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
 void BackdropPresenter::stopDynamicBackdrop()
 {
     m_framePollTimer.stop();
+    m_frameTakePending = false;
     m_player.reset();
     m_playerKey.clear();
     m_backdropFrame = QImage();
+}
+
+void BackdropPresenter::attachFrameReadyCallback()
+{
+    if (m_player == nullptr)
+    {
+        return;
+    }
+    m_player->setFrameReadyCallback(
+        [this]()
+        {
+            // 队列化取帧：不在播放器自己的回调栈里取帧 / 重绘 —— 取帧时若判定播放器失败会
+            // 销毁播放器，而此刻正停在它的 std::function 里；队列化顺带把同一批到达的多条
+            // 唤醒合并成一次
+            if (m_frameTakePending)
+            {
+                return;
+            }
+            m_frameTakePending = true;
+            const bool queued = QMetaObject::invokeMethod(
+                this,
+                [this]()
+                {
+                    m_frameTakePending = false;
+                    pollFrame();
+                },
+                Qt::QueuedConnection);
+            if (!queued)
+            {
+                // 投递失败（接收者没有事件分发器）：立刻复位，别把后续通知一起吞掉
+                m_frameTakePending = false;
+            }
+        });
 }
 
 void BackdropPresenter::pollFrame()
@@ -341,14 +382,19 @@ void BackdropPresenter::startPlayback()
         return;
     }
     m_player->resume();
+    attachFrameReadyCallback();
     m_framePollTimer.start();
 }
 
 void BackdropPresenter::pausePlayback()
 {
     m_framePollTimer.stop();
+    // 连「帧就绪」回调一起摘掉：隐藏期间宿主可能还有几分之一秒的在途事件，
+    // 留着它会让 pollFrame 在不可见窗口上取帧 / 重绘
+    m_frameTakePending = false;
     if (m_player != nullptr)
     {
+        m_player->setFrameReadyCallback({});
         m_player->pause();
     }
 }

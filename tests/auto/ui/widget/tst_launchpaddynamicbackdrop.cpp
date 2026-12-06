@@ -48,15 +48,16 @@ constexpr qint32 kWaitMs = 5000;
  */
 struct FakePlayerState
 {
-    qint32 created{0};                          ///< 创建函数被调用的次数
-    qint32 started{0};                          ///< start() 次数
-    qint32 paused{0};                           ///< pause() 次数
-    qint32 resumed{0};                          ///< resume() 次数
-    qint32 specUpdates{0};                      ///< updateSpec() 次数
-    bool refuseCreate{false};                   ///< 创建函数返回空指针
-    bool failed{false};                         ///< hasFailed() 返回值
-    QList<QImage> frames;                       ///< 待取的帧（takeFrame 从头取）
-    my_dock::wallpaper::PlaybackSpec lastSpec;  ///< 最近一次下发的参数
+    qint32 created{0};         ///< 创建函数被调用的次数
+    qint32 started{0};         ///< start() 次数
+    qint32 paused{0};          ///< pause() 次数
+    qint32 resumed{0};         ///< resume() 次数
+    qint32 specUpdates{0};     ///< updateSpec() 次数
+    bool refuseCreate{false};  ///< 创建函数返回空指针
+    bool failed{false};        ///< hasFailed() 返回值
+    QList<QImage> frames;      ///< 待取的帧（takeFrame 从头取）
+    my_dock::wallpaper::BackdropPlayer::FrameReadyCallback frameReady;  ///< 帧就绪回调
+    my_dock::wallpaper::PlaybackSpec lastSpec;                          ///< 最近一次下发的参数
 };
 
 /**
@@ -125,6 +126,12 @@ public:
             return std::nullopt;
         }
         return m_state->frames.takeFirst();
+    }
+
+    /// @copydoc BackdropPlayer::setFrameReadyCallback
+    void setFrameReadyCallback(FrameReadyCallback callback) override
+    {
+        m_state->frameReady = std::move(callback);
     }
 
 private:
@@ -240,6 +247,22 @@ QImage solidFrame(const QColor& color)
     QImage image(64, 48, QImage::Format_ARGB32_Premultiplied);
     image.fill(color);
     return image;
+}
+
+/**
+ * @brief 模拟宿主发布一帧：放进待取队列并触发「帧就绪」回调。
+ * @param state 假播放器状态。
+ * @param image 帧。
+ * @note 正常路径是「宿主 publish → 事件 → dock 回调取帧」，用例走同一个回调，
+ *       不依赖兜底轮询，也就不会因为兜底间隔而变慢。
+ */
+void publishFrame(FakePlayerState& state, const QImage& image)
+{
+    state.frames.append(image);
+    if (state.frameReady)
+    {
+        state.frameReady();
+    }
 }
 }  // namespace
 
@@ -383,10 +406,10 @@ void LaunchPadDynamicBackdropTest::firstFrame_isPaintedWithOpacity()
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(state.started >= 1, kWaitMs);
 
-    state.frames.append(solidFrame(QColor(200, 10, 10)));
-    LaunchPadWindowTestApi::pollBackdropFrame(window);
+    publishFrame(state, solidFrame(QColor(200, 10, 10)));
+    // 帧就绪回调是队列化的（不在播放器的回调栈里取帧），因此要等事件循环跑过一轮
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::backdropFrame(window).isNull(), kWaitMs);
     const QImage frame = LaunchPadWindowTestApi::backdropFrame(window);
-    QVERIFY(!frame.isNull());
     QCOMPARE(frame.size(), QSize(64, 48));
 
     // 降采样帧按窗口逻辑尺寸铺满，叠加设置里的不透明度
@@ -407,9 +430,8 @@ void LaunchPadDynamicBackdropTest::playerFailure_fallsBackToSystemWallpaper()
     prepare(window, env, state);
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(state.started >= 1, kWaitMs);
-    state.frames.append(solidFrame(QColor(200, 10, 10)));
-    LaunchPadWindowTestApi::pollBackdropFrame(window);
-    QVERIFY(!LaunchPadWindowTestApi::backdropFrame(window).isNull());
+    publishFrame(state, solidFrame(QColor(200, 10, 10)));
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::backdropFrame(window).isNull(), kWaitMs);
 
     state.failed = true;
     LaunchPadWindowTestApi::pollBackdropFrame(window);
@@ -472,11 +494,13 @@ void LaunchPadDynamicBackdropTest::slideIn_acceptsOnlyFirstFrame()
     LaunchPadWindowTestApi::reloadBackground(window);
     QVERIFY(LaunchPadWindowTestApi::hasBackdropPlayer(window));
 
-    state.frames.append(solidFrame(QColor(200, 10, 10)));
-    state.frames.append(solidFrame(QColor(10, 200, 10)));
-    LaunchPadWindowTestApi::pollBackdropFrame(window);
-    LaunchPadWindowTestApi::pollBackdropFrame(window);
-    // 只接收第一帧，第二帧留在播放器里
+    publishFrame(state, solidFrame(QColor(200, 10, 10)));
+    // 帧就绪回调是队列化的：等第一帧真正落到窗口上
+    QTRY_COMPARE_WITH_TIMEOUT(LaunchPadWindowTestApi::backdropFrame(window).pixelColor(0, 0),
+                              QColor(200, 10, 10), kWaitMs);
+    // 入场期间再来一帧：只接收首帧，第二帧留在播放器里等入场结束
+    publishFrame(state, solidFrame(QColor(10, 200, 10)));
+    QCoreApplication::processEvents();
     QCOMPARE(LaunchPadWindowTestApi::backdropFrame(window).pixelColor(0, 0), QColor(200, 10, 10));
     QCOMPARE(state.frames.size(), 1);
 

@@ -104,6 +104,8 @@ WallpaperHostSession::WallpaperHostSession(const QString& cacheDir, QObject* par
     connect(&m_thread, &QThread::finished, m_producer, &QObject::deleteLater);
     connect(m_producer, &FrameProducer::firstFrame, this,
             &WallpaperHostSession::onProducerFirstFrame, Qt::QueuedConnection);
+    connect(m_producer, &FrameProducer::framePublished, this,
+            &WallpaperHostSession::onProducerFramePublished, Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::failed, this, &WallpaperHostSession::onProducerFailed,
             Qt::QueuedConnection);
     m_thread.start();
@@ -304,6 +306,19 @@ void WallpaperHostSession::onProducerFirstFrame(bool animated, const QString& ba
     params.insert(wallpaper::kParamAnimated, animated);
     params.insert(wallpaper::kParamBackend, backend);
     m_connection->sendEvent(wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FirstFrame),
+                            params);
+}
+
+void WallpaperHostSession::onProducerFramePublished(quint64 sequence)
+{
+    if (m_connection == nullptr)
+    {
+        return;
+    }
+    // 只带序号：像素已经在共享内存里，这条事件只负责「叫醒」dock 去取帧
+    QJsonObject params;
+    params.insert(wallpaper::kParamSequence, static_cast<double>(sequence));
+    m_connection->sendEvent(wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FrameReady),
                             params);
 }
 }  // namespace my_dock::wallpaperhost
