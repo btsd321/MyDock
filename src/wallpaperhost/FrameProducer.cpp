@@ -16,6 +16,7 @@
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QTimer>
+#include <QtMath>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -321,9 +322,10 @@ bool FrameProducer::canTick() const
     return m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
 }
 
-qint64 FrameProducer::pacerNowMs() const
+qint64 FrameProducer::pacerNowUs() const
 {
-    return m_pacerClock.isValid() ? m_pacerClock.elapsed() : 0;
+    // 用纳秒计时换算成微秒：毫秒截断会让每拍系统性偏快约 0.5ms（32.5ms 而非 33.33ms）
+    return m_pacerClock.isValid() ? m_pacerClock.nsecsElapsed() / 1000 : 0;
 }
 
 void FrameProducer::updateTimer()
@@ -335,8 +337,10 @@ void FrameProducer::updateTimer()
     }
     // 节拍器跟着 spec 的帧率上限走；每次重新起表都从当前时刻对齐，避免上一次暂停的旧相位
     m_publishPacer.setMaxFps(m_spec.maxFps);
-    m_publishPacer.align(pacerNowMs());
-    m_timer->start(m_publishPacer.intervalMs());
+    m_publishPacer.setDisplayRefreshHz(m_spec.displayRefreshHz);
+    m_publishPacer.align(pacerNowUs());
+    m_timer->start(
+        static_cast<qint32>(qCeil(static_cast<qreal>(m_publishPacer.intervalUs()) / 1000.0)));
 }
 
 void FrameProducer::armNextTick()
@@ -346,7 +350,9 @@ void FrameProducer::armNextTick()
         // 本拍里来源已关闭 / 已暂停：不要再排下一拍
         return;
     }
-    m_timer->start(m_publishPacer.waitAfter(pacerNowMs()));
+    // 等待时间向上取整到毫秒：宁可晚一点点（绝对截止时刻会把误差吸收掉），也不要提前
+    const qint64 waitUs = m_publishPacer.waitAfter(pacerNowUs());
+    m_timer->start(static_cast<qint32>(qMax<qint64>(1, (waitUs + 999) / 1000)));
 }
 
 std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)

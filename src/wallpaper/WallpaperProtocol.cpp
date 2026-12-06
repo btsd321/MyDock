@@ -67,6 +67,8 @@ constexpr QStringView kKeyHeight = u"height";
 constexpr QStringView kKeyDevicePixelRatio = u"dpr";
 constexpr QStringView kKeyBlur = u"blur";
 constexpr QStringView kKeyMaxFps = u"maxFps";
+/// 显示器刷新率（Hz）；0 表示未知。让宿主能把发布节拍排成刷新周期的整数倍。
+constexpr QStringView kKeyDisplayRefreshHz = u"displayRefreshHz";
 constexpr QStringView kKeyBackend = u"backend";
 constexpr QStringView kKeyAudioEnabled = u"audio";
 constexpr QStringView kKeyAudioVolume = u"volume";
@@ -404,6 +406,7 @@ QJsonObject encodePlaybackSpec(const PlaybackSpec& spec)
     object.insert(kKeyDevicePixelRatio, spec.devicePixelRatio);
     object.insert(kKeyBlur, spec.blur);
     object.insert(kKeyMaxFps, spec.maxFps);
+    object.insert(kKeyDisplayRefreshHz, spec.displayRefreshHz);
     object.insert(kKeyBackend, renderBackendPreferenceKey(spec.backend));
     object.insert(kKeyAudioEnabled, spec.audioEnabled);
     object.insert(kKeyAudioVolume, spec.audioVolume);
@@ -465,6 +468,21 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
     decoded.blur = static_cast<qint32>(blur);
     decoded.maxFps = static_cast<qint32>(maxFps);
     decoded.audioVolume = static_cast<qint32>(audioVolume);
+
+    // 刷新率：可选、可缺省（旧 dock 不发这个字段）；非法或超范围按「未知」处理
+    const QJsonValue refreshValue = object.value(kKeyDisplayRefreshHz);
+    if (!refreshValue.isUndefined())
+    {
+        if (!refreshValue.isDouble())
+        {
+            return fail(error, QStringLiteral("字段 %1 不是数字").arg(kKeyDisplayRefreshHz));
+        }
+        const qreal refreshHz = refreshValue.toDouble();
+        if (std::isfinite(refreshHz) && refreshHz > 0.0 && refreshHz <= kMaxDisplayRefreshHz)
+        {
+            decoded.displayRefreshHz = refreshHz;
+        }
+    }
 
     // 可选布尔：缺失按「关」处理（旧 dock 发来的 spec 里没有这个字段）
     const QJsonValue audioValue = object.value(kKeyAudioEnabled);

@@ -44,6 +44,8 @@ add_library(my_dock_ui STATIC
     dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
     dock/ThumbnailView.hpp
+    launchpad/CompositionTicker.cpp
+    launchpad/CompositionTicker.hpp
     launchpad/LaunchPadBackdrop.cpp
     launchpad/LaunchPadBackdrop.hpp
     launchpad/LaunchPadController.cpp
@@ -121,4 +123,6 @@ target_link_libraries(my_dock_ui PUBLIC
     Qt6::Widgets
     Qt6::Concurrent
     Qt6::Network
+    # CompositionTicker 用 DwmFlush() 等桌面合成（dwmapi.lib）
+    Dwmapi
 )

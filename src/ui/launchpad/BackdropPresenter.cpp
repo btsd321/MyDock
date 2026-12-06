@@ -10,6 +10,7 @@
 #include <variant>
 
 #include "ui/launchpad/BackdropPresenter.hpp"
+#include "wallpaper/BackdropFrameRate.hpp"
 #include "win/system/DesktopWallpaper.hpp"
 #include "win/system/WallpaperEngineProbe.hpp"
 
@@ -85,6 +86,12 @@ BackdropPresenter::BackdropPresenter(QObject* parent) : QObject(parent)
     m_framePollTimer.setTimerType(Qt::CoarseTimer);
     m_framePollTimer.setInterval(kFrameFallbackPollMs);
     connect(&m_framePollTimer, &QTimer::timeout, this, &BackdropPresenter::pollFrame);
+    // 合成节拍：每次桌面合成完成时按「每 N 个刷新周期一帧」重绘；拿不到合成节拍就退回
+    // 「收到新帧就重绘」
+    connect(&m_compositionTicker, &CompositionTicker::tick, this,
+            &BackdropPresenter::onCompositionTick);
+    connect(&m_compositionTicker, &CompositionTicker::failed, this,
+            &BackdropPresenter::onCompositionUnavailable);
     m_probes = win::makeBackdropProbes();
 #if defined(MYDOCK_TESTING)
     // 测试目标默认不读本机 Wallpaper Engine：来源判定退化为「自定义背景 → 系统壁纸」，
@@ -246,6 +253,8 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
     m_playerKey = key;
     // 帧就绪由播放器回调驱动：宿主每发布一帧就叫醒 dock 取帧，dock 不再按固定周期采样
     attachFrameReadyCallback();
+    // 播放器晚于窗口创建时，合成节拍要在这里补上（窗口 show 时它还是空的）
+    syncVsyncPacing();
     // 刚 start() 的播放器已经在出帧：这里只决定要不要开始兜底轮询，
     // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍
     if (m_callbacks.isVisible == nullptr || m_callbacks.isVisible())
@@ -259,6 +268,7 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
 void BackdropPresenter::stopDynamicBackdrop()
 {
     m_framePollTimer.stop();
+    m_compositionTicker.stop();
     m_frameTakePending = false;
     m_player.reset();
     m_playerKey.clear();
@@ -274,6 +284,12 @@ void BackdropPresenter::attachFrameReadyCallback()
     m_player->setFrameReadyCallback(
         [this]()
         {
+            // 合成节拍在跑时，重绘只由 vsync 驱动：收到新帧只更新「最新帧」，不在任意相位重绘，
+            // 否则一帧里画两次、下一帧一次都不画，屏上时长又乱了
+            if (m_compositionTicker.isRunning())
+            {
+                return;
+            }
             // 队列化取帧：不在播放器自己的回调栈里取帧 / 重绘 —— 取帧时若判定播放器失败会
             // 销毁播放器，而此刻正停在它的 std::function 里；队列化顺带把同一批到达的多条
             // 唤醒合并成一次
@@ -359,7 +375,11 @@ wallpaper::PlaybackSpec BackdropPresenter::playbackSpec(qint32 blur) const
     spec.devicePixelRatio =
         m_callbacks.devicePixelRatio != nullptr ? m_callbacks.devicePixelRatio() : 1.0;
     spec.blur = blur;
-    spec.maxFps = m_maxFps;
+    // 帧率取「刷新率的整数分之一」：30fps 在 120Hz 上应当是每 4 个刷新周期一帧，
+    // 否则屏幕上的帧时长会在 N / N+1 个周期之间来回跳（肉眼可见的微微一顿）
+    const qreal refreshHz = m_callbacks.refreshHz != nullptr ? m_callbacks.refreshHz() : 0.0;
+    spec.maxFps = wallpaper::chooseBackdropFps(m_maxFps, refreshHz);
+    spec.displayRefreshHz = refreshHz;
     // 壁纸音轨：静态来源（系统壁纸 / 纯色 / 指定图片）本来就没有音轨，宿主会忽略这两个字段
     spec.audioEnabled = settings.backgroundAudioEnabled;
     spec.audioVolume = settings.backgroundAudioVolume;
@@ -375,20 +395,78 @@ launcher::LaunchPadSettings BackdropPresenter::currentSettings() const
     return launcher::LaunchPadSettings();
 }
 
+void BackdropPresenter::onCompositionTick()
+{
+    if (m_player == nullptr || m_refreshPeriods <= 0)
+    {
+        return;
+    }
+    // 节拍已经在工作线程里按真实合成次数节流（每 N 个合成一次），这里直接重绘：
+    // 取最新一帧，内容没更新时画面保持不变，帧在屏时长仍恒定
+    pollFrame();
+}
+
+void BackdropPresenter::onCompositionUnavailable()
+{
+    qCInfo(lcBackdrop) << "vsync pacing unavailable, falling back to per-frame repaint";
+    m_refreshPeriods = 0;
+    m_compositionTicker.stop();
+}
+
+void BackdropPresenter::syncVsyncPacing()
+{
+#if defined(MYDOCK_TESTING)
+    // 用例跑在无头 / 最小平台上，没有真实的桌面合成（DwmFlush 只在真实桌面生效）：
+    // 始终走「事件驱动 + 兜底轮询」，保证 hide/show、入场动画等行为可断言
+    constexpr bool kVsyncPacingAvailable = false;
+#else
+    constexpr bool kVsyncPacingAvailable = true;
+#endif  // MYDOCK_TESTING
+
+    // 按刷新率决定是否启用合成节拍；拿不到刷新率就保持原来的「收到就画」
+    const qreal refreshHz =
+        kVsyncPacingAvailable && m_callbacks.refreshHz != nullptr ? m_callbacks.refreshHz() : 0.0;
+    const qint32 effectiveFps = wallpaper::chooseBackdropFps(m_maxFps, refreshHz);
+    m_refreshPeriods = wallpaper::refreshPeriodsFor(effectiveFps, refreshHz);
+    qCInfo(lcBackdrop).noquote() << "[vsync] refreshHz=" << refreshHz << "maxFps=" << m_maxFps
+                                 << "effectiveFps=" << effectiveFps
+                                 << "periods=" << m_refreshPeriods;
+    if (m_player == nullptr || m_refreshPeriods <= 0)
+    {
+        m_compositionTicker.stop();
+        return;
+    }
+    // 合成节拍在跑时不需要兜底轮询：它会以任意相位补一次重绘，把恒定的帧时长打乱
+    m_framePollTimer.stop();
+    // 每 N 个真实合成换一帧（N = 刷新率 / 帧率的整数比）
+    m_compositionTicker.start(m_refreshPeriods);
+}
+
 void BackdropPresenter::startPlayback()
 {
+    syncVsyncPacing();
     if (m_player == nullptr)
     {
+        // 首次打开时播放器是异步创建的：startDynamicBackdrop() 里会再同步一次
         return;
     }
     m_player->resume();
     attachFrameReadyCallback();
-    m_framePollTimer.start();
+    // 兜底轮询只在没有合成节拍时使用（有 vsync 时重绘完全由合成边界驱动）
+    if (m_refreshPeriods > 0)
+    {
+        m_framePollTimer.stop();
+    }
+    else
+    {
+        m_framePollTimer.start();
+    }
 }
 
 void BackdropPresenter::pausePlayback()
 {
     m_framePollTimer.stop();
+    m_compositionTicker.stop();
     // 连「帧就绪」回调一起摘掉：隐藏期间宿主可能还有几分之一秒的在途事件，
     // 留着它会让 pollFrame 在不可见窗口上取帧 / 重绘
     m_frameTakePending = false;

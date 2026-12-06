@@ -191,9 +191,9 @@ private:
     /// @brief 按当前状态启动或停止定时器。
     void updateTimer();
 
-    /// @brief 节拍器用的单调毫秒时刻（不受系统时间调整影响）。
-    /// @return 自本对象构造起经过的毫秒数。
-    qint64 pacerNowMs() const;
+    /// @brief 节拍器用的单调微秒时刻（不受系统时间调整影响）。
+    /// @return 自本对象构造起经过的微秒数。
+    qint64 pacerNowUs() const;
 
     /// @brief 一拍结束后按绝对截止时刻排下一拍（已停用或静态场景时为空操作）。
     void armNextTick();

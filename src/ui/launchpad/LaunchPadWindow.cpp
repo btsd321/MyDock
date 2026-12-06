@@ -100,6 +100,11 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
         const QScreen* current = screen();
         return current == nullptr ? 0 : win::monitorIndexAt(current->geometry().topLeft());
     };
+    backdropCallbacks.refreshHz = [this]()
+    {
+        const QScreen* current = screen();
+        return current == nullptr ? 0.0 : current->refreshRate();
+    };
     backdropCallbacks.isVisible = [this]()
     {
         return isVisible();

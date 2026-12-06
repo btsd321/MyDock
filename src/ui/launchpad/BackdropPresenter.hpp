@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "ui/launchpad/CompositionTicker.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
 #include "wallpaper/BackdropResolver.hpp"
@@ -52,6 +53,7 @@ public:
         std::function<void()> applyWindowBlur;                  ///< 让窗口刷新系统模糊兜底
         std::function<qint32()> monitorIndex;                   ///< 窗口所在显示器下标
         std::function<bool()> isVisible;                        ///< 窗口是否可见（决定是否轮询）
+        std::function<qreal()> refreshHz;                       ///< 窗口所在显示器的刷新率（Hz）
     };
 
     /**
@@ -103,6 +105,15 @@ public:
     /// @brief 把「帧就绪」回调挂到当前播放器上（暂停时摘掉，恢复时重挂）。
     void attachFrameReadyCallback();
 
+    /// @brief 一次桌面合成完成：按「每 N 个刷新周期换一帧」的节拍重绘。
+    void onCompositionTick();
+
+    /// @brief 合成节拍不可用：退回「收到新帧就重绘」的原行为。
+    void onCompositionUnavailable();
+
+    /// @brief 按当前刷新率与帧率决定是否启用合成节拍（播放器可能晚于窗口创建）。
+    void syncVsyncPacing();
+
     /// @brief 窗口显示：恢复播放器并开始轮询。
     void startPlayback();
 
@@ -146,17 +157,19 @@ private:
     /// @brief 取当前设置副本。
     launcher::LaunchPadSettings currentSettings() const;
 
-    Callbacks m_callbacks;                               ///< 窗口上下文
-    LaunchPadBackdrop m_backdrop;                        ///< 静态背景位图与缓存键
-    QColor m_solidBackdrop;                              ///< 纯色背景
-    PlayerFactory m_playerFactory;                       ///< 播放器创建函数（可空）
-    wallpaper::BackdropPlayerPtr m_player;               ///< 动态播放器
-    QString m_playerKey;                                 ///< 当前播放器对应来源的身份键
-    QString m_failedDynamicKey;                          ///< 播放失败过的来源键
-    QImage m_backdropFrame;                              ///< 最近一帧动态画面
-    QTimer m_framePollTimer;                             ///< 兜底轮询（事件丢失时补取）
-    bool m_frameTakePending{false};                      ///< 是否已排入一次队列化的取帧
-    wallpaper::BackdropProbes m_probes;                  ///< 壁纸探测函数
+    Callbacks m_callbacks;                  ///< 窗口上下文
+    LaunchPadBackdrop m_backdrop;           ///< 静态背景位图与缓存键
+    QColor m_solidBackdrop;                 ///< 纯色背景
+    PlayerFactory m_playerFactory;          ///< 播放器创建函数（可空）
+    wallpaper::BackdropPlayerPtr m_player;  ///< 动态播放器
+    QString m_playerKey;                    ///< 当前播放器对应来源的身份键
+    QString m_failedDynamicKey;             ///< 播放失败过的来源键
+    QImage m_backdropFrame;                 ///< 最近一帧动态画面
+    QTimer m_framePollTimer;                ///< 兜底轮询（事件丢失时补取）
+    CompositionTicker m_compositionTicker;  ///< 桌面合成节拍（vsync 对齐）
+    qint32 m_refreshPeriods{0};             ///< 每帧占几个刷新周期（0 = 不按 vsync 走）
+    bool m_frameTakePending{false};         ///< 是否已排入一次队列化的取帧
+    wallpaper::BackdropProbes m_probes;     ///< 壁纸探测函数
     qint32 m_maxFps{wallpaper::kDefaultBackdropMaxFps};  ///< 帧率上限
     qint32 m_reloadCount{0};                             ///< 位图重新生成次数（测试读）
 };
