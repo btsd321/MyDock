@@ -15,7 +15,7 @@ endforeach()
 # VideoDecoder / AudioDecoder：链接模块库 my_dock_wallpaper_media（FFmpeg 为其私有依赖，
 # DLL 由 vcpkg applocal 部署）。视频测试样本在 data/ 下，用例里用 QFINDTESTDATA 按源码目录
 # 定位真实文件（FFmpeg 只读文件路径，不读 qrc）；音频用例在临时目录合成 WAV，不入库样本。
-foreach(_media_test IN ITEMS videodecoder audiodecoder)
+foreach(_media_test IN ITEMS videodecoder audiodecoder videopacing)
     mydock_add_test(
         NAME    ${_media_test}
         SOURCES tst_${_media_test}.cpp

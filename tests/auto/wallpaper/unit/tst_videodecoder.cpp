@@ -143,6 +143,10 @@ private slots:
     void moveConstruct_keepsOpenState();
     void realSample_gpuMatchesSoftware();
     void realSample_benchmark();
+    void advance_thenTakePending_matchesNextFrame();
+    void advance_withoutTake_dropsFramesButAdvancesPosition();
+    void takePending_withoutAdvance_fails();
+    void advance_pastEndWithoutLoop_returnsFalse();
 };
 
 void VideoDecoderTest::open_pattern_reportsSourceSize()
@@ -602,6 +606,98 @@ void VideoDecoderTest::realSample_benchmark()
     }
 }
 
-QTEST_GUILESS_MAIN(VideoDecoderTest)
+/**
+ * @brief 拆分接口：advance() + takePending() 与 nextFrame() 结果一致。
+ */
+void VideoDecoderTest::advance_thenTakePending_matchesNextFrame()
+{
+    const QString path = patternPath();
+    VideoDecoder split;
+    VideoDecoder single;
+    QString error;
+    QVERIFY2(split.open(path, softwareOptions(QSize(64, 48)), &error), qPrintable(error));
+    QVERIFY2(single.open(path, softwareOptions(QSize(64, 48)), &error), qPrintable(error));
 
+    for (qint32 index = 0; index < kSampleFrames; ++index)
+    {
+        QVERIFY2(split.advance(&error), qPrintable(error));
+        const std::optional<DecodedFrame> splitFrame = split.takePending(&error);
+        QVERIFY2(splitFrame.has_value(), qPrintable(error));
+        const std::optional<DecodedFrame> singleFrame = single.nextFrame(&error);
+        QVERIFY2(singleFrame.has_value(), qPrintable(error));
+        QCOMPARE(splitFrame->timestampMs, singleFrame->timestampMs);
+        QCOMPARE(splitFrame->durationMs, singleFrame->durationMs);
+        QCOMPARE(splitFrame->image.size(), singleFrame->image.size());
+        QCOMPARE(splitFrame->image.pixel(8, 24), singleFrame->image.pixel(8, 24));
+    }
+}
+
+/**
+ * @brief 只 advance() 不取图：位置按帧时长推进，画面被丢掉，且不会因为没取图而卡住。
+ */
+void VideoDecoderTest::advance_withoutTake_dropsFramesButAdvancesPosition()
+{
+    const QString path = patternPath();
+    VideoDecoder decoder;
+    QString error;
+    QVERIFY2(decoder.open(path, softwareOptions(QSize(64, 48)), &error), qPrintable(error));
+
+    qint64 totalMs = 0;
+    for (qint32 index = 0; index < 3; ++index)
+    {
+        QVERIFY2(decoder.advance(&error), qPrintable(error));
+        QVERIFY(decoder.hasPendingFrame());
+        QVERIFY(decoder.pendingDurationMs() > 0);
+        totalMs += decoder.pendingDurationMs();
+    }
+    // 三次推进都没取图：待取帧仍是最后一帧，位置累加了三次时长
+    QVERIFY(decoder.hasPendingFrame());
+    QVERIFY(totalMs > 0);
+
+    // 取图拿到的是最后一帧，之后待取帧清空
+    const std::optional<DecodedFrame> frame = decoder.takePending(&error);
+    QVERIFY2(frame.has_value(), qPrintable(error));
+    QVERIFY(!decoder.hasPendingFrame());
+    // 契约：没有待取帧时 pendingDurationMs() 归零，调用方据此判断「本拍没有帧」
+    QCOMPARE(decoder.pendingDurationMs(), qint64{0});
+    // 样本 15fps：第三帧的时间戳约 2×66ms
+    QVERIFY2(frame->timestampMs >= 100, qPrintable(QString::number(frame->timestampMs)));
+}
+
+/**
+ * @brief 没 advance() 就取图：返回空并给出原因，不崩。
+ */
+void VideoDecoderTest::takePending_withoutAdvance_fails()
+{
+    const QString path = patternPath();
+    VideoDecoder decoder;
+    QString error;
+    QVERIFY2(decoder.open(path, softwareOptions(QSize(64, 48)), &error), qPrintable(error));
+    QVERIFY(!decoder.hasPendingFrame());
+    QCOMPARE(decoder.pendingDurationMs(), qint64{0});
+    const std::optional<DecodedFrame> frame = decoder.takePending(&error);
+    QVERIFY(!frame.has_value());
+    QVERIFY(!error.isEmpty());
+}
+
+/**
+ * @brief 不循环时读完一遍再 advance() 返回 false，`error` 为空（正常的播完）。
+ */
+void VideoDecoderTest::advance_pastEndWithoutLoop_returnsFalse()
+{
+    const QString path = patternPath();
+    VideoDecoder decoder;
+    QString error;
+    QVERIFY2(decoder.open(path, softwareOptions(QSize(64, 48), false), &error), qPrintable(error));
+    qint32 advanced = 0;
+    while (decoder.advance(&error))
+    {
+        ++advanced;
+        QVERIFY(advanced <= kSampleFrames);
+    }
+    QCOMPARE(advanced, kSampleFrames);
+    QVERIFY(error.isEmpty());
+}
+
+QTEST_GUILESS_MAIN(VideoDecoderTest)
 #include "tst_videodecoder.moc"

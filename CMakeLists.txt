@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.24...4.0)
 
-project(my_dock VERSION 0.2.3 LANGUAGES CXX)
+project(my_dock VERSION 0.2.4 LANGUAGES CXX)
 
 # 中文版 MSVC 下修正 Ninja 头文件依赖前缀，否则改头文件不会触发重编
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MsvcShowIncludes.cmake)
@@ -43,6 +43,8 @@ qt_standard_project_setup(REQUIRES 6.5)
 
 # 单实例：KDSingleApplication（MIT，vcpkg 端口），底层为 QLocalServer/QLocalSocket + 锁
 find_package(KDSingleApplication-qt6 CONFIG REQUIRED)
+# 定长块池：启动台壁纸帧缓冲复用（Boost.Pool，BSL-1.0，vcpkg 端口 boost-pool，纯头文件）
+find_package(boost_pool CONFIG REQUIRED)
 
 # ---- 版本头：全仓库唯一来源 ----
 configure_file(

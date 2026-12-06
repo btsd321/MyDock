@@ -23,6 +23,7 @@
 #include <QLoggingCategory>
 #include <QStringList>
 #include <QTextStream>
+#include <QThread>
 #include <QtGlobal>
 #include <utility>
 
@@ -136,6 +137,10 @@ FakeHostMode fakeHostModeFromText(QStringView text)
     {
         return FakeHostMode::ReverseRequest;
     }
+    if (value == QStringLiteral("slow-hello"))
+    {
+        return FakeHostMode::SlowHello;
+    }
     qCWarning(lcFakeHost) << "unknown fake host mode" << value << "falling back to normal";
     return FakeHostMode::Normal;
 }
@@ -158,6 +163,8 @@ QString fakeHostModeName(FakeHostMode mode)
             return QStringLiteral("bad-protocol");
         case FakeHostMode::ReverseRequest:
             return QStringLiteral("reverse-request");
+        case FakeHostMode::SlowHello:
+            return QStringLiteral("slow-hello");
     }
     return QStringLiteral("normal");
 }
@@ -464,6 +471,17 @@ int main(int argc, char* argv[])
 
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("my_dock_widgets_fake"));
+
+    if (mode == my_dock::test::FakeHostMode::SlowHello)
+    {
+        // 模拟冷启动很慢的子进程（真实宿主冷启动要加载 Qt + FFmpeg，实测 2.8 秒）：
+        // 连上并握手之前先睡一会儿，用例据此验证握手超时有没有留够余量
+        const qint32 delayMs = qEnvironmentVariableIntValue("MYDOCK_FAKE_SLOW_HELLO_MS");
+        if (delayMs > 0)
+        {
+            QThread::msleep(static_cast<unsigned long>(delayMs));
+        }
+    }
 
     my_dock::test::FakeWidgetHost::Options options;
     options.mode = mode;

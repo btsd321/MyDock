@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "ipc/FrameBufferPool.hpp"
 #include "ipc/SharedFrameBuffer.hpp"
 #include "ipc/SharedFrameLayout.hpp"
 
@@ -481,7 +482,8 @@ std::optional<QImage> SharedFrameReader::takeLatest()
         }
 
         const QSize size = m_impl->frameSize;
-        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        // 像素缓冲从进程内池里取：同一尺寸的帧复用同一块内存，不再每帧重新分配像素缓冲
+        QImage image = sharedFrameBufferPool().acquire(size, QImage::Format_ARGB32_Premultiplied);
         if (image.isNull())
         {
             header->readerSlot.store(kSharedFrameNoSlot, std::memory_order_release);

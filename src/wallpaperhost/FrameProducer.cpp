@@ -3,9 +3,10 @@
  * @brief  出帧器的实现：来源打开、墙钟节拍的视频取帧、场景渲染与共享内存发布。
  *
  * @details
- * - 视频：`m_videoPositionMs` 是已解码帧的累计时长（跨循环累加）。每拍把解码推进到
- *   `playedMs()`，只发布最后一帧；落后超过 `kMaxVideoLagMs` 时把位置对齐到当前时间，
- *   机器卡顿后不会连续追帧；
+ * - 视频：`VideoPacing` 记录已解码帧的累计时长（跨循环累加）。每拍把解码推进到
+ *   `playedMs()`，**只对跨过墙钟点的那一帧**做缩放与回读（每拍至多一次）；落后超过
+ *   `kMaxVideoLagMs` 时把节奏位置对齐到墙钟、不再逐帧补时间。被跳过的帧只付解码的
+ *   0.2 ms，因此即使回读变慢也不会出现「越追越慢」的自锁；
  * - 场景：每拍按 `playedMs()` 渲染一帧；静态场景只渲染第一帧；
  * - 共享内存写端在 `openSource()` / `applySpec()` 时按 `SurfaceInfo` 打开，尺寸与代号
  *   由写端逐项核对，任何一项不符都上报 `surface_invalid`。
@@ -105,7 +106,7 @@ void FrameProducer::openSource(const wallpaper::WallpaperDescriptor& descriptor,
     }
 
     m_playedBeforeMs = 0;
-    m_videoPositionMs = 0;
+    m_pacing.reset();
     m_clock.start();
     if (produce(true))
     {
@@ -330,26 +331,36 @@ void FrameProducer::updateTimer()
 std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
 {
     const qint64 target = playedMs();
-    std::optional<QImage> latest;
-    qint32 decoded = 0;
-    while ((force && decoded == 0) ||
-           (m_videoPositionMs <= target && decoded < kMaxDecodeFramesPerTick))
+    qint32 advanced = 0;
+    while ((force && advanced == 0) || m_pacing.shouldAdvance(target, advanced))
     {
-        std::optional<wallpaper::media::DecodedFrame> frame = m_decoder.nextFrame(error);
-        if (!frame.has_value())
+        if (!m_decoder.advance(error))
         {
             return std::nullopt;
         }
-        m_videoPositionMs += qMax<qint64>(1, frame->durationMs);
-        latest = std::move(frame->image);
-        ++decoded;
+        m_pacing.onAdvanced(m_decoder.pendingDurationMs());
+        ++advanced;
     }
-    if (m_videoPositionMs + kMaxVideoLagMs < target)
+    if (advanced == 0)
     {
-        // 解码跟不上（机器卡顿或休眠唤醒）：对齐到当前时间，不连续追帧
-        m_videoPositionMs = target;
+        return std::nullopt;  // 本拍还没到下一帧的显示时间
     }
-    return latest;
+    if (m_pacing.shouldResync(target))
+    {
+        // 落后超过容差（机器卡顿、休眠唤醒）：不再逐帧补时间，直接把节奏位置对齐到墙钟。
+        // 注意这里只是不再补偿——解码器仍按顺序往前解，画面内容已经落后于墙钟，之后按
+        // 1.0 倍速继续播，此前累积的显示滞后不再追（不会出现慢放）
+        qCDebug(lcFrameProducer).noquote()
+            << "video lag resync:" << m_pacing.positionMs() << "->" << target;
+        m_pacing.resyncTo(target);
+    }
+    // 只对这一帧做缩放 + 回读：这是整条链路唯一的重活（4K 约 11~22 ms）
+    const std::optional<wallpaper::media::DecodedFrame> frame = m_decoder.takePending(error);
+    if (!frame.has_value())
+    {
+        return std::nullopt;
+    }
+    return frame->image;
 }
 
 bool FrameProducer::produce(bool force)

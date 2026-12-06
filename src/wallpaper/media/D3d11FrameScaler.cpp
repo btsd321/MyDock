@@ -33,6 +33,7 @@ extern "C"
 #include <libavutil/hwcontext_d3d11va.h>
 }
 
+#include "ipc/FrameBufferPool.hpp"
 #include "wallpaper/media/D3d11FrameScaler.hpp"
 #include "wallpaper/media/FfmpegUtils.hpp"
 #include "wallpaper/media/FrameScaler.hpp"
@@ -420,7 +421,9 @@ bool D3d11FrameScaler::Impl::readBack(QImage* image, QString* error)
     const qint32 width = targetSize.width();
     const qint32 height = targetSize.height();
     const qsizetype rowBytes = qsizetype{width} * kBytesPerPixel;
-    QImage output(width, height, QImage::Format_ARGB32_Premultiplied);
+    // 回读目标从进程内池里取：同一尺寸复用同一块像素缓冲，避免每帧分配几十 MB
+    QImage output = ipc::sharedFrameBufferPool().acquire(QSize(width, height),
+                                                         QImage::Format_ARGB32_Premultiplied);
     if (output.isNull())
     {
         context->Unmap(stagingTexture.Get(), 0);
