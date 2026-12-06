@@ -104,8 +104,34 @@ public:
      * @brief 解码下一帧。
      * @param error 失败原因，可为 nullptr。
      * @return 成功返回帧；`loop = false` 且已到结尾，或解码出错时返回 `nullopt`。
+     * @note 等价于 `advance()` + `takePending()`；「按墙钟跳帧」的调用方应当直接用这两个，
+     *       以免为将被丢弃的帧付出缩放与回读的代价。
      */
     std::optional<DecodedFrame> nextFrame(QString* error);
+
+    /**
+     * @brief 只解码推进到下一帧：更新待取帧的时间戳与时长，不做缩放与回读。
+     * @param error 失败原因，可为 nullptr。
+     * @return 取到一帧返回 true；`loop = false` 且已到结尾，或解码出错时返回 false。
+     * @note 再次调用会丢掉上一帧尚未取走的画面（这正是「按墙钟跳帧」需要的行为）；
+     *       解码本身很便宜（4K60 实测约 0.24 ms/帧），代价全在 `takePending()`。
+     */
+    bool advance(QString* error);
+
+    /**
+     * @brief 把 `advance()` 解出的那一帧缩放并回读成图像。
+     * @param error 失败原因，可为 nullptr。
+     * @return 帧（图像 + 时间戳 / 时长 / 循环标记）；没有待取帧或取图失败返回 `nullopt`。
+     * @note 硬解的视频处理器不可用时会重开一次软解并丢弃当前帧，此时返回 `nullopt` 且
+     *       `error` 为空，下一次 `advance()` 会走软解。
+     */
+    std::optional<DecodedFrame> takePending(QString* error);
+
+    /// @brief 待取帧的显示时长（毫秒）；没有待取帧时返回 0。
+    qint64 pendingDurationMs() const;
+
+    /// @brief 是否有已解码、尚未取图的一帧。
+    bool hasPendingFrame() const;
 
 private:
     struct Impl;
