@@ -56,21 +56,38 @@ public:
     D3d11FrameScaler& operator=(const D3d11FrameScaler&) = delete;
 
     /**
+     * @brief 一次缩放 + 回读的输入。
+     */
+    struct ScaleRequest
+    {
+        const AVBufferRef* hardwareDevice{
+            nullptr};             ///< 解码器的 D3D11 设备（`AVD3D11VADeviceContext`）
+        AVFrame* frame{nullptr};  ///< `AV_PIX_FMT_D3D11` 格式的硬解帧
+        QSize target;             ///< 输出尺寸，调用方保证已通过尺寸校验
+        bool blocking{false};     ///< true：同步等到这一帧的图；false：非阻塞，晚一拍出图
+    };
+
+    /**
+     * @brief 一次缩放 + 回读的结果。
+     */
+    struct ScaleResult
+    {
+        QImage image;            ///< 输出图像（`QImage::Format_ARGB32_Premultiplied`，视频不透明）
+        qint32 framesBehind{0};  ///< 这张图比当前帧旧几帧：0 = 当前帧（冷路径 / 兜底），1 = 上一拍
+        QString error;           ///< 失败原因（只记日志与日志文本，不作为控制流）
+    };
+
+    /**
      * @brief 把一张硬解纹理缩放到目标尺寸并回读成图像。
-     * @param hardwareDevice 解码器使用的 D3D11 设备（`AVD3D11VADeviceContext` 所在的
-     *                       `AVBufferRef`）；设备或视频处理器不可用时返回 false。
-     * @param frame `AV_PIX_FMT_D3D11` 格式的硬解帧。
-     * @param target 输出尺寸，调用方保证已通过尺寸校验。
-     * @param image 输出图像，格式为 `QImage::Format_ARGB32_Premultiplied`（视频不透明）。
-     * @param error 失败原因，可为 nullptr。
-     * @return `Frame` 时 `image` 已填好；`Pending` 表示这一帧还没回读到（不阻塞，下一拍再试）；
-     *         `Failed` 时调用方应改用软解。
+     * @param request 输入：设备、硬解帧、输出尺寸。
+     * @param result 输出：图像、它落后当前帧几帧、失败原因。
+     * @return `Frame` 时 `result->image` 已填好；`Pending` 表示这一帧还没回读到（不阻塞，下一拍
+     *         再试）；`Failed` 时调用方应改用软解（原因在 `result->error`）。
      * @note 回读是**非阻塞**的：staging 缓冲双缓冲，本拍提交拷贝、上一拍的拷贝用
      *       `D3D11_MAP_FLAG_DO_NOT_WAIT` 试读，没就绪就放弃这一帧。GPU 忙（或驱动降档）时
      *       表现为丢掉一帧，而不是把发布节奏一起拖垮（原地等 `Map()` 会让每拍越等越久）。
      */
-    ScalerStatus convert(const AVBufferRef* hardwareDevice, AVFrame* frame, const QSize& target,
-                         QImage* image, QString* error);
+    ScalerStatus convert(const ScaleRequest& request, ScaleResult* result);
 
     /// @brief 释放设备引用与视频处理器缓存，下一帧重新创建。
     void reset();

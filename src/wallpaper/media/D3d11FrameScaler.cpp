@@ -12,8 +12,10 @@
  * 当帧的解码纹理与数组切片）。
  *
  * @note
- * - `Map()` staging 纹理会阻塞到 GPU 完成 Blt + 拷贝，这是本路径唯一的同步点；回读的
- *   是目标尺寸的小帧，所以总代价远低于「回读 4K 再用 swscale」。
+ * - 回读是**双缓冲 + 非阻塞**的：本拍把缩放结果 `CopyResource` 进一块 staging 并 `Flush()`，
+ *   同一拍用 `D3D11_MAP_FLAG_DO_NOT_WAIT` 试读上一拍提交的那一块；没拷完就放弃这一帧
+ *   （`Pending`），发布循环不会被 GPU 拖住。同步取帧接口（`blocking`）才等这一次。
+ * - 回读的是目标尺寸的小帧，总代价远低于「回读 4K 再用 swscale」。
  * - 视频没有 alpha：正常输出 255；个别驱动给出 0 时在首帧探测到并补成不透明，
  *   否则启动台按预乘合成会得到全透明画面。
  */
@@ -51,6 +53,9 @@ constexpr UINT kStreamIndex = 0;
 
 /// 每像素字节数（BGRA8）。
 constexpr qint32 kBytesPerPixel = 4;
+
+/// 连续这么多拍都没读到回读缓冲时，退回一次阻塞读（避免画面冻住、队列越堆越长）。
+constexpr qint32 kMaxPendingStreak = 5;
 
 /// 输出纹理格式：与 `QImage::Format_ARGB32_Premultiplied` 的内存布局一致。
 constexpr DXGI_FORMAT kOutputFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -110,13 +115,14 @@ struct D3d11FrameScaler::Impl
     ComPtr<ID3D11VideoProcessorOutputView> outputView;  ///< 输出纹理的视图
     ComPtr<ID3D11Texture2D> stagingTextures[2];         ///< CPU 可读的回读缓冲（双缓冲）
     qint32 writeIndex{0};                               ///< 本拍把拷贝写进哪一块
-    qint32 readIndex{-1};  ///< 上一拍提交、本拍可试读的那一块（-1 表示还没有）
-    QSize sourceSize;      ///< 当前处理器的源尺寸
-    QSize targetSize;      ///< 当前处理器的目标尺寸
-    DXGI_FORMAT sourceFormat{DXGI_FORMAT_UNKNOWN};  ///< 当前处理器的源格式
-    bool bound{false};                              ///< 是否已取到设备接口
-    bool alphaChecked{false};                       ///< 是否已探测过输出 alpha
-    bool forceOpaqueAlpha{false};                   ///< 驱动输出 alpha 不是 255 时置位
+    qint32 readIndex{-1};                               ///< 上一拍提交、本拍可试读的那一块
+    qint32 pendingStreak{0};                            ///< 连续「没读到」的拍数（读到即清零）
+    QSize sourceSize;                                   ///< 当前处理器的源尺寸
+    QSize targetSize;                                   ///< 当前处理器的目标尺寸
+    DXGI_FORMAT sourceFormat{DXGI_FORMAT_UNKNOWN};      ///< 当前处理器的源格式
+    bool bound{false};                                  ///< 是否已取到设备接口
+    bool alphaChecked{false};                           ///< 是否已探测过输出 alpha
+    bool forceOpaqueAlpha{false};                       ///< 驱动输出 alpha 不是 255 时置位
 
     /**
      * @brief 从解码设备的硬件上下文取设备与视频处理器接口。
@@ -145,24 +151,21 @@ struct D3d11FrameScaler::Impl
      * @param frame `AV_PIX_FMT_D3D11` 帧。
      * @param target 输出尺寸。
      * @param image 输出图像。
+     * @param framesBehind `Frame` 时写入「这张图比当前帧旧几帧」。
      * @param error 失败原因，可为 nullptr。
      * @return 读到图像返回 `Frame`；拷贝还没完成返回 `Pending`；出错返回 `Failed`。
      */
-    ScalerStatus convertFrame(AVFrame* frame, const QSize& target, QImage* image, QString* error);
+    ScalerStatus convertFrame(const ScaleRequest& request, ScaleResult* result);
 
     /**
-     * @brief 把输出纹理拷到 staging 并回读成 QImage。
-     * @param image 输出图像。
-     * @param error 失败原因，可为 nullptr。
-     * @return 成功返回 true。
-     */
-    /**
-     * @brief 试读上一拍的拷贝（不阻塞）。
+     * @brief 把 staging 里的拷贝读成图像。
+     * @param staging 要读的回读缓冲（调用方保证它不属于「本拍刚提交」的那一块）。
+     * @param wait true 表示阻塞到 GPU 完成（同步取帧、以及连续丢帧兜底时使用）。
      * @param image 成功时写入图像。
-     * @param error 失败原因，可为 nullptr（`Pending` 不算失败）。
-     * @return 读到返回 `Frame`；还没就绪返回 `Pending`；出错返回 `Failed`。
+     * @param error 失败原因，可为 nullptr。
+     * @return 读到返回 `Frame`；`wait == false` 且还没拷完返回 `Pending`；出错返回 `Failed`。
      */
-    ScalerStatus tryReadBack(ID3D11Texture2D* staging, QImage* image, QString* error);
+    ScalerStatus readBack(ID3D11Texture2D* staging, bool wait, ScaleResult* result);
 
     /**
      * @brief 首帧探测输出 alpha，必要时补成不透明。
@@ -325,13 +328,14 @@ bool D3d11FrameScaler::Impl::ensureProcessor(const QSize& source, DXGI_FORMAT fo
     return true;
 }
 
-ScalerStatus D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& target,
-                                                  QImage* image, QString* error)
+ScalerStatus D3d11FrameScaler::Impl::convertFrame(const ScaleRequest& request, ScaleResult* result)
 {
+    AVFrame* frame = request.frame;
+    const QSize& target = request.target;
     auto* texture = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
     if (texture == nullptr)
     {
-        setError(error, QStringLiteral("硬解帧没有纹理"));
+        setError(&result->error, QStringLiteral("硬解帧没有纹理"));
         return ScalerStatus::Failed;
     }
     D3D11_TEXTURE2D_DESC textureDesc{};
@@ -347,7 +351,7 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& t
     const qint32 textureWidth = static_cast<qint32>(textureDesc.Width);
     const qint32 textureHeight = static_cast<qint32>(textureDesc.Height);
     const QSize source(qMin(visibleWidth, textureWidth), qMin(visibleHeight, textureHeight));
-    if (!ensureProcessor(source, textureDesc.Format, target, error))
+    if (!ensureProcessor(source, textureDesc.Format, target, &result->error))
     {
         return ScalerStatus::Failed;
     }
@@ -362,11 +366,11 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& t
     inputDesc.Texture2D.MipSlice = 0;
     inputDesc.Texture2D.ArraySlice = static_cast<UINT>(qMax(0, slice));
     ComPtr<ID3D11VideoProcessorInputView> inputView;
-    HRESULT result = videoDevice->CreateVideoProcessorInputView(
-        texture, enumerator.Get(), &inputDesc, inputView.GetAddressOf());
-    if (FAILED(result))
+    HRESULT hr = videoDevice->CreateVideoProcessorInputView(texture, enumerator.Get(), &inputDesc,
+                                                            inputView.GetAddressOf());
+    if (FAILED(hr))
     {
-        setError(error, QStringLiteral("创建输入视图失败：%1").arg(hresultText(result)));
+        setError(&result->error, QStringLiteral("创建输入视图失败：%1").arg(hresultText(hr)));
         return ScalerStatus::Failed;
     }
 
@@ -417,47 +421,88 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(AVFrame* frame, const QSize& t
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
     stream.pInputSurface = inputView.Get();
-    result = videoContext->VideoProcessorBlt(processor.Get(), outputView.Get(), 0, 1, &stream);
-    if (FAILED(result))
+    hr = videoContext->VideoProcessorBlt(processor.Get(), outputView.Get(), 0, 1, &stream);
+    if (FAILED(hr))
     {
-        setError(error, QStringLiteral("视频处理器缩放失败：%1").arg(hresultText(result)));
+        setError(&result->error, QStringLiteral("视频处理器缩放失败：%1").arg(hresultText(hr)));
         return ScalerStatus::Failed;
     }
 
-    // 本拍的缩放结果先拷进 staging（异步提交），再去试读上一拍提交的那一份：
-    // 读的永远是「已经拷完的缓冲」，所以 Map 不需要等 GPU
+    // 本拍的缩放结果先拷进 staging（异步提交），再去试读上一拍提交的那一份。
+    // 试读用 DO_NOT_WAIT：读到时返回上一拍的图（落后一帧），没读到就放弃这一拍
     const qint32 submitted = writeIndex;
     context->CopyResource(stagingTextures[submitted].Get(), outputTexture.Get());
     // 必须主动 Flush：Map(DO_NOT_WAIT) 不会像阻塞版 Map 那样把命令提交给 GPU，
     // 不刷的话拷贝一直留在驱动队列里，下一拍永远读到「还在画」，帧全被丢掉
     context->Flush();
-    // 下一拍写另一块；这一块留给下一拍读
+    // 下一拍写另一块；这一块留给之后的拍去读
     writeIndex = 1 - submitted;
     const qint32 readable = readIndex;
     readIndex = submitted;
+
+    // 同步取帧（一次要一帧的调用方）：直接等这一帧的图，语义与阻塞版一致，
+    // 不会引入「晚一拍」，也不会把同一次提交读两遍
+    if (request.blocking)
+    {
+        const ScalerStatus status = readBack(stagingTextures[submitted].Get(), true, result);
+        // 这份已经被消费：下一拍不要再去读它
+        readIndex = -1;
+        if (status == ScalerStatus::Frame)
+        {
+            pendingStreak = 0;
+            result->framesBehind = 0;
+        }
+        return status;
+    }
+
+    // 冷路径（刚建好处理器 / 刚换尺寸）：这一拍没有可读的旧拷贝
     if (readable < 0)
     {
-        // 第一拍没有可读的拷贝
         return ScalerStatus::Pending;
     }
-    return tryReadBack(stagingTextures[readable].Get(), image, error);
+
+    const ScalerStatus status = readBack(stagingTextures[readable].Get(), false, result);
+    if (status == ScalerStatus::Frame)
+    {
+        pendingStreak = 0;
+        // 读的是上一拍提交的拷贝：像素比当前这一帧旧一帧
+        result->framesBehind = 1;
+        return status;
+    }
+    if (status == ScalerStatus::Failed)
+    {
+        return status;
+    }
+    // 连续多拍都读不到（GPU 长时间完不成）：退回一次阻塞读，避免画面一直冻着
+    ++pendingStreak;
+    if (pendingStreak < kMaxPendingStreak)
+    {
+        return ScalerStatus::Pending;
+    }
+    qCWarning(lcD3d11Scaler) << "gpu readback stalled for" << pendingStreak
+                             << "frames, waiting once";
+    pendingStreak = 0;
+    const ScalerStatus blocking = readBack(stagingTextures[submitted].Get(), true, result);
+    if (blocking == ScalerStatus::Frame)
+    {
+        result->framesBehind = 0;
+    }
+    return blocking;
 }
 
-ScalerStatus D3d11FrameScaler::Impl::tryReadBack(ID3D11Texture2D* staging, QImage* image,
-                                                 QString* error)
+ScalerStatus D3d11FrameScaler::Impl::readBack(ID3D11Texture2D* staging, bool wait,
+                                              ScaleResult* result)
 {
-    // DO_NOT_WAIT：GPU 还没拷完就立刻返回，这一拍放弃（下一拍读新提交的那份）。
-    // 绝不在这里阻塞等待，否则回读一慢，整个发布节奏会被一起拖垮
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    const HRESULT result =
-        context->Map(staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
-    if (result == DXGI_ERROR_WAS_STILL_DRAWING)
+    const UINT flags = wait ? 0U : static_cast<UINT>(D3D11_MAP_FLAG_DO_NOT_WAIT);
+    const HRESULT hr = context->Map(staging, 0, D3D11_MAP_READ, flags, &mapped);
+    if (!wait && hr == DXGI_ERROR_WAS_STILL_DRAWING)
     {
         return ScalerStatus::Pending;
     }
-    if (FAILED(result))
+    if (FAILED(hr))
     {
-        setError(error, QStringLiteral("回读纹理失败：%1").arg(hresultText(result)));
+        setError(&result->error, QStringLiteral("回读纹理失败：%1").arg(hresultText(hr)));
         return ScalerStatus::Failed;
     }
     const qint32 width = targetSize.width();
@@ -469,7 +514,7 @@ ScalerStatus D3d11FrameScaler::Impl::tryReadBack(ID3D11Texture2D* staging, QImag
     if (output.isNull())
     {
         context->Unmap(staging, 0);
-        setError(error, QStringLiteral("分配输出图像失败"));
+        setError(&result->error, QStringLiteral("分配输出图像失败"));
         return ScalerStatus::Failed;
     }
     const auto* pixels = static_cast<const uchar*>(mapped.pData);
@@ -481,7 +526,7 @@ ScalerStatus D3d11FrameScaler::Impl::tryReadBack(ID3D11Texture2D* staging, QImag
     }
     context->Unmap(staging, 0);
     fixAlpha(&output);
-    *image = std::move(output);
+    result->image = std::move(output);
     return ScalerStatus::Frame;
 }
 
@@ -532,29 +577,31 @@ D3d11FrameScaler::D3d11FrameScaler() : m_impl(std::make_unique<Impl>())
 
 D3d11FrameScaler::~D3d11FrameScaler() = default;
 
-ScalerStatus D3d11FrameScaler::convert(const AVBufferRef* hardwareDevice, AVFrame* frame,
-                                       const QSize& target, QImage* image, QString* error)
+ScalerStatus D3d11FrameScaler::convert(const ScaleRequest& request, ScaleResult* result)
 {
-    if (image == nullptr)
-    {
-        setError(error, QStringLiteral("没有输出图像"));
-        return ScalerStatus::Failed;
-    }
-    if (!m_impl->bind(hardwareDevice, error))
+    if (result == nullptr)
     {
         return ScalerStatus::Failed;
     }
+    result->image = QImage();
+    result->framesBehind = 0;
+    result->error.clear();
+    if (!m_impl->bind(request.hardwareDevice, &result->error))
+    {
+        return ScalerStatus::Failed;
+    }
+    AVFrame* frame = request.frame;
     if (frame == nullptr || frame->format != AV_PIX_FMT_D3D11)
     {
-        setError(error, QStringLiteral("不是可缩放的硬解帧"));
+        setError(&result->error, QStringLiteral("不是可缩放的硬解帧"));
         return ScalerStatus::Failed;
     }
-    if (!isFrameSizeValid(target))
+    if (!isFrameSizeValid(request.target))
     {
-        setError(error, QStringLiteral("输出尺寸无效"));
+        setError(&result->error, QStringLiteral("输出尺寸无效"));
         return ScalerStatus::Failed;
     }
-    return m_impl->convertFrame(frame, target, image, error);
+    return m_impl->convertFrame(request, result);
 }
 
 void D3d11FrameScaler::reset()
