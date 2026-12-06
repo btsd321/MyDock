@@ -97,9 +97,12 @@ inline QString wallpaperMethodName(WallpaperMethod method)
         case WallpaperMethod::FrameReady:
             return QStringLiteral("wallpaper.frameReady");
         case WallpaperMethod::Error:
-        default:
             return QStringLiteral("wallpaper.error");
+        case WallpaperMethod::Count:
+            break;  // 哨兵不在线上使用
     }
+    // 没有 default 分支：漏写新枚举时 /W4 的 C4061 会把它变成编译错误
+    return QStringLiteral("wallpaper.error");
 }
 
 /**

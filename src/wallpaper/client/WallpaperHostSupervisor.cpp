@@ -7,7 +7,8 @@
  * - 把壁纸方法表、令牌变量与用户可见文本填进通用参数；
  * - 把命令入口转成线上请求；
  * - 把通用监督者的信号翻译成壁纸信号（就绪、首帧、帧就绪、错误、放弃、命令失败）。
- * 宿主事件的参数是不可信输入：字段类型不符的事件只记日志、不转发。
+ * 宿主事件的参数是不可信输入：必需字段类型不符的事件只记日志、不转发；
+ * `wallpaper.frameReady` 的序号只是提示（缺失 / 非法时按 0 转发），不影响取帧。
  */
 #include <QJsonValue>
 #include <QLoggingCategory>
@@ -188,7 +189,9 @@ void WallpaperHostSupervisor::onEvent(const QString& method, const QJsonObject& 
         if (rawSequence.isDouble())
         {
             const double value = rawSequence.toDouble();
-            if (std::isfinite(value) && value >= 0.0 && value <= kMaxExactJsonInteger)
+            // 与 readInteger() 一致：只接受整数值，不把 12.9 静默截断成 12
+            if (std::isfinite(value) && value >= 0.0 && value <= kMaxExactJsonInteger &&
+                std::floor(value) == value)
             {
                 sequence = static_cast<quint64>(value);
             }

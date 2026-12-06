@@ -28,6 +28,7 @@ private slots:
     void steadyCadence_doesNotAccumulateDrift();
     void workTime_isAbsorbedByNextWait();
     void behindMoreThanOneInterval_realigns();
+    void tickOverranOneInterval_realignsInsteadOfBursting();
     void wait_isNeverZero();
     void setMaxFps_clampsAndUpdatesInterval();
 };
@@ -82,6 +83,19 @@ void TestPublishPacer::behindMoreThanOneInterval_realigns()
     // 机器卡了 200ms 才完成这一拍：不应该连发好几拍去补，直接按整间隔重新起算
     const qint64 now = start + 200;
     const qint32 wait = pacer.waitAfter(now);
+    QCOMPARE(wait, pacer.intervalMs());
+    QCOMPARE(pacer.deadlineMs(), now + pacer.intervalMs());
+}
+
+void TestPublishPacer::tickOverranOneInterval_realignsInsteadOfBursting()
+{
+    PublishPacer pacer(30);
+    const qint64 start = 4000;
+    pacer.align(start);
+    // 这一拍在 start+33 触发，但处理花了 60ms（> 一个间隔）：下一拍已经错过
+    const qint64 now = start + 33 + 60;
+    const qint32 wait = pacer.waitAfter(now);
+    // 不能返回 1ms 连发补拍：重新对齐，等一个完整间隔
     QCOMPARE(wait, pacer.intervalMs());
     QCOMPARE(pacer.deadlineMs(), now + pacer.intervalMs());
 }

@@ -14,7 +14,9 @@
  * - `setPaused()`：暂停时停掉出帧定时器与播放时钟，恢复时接着播；
  * - `closeSource()`：释放解码器、渲染器与写端。
  *
- * 节拍：定时器间隔 = 1000 / maxFps。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
+ * 节拍：标称间隔 = 1000 / maxFps，出帧定时器是单次触发，每拍结束后由 `PublishPacer` 按绝对
+ * 截止时刻排下一拍（只等「截止时刻 − 现在」，单拍耗时被下一次等待吸收；越过截止时刻则重新
+ * 对齐，不连发补拍）。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
  * **只把该显示的那一帧**缩放 + 回读，因此每拍至多回读一次（本拍还没到下一帧的显示时间时
  * 一次都不回读）；60fps 素材在 30fps 输出下要跨两帧，被跨过的那帧只花解码的 0.2 ms。
  * 静态场景（`SceneRenderer::isAnimated()` 为 false）只出一帧，之后不再启动定时器。
@@ -182,8 +184,16 @@ private:
     /// @brief 当前播放时间（毫秒，暂停不计）。
     qint64 playedMs() const;
 
+    /// @brief 现在是否可以继续出帧（定时器该不该跑）。
+    /// @return 有来源、会持续出帧、未暂停且写端就绪时返回 true。
+    bool canTick() const;
+
     /// @brief 按当前状态启动或停止定时器。
     void updateTimer();
+
+    /// @brief 节拍器用的单调毫秒时刻（不受系统时间调整影响）。
+    /// @return 自本对象构造起经过的毫秒数。
+    qint64 pacerNowMs() const;
 
     /// @brief 一拍结束后按绝对截止时刻排下一拍（已停用或静态场景时为空操作）。
     void armNextTick();
@@ -214,6 +224,7 @@ private:
     bool m_paused{false};                            ///< 是否暂停
     bool m_firstFrameSent{false};                    ///< 是否已发过 firstFrame
     QElapsedTimer m_clock;                           ///< 播放时钟（暂停时不计）
+    QElapsedTimer m_pacerClock;                      ///< 发帧节拍的单调时钟
     qint64 m_playedBeforeMs{0};                      ///< 本次计时之前累计的播放毫秒数
     wallpaper::media::VideoPacing m_pacing;          ///< 视频解码位置与单拍推进决策
 };

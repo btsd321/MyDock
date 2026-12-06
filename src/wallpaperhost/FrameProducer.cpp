@@ -11,6 +11,8 @@
  * - 共享内存写端在 `openSource()` / `applySpec()` 时按 `SurfaceInfo` 打开，尺寸与代号
  *   由写端逐项核对，任何一项不符都上报 `surface_invalid`。
  */
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QTimer>
@@ -32,6 +34,8 @@ Q_STATIC_LOGGING_CATEGORY(lcFrameProducer, "mydock.wallpaper.host")
 FrameProducer::FrameProducer(QString cacheDir, QObject* parent)
     : QObject(parent), m_cacheDir(std::move(cacheDir))
 {
+    // 节拍用单调时钟：系统时间被校正（向前或向后跳）时定时器不该跟着跳
+    m_pacerClock.start();
     // 定时器以本对象为父：moveToThread 时一起进入工作线程。
     // 用单次触发而不是重复触发：每拍结束后按绝对截止时刻自己排下一拍，
     // 单拍内的耗时会被下一拍的等待吸收，发布间隔不会随负载漂移
@@ -307,29 +311,37 @@ qint64 FrameProducer::playedMs() const
     return m_playedBeforeMs + (m_clock.isValid() ? m_clock.elapsed() : 0);
 }
 
+bool FrameProducer::canTick() const
+{
+    return m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
+}
+
+qint64 FrameProducer::pacerNowMs() const
+{
+    return m_pacerClock.isValid() ? m_pacerClock.elapsed() : 0;
+}
+
 void FrameProducer::updateTimer()
 {
-    const bool run = m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
-    if (!run)
+    if (!canTick())
     {
         m_timer->stop();
         return;
     }
     // 节拍器跟着 spec 的帧率上限走；每次重新起表都从当前时刻对齐，避免上一次暂停的旧相位
     m_publishPacer.setMaxFps(m_spec.maxFps);
-    m_publishPacer.align(QDateTime::currentMSecsSinceEpoch());
+    m_publishPacer.align(pacerNowMs());
     m_timer->start(m_publishPacer.intervalMs());
 }
 
 void FrameProducer::armNextTick()
 {
-    const bool run = m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
-    if (!run)
+    if (!canTick())
     {
         // 本拍里来源已关闭 / 已暂停：不要再排下一拍
         return;
     }
-    m_timer->start(m_publishPacer.waitAfter(QDateTime::currentMSecsSinceEpoch()));
+    m_timer->start(m_publishPacer.waitAfter(pacerNowMs()));
 }
 
 std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)

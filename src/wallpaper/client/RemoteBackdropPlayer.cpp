@@ -250,6 +250,7 @@ void RemoteBackdropPlayer::updateSpec(const PlaybackSpec& spec)
     m_link->sendRequest(WallpaperMethod::UpdateSpec, params);
 }
 
+/// @copydoc BackdropPlayer::setFrameReadyCallback
 void RemoteBackdropPlayer::setFrameReadyCallback(FrameReadyCallback callback)
 {
     m_frameReadyCallback = std::move(callback);

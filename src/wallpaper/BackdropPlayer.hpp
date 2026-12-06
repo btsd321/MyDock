@@ -7,8 +7,9 @@
  * （视频 / 场景，经共享内存）。约定的调用节奏：
  * 1. `start(spec)`：开始准备第一帧，立即返回，不阻塞 GUI；
  * 2. **帧就绪通知**：动态来源（视频 / 场景）有新帧时调用 `setFrameReadyCallback()` 注入的
- *    回调，调用方在回调里 `takeFrame()` 并重绘 —— 这是「生产端通知、消费端取帧」，
- *    不靠固定周期轮询，因此不会出现两个定时器的相位碰撞；
+ *    回调。回调只是一次「叫醒」：调用方应当把取帧 + 重绘排到下一轮事件循环再做，不要在
+ *    回调栈里同步 `takeFrame()` —— 取帧可能判定播放器已失败并销毁它，那时正停在播放器
+ *    自己的 `std::function` 里（`BackdropPresenter` 就是这么做的）；
  * 3. `takeFrame()`：取比上次更新的帧，没有则 `nullopt`（回调可能是多余的唤醒，
  *    与 mpv 的 render update callback 语义一致）；
  * 4. `isAnimated()` 在拿到第一帧后才可信：false 表示只会出这一帧；
@@ -49,8 +50,8 @@ public:
      * @brief 注册「有新帧」回调（可选；不注册时调用方只能自己轮询）。
      * @param callback 回调；为空表示取消。
      * @note 回调可能在没有新帧时也被调用（与其他唤醒合并），`takeFrame()` 会如实返回 nullopt。
-     * @note 纯虚：每个实现都必须明确「是否支持帧就绪通知」。静帧播放器写成空函数即可；
-     *       漏写会让「事件驱动取帧」静默退化成兜底节奏，因此不提供默认实现。
+     * @note 纯虚而不是给默认空实现：动态实现一旦漏写 override 就会静默退化成兜底轮询，
+     *       纯虚能让这种遗漏在编译期暴露；没有持续出帧的播放器显式写一个空函数即可。
      */
     virtual void setFrameReadyCallback(FrameReadyCallback callback) = 0;
 

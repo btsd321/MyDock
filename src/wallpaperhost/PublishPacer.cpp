@@ -41,8 +41,9 @@ qint32 PublishPacer::waitAfter(qint64 nowMs)
 {
     const qint64 interval = intervalMs();
     const qint64 next = m_deadlineMs + interval;
-    // 落后超过一整拍（卡顿、休眠唤醒）：重新对齐，不连发补拍
-    if (next + interval <= nowMs)
+    // 已经越过下一个截止时刻（单拍耗时 ≥ 间隔，或机器卡顿 / 休眠唤醒）：
+    // 重新对齐到现在，不连发补拍
+    if (nowMs >= next)
     {
         m_deadlineMs = nowMs + interval;
         return static_cast<qint32>(interval);

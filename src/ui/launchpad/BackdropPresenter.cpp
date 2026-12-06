@@ -80,7 +80,9 @@ BackdropPresenter::BackdropPresenter(QObject* parent) : QObject(parent)
 {
     // 动态背景的帧由播放器的「帧就绪」回调送达；这个定时器只是兜底：
     // 事件丢失或宿主重启期间没有通知时，最迟 250ms 补取一次。
-    m_framePollTimer.setTimerType(Qt::PreciseTimer);
+    // 兜底间隔是几百毫秒，用粗粒度定时器即可：精确定时器会抬高系统定时器精度、
+    // 破坏定时器合并，白白增加唤醒与功耗
+    m_framePollTimer.setTimerType(Qt::CoarseTimer);
     m_framePollTimer.setInterval(kFrameFallbackPollMs);
     connect(&m_framePollTimer, &QTimer::timeout, this, &BackdropPresenter::pollFrame);
     m_probes = win::makeBackdropProbes();
@@ -243,26 +245,7 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
     }
     m_playerKey = key;
     // 帧就绪由播放器回调驱动：宿主每发布一帧就叫醒 dock 取帧，dock 不再按固定周期采样
-    m_player->setFrameReadyCallback(
-        [this]()
-        {
-            // 队列化取帧：不在播放器自己的回调栈里取帧 / 重绘 —— 取帧时若判定播放器失败会
-            // 销毁播放器，而此刻正停在它的 std::function 里；队列化顺带把同一批到达的多条
-            // 唤醒合并成一次
-            if (m_frameTakePending)
-            {
-                return;
-            }
-            m_frameTakePending = true;
-            QMetaObject::invokeMethod(
-                this,
-                [this]()
-                {
-                    m_frameTakePending = false;
-                    pollFrame();
-                },
-                Qt::QueuedConnection);
-        });
+    attachFrameReadyCallback();
     // 刚 start() 的播放器已经在出帧：这里只决定要不要开始兜底轮询，
     // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍
     if (m_callbacks.isVisible == nullptr || m_callbacks.isVisible())
@@ -276,9 +259,43 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
 void BackdropPresenter::stopDynamicBackdrop()
 {
     m_framePollTimer.stop();
+    m_frameTakePending = false;
     m_player.reset();
     m_playerKey.clear();
     m_backdropFrame = QImage();
+}
+
+void BackdropPresenter::attachFrameReadyCallback()
+{
+    if (m_player == nullptr)
+    {
+        return;
+    }
+    m_player->setFrameReadyCallback(
+        [this]()
+        {
+            // 队列化取帧：不在播放器自己的回调栈里取帧 / 重绘 —— 取帧时若判定播放器失败会
+            // 销毁播放器，而此刻正停在它的 std::function 里；队列化顺带把同一批到达的多条
+            // 唤醒合并成一次
+            if (m_frameTakePending)
+            {
+                return;
+            }
+            m_frameTakePending = true;
+            const bool queued = QMetaObject::invokeMethod(
+                this,
+                [this]()
+                {
+                    m_frameTakePending = false;
+                    pollFrame();
+                },
+                Qt::QueuedConnection);
+            if (!queued)
+            {
+                // 投递失败（接收者没有事件分发器）：立刻复位，别把后续通知一起吞掉
+                m_frameTakePending = false;
+            }
+        });
 }
 
 void BackdropPresenter::pollFrame()
@@ -365,14 +382,19 @@ void BackdropPresenter::startPlayback()
         return;
     }
     m_player->resume();
+    attachFrameReadyCallback();
     m_framePollTimer.start();
 }
 
 void BackdropPresenter::pausePlayback()
 {
     m_framePollTimer.stop();
+    // 连「帧就绪」回调一起摘掉：隐藏期间宿主可能还有几分之一秒的在途事件，
+    // 留着它会让 pollFrame 在不可见窗口上取帧 / 重绘
+    m_frameTakePending = false;
     if (m_player != nullptr)
     {
+        m_player->setFrameReadyCallback({});
         m_player->pause();
     }
 }

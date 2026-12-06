@@ -100,6 +100,9 @@ public:
      */
     void pollFrame();
 
+    /// @brief 把「帧就绪」回调挂到当前播放器上（暂停时摘掉，恢复时重挂）。
+    void attachFrameReadyCallback();
+
     /// @brief 窗口显示：恢复播放器并开始轮询。
     void startPlayback();
 

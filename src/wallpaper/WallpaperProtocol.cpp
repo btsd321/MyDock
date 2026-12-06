@@ -297,9 +297,8 @@ bool decodeSource(const QJsonObject& object, WallpaperSource* source, QString* e
 
 bool wallpaperMethodFromName(const QString& name, WallpaperMethod* method)
 {
-    // 逐个比对 wallpaperMethodName() 的结果：名字只在一处定义，不会两边各写一份。
-    // 上界用 Count 哨兵而不是最后一个具体方法：否则追加枚举时「反解」会静默漏掉新方法
-    // （曾经就漏过 wallpaper.frameReady，导致事件被当成 unknown event 丢弃）
+    // 逐个比对 wallpaperMethodName() 的结果：名字只在一处定义，不会两边各写一份；
+    // 上界取 Count 哨兵，追加枚举时反解自动覆盖到新方法
     constexpr qint32 kFirst = static_cast<qint32>(WallpaperMethod::Open);
     constexpr qint32 kLast = static_cast<qint32>(WallpaperMethod::Count) - 1;
     for (qint32 value = kFirst; value <= kLast; ++value)
