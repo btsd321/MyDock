@@ -1,6 +1,6 @@
 /**
  * @file   RunningWindows.cpp
- * @brief  可切换窗口的枚举与前置：EnumWindows 采集 + SetForegroundWindow。
+ * @brief  可切换窗口的枚举与前置：EnumWindows 采集 + 置前（含前台锁绕过）。
  *
  * @details
  * 这里的函数都是**无状态**的 Win32 封装（不依赖 QObject）：任何「点图标切到已有窗口」的
@@ -11,6 +11,7 @@
  * @note 只在本进程的 GUI 线程使用；窗口枚举本身与线程无关，但调用频率低、耗时毫秒级。
  */
 #include <QHash>
+#include <QLoggingCategory>
 #include <array>
 
 #include "core/RunningMatch.hpp"
@@ -32,6 +33,8 @@ namespace my_dock::win
 {
 namespace
 {
+Q_STATIC_LOGGING_CATEGORY(lcRunningWindows, "mydock.win.running")
+
 /// 窗口类名缓冲区长度（GetClassName 上限为 256）。
 constexpr qint32 kClassNameLength = 256;
 /// 窗口标题缓冲区长度：只用于展示，截断无害。
@@ -220,10 +223,13 @@ namespace
 {
 /**
  * @brief 用合成 ALT 键解除前台锁。
+ * @return 按键注入成功返回 true。
  * @note `SetForegroundWindow` 的文档写明「用户按下 ALT 键后系统会自动解锁前台锁定」，
- *       这个解锁对合成按键同样生效；这是非前台进程把别的应用切到前台的标准做法。
+ *       合成按键同样生效 —— 这是非前台进程把别的应用切到前台的标准做法。
+ * @warning 合成按键送到**当前前台窗口**：单独一次 ALT 在资源管理器 / 浏览器里就是菜单激活键；
+ *          若用户正按住 ALT，强制抬起会让修饰键状态错位。因此只在需要置前时才调用。
  */
-void unlockForeground()
+bool unlockForeground()
 {
     INPUT inputs[2] = {};
     inputs[0].type = INPUT_KEYBOARD;
@@ -231,53 +237,67 @@ void unlockForeground()
     inputs[1].type = INPUT_KEYBOARD;
     inputs[1].ki.wVk = VK_MENU;
     inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    ::SendInput(2, inputs, sizeof(INPUT));
+    return ::SendInput(2, inputs, sizeof(INPUT)) == 2;
 }
 
 /**
- * @brief 把窗口切到前台，被前台锁拒绝时逐级绕过。
- * @param hwnd 目标窗口。
- * @return 目标窗口已成为前台窗口返回 true。
- * @note 前台锁的规则是「只有处于前台的进程才能置前」。dock 是非激活窗口，点它的图标
- *       不会让 dock 变成前台进程，因此直接调用 `SetForegroundWindow` 会被拒绝 ——
- *       这不是「窗口不可激活」，而是权限问题，必须显式绕过。
+ * @brief 把窗口弄到最前面；被前台锁拒绝时逐级绕过。
+ * @param hwnd 目标窗口（调用方保证句柄有效，且不是最小化状态）。
+ * @param foreground 成功时写入「是否真的拿到了前台焦点」；可为 nullptr。
+ * @return 已拿到前台焦点，或用置顶翻转把窗口提到最前返回 true；完全失败返回 false。
+ * @note 前台锁只允许**当前处于前台**的进程调用 `SetForegroundWindow`。dock 是非激活窗口，
+ *       点它的图标不会让 dock 成为前台进程，因此直接调用会被拒 —— 这是权限问题，需要绕过。
+ * @note 这里刻意不用 `BringWindowToTop` / `AttachThreadInput`：前者向目标线程同步发消息，
+ *       遇到卡死的目标会把 dock 的 GUI 线程一起挂住；后者挂到**目标**线程并不能解除前台锁
+ *       （锁跟随的是前台输入队列，不是目标线程）。
  */
-bool bringToForeground(HWND hwnd)
+bool bringToForeground(HWND hwnd, bool* foreground)
 {
+    // 先直接试：dock 恰好在前台时这一级就够
     if (SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
     {
+        if (foreground != nullptr)
+        {
+            *foreground = true;
+        }
         return true;
     }
 
-    // 绕过一：合成一次 ALT 键解锁后再试
-    unlockForeground();
-    if (SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
+    // 绕过一：合成 ALT 解锁后再试
+    if (unlockForeground() && SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
     {
+        if (foreground != nullptr)
+        {
+            *foreground = true;
+        }
         return true;
     }
 
-    // 绕过二：把本线程的输入队列挂到目标窗口线程上，让系统按「代其置前」处理
-    const DWORD targetThread = GetWindowThreadProcessId(hwnd, nullptr);
-    const DWORD selfThread = GetCurrentThreadId();
-    const bool attached = targetThread != 0 && targetThread != selfThread &&
-                          AttachThreadInput(selfThread, targetThread, TRUE) != 0;
-    BringWindowToTop(hwnd);
-    const bool active = SetActiveWindow(hwnd) != nullptr;
-    const bool foreground = SetForegroundWindow(hwnd) != 0;
-    if (attached)
+    // 绕过二：用异步的 z-order 调整把窗口提到最前。SWP_ASYNCWINDOWPOS 把请求投递给窗口
+    // 所属线程后立即返回，目标卡死也不会阻塞 dock 的 GUI 线程
+    const LONG_PTR exStyle = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    const bool wasTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+    bool raised = false;
+    if (wasTopmost)
     {
-        AttachThreadInput(selfThread, targetThread, FALSE);
+        // 本来就是置顶窗口：只把它调到置顶组最前，不动它的 TOPMOST 状态
+        raised = ::SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0;
     }
-    if (active && foreground && GetForegroundWindow() == hwnd)
+    else
     {
-        return true;
+        // 先置顶再取消置顶：在置顶组里排到最前，再在普通窗口里排到最前
+        raised = ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0 &&
+                 ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0;
     }
-
-    // 绕过三：先置顶再取消置顶，让窗口出现在最前面。这一级不强求拿到焦点，
-    // 目标是「用户点了图标就能看到那个窗口」，而不是抢输入焦点
-    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-    return GetForegroundWindow() == hwnd || (IsWindowVisible(hwnd) != 0);
+    if (foreground != nullptr)
+    {
+        // 这一级只保证「在最前面」，不保证拿到焦点
+        *foreground = GetForegroundWindow() == hwnd;
+    }
+    return raised;
 }
 }  // namespace
 
@@ -312,23 +332,25 @@ bool activateWindow(quintptr handle, QString* error)
         ShowWindowAsync(hwnd, SW_RESTORE);
     }
 
-    // 判据要按「窗口当时是否最小化」分开：
-    // - 已投递 SW_RESTORE 的窗口：恢复请求本身就会激活它，而置前在异步恢复生效前可能
-    //   被拒；这里返回 true，避免「窗口其实恢复了、日志却报失败」。投递成功不等于目标
-    //   一定处理（卡死的进程不会恢复），这种极限情况无法在 GUI 线程等待，交给调用方按
-    //   界面现象判断。
-    // - 普通窗口：真的切到前台才算成功；被前台锁拒绝时按上面的顺序逐级绕过。
-    if (bringToForeground(hwnd))
-    {
-        return true;
-    }
+    // 最小化窗口只投递恢复请求，不做置前升级：恢复请求本身就会激活窗口，而升级用的合成
+    // 按键 / 置顶翻转会把「可能已经卡死」的目标一起卷进同步交互
     if (wasIconic)
     {
         return true;
     }
+
+    bool foreground = false;
+    if (bringToForeground(hwnd, &foreground))
+    {
+        if (!foreground)
+        {
+            qCDebug(lcRunningWindows) << "window raised without foreground" << handle;
+        }
+        return true;
+    }
     if (error != nullptr)
     {
-        *error = QStringLiteral("SetForegroundWindow 被系统拒绝（前台窗口锁定或窗口不可见）");
+        *error = QStringLiteral("置前失败（前台锁拒绝且置顶也被系统拒绝）");
     }
     return false;
 }
