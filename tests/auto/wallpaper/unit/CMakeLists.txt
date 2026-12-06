@@ -64,6 +64,8 @@ mydock_add_test(
     NAME    publishpacer
     SOURCES tst_publishpacer.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/PublishPacer.cpp
+    # PublishPacer 用 wallpaper::refreshPeriodsFor() 判「整数个刷新周期」，与 dock 侧同一份逻辑
+    LIBS    my_dock_wallpaper_client
     TESTLIB OFF
     LABELS  unit
 )

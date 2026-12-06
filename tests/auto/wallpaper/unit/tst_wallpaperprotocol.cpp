@@ -34,6 +34,7 @@ private slots:
     void spec_roundTrips();
     void spec_optionalFieldsDefaultAndClamp();
     void spec_invalidInputRejected();
+    void spec_displayRefreshHzOptionalAndTolerant();
     void surface_roundTrips();
     void surface_invalidInputRejected();
 };
@@ -281,6 +282,38 @@ void WallpaperProtocolTest::spec_optionalFieldsDefaultAndClamp()
     QCOMPARE(decoded.blur, 0);
     QCOMPARE(decoded.maxFps, kMaxBackdropFps);
     QVERIFY(decoded.logicalSize.width() > 0);
+}
+
+void WallpaperProtocolTest::spec_displayRefreshHzOptionalAndTolerant()
+{
+    // 缺失 → 未知（0）
+    PlaybackSpec decoded;
+    QString error;
+    PlaybackSpec base;
+    base.logicalSize = QSize(2560, 1440);
+    base.devicePixelRatio = 1.5;
+    base.maxFps = 30;
+    QJsonObject object = encodePlaybackSpec(base);
+    object.remove(QStringLiteral("displayRefreshHz"));
+    QVERIFY2(decodePlaybackSpec(object, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.displayRefreshHz, 0.0);
+
+    // 正常值往返
+    PlaybackSpec withRefresh = base;
+    withRefresh.displayRefreshHz = 119.88;
+    QVERIFY2(decodePlaybackSpec(encodePlaybackSpec(withRefresh), &decoded, &error),
+             qPrintable(error));
+    QCOMPARE(decoded.displayRefreshHz, 119.88);
+
+    // 类型不符 / 非正 / 超范围：按「未知」处理，不致命（它只是性能提示）
+    for (const QJsonValue& bad :
+         {QJsonValue(QStringLiteral("120")), QJsonValue(0.0), QJsonValue(-60.0), QJsonValue(1.0e9)})
+    {
+        QJsonObject tolerant = encodePlaybackSpec(withRefresh);
+        tolerant.insert(QStringLiteral("displayRefreshHz"), bad);
+        QVERIFY2(decodePlaybackSpec(tolerant, &decoded, &error), qPrintable(error));
+        QCOMPARE(decoded.displayRefreshHz, 0.0);
+    }
 }
 
 void WallpaperProtocolTest::spec_invalidInputRejected()

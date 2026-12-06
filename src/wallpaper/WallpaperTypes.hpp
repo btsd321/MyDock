@@ -9,7 +9,8 @@
  * - `WallpaperDescriptor` 再带上来源出处（自定义 / Wallpaper Engine / 系统）与显示器键，
  *   出处只用于日志与回退决策，不影响解码；
  * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限、渲染后端偏好，
- *   以及壁纸音轨的开关与音量。实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock
+ *   显示器刷新率 `displayRefreshHz`（性能提示，0
+ * 表示未知）、以及壁纸音轨的开关与音量。实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock
  *   分配共享内存与辅助进程渲染用同一个函数，两边不会各算一份。
  *
  * @note
@@ -48,7 +49,7 @@ inline constexpr qint32 kMaxBackdropAudioVolume = 100;
 /// 模糊强度 100 时的降采样倍数，与 `win::renderWallpaper()` 的 kMaxBlurFactor 一致。
 inline constexpr qreal kMaxBackdropBlurFactor = 16.0;
 
-/// 显示器刷新率上限（Hz）：超过就按「未知」处理，防止异常值把发布节拍算成 0 微秒。
+/// 显示器刷新率上限（Hz）：超过就按「未知」处理，用于拒绝不可信/异常输入。
 inline constexpr qreal kMaxDisplayRefreshHz = 1000.0;
 
 /// 单帧允许的最大像素数（8K）：超出即拒绝，防止配置或线上数据把共享内存撑爆。

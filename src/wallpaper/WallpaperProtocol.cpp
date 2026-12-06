@@ -7,7 +7,8 @@
  * - 描述符：`kind`（image / video / scene）、`path`（image / video）、
  *   `projectDir` / `pkgPath` / `weAssetsDir`（scene）、`origin`（custom / wallpaper_engine /
  *   system）、`monitor`；
- * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、`backend`、
+ * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、
+ *   `displayRefreshHz`（显示器刷新率，可选性能提示）、`backend`、
  *   `audio`（是否播放壁纸音轨）、`volume`（音轨音量 0–100）；
  * - 共享内存：`mapping`、`generation`、`width` / `height`（帧像素尺寸）。
  *
@@ -469,16 +470,13 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
     decoded.maxFps = static_cast<qint32>(maxFps);
     decoded.audioVolume = static_cast<qint32>(audioVolume);
 
-    // 刷新率：可选、可缺省（旧 dock 不发这个字段）；非法或超范围按「未知」处理
+    // 刷新率：可选、可缺省（旧 dock 不发这个字段）。类型不符、非法或超范围一律按「未知」
+    // 处理 —— 它只是性能提示，不值得让整条 updateSpec 失败并把播放打成致命错误
     const QJsonValue refreshValue = object.value(kKeyDisplayRefreshHz);
-    if (!refreshValue.isUndefined())
+    if (refreshValue.isDouble())
     {
-        if (!refreshValue.isDouble())
-        {
-            return fail(error, QStringLiteral("字段 %1 不是数字").arg(kKeyDisplayRefreshHz));
-        }
         const qreal refreshHz = refreshValue.toDouble();
-        if (std::isfinite(refreshHz) && refreshHz > 0.0 && refreshHz <= kMaxDisplayRefreshHz)
+        if (std::isfinite(refreshHz) && refreshHz > 1.0 && refreshHz <= kMaxDisplayRefreshHz)
         {
             decoded.displayRefreshHz = refreshHz;
         }

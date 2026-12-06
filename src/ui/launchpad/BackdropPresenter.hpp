@@ -78,10 +78,10 @@ public:
     void setPlayerFactory(PlayerFactory factory);
 
     /**
-     * @brief 设置动态背景帧率上限（只影响下发给宿主的 spec）。
+     * @brief 设置动态背景帧率上限。
      * @param maxFps 帧率上限；会被夹到 1 以上。
-     * @note dock 不再按帧率轮询共享内存：取帧由宿主的「帧就绪」事件驱动，
-     *       兜底轮询间隔与帧率无关。
+     * @note 帧率随 spec 下发给宿主，同时重算 dock 侧的呈现节拍（每 N 个刷新周期换一帧）；
+     *       取帧本身由宿主的「帧就绪」事件驱动。
      */
     void setMaxFps(qint32 maxFps);
 
@@ -108,7 +108,7 @@ public:
     /// @brief 一次桌面合成完成：按「每 N 个刷新周期换一帧」的节拍重绘。
     void onCompositionTick();
 
-    /// @brief 合成节拍不可用：退回「收到新帧就重绘」的原行为。
+    /// @brief 合成节拍不可用：改为「收到新帧就重绘 + 250ms 兜底轮询」。
     void onCompositionUnavailable();
 
     /// @brief 按当前刷新率与帧率决定是否启用合成节拍（播放器可能晚于窗口创建）。

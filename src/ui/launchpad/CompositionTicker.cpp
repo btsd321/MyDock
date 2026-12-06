@@ -35,6 +35,12 @@ public:
         setObjectName(QStringLiteral("launchpad-vsync"));
     }
 
+    /// @brief 启动前先把运行标志置位（避免 start()/stop() 竞争时被 run() 重新武装）。
+    void requestStart()
+    {
+        m_running.store(true);
+    }
+
     /// @brief 请求停止：`DwmFlush()` 最多再等一次合成就返回。
     void requestStop()
     {
@@ -48,10 +54,18 @@ public:
     }
 
 protected:
+    /**
+     * @brief 节拍循环：每次 `DwmFlush()` 返回后计数，每 N 次合成通知一次 GUI 线程。
+     * @note 运行标志由 `requestStart()` 在 `QThread::start()` 之前置位，这里不再重复置位 ——
+     *       否则「start 之后立刻 stop」会被 run() 覆盖成继续运行。
+     * @note `DwmFlush()` 在合成未真正驱动时可能立即返回：连续多次「快得离谱」就判定节拍不可用。
+     */
     void run() override
     {
-        m_running.store(true);
         qint32 boundary = 0;
+        qint32 fastReturns = 0;
+        QElapsedTimer clock;
+        clock.start();
         while (m_running.load())
         {
             const HRESULT hr = ::DwmFlush();
@@ -61,6 +75,22 @@ protected:
                     << "DwmFlush failed, falling back to timer pacing:" << static_cast<qint64>(hr);
                 emit m_owner->failed();
                 break;
+            }
+            // 连续 16 次都不到 1ms 就认为合成没在推进（远程会话 / 合成被禁用）：
+            // 否则这个循环会变成满核空转，并往 GUI 线程灌 tick
+            if (clock.restart() < 1)
+            {
+                if (++fastReturns > 16)
+                {
+                    qCWarning(lcTicker)
+                        << "DwmFlush returns immediately, composition is not driven";
+                    emit m_owner->failed();
+                    break;
+                }
+            }
+            else
+            {
+                fastReturns = 0;
             }
             ++boundary;
             if ((boundary % m_periods.load()) == 0)
@@ -80,6 +110,7 @@ CompositionTicker::CompositionTicker(QObject* parent) : QObject(parent)
 {
 }
 
+/// @brief 析构：先 join 节拍线程，避免销毁仍在运行的 QThread。
 CompositionTicker::~CompositionTicker()
 {
     stop();
@@ -96,6 +127,7 @@ void CompositionTicker::start(qint32 periodsPerTick)
     {
         return;
     }
+    m_worker->requestStart();
     m_worker->start();
 }
 
@@ -106,9 +138,14 @@ void CompositionTicker::stop()
         return;
     }
     m_worker->requestStop();
-    if (!m_worker->wait(1000))
+    // 必须 join：QThread 在仍运行时被析构会让进程直接 abort，而且它还会继续往半析构的
+    // 宿主发信号。DwmFlush 正常情况下最多再等一次合成；真的卡住（显示模式切换等）时
+    // 退化为强制终止，保证析构安全。
+    if (!m_worker->wait(3000))
     {
-        qCWarning(lcTicker) << "vsync thread did not stop in time";
+        qCWarning(lcTicker) << "vsync thread did not stop in 3s, terminating";
+        m_worker->terminate();
+        m_worker->wait(1000);
     }
 }
 

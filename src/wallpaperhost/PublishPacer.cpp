@@ -4,17 +4,11 @@
  */
 #include <QtMath>
 
+#include "wallpaper/BackdropFrameRate.hpp"
 #include "wallpaperhost/PublishPacer.hpp"
 
 namespace my_dock::wallpaperhost
 {
-namespace
-{
-/// 判定「刷新率与帧率成整数比」的容差（单位：刷新周期）：驱动上报常带小数
-/// （59.94 / 119.88），取 1% 个周期既能接纳它们，又能挡住几十帧就错开一拍的组合。
-constexpr qreal kPeriodsEpsilon = 0.01;
-}  // namespace
-
 PublishPacer::PublishPacer(qint32 maxFps)
 {
     setMaxFps(maxFps);
@@ -42,22 +36,14 @@ qreal PublishPacer::displayRefreshHz() const
 
 qint64 PublishPacer::intervalUs() const
 {
-    // 刷新率已知且成整数比：每帧占「整数个刷新周期」，这样上屏时长恒定
-    if (m_refreshHz > 1.0)
+    // 刷新率已知且成整数比：每帧占「整数个刷新周期」，上屏时长才恒定。
+    // 周期数用 dock 侧同一份判定（wallpaper::refreshPeriodsFor），两端不会各自调参漂移
+    const qint32 periods = wallpaper::refreshPeriodsFor(m_maxFps, m_refreshHz);
+    if (periods > 0)
     {
-        const qreal periods = m_refreshHz / static_cast<qreal>(m_maxFps);
-        const qreal rounded = qRound(periods);
-        if (rounded >= 1.0 && qAbs(periods - rounded) <= kPeriodsEpsilon)
-        {
-            return qMax<qint64>(1, qRound64(1000000.0 * rounded / m_refreshHz));
-        }
+        return qMax<qint64>(1, qRound64(1000000.0 * periods / m_refreshHz));
     }
     return qMax<qint64>(1, qRound64(1000000.0 / static_cast<qreal>(m_maxFps)));
-}
-
-qint32 PublishPacer::intervalMs() const
-{
-    return static_cast<qint32>(qMax<qint64>(1, (intervalUs() + 500) / 1000));
 }
 
 void PublishPacer::align(qint64 nowUs)

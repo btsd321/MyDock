@@ -324,7 +324,8 @@ bool FrameProducer::canTick() const
 
 qint64 FrameProducer::pacerNowUs() const
 {
-    // 用纳秒计时换算成微秒：毫秒截断会让每拍系统性偏快约 0.5ms（32.5ms 而非 33.33ms）
+    // 用纳秒计时换算成微秒：毫秒精度下 `waitAfter` 只能拿到截断值，节拍会落在 33ms 而不是
+    // 4 个刷新周期的 33.333ms（实测帧间距 32.44ms），累积起来就是 vsync 相位漂移
     return m_pacerClock.isValid() ? m_pacerClock.nsecsElapsed() / 1000 : 0;
 }
 

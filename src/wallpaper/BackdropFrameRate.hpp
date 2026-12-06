@@ -11,7 +11,8 @@
  * 本模块只做这层算术：给定「用户设的帧率上限」和「显示器刷新率」，挑一个不超过上限、
  * 且能整除刷新率的帧率（120Hz 下 30/40/60 都是合法值，144Hz 下 24/36/48）。
  *
- * @note 只依赖 QtCore；`refreshHz <= 0`（查询不到刷新率）时原样返回上限。
+ * @note 只依赖 QtCore；`refreshHz` 非有限值、`<= 1` 或超过 `kMaxDisplayRefreshHz` 时
+ *       视为「没有刷新率信息」，原样返回上限。
  */
 #pragma once
 
@@ -25,7 +26,7 @@ inline constexpr qint32 kMinBackdropFps = 15;
 /**
  * @brief 选一个「不超过上限、且整除刷新率」的帧率。
  * @param maxFps 用户设的帧率上限（会被钳制到至少 1）。
- * @param refreshHz 显示器刷新率（Hz）；查询不到时传 0 或负值。
+ * @param refreshHz 显示器刷新率（Hz）；查询不到时传 0（或任何 <= 1 的值）。
  * @return 选定帧率；找不到合法值时返回 `maxFps`（保持旧行为）。
  * @note 优先取最接近上限的那个；若最接近的低于 `kMinBackdropFps`，则退而取上限本身
  *       （宁可轻微不整除，也不把画面降到看不下去的低帧率）。

@@ -3,8 +3,10 @@
  * @brief  BackdropFrameRate 的实现：刷新率整数分之一的帧率选择。
  */
 #include <QtMath>
+#include <cmath>
 
 #include "wallpaper/BackdropFrameRate.hpp"
+#include "wallpaper/WallpaperTypes.hpp"
 
 namespace my_dock::wallpaper
 {
@@ -18,7 +20,8 @@ constexpr qreal kPeriodsEpsilon = 0.01;
 qint32 chooseBackdropFps(qint32 maxFps, qreal refreshHz)
 {
     const qint32 limit = qMax<qint32>(1, maxFps);
-    if (!(refreshHz > 1.0))
+    // 未知（<= 1）与非有限值都按「没有刷新率信息」处理，避免把 inf 转成 int
+    if (!std::isfinite(refreshHz) || !(refreshHz > 1.0) || refreshHz > kMaxDisplayRefreshHz)
     {
         return limit;
     }
@@ -35,7 +38,8 @@ qint32 chooseBackdropFps(qint32 maxFps, qreal refreshHz)
             continue;
         }
         const qint32 fps = qRound(candidate);
-        if (fps < 1)
+        // 取整后仍不能超过用户上限（例如 limit=100、refresh=100.5 时不得返回 101）
+        if (fps < 1 || fps > limit)
         {
             continue;
         }
@@ -62,7 +66,7 @@ qint32 chooseBackdropFps(qint32 maxFps, qreal refreshHz)
 
 qint32 refreshPeriodsFor(qint32 fps, qreal refreshHz)
 {
-    if (!(refreshHz > 1.0) || fps <= 0)
+    if (!std::isfinite(refreshHz) || !(refreshHz > 1.0) || fps <= 0)
     {
         return 0;
     }

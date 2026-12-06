@@ -237,7 +237,22 @@ bool unlockForeground()
     inputs[1].type = INPUT_KEYBOARD;
     inputs[1].ki.wVk = VK_MENU;
     inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    return ::SendInput(2, inputs, sizeof(INPUT)) == 2;
+    const UINT sent = ::SendInput(2, inputs, sizeof(INPUT));
+    if (sent == 2)
+    {
+        return true;
+    }
+    if (sent == 1)
+    {
+        // 只进了 KEYDOWN：必须补一次 KEYUP，否则系统认为 ALT 一直按着，
+        // 之后用户每次按键都会变成 ALT 组合键
+        INPUT release{};
+        release.type = INPUT_KEYBOARD;
+        release.ki.wVk = VK_MENU;
+        release.ki.dwFlags = KEYEVENTF_KEYUP;
+        ::SendInput(1, &release, sizeof(INPUT));
+    }
+    return false;
 }
 
 /**
@@ -253,8 +268,9 @@ bool unlockForeground()
  */
 bool bringToForeground(HWND hwnd, bool* foreground)
 {
-    // 先直接试：dock 恰好在前台时这一级就够
-    if (SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
+    // 先直接试：dock 恰好在前台时这一级就够。SetForegroundWindow 成功即代表已置前，
+    // 目标若在激活过程中把焦点交给自己的另一个窗口（对话框 / 启动画面），句柄比对会误判失败
+    if (SetForegroundWindow(hwnd) != 0)
     {
         if (foreground != nullptr)
         {
@@ -275,8 +291,15 @@ bool bringToForeground(HWND hwnd, bool* foreground)
 
     // 绕过二：用异步的 z-order 调整把窗口提到最前。SWP_ASYNCWINDOWPOS 把请求投递给窗口
     // 所属线程后立即返回，目标卡死也不会阻塞 dock 的 GUI 线程
+    if (IsWindowVisible(hwnd) == 0)
+    {
+        // 快照之后窗口被隐藏了（残留缩略图 / 菜单项）：这时候翻 z-order 什么也看不到
+        return false;
+    }
+    ::SetLastError(0);
     const LONG_PTR exStyle = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    const bool wasTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+    const bool styleKnown = exStyle != 0 || ::GetLastError() == 0;
+    const bool wasTopmost = styleKnown && (exStyle & WS_EX_TOPMOST) != 0;
     bool raised = false;
     if (wasTopmost)
     {
@@ -287,15 +310,21 @@ bool bringToForeground(HWND hwnd, bool* foreground)
     else
     {
         // 先置顶再取消置顶：在置顶组里排到最前，再在普通窗口里排到最前
-        raised = ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0 &&
-                 ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-                                SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0;
+        const bool pinned = ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                           SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0;
+        raised = pinned && ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                          SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS) != 0;
+        if (pinned && !raised)
+        {
+            // 第二段没投递成功：把窗口从置顶组里放回去，不能让第三方窗口被永久钉在最上层
+            ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
+        }
     }
     if (foreground != nullptr)
     {
-        // 这一级只保证「在最前面」，不保证拿到焦点
-        *foreground = GetForegroundWindow() == hwnd;
+        // 异步请求刚投递，此刻读前台窗口读到的是旧值：只能报告「是否已尽力置前」
+        *foreground = raised && GetForegroundWindow() == hwnd;
     }
     return raised;
 }
@@ -321,22 +350,26 @@ bool activateWindow(quintptr handle, QString* error)
         return false;
     }
 
-    // 最小化时先恢复再置前：对已最小化的窗口直接 SetForegroundWindow 只会让任务栏
-    // 闪一下，窗口仍旧缩在任务栏里。
+    // 最小化时只投递恢复请求、不再升级：恢复请求本身会激活窗口，而对最小化窗口直接
+    // SetForegroundWindow 只会让任务栏闪一下。
     // 用 ShowWindowAsync 而不是 ShowWindow：同步版要等目标进程处理完消息才返回，
     // 用户想切过去的往往正是「未响应」的应用，dock 主线程会被一起冻住。
-    // 返回值只表示「请求是否投递成功」，不代表窗口已经恢复，因此不拿它判错
     const bool wasIconic = IsIconic(hwnd) != 0;
+    bool restorePosted = true;
     if (wasIconic)
     {
-        ShowWindowAsync(hwnd, SW_RESTORE);
+        restorePosted = ShowWindowAsync(hwnd, SW_RESTORE) != 0;
     }
 
     // 最小化窗口只投递恢复请求，不做置前升级：恢复请求本身就会激活窗口，而升级用的合成
     // 按键 / 置顶翻转会把「可能已经卡死」的目标一起卷进同步交互
     if (wasIconic)
     {
-        return true;
+        if (!restorePosted && error != nullptr)
+        {
+            *error = QStringLiteral("恢复请求投递失败（窗口可能已销毁或不在当前桌面）");
+        }
+        return restorePosted;
     }
 
     bool foreground = false;
@@ -344,7 +377,8 @@ bool activateWindow(quintptr handle, QString* error)
     {
         if (!foreground)
         {
-            qCDebug(lcRunningWindows) << "window raised without foreground" << handle;
+            // 用户看到窗口在前面，但键盘焦点可能还在原窗口：这条要能在 release 日志里看到
+            qCWarning(lcRunningWindows) << "window raised without foreground focus" << handle;
         }
         return true;
     }

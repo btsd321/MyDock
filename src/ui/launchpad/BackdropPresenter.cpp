@@ -125,7 +125,10 @@ void BackdropPresenter::setMaxFps(qint32 maxFps)
         return;
     }
     m_maxFps = clamped;
-    // 帧率只随 spec 下发给宿主，dock 侧不按它轮询。这里必须有设置回调才算得出完整 spec，
+    // 帧率变了，dock 侧的呈现节拍（每 N 个刷新周期换一帧）也要跟着重算，
+    // 否则宿主按新帧率发布、dock 还按旧周期重绘
+    syncVsyncPacing();
+    // 帧率随 spec 下发给宿主。这里必须有设置回调才算得出完整 spec，
     // 否则会用默认值把宿主当前的参数覆盖掉；没有回调时只记录、不下发
     if (m_player != nullptr && m_callbacks.settings != nullptr)
     {
@@ -256,8 +259,9 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
     // 播放器晚于窗口创建时，合成节拍要在这里补上（窗口 show 时它还是空的）
     syncVsyncPacing();
     // 刚 start() 的播放器已经在出帧：这里只决定要不要开始兜底轮询，
-    // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍
-    if (m_callbacks.isVisible == nullptr || m_callbacks.isVisible())
+    // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍。
+    // vsync 节拍在跑时绝不能起兜底轮询：它会在任意相位补一次重绘，把帧时长打乱
+    if (m_refreshPeriods <= 0 && (m_callbacks.isVisible == nullptr || m_callbacks.isVisible()))
     {
         m_framePollTimer.start();
     }
@@ -408,9 +412,14 @@ void BackdropPresenter::onCompositionTick()
 
 void BackdropPresenter::onCompositionUnavailable()
 {
-    qCInfo(lcBackdrop) << "vsync pacing unavailable, falling back to per-frame repaint";
+    qCInfo(lcBackdrop) << "vsync pacing unavailable, falling back to frame-ready repaint";
     m_refreshPeriods = 0;
     m_compositionTicker.stop();
+    // 回退路径靠 frameReady 重绘，兜底轮询必须一起回来（否则丢一次唤醒就冻住一帧）
+    if (m_player != nullptr && (m_callbacks.isVisible == nullptr || m_callbacks.isVisible()))
+    {
+        m_framePollTimer.start();
+    }
 }
 
 void BackdropPresenter::syncVsyncPacing()
@@ -423,7 +432,7 @@ void BackdropPresenter::syncVsyncPacing()
     constexpr bool kVsyncPacingAvailable = true;
 #endif  // MYDOCK_TESTING
 
-    // 按刷新率决定是否启用合成节拍；拿不到刷新率就保持原来的「收到就画」
+    // 按刷新率决定是否启用合成节拍；刷新率未知时不启节拍，重绘由 frameReady + 兜底轮询驱动
     const qreal refreshHz =
         kVsyncPacingAvailable && m_callbacks.refreshHz != nullptr ? m_callbacks.refreshHz() : 0.0;
     const qint32 effectiveFps = wallpaper::chooseBackdropFps(m_maxFps, refreshHz);
