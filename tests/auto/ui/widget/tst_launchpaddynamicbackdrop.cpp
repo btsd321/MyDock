@@ -407,8 +407,9 @@ void LaunchPadDynamicBackdropTest::firstFrame_isPaintedWithOpacity()
     QTRY_VERIFY_WITH_TIMEOUT(state.started >= 1, kWaitMs);
 
     publishFrame(state, solidFrame(QColor(200, 10, 10)));
+    // 帧就绪回调是队列化的（不在播放器的回调栈里取帧），因此要等事件循环跑过一轮
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::backdropFrame(window).isNull(), kWaitMs);
     const QImage frame = LaunchPadWindowTestApi::backdropFrame(window);
-    QVERIFY(!frame.isNull());
     QCOMPARE(frame.size(), QSize(64, 48));
 
     // 降采样帧按窗口逻辑尺寸铺满，叠加设置里的不透明度
@@ -430,7 +431,7 @@ void LaunchPadDynamicBackdropTest::playerFailure_fallsBackToSystemWallpaper()
     window.show();
     QTRY_VERIFY_WITH_TIMEOUT(state.started >= 1, kWaitMs);
     publishFrame(state, solidFrame(QColor(200, 10, 10)));
-    QVERIFY(!LaunchPadWindowTestApi::backdropFrame(window).isNull());
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::backdropFrame(window).isNull(), kWaitMs);
 
     state.failed = true;
     LaunchPadWindowTestApi::pollBackdropFrame(window);
@@ -494,8 +495,12 @@ void LaunchPadDynamicBackdropTest::slideIn_acceptsOnlyFirstFrame()
     QVERIFY(LaunchPadWindowTestApi::hasBackdropPlayer(window));
 
     publishFrame(state, solidFrame(QColor(200, 10, 10)));
+    // 帧就绪回调是队列化的：等第一帧真正落到窗口上
+    QTRY_COMPARE_WITH_TIMEOUT(LaunchPadWindowTestApi::backdropFrame(window).pixelColor(0, 0),
+                              QColor(200, 10, 10), kWaitMs);
+    // 入场期间再来一帧：只接收首帧，第二帧留在播放器里等入场结束
     publishFrame(state, solidFrame(QColor(10, 200, 10)));
-    // 只接收第一帧，第二帧留在播放器里
+    QCoreApplication::processEvents();
     QCOMPARE(LaunchPadWindowTestApi::backdropFrame(window).pixelColor(0, 0), QColor(200, 10, 10));
     QCOMPARE(state.frames.size(), 1);
 

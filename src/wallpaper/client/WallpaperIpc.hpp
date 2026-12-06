@@ -8,7 +8,8 @@
  * - 握手 / 心跳 / 关闭方法名：`host.hello`、`host.ping`、`host.shutdown`（与 docs/ipc.md §5
  * 一致）；
  * - dock → 宿主：`wallpaper.open` / `updateSpec` / `pause` / `resume` / `close` 加心跳与关闭；
- * - 宿主 → dock：`host.hello` 与事件 `wallpaper.firstFrame` / `wallpaper.error`；
+ * - 宿主 → dock：`host.hello` 与事件 `wallpaper.firstFrame` / `wallpaper.frameReady` /
+ * `wallpaper.error`；
  * - 认识的错误码：通用的 `unknown_method` / `invalid_params` / `internal` 加壁纸业务错误码。
  *
  * 请求参数：
@@ -16,6 +17,7 @@
  * `{animated}`（按来源种类给出的预期值， 以 `wallpaper.firstFrame` 的 `animated` 为准）；
  * - `wallpaper.updateSpec`：`{spec, surface}`；
  * - 事件 `wallpaper.firstFrame`：`{animated, backend}`（视频的 backend 为 `video`）；
+ * - 事件 `wallpaper.frameReady`：`{sequence}`（帧序号，与共享内存头一致；只起「叫醒」作用）；
  * - 事件 `wallpaper.error`：`{code, message, fatal}`。
  *
  * @note 只依赖 QtCore 与 `ipc` 的编解码参数类型；方法名与参数键只允许追加，不得改名。
@@ -93,7 +95,7 @@ inline QStringList wallpaperDockToHostMethodNames()
 
 /**
  * @brief 宿主允许推给 dock 的事件方法名。
- * @return `wallpaper.firstFrame` 与 `wallpaper.error`。
+ * @return `wallpaper.firstFrame`、`wallpaper.frameReady` 与 `wallpaper.error`。
  */
 inline QStringList wallpaperHostEventNames()
 {

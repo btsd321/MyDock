@@ -6,12 +6,13 @@
  * 进程、管道、握手、心跳与重启全部由 `ipc::ProcessSupervisor` 处理；本文件只做三件事：
  * - 把壁纸方法表、令牌变量与用户可见文本填进通用参数；
  * - 把命令入口转成线上请求；
- * - 把通用监督者的信号翻译成壁纸信号（就绪、首帧、错误、放弃、命令失败）。
+ * - 把通用监督者的信号翻译成壁纸信号（就绪、首帧、帧就绪、错误、放弃、命令失败）。
  * 宿主事件的参数是不可信输入：字段类型不符的事件只记日志、不转发。
  */
 #include <QJsonValue>
 #include <QLoggingCategory>
 #include <QtGlobal>
+#include <cmath>
 
 #include "ipc/ProcessSupervisor.hpp"
 #include "wallpaper/client/WallpaperHostSupervisor.hpp"
@@ -25,6 +26,9 @@ Q_STATIC_LOGGING_CATEGORY(lcHostSupervisor, "mydock.wallpaper.client")
 
 /// 事件里字符串字段的最大字符数：超出截断，防止对端用超长文本撑大日志与信号参数。
 constexpr qint32 kMaxEventTextChars = 512;
+
+/// JSON 数字（double）能精确表示的最大整数 2^53：帧序号超出它就无法无损转换。
+constexpr double kMaxExactJsonInteger = 9007199254740992.0;
 }  // namespace
 
 WallpaperHostSupervisor::WallpaperHostSupervisor(QObject* parent)
@@ -176,9 +180,20 @@ void WallpaperHostSupervisor::onEvent(const QString& method, const QJsonObject& 
     }
     if (parsed == WallpaperMethod::FrameReady)
     {
-        // 序号只是给上层做「是否比已画的更新」判断的提示，缺了也能工作（dock 会取最新帧）
-        const QJsonValue sequence = params.value(kParamSequence);
-        emit frameReady(sequence.isDouble() ? static_cast<quint64>(sequence.toDouble()) : 0U);
+        // 序号只是给上层做「是否比已画的更新」判断的提示，缺了也能工作（dock 会取最新帧）。
+        // 事件参数是不可信输入：只接受能安全转成 quint64 的有限整数，其余按「未知」处理，
+        // 避免负数 / 超范围 double 转整数的未定义行为
+        quint64 sequence = 0;
+        const QJsonValue rawSequence = params.value(kParamSequence);
+        if (rawSequence.isDouble())
+        {
+            const double value = rawSequence.toDouble();
+            if (std::isfinite(value) && value >= 0.0 && value <= kMaxExactJsonInteger)
+            {
+                sequence = static_cast<quint64>(value);
+            }
+        }
+        emit frameReady(sequence);
         return;
     }
     if (parsed == WallpaperMethod::Error)

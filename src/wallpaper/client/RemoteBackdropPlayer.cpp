@@ -156,13 +156,18 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
                                               [this](quint64)
                                               {
                                                   // 只做「叫醒」：真正的取帧由回调方调用
-                                                  // takeFrame() 完成。 宿主可能在 dock
-                                                  // 忙于绘制时连发多条事件，这里不去重 ——
-                                                  // takeFrame() 本身只返回
-                                                  // 比上次更新的帧，重复唤醒的代价就是一次空检查
-                                                  if (m_frameReadyCallback)
+                                                  // takeFrame() 完成。宿主可能在 dock 忙于
+                                                  // 绘制时连发多条事件，这里不去重 —— takeFrame()
+                                                  // 本身只返回比上次更新的帧，
+                                                  // 重复唤醒的代价就是一次空检查。
+                                                  // 回调按值拷出来再调：回调方可能在回调里销毁本播放器（取帧时判定失败要回退到
+                                                  // 静态壁纸），此时成员 m_frameReadyCallback
+                                                  // 已被析构，不能再碰
+                                                  const FrameReadyCallback callback =
+                                                      m_frameReadyCallback;
+                                                  if (callback)
                                                   {
-                                                      m_frameReadyCallback();
+                                                      callback();
                                                   }
                                               });
     m_errorConnection = QObject::connect(

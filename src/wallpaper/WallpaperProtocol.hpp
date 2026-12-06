@@ -13,6 +13,7 @@
  * | `wallpaper.close` | dock → 宿主 | — | — |
  * | `host.ping` / `host.shutdown` | dock → 宿主 | — | — |
  * | `wallpaper.firstFrame` | 宿主 → dock（事件） | animated、backend | — |
+ * | `wallpaper.frameReady` | 宿主 → dock（事件） | sequence | — |
  * | `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
  *
  * 帧数据**不走管道**：每帧经 `ipc::SharedFrameBuffer` 发布，管道只传控制命令。
@@ -68,7 +69,8 @@ enum class WallpaperMethod : qint32
     Close = 4,       ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
     FirstFrame = 5,  ///< 宿主 → dock 事件：第一帧已发布
     Error = 6,       ///< 宿主 → dock 事件：出错
-    FrameReady = 7   ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧，不再定周期轮询）
+    FrameReady = 7,  ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
+    Count = 8        ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
 };
 
 /**

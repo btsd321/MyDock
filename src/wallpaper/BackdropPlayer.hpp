@@ -49,11 +49,10 @@ public:
      * @brief 注册「有新帧」回调（可选；不注册时调用方只能自己轮询）。
      * @param callback 回调；为空表示取消。
      * @note 回调可能在没有新帧时也被调用（与其他唤醒合并），`takeFrame()` 会如实返回 nullopt。
+     * @note 纯虚：每个实现都必须明确「是否支持帧就绪通知」。静帧播放器写成空函数即可；
+     *       漏写会让「事件驱动取帧」静默退化成兜底节奏，因此不提供默认实现。
      */
-    virtual void setFrameReadyCallback(FrameReadyCallback callback)
-    {
-        Q_UNUSED(callback)
-    }
+    virtual void setFrameReadyCallback(FrameReadyCallback callback) = 0;
 
     /**
      * @brief 开始播放。

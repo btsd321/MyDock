@@ -171,6 +171,7 @@ class SharedFrameBufferTest : public QObject
 private slots:
     void roundTrip_pixelsMatch();
     void noFrame_beforePublish();
+    void writerSequence_startsAtZeroThenIncrementsAndInherits();
     void tripleBuffer_readerGetsOnlyLatest();
     void concurrentWriter_framesNeverTear();
     void tamperedHeader_rejectedThenRecovers_data();
@@ -224,6 +225,34 @@ void SharedFrameBufferTest::noFrame_beforePublish()
         SharedFrameReader::create(uniqueMappingName(), kFrameSize, 1, &error);
     QVERIFY2(reader.has_value(), qPrintable(error));
     QVERIFY(!reader->takeLatest().has_value());
+}
+
+void SharedFrameBufferTest::writerSequence_startsAtZeroThenIncrementsAndInherits()
+{
+    // 序号是 `wallpaper.frameReady` 事件的一部分：写端要能报到「刚发布的第几帧」，
+    // 重开已有映射时还要接续头里的序号，否则 dock 侧无法判断「是否比已画的更新」
+    const QString name = uniqueMappingName();
+    QString error;
+    std::optional<SharedFrameReader> reader =
+        SharedFrameReader::create(name, kFrameSize, 1, &error);
+    QVERIFY2(reader.has_value(), qPrintable(error));
+
+    std::optional<SharedFrameWriter> writer = SharedFrameWriter::open(name, kFrameSize, 1, &error);
+    QVERIFY2(writer.has_value(), qPrintable(error));
+    // 新映射还没发布过帧
+    QCOMPARE(writer->sequence(), quint64{0});
+    QVERIFY(writer->publish(uniformFrame(kFrameSize, 1)));
+    QCOMPARE(writer->sequence(), quint64{1});
+    QVERIFY(writer->publish(uniformFrame(kFrameSize, 2)));
+    QCOMPARE(writer->sequence(), quint64{2});
+
+    // 同一映射再开一个写端（模拟辅助进程重启后重新打开）：序号从头部继承，不回到 0
+    std::optional<SharedFrameWriter> reopened =
+        SharedFrameWriter::open(name, kFrameSize, 1, &error);
+    QVERIFY2(reopened.has_value(), qPrintable(error));
+    QCOMPARE(reopened->sequence(), quint64{2});
+    QVERIFY(reopened->publish(uniformFrame(kFrameSize, 3)));
+    QCOMPARE(reopened->sequence(), quint64{3});
 }
 
 void SharedFrameBufferTest::tripleBuffer_readerGetsOnlyLatest()

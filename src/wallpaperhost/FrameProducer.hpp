@@ -7,6 +7,8 @@
  * GUI 线程经 `QMetaObject::invokeMethod(..., Qt::QueuedConnection)` 调用：
  * - `openSource()`：打开来源（视频走 `VideoDecoder`；场景先找作者内嵌 MP4，找不到再用
  *   `SceneRenderer`）、打开共享内存写端，并立即出第一帧、发 `firstFrame()`；
+ * - 之后每次发布成功都会发 `framePublished(sequence)`：dock 收到就取帧，不再按固定周期
+ *   轮询共享内存（`applySpec()` 补出的那一帧同样会发）；
  * - `applySpec()`：输出参数变化，按新的 `SurfaceInfo` 重开写端；尺寸变化时调整解码 / 渲染尺寸，
  *   并补出一帧（静态场景、暂停中的来源也能拿到新尺寸的画面）；
  * - `setPaused()`：暂停时停掉出帧定时器与播放时钟，恢复时接着播；
@@ -98,7 +100,8 @@ signals:
 
     /**
      * @brief 又发布了一帧（含第一帧）。
-     * @param sequence 帧序号（与共享内存头里的 `published` 序号一致，单调递增）。
+     * @param sequence 帧序号（与共享内存头里的 `published` 序号一致；同一块映射内单调递增，
+     *        帧尺寸 / 模糊变化重建映射后会从新映射头的序号重新起算）。
      * @note dock 收到这个事件就去取帧，因此不再需要按固定周期轮询共享内存 ——
      *       这是「生产端通知、消费端取帧」的跨进程版本（对应 mpv 的 render update callback）。
      */
@@ -154,7 +157,7 @@ private:
     bool openWriter(const wallpaper::SurfaceInfo& surface, QString* error);
 
     /**
-     * @brief 出一帧并发布（第一帧额外发 `firstFrame()`）。
+     * @brief 出一帧并发布（第一帧额外发 `firstFrame()`，每次发布成功都发 `framePublished()`）。
      * @param force true 时视频也必须产出一帧（不按墙钟跳过）。
      * @return 发布成功或本拍无需新帧返回 true；出错返回 false（已上报并关闭来源）。
      */

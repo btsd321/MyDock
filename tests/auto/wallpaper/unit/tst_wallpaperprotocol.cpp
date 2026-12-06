@@ -43,13 +43,17 @@ void WallpaperProtocolTest::methodName_roundTripsAllMethods()
     const QList<WallpaperMethod> methods = {WallpaperMethod::Open,  WallpaperMethod::UpdateSpec,
                                             WallpaperMethod::Pause, WallpaperMethod::Resume,
                                             WallpaperMethod::Close, WallpaperMethod::FirstFrame,
-                                            WallpaperMethod::Error};
+                                            WallpaperMethod::Error, WallpaperMethod::FrameReady};
+    // 清单必须覆盖到 Count 之前的每一个值：追加枚举却忘了加进清单，这个断言会先失败，
+    // 而不是等到线上一端认不出新方法（`wallpaper.frameReady` 就曾因此被静默丢弃）
+    QCOMPARE(methods.size(), static_cast<qint32>(WallpaperMethod::Count));
     for (const WallpaperMethod method : methods)
     {
         WallpaperMethod parsed = WallpaperMethod::Open;
         QVERIFY(wallpaperMethodFromName(wallpaperMethodName(method), &parsed));
         QCOMPARE(parsed, method);
     }
+    QVERIFY(wallpaperMethodFromName(QStringLiteral("wallpaper.frameReady"), nullptr));
     QVERIFY(wallpaperMethodFromName(QStringLiteral("wallpaper.open"), nullptr));
 }
 

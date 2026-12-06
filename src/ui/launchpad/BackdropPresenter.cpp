@@ -78,9 +78,8 @@ wallpaper::BackdropPreference backdropPreference(launcher::LaunchPadBackgroundSo
 
 BackdropPresenter::BackdropPresenter(QObject* parent) : QObject(parent)
 {
-    // 动态背景取帧由播放器的「帧就绪」回调驱动（生产端通知、消费端取帧），不再按固定周期
-    // 抓最新帧 —— 两个同频定时器的相位碰撞是「同一帧停留 66ms」的根因。
-    // 这个定时器只做兜底：万一事件丢失 / 宿主重启期没有通知，最迟 250ms 也会补取一次。
+    // 动态背景的帧由播放器的「帧就绪」回调送达；这个定时器只是兜底：
+    // 事件丢失或宿主重启期间没有通知时，最迟 250ms 补取一次。
     m_framePollTimer.setTimerType(Qt::PreciseTimer);
     m_framePollTimer.setInterval(kFrameFallbackPollMs);
     connect(&m_framePollTimer, &QTimer::timeout, this, &BackdropPresenter::pollFrame);
@@ -117,7 +116,8 @@ void BackdropPresenter::setMaxFps(qint32 maxFps)
         return;
     }
     m_maxFps = clamped;
-    // 帧率只决定宿主出帧的节奏（随 spec 下发）；dock 侧不按它轮询，只把变化转给宿主
+    // 帧率只随 spec 下发给宿主，dock 侧不按它轮询。这里必须有设置回调才算得出完整 spec，
+    // 否则会用默认值把宿主当前的参数覆盖掉；没有回调时只记录、不下发
     if (m_player != nullptr && m_callbacks.settings != nullptr)
     {
         const launcher::LaunchPadSettings settings = currentSettings();
@@ -246,7 +246,22 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
     m_player->setFrameReadyCallback(
         [this]()
         {
-            pollFrame();
+            // 队列化取帧：不在播放器自己的回调栈里取帧 / 重绘 —— 取帧时若判定播放器失败会
+            // 销毁播放器，而此刻正停在它的 std::function 里；队列化顺带把同一批到达的多条
+            // 唤醒合并成一次
+            if (m_frameTakePending)
+            {
+                return;
+            }
+            m_frameTakePending = true;
+            QMetaObject::invokeMethod(
+                this,
+                [this]()
+                {
+                    m_frameTakePending = false;
+                    pollFrame();
+                },
+                Qt::QueuedConnection);
         });
     // 刚 start() 的播放器已经在出帧：这里只决定要不要开始兜底轮询，
     // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍

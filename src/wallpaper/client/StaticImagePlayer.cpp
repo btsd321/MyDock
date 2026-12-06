@@ -143,6 +143,12 @@ bool StaticImagePlayer::isAnimated() const
     return false;
 }
 
+void StaticImagePlayer::setFrameReadyCallback(FrameReadyCallback callback)
+{
+    // 静态图片只有一帧：没有「持续发布」可通知，调用方靠 takeFrame() 取走那一次即可
+    Q_UNUSED(callback)
+}
+
 bool StaticImagePlayer::hasFailed(QString* error) const
 {
     if (m_failed && error != nullptr)
