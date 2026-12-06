@@ -148,9 +148,10 @@ struct VideoDecoder::Impl
     /// @brief 取图结果。
     enum class Take : qint32
     {
-        Frame,  ///< 成功，`out` 里有一帧图像
-        Retry,  ///< 缩放失败已重开为软解：这一帧丢了，调用方可以再推进一次
-        Fail    ///< 出错（或当前没有待取帧），原因已写入 error
+        Frame,     ///< 成功，`out` 里有一帧图像
+        NotReady,  ///< 回读还没完成（不阻塞）：解码帧留着，下一拍再试
+        Retry,     ///< 缩放失败已重开为软解：这一帧丢了，调用方可以再推进一次
+        Fail       ///< 出错（或当前没有待取帧），原因已写入 error
     };
 
     Options options;                      ///< 打开参数（targetSize 随 setTargetSize 更新）
@@ -661,36 +662,38 @@ VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out,
         return Take::Fail;
     }
     QString scaleError;
-    bool converted = false;
     // 硬解帧不再回读到系统内存再用 swscale（4K 源的 NV12→BGRA 转换比软解还慢），
-    // 而是交给视频处理器在 GPU 上缩放到目标尺寸，只回读目标尺寸的像素
+    // 而是交给视频处理器在 GPU 上缩放到目标尺寸，只回读目标尺寸的像素。
+    // 硬解回读是非阻塞的：GPU 还没拷完时返回 Pending，这一拍不出图（丢帧），
+    // 解码帧留在 pendingFrame 里，下一拍继续试
     if (hardwareActive)
     {
-        converted = gpuScaler.convert(hardwareDevice.get(), decoded.get(), options.targetSize,
-                                      &out->image, &scaleError);
+        const detail::ScalerStatus status = gpuScaler.convert(
+            hardwareDevice.get(), decoded.get(), options.targetSize, &out->image, &scaleError);
+        if (status == detail::ScalerStatus::Pending)
+        {
+            return Take::NotReady;
+        }
+        if (status == detail::ScalerStatus::Failed)
+        {
+            pendingFrame = false;
+            // 视频处理器用不了（驱动不支持该格式 / 设备不匹配）：重开为软解，软解线程数按源
+            // 分辨率给；同时放掉已缓存的视频处理器与回读纹理。这一帧丢弃，调用方可以再推进一次
+            qCWarning(lcVideoDecoder) << "gpu scaling failed, reopening in software:" << scaleError;
+            gpuScaler.reset();
+            const QString reopenPath = path;
+            if (!openFile(reopenPath, false, error))
+            {
+                return Take::Fail;
+            }
+            return Take::Retry;
+        }
     }
-    else
-    {
-        converted = scaler.convert(decoded.get(), options.targetSize, &out->image, &scaleError);
-    }
-    if (!converted)
+    else if (!scaler.convert(decoded.get(), options.targetSize, &out->image, &scaleError))
     {
         pendingFrame = false;
-        if (!hardwareActive)
-        {
-            setError(error, scaleError);
-            return Take::Fail;
-        }
-        // 视频处理器用不了（驱动不支持该格式 / 设备不匹配）：重开为软解，软解线程数按源
-        // 分辨率给；同时放掉已缓存的视频处理器与回读纹理。这一帧丢弃，调用方可以再推进一次
-        qCWarning(lcVideoDecoder) << "gpu scaling failed, reopening in software:" << scaleError;
-        gpuScaler.reset();
-        const QString reopenPath = path;
-        if (!openFile(reopenPath, false, error))
-        {
-            return Take::Fail;
-        }
-        return Take::Retry;
+        setError(error, scaleError);
+        return Take::Fail;
     }
     out->durationMs = pendingDurationMs;
     out->timestampMs = pendingTimestampMs;

@@ -34,6 +34,16 @@ struct AVFrame;
 namespace my_dock::wallpaper::media::detail
 {
 /**
+ * @brief 一次缩放 + 回读的结果。
+ */
+enum class ScalerStatus : qint32
+{
+    Frame = 0,    ///< 已产出图像
+    Pending = 1,  ///< 图像还在 GPU 上（本次不阻塞等待），下一拍再取
+    Failed = 2    ///< 失败：设备 / 视频处理器不可用，调用方应改用软解
+};
+
+/**
  * @brief 带缓存的 D3D11 视频处理器缩放器。
  */
 class D3d11FrameScaler final
@@ -53,10 +63,14 @@ public:
      * @param target 输出尺寸，调用方保证已通过尺寸校验。
      * @param image 输出图像，格式为 `QImage::Format_ARGB32_Premultiplied`（视频不透明）。
      * @param error 失败原因，可为 nullptr。
-     * @return 成功返回 true；失败时调用方应改用软解。
+     * @return `Frame` 时 `image` 已填好；`Pending` 表示这一帧还没回读到（不阻塞，下一拍再试）；
+     *         `Failed` 时调用方应改用软解。
+     * @note 回读是**非阻塞**的：staging 缓冲双缓冲，本拍提交拷贝、上一拍的拷贝用
+     *       `D3D11_MAP_FLAG_DO_NOT_WAIT` 试读，没就绪就放弃这一帧。GPU 忙（或驱动降档）时
+     *       表现为丢掉一帧，而不是把发布节奏一起拖垮（原地等 `Map()` 会让每拍越等越久）。
      */
-    bool convert(const AVBufferRef* hardwareDevice, AVFrame* frame, const QSize& target,
-                 QImage* image, QString* error);
+    ScalerStatus convert(const AVBufferRef* hardwareDevice, AVFrame* frame, const QSize& target,
+                         QImage* image, QString* error);
 
     /// @brief 释放设备引用与视频处理器缓存，下一帧重新创建。
     void reset();
