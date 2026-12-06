@@ -21,7 +21,10 @@
 namespace my_dock::ipc
 {
 /// 握手超时（毫秒）：子进程连上后这么久还没完成握手就按失败处理（父子两端共用）。
-inline constexpr qint32 kDefaultHandshakeTimeoutMs = 3000;
+/// 取 15 秒是为冷启动留余量：辅助进程要加载 Qt + FFmpeg 等几十 MB 的 DLL，本机实测冷启动
+/// 2.8 秒（安全软件扫描 / 机械盘 / 首次加载还会更慢）；原来的 3 秒会把正常冷启动误判成
+/// 握手超时，结束子进程再重启，启动台于是有几秒钟完全没有背景。
+inline constexpr qint32 kDefaultHandshakeTimeoutMs = 15000;
 
 /**
  * @brief 消息类型：信封的 `type` 字段。

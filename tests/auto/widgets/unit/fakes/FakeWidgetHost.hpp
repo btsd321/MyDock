@@ -12,6 +12,7 @@
  * - `bad-token`：握手令牌错误；
  * - `bad-protocol`：握手协议版本错误；
  * - `reverse-request`：握手成功后把 `widget.list`（dock→宿主方法）当请求发给 dock。
+ * - `slow-hello`：连上之前先等 `MYDOCK_FAKE_SLOW_HELLO_MS` 毫秒，模拟冷启动很慢的子进程。
  *
  * @note
  * - 模式与参数都从**环境变量**读（`MYDOCK_FAKE_MODE` / `MYDOCK_FAKE_PIPE` /
@@ -52,7 +53,8 @@ enum class FakeHostMode : qint32
     NoHeartbeat = 3,      ///< 不回心跳但仍存活
     BadToken = 4,         ///< 握手令牌错误
     BadProtocol = 5,      ///< 握手协议版本错误
-    ReverseRequest = 6    ///< 握手后发反方向请求
+    ReverseRequest = 6,   ///< 握手后发反方向请求
+    SlowHello = 7         ///< 连上之前先睡一会儿（冷启动慢）
 };
 
 /**

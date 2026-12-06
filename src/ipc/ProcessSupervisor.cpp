@@ -201,6 +201,7 @@ void ProcessSupervisor::launchAttempt()
         return;
     }
     setState(State::Starting);
+    m_handshakeClock.start();
     m_handshakeTimer->start(m_options.handshakeTimeoutMs);
 }
 
@@ -451,6 +452,12 @@ void ProcessSupervisor::onHandshakeSucceeded(qint32 peerPid, const QJsonObject& 
     // 一次成功的握手说明子进程恢复可用：退避档位回到初始值（崩溃预算窗口不变）
     m_policy.resetBackoff();
     m_helloParams = helloParams;
+    if (m_handshakeClock.isValid())
+    {
+        // 冷启动耗时进日志：这个值逼近握手超时就说明该放宽超时，而不是让子进程被杀掉重启
+        qCInfo(lcIpcSupervisor).noquote()
+            << "handshake completed in" << m_handshakeClock.elapsed() << "ms, peer pid" << peerPid;
+    }
     setState(State::Ready);
     m_channel->startHeartbeat();
     emit ready(peerPid, m_helloParams);
