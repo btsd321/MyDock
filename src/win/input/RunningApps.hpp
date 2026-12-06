@@ -71,6 +71,20 @@ std::optional<quintptr> findWindowForPathKey(const RunningSnapshot& snapshot,
                                              const QString& pathKey);
 
 /**
+ * @brief 在快照里按「条目目标」找可切换的窗口，含 `%SystemRoot%` 下的文件名兜底。
+ * @param snapshot 一次枚举的结果。
+ * @param targetKey 条目目标的路径键（`.lnk` 已解析）。
+ * @param systemRootKey `%SystemRoot%` 的路径键；为空时不做文件名兜底。
+ * @return 命中的窗口句柄；没有命中返回 `nullopt`。
+ * @note 与 `core::isTargetRunning()` 用同一套规则：Win11 的记事本 / 画图等条目指向
+ *       `%SystemRoot%` 下的启动器存根，真实进程在 WindowsApps 里，只按完整路径找不到窗口，
+ *       运行指示与「点图标前置」必须给出一致的结果。
+ */
+std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
+                                               const QString& targetKey,
+                                               const QString& systemRootKey);
+
+/**
  * @brief 把指定窗口恢复到前台：最小化先恢复，再置前。
  * @param handle 目标窗口句柄（HWND 的 quintptr 形式，即 RunningWindow::handle）。
  * @param error  可选错误输出；失败时写入可读中文原因，成功时不清空。

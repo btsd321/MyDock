@@ -24,8 +24,8 @@
 
 using my_dock::core::processPathKey;
 using my_dock::win::findWindowForPathKey;
-using my_dock::win::OpenPathResult;
 using my_dock::win::openPathPreferRunning;
+using my_dock::win::OpenPathResult;
 using my_dock::win::RunningSnapshot;
 using my_dock::win::RunningWindow;
 

@@ -6,7 +6,6 @@
  * `QDesktopServices::openUrl()` 背后也是一次 ShellExecute，但它只回一个 bool，失败原因
  * （找不到文件、没有关联程序、被策略拦截）全部丢失，排查「点了没反应」时没有任何线索。
  * 这里直接用 `ShellExecuteExW`：
- * - `SEE_MASK_NOCLOSEPROCESS`：拿到进程句柄，能关掉并（需要时）观察启动结果；
  * - `SEE_MASK_FLAG_NO_UI`：不弹系统错误框，失败原因由 `error` 交给调用方记日志；
  * - `lpDirectory` 显式给 exe 所在目录：部分应用按工作目录找资源，缺了会静默退出。
  *

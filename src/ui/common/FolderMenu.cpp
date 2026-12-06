@@ -45,6 +45,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QLoggingCategory>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPaintEvent>
@@ -67,12 +68,15 @@
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/UrlDropHandler.hpp"
+#include "win/shell/AppLaunch.hpp"
 #include "win/shell/IconLoader.hpp"
 
 namespace my_dock::ui
 {
 namespace
 {
+Q_LOGGING_CATEGORY(lcFolderMenu, "mydock.foldermenu")
+
 // 名称药丸的配色：刻意写成固定的深色 + 白字（对齐用户给的截图），不跟皮肤走 ——
 // 这样任何壁纸、任何深浅皮肤下名称都读得出来；悬停只把药丸提亮一档
 /// @brief 名称药丸的底色（RGBA）。
@@ -773,13 +777,19 @@ void FolderMenu::activate(qsizetype index)
         return;
     }
 
-    // 启动条目
+    // 启动条目：与 dock / 启动台同一条路径（已在运行就前置窗口，而不是再开一个实例）
     if (!entry.target.isEmpty())
     {
-        const QFileInfo info(entry.target);
-        const QUrl url =
-            info.exists() ? QUrl::fromLocalFile(info.absoluteFilePath()) : QUrl(entry.target);
-        QDesktopServices::openUrl(url);
+        QString openError;
+        const win::OpenPathResult result = win::openPathPreferRunning(entry.target, &openError);
+        if (result == win::OpenPathResult::NotLocal)
+        {
+            QDesktopServices::openUrl(QUrl(entry.target));
+        }
+        else if (result == win::OpenPathResult::Failed)
+        {
+            qCWarning(lcFolderMenu).noquote() << "open failed:" << entry.target << openError;
+        }
     }
     // 激活后关闭菜单：排队发射，避免持有者在事件回调栈内同步 delete 本对象
     QMetaObject::invokeMethod(

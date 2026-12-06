@@ -725,18 +725,23 @@ void DockWindow::openTarget(const core::DockItem& item)
     if (result == win::OpenPathResult::Launched)
     {
         qCInfo(lcDock) << "launch" << item.name << item.target;
+        if (!openError.isEmpty())
+        {
+            qCInfo(lcDock).noquote() << "activation skipped:" << openError;
+        }
         return;
     }
     if (result == win::OpenPathResult::Failed)
     {
+        // 本地目标：shell 启动与默认关联都失败了（含「找不到文件」），提示一句，
+        // 否则用户看到的就是「点了没反应」
         qCWarning(lcDock).noquote() << "launch failed:" << item.name << openError;
+        showTransientHint(openError);
         return;
     }
 
-    // 非本地路径（shell: / ms-settings: / URL）：保持原来的 QDesktopServices 路径
-    const QFileInfo target(item.target);
-    const QUrl url =
-        target.exists() ? QUrl::fromLocalFile(target.absoluteFilePath()) : QUrl(item.target);
+    // 非本地路径（shell: / ms-settings: / URL）：交给系统按协议的默认处理
+    const QUrl url(item.target);
 
     qCInfo(lcDock) << "launch" << item.name << url.toString();
     if (!QDesktopServices::openUrl(url))

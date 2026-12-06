@@ -3,12 +3,10 @@
  * @brief  可切换窗口的枚举与前置：EnumWindows 采集 + SetForegroundWindow。
  *
  * @details
- * 从 `RunningApps.cpp` 拆出来的原因有两条：
- * - 这里的函数都是**无状态**的 Win32 封装（不依赖 QObject），任何「点图标切到已有窗口」
- *   的调用方都能直接用；
- * - 测试目标常常直接编译模块里的个别 .cpp 再链接模块库：如果把 `RunningAppsMonitor` 的
- *   moc 和这些自由函数放在同一个 TU，链接期会把 moc 一起拉进来，与测试自己生成的 moc
- *   撞成重复定义（LNK2005）。拆开后这里不产生任何 moc 符号。
+ * 这里的函数都是**无状态**的 Win32 封装（不依赖 QObject）：任何「点图标切到已有窗口」的
+ * 调用方都能直接用，也便于在没有监控对象的测试里直接编进用例。
+ * 按进程路径 / 条目目标找窗口的判定是纯逻辑（只读快照），与 `core::isTargetRunning()`
+ * 使用同一套规则，运行指示与点击行为不会给出不一致的结果。
  *
  * @note 只在本进程的 GUI 线程使用；窗口枚举本身与线程无关，但调用频率低、耗时毫秒级。
  */
@@ -37,7 +35,9 @@ namespace
 /// 窗口类名缓冲区长度（GetClassName 上限为 256）。
 constexpr qint32 kClassNameLength = 256;
 /// 窗口标题缓冲区长度：只用于展示，截断无害。
-constexpr qint32 kTitleLength = 512;/**
+constexpr qint32 kTitleLength = 512;
+
+/**
  * @brief 采集判定所需的窗口属性。
  * @param hwnd 顶层窗口。
  * @param title 输出窗口标题。
@@ -193,6 +193,29 @@ std::optional<quintptr> findWindowForPathKey(const RunningSnapshot& snapshot,
     return std::nullopt;
 }
 
+std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
+                                               const QString& targetKey,
+                                               const QString& systemRootKey)
+{
+    const std::optional<quintptr> exact = findWindowForPathKey(snapshot, targetKey);
+    if (exact.has_value() || systemRootKey.isEmpty() ||
+        !targetKey.startsWith(systemRootKey + QLatin1Char('/')))
+    {
+        return exact;
+    }
+    // Win11 的记事本 / 画图等条目指向 %SystemRoot% 下的启动器存根，真实进程在 WindowsApps：
+    // 路径对不上，但文件名相同。与 core::isTargetRunning() 的兜底保持一致
+    const QString nameKey = core::processNameKey(targetKey);
+    for (const RunningWindow& window : snapshot.windows)
+    {
+        if (core::processNameKey(window.pathKey) == nameKey)
+        {
+            return window.handle;
+        }
+    }
+    return std::nullopt;
+}
+
 bool activateWindow(quintptr handle, QString* error)
 {
     const HWND hwnd = reinterpret_cast<HWND>(handle);
@@ -245,4 +268,3 @@ bool activateWindow(quintptr handle, QString* error)
     return false;
 }
 }  // namespace my_dock::win
-

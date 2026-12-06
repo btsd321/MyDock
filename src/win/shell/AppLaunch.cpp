@@ -1,10 +1,13 @@
 /**
  * @file   AppLaunch.cpp
- * @brief  AppLaunch 的实现：本地应用程序「先激活、再启动」，其余目标交回调用方。
+ * @brief  AppLaunch 的实现：本地目标「先激活已运行窗口、再交给 shell 启动」，非本地目标交回调用方。
  */
+#include <QDesktopServices>
 #include <QFileInfo>
 #include <QString>
+#include <QUrl>
 
+#include "core/LaunchTarget.hpp"
 #include "core/RunningMatch.hpp"
 #include "win/input/RunningApps.hpp"
 #include "win/shell/AppLaunch.hpp"
@@ -16,33 +19,22 @@ namespace my_dock::win
 namespace
 {
 /**
- * @brief 判断路径是不是「应用程序」（.exe）。
- * @param path 路径。
- * @return 后缀为 exe（不区分大小写）返回 true。
- */
-bool isExecutablePath(const QString& path)
-{
-    const QFileInfo info(path);
-    return info.isFile() && info.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0;
-}
-
-/**
  * @brief 取用于「是否已在运行」比较的进程路径。
  * @param path 条目 target（可能是 exe、.lnk 或其它本地文件）。
  * @return 参与比较的路径；不是应用程序时返回空串。
+ * @note 只看后缀，不对目标做 stat：目标可能指向离线的 UNC 共享或未就绪的可移动盘。
  * @note `.lnk` 解析到它指向的 exe：启动时仍用 .lnk 本身，让 shell 套用快捷方式里的参数。
  */
 QString matchableProcessPath(const QString& path)
 {
-    if (isExecutablePath(path))
+    if (path.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
     {
         return path;
     }
-    const QFileInfo info(path);
-    if (info.isFile() && info.suffix().compare(QStringLiteral("lnk"), Qt::CaseInsensitive) == 0)
+    if (isShortcutPath(path))
     {
         const QString resolved = resolveShortcutTarget(path);
-        if (isExecutablePath(resolved))
+        if (resolved.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
         {
             return resolved;
         }
@@ -53,56 +45,60 @@ QString matchableProcessPath(const QString& path)
 
 OpenPathResult openPathPreferRunning(const QString& target, QString* error)
 {
-    const QString trimmed = target.trimmed();
-    if (trimmed.isEmpty())
+    // 词法分类，不碰文件系统：本地绝对路径才走「激活 / shell 启动」，
+    // shell: / ms-settings: / URL 这类交回调用方按原方式处理
+    const core::LaunchTarget classified = core::analyzeLaunchTarget(target);
+    if (classified.kind != core::LaunchTargetKind::LocalPath)
     {
-        if (error != nullptr)
+        if (classified.kind == core::LaunchTargetKind::Empty)
         {
-            *error = QStringLiteral("目标为空");
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("目标为空");
+            }
+            return OpenPathResult::Failed;
         }
-        return OpenPathResult::Failed;
-    }
-
-    // 非本地路径（shell: / ms-settings: / URL）：交给调用方保持原行为
-    const QFileInfo targetInfo(trimmed);
-    if (!targetInfo.exists() && !targetInfo.isSymLink())
-    {
         return OpenPathResult::NotLocal;
     }
 
-    const QString processPath = matchableProcessPath(trimmed);
+    QString activateError;
+    const QString processPath = matchableProcessPath(classified.text);
     if (!processPath.isEmpty())
     {
-        const QString pathKey = core::processPathKey(processPath);
-        const auto handle = findWindowForPathKey(enumerateRunningWindows(), pathKey);
-        if (handle.has_value())
+        const RunningSnapshot snapshot = enumerateRunningWindows();
+        const QString targetKey = core::processPathKey(processPath);
+        const QString systemRootKey = core::processPathKey(qEnvironmentVariable("SystemRoot"));
+        const auto handle = findWindowForTargetKey(snapshot, targetKey, systemRootKey);
+        if (handle.has_value() && activateWindow(*handle, &activateError))
         {
-            QString activateError;
-            if (activateWindow(*handle, &activateError))
-            {
-                return OpenPathResult::Activated;
-            }
-            // 前置被拒（前台锁定、目标进程无响应等）：不把它当失败，继续走启动，
-            // 至少让用户还能得到一个实例；原因留给调用方记日志
-            if (error != nullptr)
-            {
-                *error = activateError;
-            }
+            return OpenPathResult::Activated;
         }
     }
 
     QString launchError;
-    if (shellLaunchPath(trimmed, &launchError))
+    if (shellLaunchPath(classified.text, &launchError))
+    {
+        // 前置被拒（前台锁定、目标进程无响应）但启动成功：原因保留给调用方记日志，
+        // 否则「点了没反应」这种症状在日志里看不到任何痕迹
+        if (error != nullptr)
+        {
+            *error = activateError;
+        }
+        return OpenPathResult::Launched;
+    }
+
+    // shell 启动失败（关联缺失 / 被策略拦下）时退回默认关联，别让点击彻底没有反应
+    if (QDesktopServices::openUrl(QUrl::fromLocalFile(classified.text)))
     {
         if (error != nullptr)
         {
-            error->clear();
+            *error = launchError;
         }
         return OpenPathResult::Launched;
     }
     if (error != nullptr)
     {
-        *error = launchError;
+        *error = launchError.isEmpty() ? activateError : launchError;
     }
     return OpenPathResult::Failed;
 }

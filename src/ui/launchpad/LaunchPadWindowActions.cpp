@@ -406,36 +406,34 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
         m_source->recordLaunch(entry.id);
     }
 
-    // 本地绝对路径交给「先激活、再启动」的统一入口（已在运行的应用 => 前置窗口），
-    // 解析不出本地路径的（URL / shell:）仍原样交给 QUrl
+    // 统一入口：本地目标先前置已运行窗口、再启动（含默认关联兜底）；
+    // 非本地目标（URL / shell:）返回 NotLocal，按协议交给系统
     const core::LaunchTarget target = core::analyzeLaunchTarget(entry.target);
-    bool handled = false;
-    if (target.kind == core::LaunchTargetKind::LocalPath)
+    QString openError;
+    const win::OpenPathResult result = win::openPathPreferRunning(target.text, &openError);
+    if (result == win::OpenPathResult::Activated)
     {
-        QString openError;
-        const win::OpenPathResult result =
-            win::openPathPreferRunning(QFileInfo(target.text).absoluteFilePath(), &openError);
-        if (result == win::OpenPathResult::Activated)
+        qCInfo(lcLaunchpad) << "activate" << entry.name << target.text;
+        if (!openError.isEmpty())
         {
-            qCInfo(lcLaunchpad) << "activate" << entry.name << target.text;
-            handled = true;
-        }
-        else if (result == win::OpenPathResult::Launched)
-        {
-            qCInfo(lcLaunchpad) << "launch" << entry.name << target.text;
-            handled = true;
-        }
-        else if (result == win::OpenPathResult::Failed)
-        {
-            qCWarning(lcLaunchpad).noquote() << "launch failed:" << entry.name << openError;
-            handled = true;
+            qCInfo(lcLaunchpad).noquote() << "activation skipped:" << openError;
         }
     }
-    if (!handled)
+    else if (result == win::OpenPathResult::Launched)
     {
-        const QUrl url = target.kind == core::LaunchTargetKind::LocalPath
-                             ? QUrl::fromLocalFile(QFileInfo(target.text).absoluteFilePath())
-                             : QUrl(target.text);
+        qCInfo(lcLaunchpad) << "launch" << entry.name << target.text;
+        if (!openError.isEmpty())
+        {
+            qCInfo(lcLaunchpad).noquote() << "activation skipped:" << openError;
+        }
+    }
+    else if (result == win::OpenPathResult::Failed)
+    {
+        qCWarning(lcLaunchpad).noquote() << "launch failed:" << entry.name << openError;
+    }
+    else
+    {
+        const QUrl url(target.text);
         qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
         if (!QDesktopServices::openUrl(url))
         {

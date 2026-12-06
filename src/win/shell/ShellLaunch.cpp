@@ -18,6 +18,8 @@
 #include <shellapi.h>
 // clang-format on
 
+#include <string>
+
 #include "win/shell/ShellLaunch.hpp"
 
 namespace my_dock::win
@@ -25,16 +27,16 @@ namespace my_dock::win
 namespace
 {
 /**
- * @brief 把 ShellExecuteEx 的失败原因转成可读文本。
- * @param result `ShellExecuteExW` 的返回值（失败时为错误码）。
+ * @brief 把 `ShellExecuteExW` 失败后的错误码转成可读文本。
+ * @param errorCode 失败后 `::GetLastError()` 的取值（0 表示系统没给具体原因）。
  * @return 形如「启动失败（ShellExecuteEx 错误 2）」的文本。
  */
-QString shellErrorText(DWORD result)
+QString shellErrorText(DWORD errorCode)
 {
-    switch (result)
+    switch (errorCode)
     {
         case 0:
-            return QStringLiteral("启动失败（ShellExecuteEx 未返回句柄）");
+            return QStringLiteral("启动失败（系统未给出原因）");
         case ERROR_FILE_NOT_FOUND:
             return QStringLiteral("启动失败：找不到文件或关联程序");
         case ERROR_PATH_NOT_FOUND:
@@ -48,7 +50,7 @@ QString shellErrorText(DWORD result)
         case SE_ERR_OOM:
             return QStringLiteral("启动失败：内存不足");
         default:
-            return QStringLiteral("启动失败（ShellExecuteEx 错误 %1）").arg(result);
+            return QStringLiteral("启动失败（ShellExecuteEx 错误 %1）").arg(errorCode);
     }
 }
 }  // namespace
@@ -77,7 +79,8 @@ bool shellLaunchPath(const QString& path, QString* error)
 
     SHELLEXECUTEINFOW executeInfo{};
     executeInfo.cbSize = sizeof(executeInfo);
-    executeInfo.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    // 不要 SEE_MASK_NOCLOSEPROCESS：这里不观察启动结果，拿到句柄也只能立刻关掉
+    executeInfo.fMask = SEE_MASK_FLAG_NO_UI;
     executeInfo.lpVerb = L"open";
     executeInfo.lpFile = widePath.c_str();
     executeInfo.lpDirectory = wideDirectory.empty() ? nullptr : wideDirectory.c_str();
@@ -90,11 +93,6 @@ bool shellLaunchPath(const QString& path, QString* error)
             *error = shellErrorText(::GetLastError());
         }
         return false;
-    }
-    if (executeInfo.hProcess != nullptr)
-    {
-        // 进程句柄只为「能观察启动结果」而拿：这里不需要等待，拿完就关，避免句柄泄漏
-        ::CloseHandle(executeInfo.hProcess);
     }
     return true;
 }

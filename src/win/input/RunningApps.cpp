@@ -1,6 +1,6 @@
 /**
  * @file   RunningApps.cpp
- * @brief  SetWinEventHook + EnumWindows 的运行中应用监听实现。
+ * @brief  SetWinEventHook 的运行中应用监听实现。
  *
  * @details
  * WinEvent 回调是普通 C 函数，拿不到 this；所有活动监听器登记在进程级列表里，
@@ -12,15 +12,13 @@
  *
  * @warning 析构前必须 UnhookWinEvent 并从列表移除，否则回调会访问已销毁对象。
  */
-#include <QHash>
 #include <array>
 #include <utility>
 
-#include "core/RunningMatch.hpp"
 #include "win/input/RunningApps.hpp"
 
 // clang-format off
-// windows.h 必须先于 dwmapi.h，且不能被 clang-format 重排
+// windows.h 不能被 clang-format 重排
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -28,7 +26,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <dwmapi.h>
 // clang-format on
 
 namespace my_dock::win
