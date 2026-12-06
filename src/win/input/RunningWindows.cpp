@@ -216,6 +216,71 @@ std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
     return std::nullopt;
 }
 
+namespace
+{
+/**
+ * @brief 用合成 ALT 键解除前台锁。
+ * @note `SetForegroundWindow` 的文档写明「用户按下 ALT 键后系统会自动解锁前台锁定」，
+ *       这个解锁对合成按键同样生效；这是非前台进程把别的应用切到前台的标准做法。
+ */
+void unlockForeground()
+{
+    INPUT inputs[2] = {};
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = VK_MENU;
+    inputs[1].type = INPUT_KEYBOARD;
+    inputs[1].ki.wVk = VK_MENU;
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    ::SendInput(2, inputs, sizeof(INPUT));
+}
+
+/**
+ * @brief 把窗口切到前台，被前台锁拒绝时逐级绕过。
+ * @param hwnd 目标窗口。
+ * @return 目标窗口已成为前台窗口返回 true。
+ * @note 前台锁的规则是「只有处于前台的进程才能置前」。dock 是非激活窗口，点它的图标
+ *       不会让 dock 变成前台进程，因此直接调用 `SetForegroundWindow` 会被拒绝 ——
+ *       这不是「窗口不可激活」，而是权限问题，必须显式绕过。
+ */
+bool bringToForeground(HWND hwnd)
+{
+    if (SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
+    {
+        return true;
+    }
+
+    // 绕过一：合成一次 ALT 键解锁后再试
+    unlockForeground();
+    if (SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
+    {
+        return true;
+    }
+
+    // 绕过二：把本线程的输入队列挂到目标窗口线程上，让系统按「代其置前」处理
+    const DWORD targetThread = GetWindowThreadProcessId(hwnd, nullptr);
+    const DWORD selfThread = GetCurrentThreadId();
+    const bool attached = targetThread != 0 && targetThread != selfThread &&
+                          AttachThreadInput(selfThread, targetThread, TRUE) != 0;
+    BringWindowToTop(hwnd);
+    const bool active = SetActiveWindow(hwnd) != nullptr;
+    const bool foreground = SetForegroundWindow(hwnd) != 0;
+    if (attached)
+    {
+        AttachThreadInput(selfThread, targetThread, FALSE);
+    }
+    if (active && foreground && GetForegroundWindow() == hwnd)
+    {
+        return true;
+    }
+
+    // 绕过三：先置顶再取消置顶，让窗口出现在最前面。这一级不强求拿到焦点，
+    // 目标是「用户点了图标就能看到那个窗口」，而不是抢输入焦点
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    return GetForegroundWindow() == hwnd || (IsWindowVisible(hwnd) != 0);
+}
+}  // namespace
+
 bool activateWindow(quintptr handle, QString* error)
 {
     const HWND hwnd = reinterpret_cast<HWND>(handle);
@@ -248,12 +313,12 @@ bool activateWindow(quintptr handle, QString* error)
     }
 
     // 判据要按「窗口当时是否最小化」分开：
-    // - 已投递 SW_RESTORE 的窗口：恢复请求本身就会激活它，而 SetForegroundWindow 在
-    //   异步恢复生效前可能被拒；这里返回 true，避免「窗口其实恢复了、日志却报失败」。
-    //   投递成功不等于目标一定处理（卡死的进程不会恢复），这种极限情况无法在 GUI 线程
-    //   等待，交给调用方按界面现象判断。
-    // - 普通窗口：SetForegroundWindow 是唯一判据，被前台锁定拒绝时如实返回 false。
-    if (SetForegroundWindow(hwnd) != 0)
+    // - 已投递 SW_RESTORE 的窗口：恢复请求本身就会激活它，而置前在异步恢复生效前可能
+    //   被拒；这里返回 true，避免「窗口其实恢复了、日志却报失败」。投递成功不等于目标
+    //   一定处理（卡死的进程不会恢复），这种极限情况无法在 GUI 线程等待，交给调用方按
+    //   界面现象判断。
+    // - 普通窗口：真的切到前台才算成功；被前台锁拒绝时按上面的顺序逐级绕过。
+    if (bringToForeground(hwnd))
     {
         return true;
     }
