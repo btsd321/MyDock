@@ -38,6 +38,7 @@
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
+#include "wallpaperhost/PublishPacer.hpp"
 
 class QTimer;
 
@@ -184,6 +185,9 @@ private:
     /// @brief 按当前状态启动或停止定时器。
     void updateTimer();
 
+    /// @brief 一拍结束后按绝对截止时刻排下一拍（已停用或静态场景时为空操作）。
+    void armNextTick();
+
     /**
      * @brief 上报失败并关闭来源。
      * @param code 错误码。
@@ -191,13 +195,14 @@ private:
      */
     void fail(wallpaper::WallpaperErrorCode code, const QString& message);
 
-    QString m_cacheDir;                              ///< 内嵌视频缓存目录
-    QTimer* m_timer{nullptr};                        ///< 出帧定时器（随本对象进入工作线程）
-    Mode m_mode{Mode::None};                         ///< 当前出帧方式
-    wallpaper::media::VideoDecoder m_decoder;        ///< 视频解码器
-    wallpaper::scene::SceneRenderer m_renderer;      ///< 场景渲染器
-    wallpaper::SceneSource m_sceneSource;            ///< 当前场景（设备丢失后重建渲染器用）
-    qint32 m_rendererRebuilds{0};                    ///< 当前场景已重建渲染器的次数
+    QString m_cacheDir;                          ///< 内嵌视频缓存目录
+    QTimer* m_timer{nullptr};                    ///< 出帧定时器（单次触发，随本对象进入工作线程）
+    PublishPacer m_publishPacer;                 ///< 发帧节拍（绝对截止时刻，误差不累积）
+    Mode m_mode{Mode::None};                     ///< 当前出帧方式
+    wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
+    wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
+    wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
+    qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数
     std::optional<ipc::SharedFrameWriter> m_writer;  ///< 共享内存写端
     wallpaper::PlaybackSpec m_spec;                  ///< 当前播放参数
     QSize m_frameSize;                               ///< 当前帧尺寸
