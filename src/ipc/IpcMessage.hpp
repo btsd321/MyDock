@@ -20,8 +20,10 @@
 
 namespace my_dock::ipc
 {
-/// 握手超时（毫秒）：子进程连上后这么久还没完成握手就按失败处理（父子两端共用）。
-inline constexpr qint32 kDefaultHandshakeTimeoutMs = 3000;
+/// 握手超时（毫秒）：从拉起子进程到握手完成允许的最长时间，超时即按失败处理（父子两端共用）。
+/// 取值要覆盖子进程的冷启动（加载 Qt / FFmpeg 等 DLL 通常要几秒），同时不能让真正卡死的
+/// 子进程长时间占着管道。
+inline constexpr qint32 kDefaultHandshakeTimeoutMs = 15000;
 
 /**
  * @brief 消息类型：信封的 `type` 字段。

@@ -35,6 +35,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QObject>
@@ -305,6 +306,7 @@ private:
     RestartPolicy m_policy;               ///< 退避与崩溃预算
     QString m_token;                      ///< 本次拉起的令牌（十六进制）
     QJsonObject m_helloParams;            ///< 最近一次握手参数
+    QElapsedTimer m_handshakeClock;       ///< 从拉起子进程到握手完成的计时（只用于日志）
     State m_state{State::Stopped};        ///< 当前状态
     bool m_shuttingDown{false};           ///< 是否处于正常关闭流程
 };

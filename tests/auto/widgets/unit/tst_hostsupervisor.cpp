@@ -99,8 +99,11 @@ struct Fixture
      * @brief 按模式搭好监督者与假宿主环境。
      * @param mode 假宿主行为模式。
      * @param budgetCount 崩溃预算次数（超出即停止重启）。
+     * @param handshakeTimeoutMs 握手超时（默认注入毫秒级小值）。
+     * @param slowHelloMs `slow-hello` 模式下假宿主连上之前的等待时间（0 表示不等）。
      */
-    void build(FakeHostMode mode, qint32 budgetCount);
+    void build(FakeHostMode mode, qint32 budgetCount,
+               qint32 handshakeTimeoutMs = kTestHandshakeTimeoutMs, qint32 slowHelloMs = 0);
 
     /**
      * @brief 等状态变为目标值。
@@ -129,7 +132,8 @@ struct Fixture
     bool logContains(const QString& text) const;
 };
 
-void Fixture::build(FakeHostMode mode, qint32 budgetCount)
+void Fixture::build(FakeHostMode mode, qint32 budgetCount, qint32 handshakeTimeoutMs,
+                    qint32 slowHelloMs)
 {
     pipeName = QStringLiteral("my_dock-widgets-test-%1-%2")
                    .arg(QCoreApplication::applicationPid())
@@ -140,11 +144,20 @@ void Fixture::build(FakeHostMode mode, qint32 budgetCount)
     qputenv("MYDOCK_FAKE_MODE", fakeHostModeName(mode).toUtf8());
     qputenv("MYDOCK_FAKE_PIPE", pipeName.toUtf8());
     qputenv("MYDOCK_FAKE_LOG", logPath.toUtf8());
+    if (slowHelloMs > 0)
+    {
+        qputenv("MYDOCK_FAKE_SLOW_HELLO_MS", QByteArray::number(slowHelloMs));
+    }
+    else
+    {
+        // 上一条用例可能设过：不清理会串到后面的用例里
+        qunsetenv("MYDOCK_FAKE_SLOW_HELLO_MS");
+    }
 
     WidgetHostSupervisor::Options options;
     options.hostExecutablePath = QStringLiteral(MYDOCK_FAKE_HOST_PATH);
     options.pipeName = pipeName;
-    options.handshakeTimeoutMs = kTestHandshakeTimeoutMs;
+    options.handshakeTimeoutMs = handshakeTimeoutMs;
     options.requestTimeoutMs = kTestRequestTimeoutMs;
     options.shutdownTimeoutMs = kTestShutdownTimeoutMs;
     options.pingIntervalMs = kTestPingIntervalMs;
@@ -259,6 +272,12 @@ private slots:
 
     /// @brief 不回心跳：连续超时后结束宿主并重启。
     void noHeartbeat_killedAndRestarted();
+
+    /// @brief 冷启动很慢但仍在超时内：正常进入 Ready，不被误杀。
+    void slowHandshake_withinTimeout_becomesReady();
+
+    /// @brief 冷启动超过握手超时：仍然按超时处理（结束并重启），界限不被放宽成「永不超时」。
+    void slowHandshake_beyondTimeout_isRestarted();
 
     /// @brief 关闭：先发 `host.shutdown`，宿主回响应后退出，且不记成崩溃。
     void shutdown_sendsHostShutdownFirst();
@@ -424,6 +443,36 @@ void HostSupervisorTest::noHeartbeat_killedAndRestarted()
         8000));
     QVERIFY(fixture.errorCount >= 1);
     QVERIFY(fixture.logContains(QStringLiteral("ping:ignored")));
+}
+
+void HostSupervisorTest::slowHandshake_withinTimeout_becomesReady()
+{
+    // 冷启动慢（真实宿主加载 Qt + FFmpeg 实测 2.8 秒）不等于握手失败：只要在超时内
+    // 连上就必须正常进入 Ready，不能被杀掉重启
+    Fixture fixture;
+    fixture.build(FakeHostMode::SlowHello, 5, 1200, 700);
+    fixture.supervisor->start();
+    QVERIFY(fixture.waitForState(WidgetHostSupervisor::HostState::Ready, 8000));
+    QCOMPARE(fixture.readyCount, 1);
+    QCOMPARE(fixture.restartingCount, 0);
+    QVERIFY(fixture.supervisor->isHostRunning());
+    QVERIFY(fixture.logContains(QStringLiteral("hello:ok")));
+}
+
+void HostSupervisorTest::slowHandshake_beyondTimeout_isRestarted()
+{
+    // 超过握手超时仍按超时处理：结束进程并重启，说明界限仍然生效（没有为了冷启动放宽成永不超时）。
+    // 这条路径只记日志并重启（`failProtocol`），不发 hostError，因此断言「从未 Ready + 进入重启」
+    Fixture fixture;
+    fixture.build(FakeHostMode::SlowHello, 50, 400, 1500);
+    fixture.supervisor->start();
+    QVERIFY(fixture.waitFor(
+        [&fixture]()
+        {
+            return fixture.restartingCount >= 1;
+        },
+        8000));
+    QCOMPARE(fixture.readyCount, 0);
 }
 
 void HostSupervisorTest::shutdown_sendsHostShutdownFirst()
