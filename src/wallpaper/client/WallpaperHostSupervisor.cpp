@@ -174,6 +174,13 @@ void WallpaperHostSupervisor::onEvent(const QString& method, const QJsonObject& 
                                                : QString());
         return;
     }
+    if (parsed == WallpaperMethod::FrameReady)
+    {
+        // 序号只是给上层做「是否比已画的更新」判断的提示，缺了也能工作（dock 会取最新帧）
+        const QJsonValue sequence = params.value(kParamSequence);
+        emit frameReady(sequence.isDouble() ? static_cast<quint64>(sequence.toDouble()) : 0U);
+        return;
+    }
     if (parsed == WallpaperMethod::Error)
     {
         const QJsonValue code = params.value(kParamCode);

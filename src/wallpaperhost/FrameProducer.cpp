@@ -405,6 +405,9 @@ bool FrameProducer::produce(bool force)
         m_firstFrameSent = true;
         emit firstFrame(m_animated, m_backend);
     }
+    // 发布成功就通知 dock 取帧：消费端不再按固定周期轮询，相位碰撞从根上消失。
+    // 序号取自写端（与共享内存头的 published 一致），dock 侧可以只对更新的帧重绘
+    emit framePublished(m_writer->sequence());
     return true;
 }
 

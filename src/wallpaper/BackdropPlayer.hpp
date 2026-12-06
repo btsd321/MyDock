@@ -6,9 +6,13 @@
  * 启动台只认识本接口，不知道帧来自 dock 进程内解码（静态图片）还是壁纸辅助进程
  * （视频 / 场景，经共享内存）。约定的调用节奏：
  * 1. `start(spec)`：开始准备第一帧，立即返回，不阻塞 GUI；
- * 2. GUI 线程按自己的绘制节奏调 `takeFrame()`：有比上次更新的帧才返回，否则 `nullopt`；
- * 3. `isAnimated()` 在拿到第一帧后才可信：false 表示只会出这一帧，调用方可以据此停掉轮询定时器；
- * 4. 启动台隐藏时 `pause()`，再次显示 `resume()`；参数变化（尺寸 / 像素比 / 模糊）
+ * 2. **帧就绪通知**：动态来源（视频 / 场景）有新帧时调用 `setFrameReadyCallback()` 注入的
+ *    回调，调用方在回调里 `takeFrame()` 并重绘 —— 这是「生产端通知、消费端取帧」，
+ *    不靠固定周期轮询，因此不会出现两个定时器的相位碰撞；
+ * 3. `takeFrame()`：取比上次更新的帧，没有则 `nullopt`（回调可能是多余的唤醒，
+ *    与 mpv 的 render update callback 语义一致）；
+ * 4. `isAnimated()` 在拿到第一帧后才可信：false 表示只会出这一帧；
+ * 5. 启动台隐藏时 `pause()`，再次显示 `resume()`；参数变化（尺寸 / 像素比 / 模糊）
  *    调 `updateSpec()`；不用时直接析构。
  *
  * @note
@@ -22,6 +26,7 @@
 
 #include <QImage>
 #include <QString>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -35,7 +40,20 @@ namespace my_dock::wallpaper
 class BackdropPlayer
 {
 public:
+    /// @brief 帧就绪回调（在 GUI 线程调用）。
+    using FrameReadyCallback = std::function<void()>;
+
     virtual ~BackdropPlayer() = default;
+
+    /**
+     * @brief 注册「有新帧」回调（可选；不注册时调用方只能自己轮询）。
+     * @param callback 回调；为空表示取消。
+     * @note 回调可能在没有新帧时也被调用（与其他唤醒合并），`takeFrame()` 会如实返回 nullopt。
+     */
+    virtual void setFrameReadyCallback(FrameReadyCallback callback)
+    {
+        Q_UNUSED(callback)
+    }
 
     /**
      * @brief 开始播放。

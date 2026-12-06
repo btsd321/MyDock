@@ -19,6 +19,9 @@ namespace
 {
 Q_LOGGING_CATEGORY(lcBackdrop, "mydock.launchpad.backdrop")
 
+/// 兜底轮询间隔（毫秒）：正常取帧由播放器的「帧就绪」回调驱动，这个间隔只在事件丢失时补取。
+constexpr qint32 kFrameFallbackPollMs = 250;
+
 /// @brief 由壁纸描述生成「来源 + 显示器」的身份键。
 QString backdropSourceKey(const wallpaper::WallpaperDescriptor& descriptor)
 {
@@ -75,11 +78,11 @@ wallpaper::BackdropPreference backdropPreference(launcher::LaunchPadBackgroundSo
 
 BackdropPresenter::BackdropPresenter(QObject* parent) : QObject(parent)
 {
-    // 动态背景：帧轮询只在有播放器且窗口可见时运行，间隔按帧率上限算。
-    // 必须用精确定时器：Windows 的默认定时器精度是 15.625ms，33ms 的 CoarseTimer 会被量化成
-    // 46.875ms（=21.3fps），于是「设 30fps 实际只有 21fps」，看起来就是动一下卡一下。
+    // 动态背景取帧由播放器的「帧就绪」回调驱动（生产端通知、消费端取帧），不再按固定周期
+    // 抓最新帧 —— 两个同频定时器的相位碰撞是「同一帧停留 66ms」的根因。
+    // 这个定时器只做兜底：万一事件丢失 / 宿主重启期没有通知，最迟 250ms 也会补取一次。
     m_framePollTimer.setTimerType(Qt::PreciseTimer);
-    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_maxFps));
+    m_framePollTimer.setInterval(kFrameFallbackPollMs);
     connect(&m_framePollTimer, &QTimer::timeout, this, &BackdropPresenter::pollFrame);
     m_probes = win::makeBackdropProbes();
 #if defined(MYDOCK_TESTING)
@@ -114,7 +117,7 @@ void BackdropPresenter::setMaxFps(qint32 maxFps)
         return;
     }
     m_maxFps = clamped;
-    m_framePollTimer.setInterval(qMax<qint32>(1, 1000 / m_maxFps));
+    // 帧率只决定宿主出帧的节奏（随 spec 下发）；dock 侧不按它轮询，只把变化转给宿主
     if (m_player != nullptr && m_callbacks.settings != nullptr)
     {
         const launcher::LaunchPadSettings settings = currentSettings();
@@ -239,7 +242,13 @@ bool BackdropPresenter::startDynamicBackdrop(const wallpaper::WallpaperDescripto
         return false;
     }
     m_playerKey = key;
-    // 刚 start() 的播放器已经在出帧：这里只决定要不要开始轮询，
+    // 帧就绪由播放器回调驱动：宿主每发布一帧就叫醒 dock 取帧，dock 不再按固定周期采样
+    m_player->setFrameReadyCallback(
+        [this]()
+        {
+            pollFrame();
+        });
+    // 刚 start() 的播放器已经在出帧：这里只决定要不要开始兜底轮询，
     // 不再调 resume()，否则「隐藏 → 显示」时会把同一次恢复算两遍
     if (m_callbacks.isVisible == nullptr || m_callbacks.isVisible())
     {

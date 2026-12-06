@@ -75,6 +75,13 @@ signals:
     void firstFrame(bool animated, QString backend);
 
     /**
+     * @brief 又发布了一帧（含第一帧）。
+     * @param sequence 帧序号（单调递增；0 表示宿主没给出序号）。
+     * @note 播放器收到后立即去共享内存取帧即可，不需要按固定周期轮询。
+     */
+    void frameReady(quint64 sequence);
+
+    /**
      * @brief 辅助进程上报错误。
      * @param code 错误码。
      * @param message 说明。

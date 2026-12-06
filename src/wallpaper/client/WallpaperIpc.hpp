@@ -49,6 +49,8 @@ inline constexpr QStringView kParamCode = u"code";
 inline constexpr QStringView kParamMessage = u"message";
 /// `wallpaper.error` 参数：是否不可恢复（dock 据此回退到下一级来源）。
 inline constexpr QStringView kParamFatal = u"fatal";
+/// `wallpaper.frameReady` 参数：刚发布的帧序号（与共享内存头里的序号一致）。
+inline constexpr QStringView kParamSequence = u"sequence";
 
 /// `wallpaper.firstFrame` 的 backend 取值：视频解码出帧。
 inline QString videoBackendKey()
@@ -96,6 +98,7 @@ inline QStringList wallpaperDockToHostMethodNames()
 inline QStringList wallpaperHostEventNames()
 {
     return {wallpaperMethodName(WallpaperMethod::FirstFrame),
+            wallpaperMethodName(WallpaperMethod::FrameReady),
             wallpaperMethodName(WallpaperMethod::Error)};
 }
 

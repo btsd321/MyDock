@@ -52,6 +52,7 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 | 事件 | 参数 | 含义 |
 |---|---|---|
 | `wallpaper.firstFrame` | `animated`（bool）、`backend`（`video` / `vulkan` / `opengl`） | 第一帧已发布到共享内存 |
+| `wallpaper.frameReady` | `sequence`（帧序号，与共享内存头一致） | 又发布了一帧；dock 收到即取帧重绘 |
 | `wallpaper.error` | `code`、`message`、`fatal`（bool，缺省按 true） | 出错；`fatal` 时来源已关闭 |
 
 - 参数按 `WallpaperProtocol` 的 `encode/decode*` 编解码，双方都按不可信输入校验；
@@ -161,12 +162,16 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 
 1. 静态图片走 `LaunchPadBackdrop`，缓存键、模糊、去抖与失败重试规则不变。
 2. 视频 / 场景创建远程播放器；首帧到达前画深色渐变，不阻塞打开动画。
-3. 入场动画期间只显示第一帧，动画结束后按帧率连续更新；帧率 = min(绘制帧率, 30)。
-4. 隐藏时 `pause` 并停止轮询，显示时 `resume`。
-5. 播放器失败（`GaveUp`、致命 `wallpaper.error`、`wallpaper.open` 被拒、程序缺失）时回退到
+3. 取帧由宿主事件驱动：辅助进程每发布一帧发 `wallpaper.frameReady`，dock 收到就取帧并重绘；
+   250ms 兜底轮询只在事件丢失时补取。**不按绘制帧率轮询共享内存** —— 生产端与消费端各自
+   定周期会让两个定时器的相位碰撞，实测表现为同一帧在屏上停 66ms（每秒约 2 次）。
+4. 入场动画期间只显示第一帧，动画结束后连续更新；出帧帧率上限 = min(绘制帧率, 30)，随
+   `spec.maxFps` 下发给宿主。
+5. 隐藏时 `pause` 并停止兜底轮询，显示时 `resume`。
+6. 播放器失败（`GaveUp`、致命 `wallpaper.error`、`wallpaper.open` 被拒、程序缺失）时回退到
    系统壁纸静态图；同一来源键在窗口生命周期内不再重试。超时与断开不算失败（等重启）。
-6. 系统模糊兜底（`applyWindowBlurBackdrop`）只在「没有可用背景帧 / 位图」且来源不是纯色、模糊 > 0 时开启。
-7. 背景不透明度设置对动态帧与纯色同样生效。
+7. 系统模糊兜底（`applyWindowBlurBackdrop`）只在「没有可用背景帧 / 位图」且来源不是纯色、模糊 > 0 时开启。
+8. 背景不透明度设置对动态帧与纯色同样生效。
 
 ## 7. 测试
 

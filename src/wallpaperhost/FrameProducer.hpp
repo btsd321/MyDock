@@ -97,6 +97,14 @@ signals:
     void firstFrame(bool animated, QString backend);
 
     /**
+     * @brief 又发布了一帧（含第一帧）。
+     * @param sequence 帧序号（与共享内存头里的 `published` 序号一致，单调递增）。
+     * @note dock 收到这个事件就去取帧，因此不再需要按固定周期轮询共享内存 ——
+     *       这是「生产端通知、消费端取帧」的跨进程版本（对应 mpv 的 render update callback）。
+     */
+    void framePublished(quint64 sequence);
+
+    /**
      * @brief 出错。
      * @param code 错误码线上字符串。
      * @param message 可读说明（只进日志）。

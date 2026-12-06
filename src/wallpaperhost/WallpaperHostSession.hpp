@@ -93,6 +93,12 @@ private:
      */
     void onProducerFirstFrame(bool animated, const QString& backend);
 
+    /**
+     * @brief 把出帧器每次发布的帧转成 `wallpaper.frameReady` 事件。
+     * @param sequence 帧序号。
+     */
+    void onProducerFramePublished(quint64 sequence);
+
     QThread m_thread;                             ///< 出帧工作线程
     FrameProducer* m_producer{nullptr};           ///< 出帧器（属于工作线程，线程结束时删除）
     ipc::ChildConnection* m_connection{nullptr};  ///< 到 dock 的连接（不持有）

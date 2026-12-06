@@ -67,7 +67,8 @@ enum class WallpaperMethod : qint32
     Resume = 3,      ///< dock → 宿主：恢复出帧
     Close = 4,       ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
     FirstFrame = 5,  ///< 宿主 → dock 事件：第一帧已发布
-    Error = 6        ///< 宿主 → dock 事件：出错
+    Error = 6,       ///< 宿主 → dock 事件：出错
+    FrameReady = 7   ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧，不再定周期轮询）
 };
 
 /**
@@ -91,6 +92,8 @@ inline QString wallpaperMethodName(WallpaperMethod method)
             return QStringLiteral("wallpaper.close");
         case WallpaperMethod::FirstFrame:
             return QStringLiteral("wallpaper.firstFrame");
+        case WallpaperMethod::FrameReady:
+            return QStringLiteral("wallpaper.frameReady");
         case WallpaperMethod::Error:
         default:
             return QStringLiteral("wallpaper.error");
