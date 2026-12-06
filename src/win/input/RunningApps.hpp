@@ -22,6 +22,7 @@
 #include <QString>
 #include <QTimer>
 #include <QtGlobal>
+#include <optional>
 
 namespace my_dock::win
 {
@@ -57,6 +58,31 @@ struct RunningSnapshot
  * @return 枚举结果；调用方线程无关，但通常在 GUI 线程调用。
  */
 RunningSnapshot enumerateRunningWindows();
+
+/**
+ * @brief 在快照里按进程路径键找可切换的窗口。
+ * @param snapshot 一次枚举的结果。
+ * @param pathKey `core::processPathKey()` 归一后的路径键。
+ * @return 命中的第一个窗口句柄（快照按 Z 序自顶向下，因此是最近用过的那个）；
+ *         没有命中或键为空时返回 `nullopt`。
+ * @note 纯逻辑：只读快照，不调用任何窗口 API，便于单测。
+ */
+std::optional<quintptr> findWindowForPathKey(const RunningSnapshot& snapshot,
+                                             const QString& pathKey);
+
+/**
+ * @brief 在快照里按「条目目标」找可切换的窗口，含 `%SystemRoot%` 下的文件名兜底。
+ * @param snapshot 一次枚举的结果。
+ * @param targetKey 条目目标的路径键（`.lnk` 已解析）。
+ * @param systemRootKey `%SystemRoot%` 的路径键；为空时不做文件名兜底。
+ * @return 命中的窗口句柄；没有命中返回 `nullopt`。
+ * @note 与 `core::isTargetRunning()` 用同一套规则：Win11 的记事本 / 画图等条目指向
+ *       `%SystemRoot%` 下的启动器存根，真实进程在 WindowsApps 里，只按完整路径找不到窗口，
+ *       运行指示与「点图标前置」必须给出一致的结果。
+ */
+std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
+                                               const QString& targetKey,
+                                               const QString& systemRootKey);
 
 /**
  * @brief 把指定窗口恢复到前台：最小化先恢复，再置前。

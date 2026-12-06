@@ -581,6 +581,11 @@ QSize SharedFrameWriter::frameSize() const
     return m_impl != nullptr ? m_impl->frameSize : QSize();
 }
 
+quint64 SharedFrameWriter::sequence() const
+{
+    return m_impl != nullptr ? m_impl->sequence : 0;
+}
+
 bool SharedFrameWriter::publish(const QImage& frame)
 {
     if (m_impl == nullptr || m_impl->region.view == nullptr || frame.size() != m_impl->frameSize)

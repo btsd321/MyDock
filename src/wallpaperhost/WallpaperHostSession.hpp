@@ -7,6 +7,8 @@
  *   解码，共享内存尺寸必须等于 `backdropFrameSize(spec)`，不符即回 `invalid_params`；
  * - 校验通过后经 `Qt::QueuedConnection` 交给 `FrameProducer`（运行在本类创建的 `QThread` 里），
  *   请求立即回成功响应，实际结果由事件 `wallpaper.firstFrame` / `wallpaper.error` 给出；
+ *   此后每发布一帧还会发一条 `wallpaper.frameReady`（只带 `sequence`，只起「叫醒」dock
+ * 取帧的作用）；
  * - `wallpaper.open` 的结果 `{animated}` 是按来源种类给出的预期值（视频为 true、场景为 false），
  *   dock 以 `wallpaper.firstFrame` 的 `animated` 为准。
  *
@@ -92,6 +94,12 @@ private:
      * @param backend 后端。
      */
     void onProducerFirstFrame(bool animated, const QString& backend);
+
+    /**
+     * @brief 把出帧器每次发布的帧转成 `wallpaper.frameReady` 事件。
+     * @param sequence 帧序号。
+     */
+    void onProducerFramePublished(quint64 sequence);
 
     QThread m_thread;                             ///< 出帧工作线程
     FrameProducer* m_producer{nullptr};           ///< 出帧器（属于工作线程，线程结束时删除）

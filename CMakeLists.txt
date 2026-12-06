@@ -357,6 +357,8 @@ qt_add_executable(my_dock_wallpaper
     src/wallpaperhost/EmbeddedVideo.hpp
     src/wallpaperhost/FrameProducer.cpp
     src/wallpaperhost/FrameProducer.hpp
+    src/wallpaperhost/PublishPacer.cpp
+    src/wallpaperhost/PublishPacer.hpp
     src/wallpaperhost/WallpaperHostSession.cpp
     src/wallpaperhost/WallpaperHostSession.hpp
 )

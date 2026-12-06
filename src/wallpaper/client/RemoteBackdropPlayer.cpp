@@ -64,6 +64,7 @@ RemoteBackdropPlayer::~RemoteBackdropPlayer()
     QObject::disconnect(m_readyConnection);
     QObject::disconnect(m_gaveUpConnection);
     QObject::disconnect(m_firstFrameConnection);
+    QObject::disconnect(m_frameReadyConnection);
     QObject::disconnect(m_errorConnection);
     QObject::disconnect(m_requestConnection);
     if (m_link != nullptr && m_opened && m_link->isReady())
@@ -151,6 +152,24 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
                                                       << "remote first frame, backend" << backend
                                                       << "animated" << animated;
                                               });
+    m_frameReadyConnection = QObject::connect(m_link, &WallpaperHostLink::frameReady, m_link,
+                                              [this](quint64)
+                                              {
+                                                  // 只做「叫醒」：真正的取帧由回调方调用
+                                                  // takeFrame() 完成。宿主可能在 dock 忙于
+                                                  // 绘制时连发多条事件，这里不去重 —— takeFrame()
+                                                  // 本身只返回比上次更新的帧，
+                                                  // 重复唤醒的代价就是一次空检查。
+                                                  // 回调按值拷出来再调：回调方可能在回调里销毁本播放器（取帧时判定失败要回退到
+                                                  // 静态壁纸），此时成员 m_frameReadyCallback
+                                                  // 已被析构，不能再碰
+                                                  const FrameReadyCallback callback =
+                                                      m_frameReadyCallback;
+                                                  if (callback)
+                                                  {
+                                                      callback();
+                                                  }
+                                              });
     m_errorConnection = QObject::connect(
         m_link, &WallpaperHostLink::hostError, m_link,
         [this](const QString& code, const QString& message, bool fatal)
@@ -229,6 +248,12 @@ void RemoteBackdropPlayer::updateSpec(const PlaybackSpec& spec)
     params.insert(kParamSpec, encodePlaybackSpec(m_spec));
     params.insert(kParamSurface, encodeSurfaceInfo(surfaceInfo()));
     m_link->sendRequest(WallpaperMethod::UpdateSpec, params);
+}
+
+/// @copydoc BackdropPlayer::setFrameReadyCallback
+void RemoteBackdropPlayer::setFrameReadyCallback(FrameReadyCallback callback)
+{
+    m_frameReadyCallback = std::move(callback);
 }
 
 void RemoteBackdropPlayer::pause()

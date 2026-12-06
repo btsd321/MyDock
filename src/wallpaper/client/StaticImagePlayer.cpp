@@ -143,6 +143,12 @@ bool StaticImagePlayer::isAnimated() const
     return false;
 }
 
+/// @copydoc BackdropPlayer::setFrameReadyCallback
+/// 静态图片只有一帧，没有「持续发布」可通知：忽略注册。
+void StaticImagePlayer::setFrameReadyCallback(FrameReadyCallback)
+{
+}
+
 bool StaticImagePlayer::hasFailed(QString* error) const
 {
     if (m_failed && error != nullptr)

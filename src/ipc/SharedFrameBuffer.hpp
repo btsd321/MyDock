@@ -125,6 +125,16 @@ public:
     QSize frameSize() const;
 
     /**
+     * @brief 最近一次发布的帧序号。
+     * @return 序号；本实例还没发布过帧时返回从映射头继承的值（新建映射为
+     * 0，宿主重启接续旧映射时沿用旧序号）。
+     * @note 只用于把「发布」事件与共享内存里的帧对上（辅助进程发 `wallpaper.frameReady`
+     * 时带上它）； 不要拿它当跨映射的全局水位：帧尺寸 /
+     * 模糊变化会重建映射，序号从新映射头重新起算。
+     */
+    quint64 sequence() const;
+
+    /**
      * @brief 发布一帧。
      * @param frame 帧图像；尺寸必须等于 `frameSize()`，格式不是预乘 ARGB32 时内部转换。
      * @return 发布成功返回 true；尺寸不符返回 false。

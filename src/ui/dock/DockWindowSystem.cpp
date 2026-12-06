@@ -45,6 +45,7 @@
 #include "ui/dock/ModalScope.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/StartMenu.hpp"
+#include "win/shell/AppLaunch.hpp"
 #include "win/shell/DesktopIconsGuard.hpp"
 #include "win/shell/RecycleBin.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -712,9 +713,35 @@ void DockWindow::refreshFolderMenu(qsizetype folderIndex)
 
 void DockWindow::openTarget(const core::DockItem& item)
 {
-    const QFileInfo target(item.target);
-    const QUrl url =
-        target.exists() ? QUrl::fromLocalFile(target.absoluteFilePath()) : QUrl(item.target);
+    // 已在运行的应用程序先前置它的窗口（Windows 上点任务栏图标就是这个行为），
+    // 否则第二实例转发后自行退出，用户看到的是「点了没反应」
+    QString openError;
+    const win::OpenPathResult result = win::openPathPreferRunning(item.target, &openError);
+    if (result == win::OpenPathResult::Activated)
+    {
+        qCInfo(lcDock) << "activate" << item.name << item.target;
+        return;
+    }
+    if (result == win::OpenPathResult::Launched)
+    {
+        qCInfo(lcDock) << "launch" << item.name << item.target;
+        if (!openError.isEmpty())
+        {
+            qCInfo(lcDock).noquote() << "activation skipped:" << openError;
+        }
+        return;
+    }
+    if (result == win::OpenPathResult::Failed)
+    {
+        // 本地目标：shell 启动与默认关联都失败了（含「找不到文件」），提示一句，
+        // 否则用户看到的就是「点了没反应」
+        qCWarning(lcDock).noquote() << "launch failed:" << item.name << openError;
+        showTransientHint(openError);
+        return;
+    }
+
+    // 非本地路径（shell: / ms-settings: / URL）：交给系统按协议的默认处理
+    const QUrl url(item.target);
 
     qCInfo(lcDock) << "launch" << item.name << url.toString();
     if (!QDesktopServices::openUrl(url))

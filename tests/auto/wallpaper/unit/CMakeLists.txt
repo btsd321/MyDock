@@ -50,6 +50,15 @@ mydock_add_test(
     LABELS  unit
 )
 
+# 发帧节拍：PublishPacer 属于辅助进程（不是库目标），纯算术，用 MODULE_SRC 编进用例。
+mydock_add_test(
+    NAME    publishpacer
+    SOURCES tst_publishpacer.cpp
+    MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/PublishPacer.cpp
+    TESTLIB OFF
+    LABELS  unit
+)
+
 # 真实样本验证（wesample）：未设置 MYDOCK_WE_SAMPLE_PKG 时整体 QSKIP，样本不入库。
 foreach(_format_test IN ITEMS scenedocument materialdocument wesample)
     mydock_add_test(

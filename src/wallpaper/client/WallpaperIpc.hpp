@@ -8,7 +8,8 @@
  * - 握手 / 心跳 / 关闭方法名：`host.hello`、`host.ping`、`host.shutdown`（与 docs/ipc.md §5
  * 一致）；
  * - dock → 宿主：`wallpaper.open` / `updateSpec` / `pause` / `resume` / `close` 加心跳与关闭；
- * - 宿主 → dock：`host.hello` 与事件 `wallpaper.firstFrame` / `wallpaper.error`；
+ * - 宿主 → dock：`host.hello` 与事件 `wallpaper.firstFrame` / `wallpaper.frameReady` /
+ * `wallpaper.error`；
  * - 认识的错误码：通用的 `unknown_method` / `invalid_params` / `internal` 加壁纸业务错误码。
  *
  * 请求参数：
@@ -16,6 +17,7 @@
  * `{animated}`（按来源种类给出的预期值， 以 `wallpaper.firstFrame` 的 `animated` 为准）；
  * - `wallpaper.updateSpec`：`{spec, surface}`；
  * - 事件 `wallpaper.firstFrame`：`{animated, backend}`（视频的 backend 为 `video`）；
+ * - 事件 `wallpaper.frameReady`：`{sequence}`（帧序号，与共享内存头一致；只起「叫醒」作用）；
  * - 事件 `wallpaper.error`：`{code, message, fatal}`。
  *
  * @note 只依赖 QtCore 与 `ipc` 的编解码参数类型；方法名与参数键只允许追加，不得改名。
@@ -49,6 +51,8 @@ inline constexpr QStringView kParamCode = u"code";
 inline constexpr QStringView kParamMessage = u"message";
 /// `wallpaper.error` 参数：是否不可恢复（dock 据此回退到下一级来源）。
 inline constexpr QStringView kParamFatal = u"fatal";
+/// `wallpaper.frameReady` 参数：刚发布的帧序号（与共享内存头里的序号一致）。
+inline constexpr QStringView kParamSequence = u"sequence";
 
 /// `wallpaper.firstFrame` 的 backend 取值：视频解码出帧。
 inline QString videoBackendKey()
@@ -91,11 +95,12 @@ inline QStringList wallpaperDockToHostMethodNames()
 
 /**
  * @brief 宿主允许推给 dock 的事件方法名。
- * @return `wallpaper.firstFrame` 与 `wallpaper.error`。
+ * @return `wallpaper.firstFrame`、`wallpaper.frameReady` 与 `wallpaper.error`。
  */
 inline QStringList wallpaperHostEventNames()
 {
     return {wallpaperMethodName(WallpaperMethod::FirstFrame),
+            wallpaperMethodName(WallpaperMethod::FrameReady),
             wallpaperMethodName(WallpaperMethod::Error)};
 }
 

@@ -90,6 +90,12 @@ public:
      */
     std::optional<QImage> takeFrame() override;
 
+    /**
+     * @brief 忽略帧就绪回调：静态图片只出一次帧，没有「持续发布」可通知。
+     * @param callback 回调（丢弃）。
+     */
+    void setFrameReadyCallback(FrameReadyCallback callback) override;
+
 private:
     /**
      * @brief 按帧尺寸排一次解码。

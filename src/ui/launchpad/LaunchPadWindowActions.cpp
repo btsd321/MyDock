@@ -41,6 +41,7 @@
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "win/shell/AppLaunch.hpp"
 
 namespace my_dock::ui
 {
@@ -405,15 +406,39 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
         m_source->recordLaunch(entry.id);
     }
 
-    // 本地绝对路径用 fromLocalFile（走 shell 的默认打开方式），URI 原样交给 QUrl
+    // 统一入口：本地目标先前置已运行窗口、再启动（含默认关联兜底）；
+    // 非本地目标（URL / shell:）返回 NotLocal，按协议交给系统
     const core::LaunchTarget target = core::analyzeLaunchTarget(entry.target);
-    const QUrl url = target.kind == core::LaunchTargetKind::LocalPath
-                         ? QUrl::fromLocalFile(QFileInfo(target.text).absoluteFilePath())
-                         : QUrl(target.text);
-    qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
-    if (!QDesktopServices::openUrl(url))
+    QString openError;
+    const win::OpenPathResult result = win::openPathPreferRunning(target.text, &openError);
+    if (result == win::OpenPathResult::Activated)
     {
-        qCWarning(lcLaunchpad) << "launch failed:" << url.toString();
+        qCInfo(lcLaunchpad) << "activate" << entry.name << target.text;
+        if (!openError.isEmpty())
+        {
+            qCInfo(lcLaunchpad).noquote() << "activation skipped:" << openError;
+        }
+    }
+    else if (result == win::OpenPathResult::Launched)
+    {
+        qCInfo(lcLaunchpad) << "launch" << entry.name << target.text;
+        if (!openError.isEmpty())
+        {
+            qCInfo(lcLaunchpad).noquote() << "activation skipped:" << openError;
+        }
+    }
+    else if (result == win::OpenPathResult::Failed)
+    {
+        qCWarning(lcLaunchpad).noquote() << "launch failed:" << entry.name << openError;
+    }
+    else
+    {
+        const QUrl url(target.text);
+        qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
+        if (!QDesktopServices::openUrl(url))
+        {
+            qCWarning(lcLaunchpad) << "launch failed:" << url.toString();
+        }
     }
 
     // 通知上层「这一条被启动了」：窗口已经调用过数据源 recordLaunch()，

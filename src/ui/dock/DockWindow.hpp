@@ -337,7 +337,8 @@ private:
     /**
      * @brief 启动条目对应的目标。
      * @param item 待启动的条目。
-     * @note 本地路径走 QUrl::fromLocalFile，URI 类目标按原样交给 shell。
+     * @note 本地路径走 `win::openPathPreferRunning()`（已在运行的应用先前置窗口再启动，
+     *       失败时退回系统默认关联）；URI 类目标按原样交给 shell。
      */
     void launchItem(const core::DockItem& item, qsizetype index);
 
