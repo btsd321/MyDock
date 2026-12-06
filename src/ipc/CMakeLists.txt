@@ -10,6 +10,8 @@ mydock_add_module(
     NAME    my_dock_ipc
     SOURCES ChildConnection.cpp
             ChildConnection.hpp
+            FrameBufferPool.cpp
+            FrameBufferPool.hpp
             FrameCodec.cpp
             FrameCodec.hpp
             IpcMessage.hpp
@@ -25,5 +27,5 @@ mydock_add_module(
             SharedFrameLayout.hpp
     DEPS    my_dock_core Qt6::Core Qt6::Gui Qt6::Network
     # SharedFrameBuffer.cpp：OpenProcessToken / ConvertSidToStringSidW / SDDL 转换
-    PRIVATE_DEPS Advapi32
+    PRIVATE_DEPS Advapi32 Boost::pool
 )
