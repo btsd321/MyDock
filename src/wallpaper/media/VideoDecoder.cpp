@@ -148,9 +148,10 @@ struct VideoDecoder::Impl
     /// @brief 取图结果。
     enum class Take : qint32
     {
-        Frame,  ///< 成功，`out` 里有一帧图像
-        Retry,  ///< 缩放失败已重开为软解：这一帧丢了，调用方可以再推进一次
-        Fail    ///< 出错（或当前没有待取帧），原因已写入 error
+        Frame,     ///< 成功，`out` 里有一帧图像
+        NotReady,  ///< 回读还没完成（不阻塞）：解码帧留着，下一拍再试
+        Retry,     ///< 缩放失败已重开为软解：这一帧丢了，调用方可以再推进一次
+        Fail       ///< 出错（或当前没有待取帧），原因已写入 error
     };
 
     Options options;                      ///< 打开参数（targetSize 随 setTargetSize 更新）
@@ -174,9 +175,12 @@ struct VideoDecoder::Impl
     qint64 framesThisPass{0};                         ///< 当前这一遍取出的帧数
     qint64 lastTimestampMs{-1};                       ///< 当前这一遍上一帧的时间戳（毫秒）
     bool pendingFrame{false};                         ///< decoded 里是否有一帧已解码、待取图
-    qint64 pendingDurationMs{0};                      ///< 待取帧的显示时长（毫秒）
-    qint64 pendingTimestampMs{0};                     ///< 待取帧的时间戳（毫秒）
-    bool pendingLoopRestarted{false};                 ///< 待取帧是否是回到开头后的第一帧
+    /// 上一拍提交给缩放器那一帧的时间信息（非阻塞回读晚一拍出图，元数据要跟着图走）
+    DecodedFrame submittedFrame;
+    bool hasSubmittedFrame{false};
+    qint64 pendingDurationMs{0};       ///< 待取帧的显示时长（毫秒）
+    qint64 pendingTimestampMs{0};      ///< 待取帧的时间戳（毫秒）
+    bool pendingLoopRestarted{false};  ///< 待取帧是否是回到开头后的第一帧
 
     bool openFile(const QString& filePath, bool useHardware, QString* error);
     bool openInput(const QString& filePath, QString* error);
@@ -189,7 +193,14 @@ struct VideoDecoder::Impl
     bool restartStream(QString* error);
     void stampFrame(const AVFrame& frame);
     bool advanceFrame(QString* error);
-    Take takePendingImage(DecodedFrame* out, QString* error);
+    /**
+     * @brief 把待取帧缩放并回读成图像。
+     * @param out 成功时写入输出帧（图像 + 时间信息）。
+     * @param blocking true：同步等到这一帧的图（同步取帧接口用）；false：非阻塞，晚一拍出图。
+     * @param error 失败原因，可为 nullptr。
+     * @return 取图结果。
+     */
+    Take takePendingImage(DecodedFrame* out, bool blocking, QString* error);
     std::optional<DecodedFrame> pull(QString* error);
 };
 
@@ -653,7 +664,8 @@ bool VideoDecoder::Impl::advanceFrame(QString* error)
  * @param error 失败原因，可为 nullptr。
  * @return 取图结果。
  */
-VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out, QString* error)
+VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out, bool blocking,
+                                                              QString* error)
 {
     if (!pendingFrame)
     {
@@ -661,40 +673,76 @@ VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out,
         return Take::Fail;
     }
     QString scaleError;
-    bool converted = false;
+    // 本帧的时间信息：非阻塞回读会晚一拍出图，元数据必须与真正读出来的那张图配对
+    DecodedFrame current;
+    current.durationMs = pendingDurationMs;
+    current.timestampMs = pendingTimestampMs;
+    current.loopRestarted = pendingLoopRestarted;
+
     // 硬解帧不再回读到系统内存再用 swscale（4K 源的 NV12→BGRA 转换比软解还慢），
     // 而是交给视频处理器在 GPU 上缩放到目标尺寸，只回读目标尺寸的像素
     if (hardwareActive)
     {
-        converted = gpuScaler.convert(hardwareDevice.get(), decoded.get(), options.targetSize,
-                                      &out->image, &scaleError);
+        detail::D3d11FrameScaler::ScaleRequest request;
+        request.hardwareDevice = hardwareDevice.get();
+        request.frame = decoded.get();
+        request.target = options.targetSize;
+        request.blocking = blocking;
+        detail::D3d11FrameScaler::ScaleResult scaled;
+        const detail::ScalerStatus status = gpuScaler.convert(request, &scaled);
+        scaleError = scaled.error;
+        const qint32 framesBehind = scaled.framesBehind;
+        out->image = std::move(scaled.image);
+        if (status == detail::ScalerStatus::Pending)
+        {
+            // 这一帧已经提交给 GPU：记下它的时间信息，等下一拍读到图时配回去。
+            // 本拍不出图（丢帧），但解码帧不算「待取」，避免调用方反复重试同一帧
+            submittedFrame = current;
+            hasSubmittedFrame = true;
+            pendingFrame = false;
+            return Take::NotReady;
+        }
+        if (status == detail::ScalerStatus::Failed)
+        {
+            pendingFrame = false;
+            // 视频处理器用不了（驱动不支持该格式 / 设备不匹配）：重开为软解，软解线程数按源
+            // 分辨率给；同时放掉已缓存的视频处理器与回读纹理。这一帧丢弃，调用方可以再推进一次
+            qCWarning(lcVideoDecoder) << "gpu scaling failed, reopening in software:" << scaleError;
+            gpuScaler.reset();
+            const QString reopenPath = path;
+            if (!openFile(reopenPath, false, error))
+            {
+                return Take::Fail;
+            }
+            return Take::Retry;
+        }
+        // 读到的是「上一拍提交」的那张图：时间信息取提交时记下的那一帧
+        if (framesBehind > 0 && hasSubmittedFrame)
+        {
+            out->durationMs = submittedFrame.durationMs;
+            out->timestampMs = submittedFrame.timestampMs;
+            out->loopRestarted = submittedFrame.loopRestarted;
+        }
+        else
+        {
+            out->durationMs = current.durationMs;
+            out->timestampMs = current.timestampMs;
+            out->loopRestarted = current.loopRestarted;
+        }
+        submittedFrame = current;
+        hasSubmittedFrame = true;
+        pendingFrame = false;
+        return Take::Frame;
     }
-    else
-    {
-        converted = scaler.convert(decoded.get(), options.targetSize, &out->image, &scaleError);
-    }
-    if (!converted)
+    if (!scaler.convert(decoded.get(), options.targetSize, &out->image, &scaleError))
     {
         pendingFrame = false;
-        if (!hardwareActive)
-        {
-            setError(error, scaleError);
-            return Take::Fail;
-        }
-        // 视频处理器用不了（驱动不支持该格式 / 设备不匹配）：重开为软解，软解线程数按源
-        // 分辨率给；同时放掉已缓存的视频处理器与回读纹理。这一帧丢弃，调用方可以再推进一次
-        qCWarning(lcVideoDecoder) << "gpu scaling failed, reopening in software:" << scaleError;
-        gpuScaler.reset();
-        const QString reopenPath = path;
-        if (!openFile(reopenPath, false, error))
-        {
-            return Take::Fail;
-        }
-        return Take::Retry;
+        setError(error, scaleError);
+        return Take::Fail;
     }
-    out->durationMs = pendingDurationMs;
-    out->timestampMs = pendingTimestampMs;
-    out->loopRestarted = pendingLoopRestarted;
+    out->durationMs = current.durationMs;
+    out->timestampMs = current.timestampMs;
+    out->loopRestarted = current.loopRestarted;
     pendingFrame = false;
     return Take::Frame;
 }
@@ -723,7 +771,7 @@ std::optional<DecodedFrame> VideoDecoder::Impl::pull(QString* error)
             return std::nullopt;
         }
         DecodedFrame out;
-        const Take outcome = takePendingImage(&out, error);
+        const Take outcome = takePendingImage(&out, true, error);
         if (outcome == Take::Frame)
         {
             return out;
@@ -840,7 +888,7 @@ std::optional<DecodedFrame> VideoDecoder::takePending(QString* error)
         return std::nullopt;
     }
     DecodedFrame out;
-    const Impl::Take outcome = m_impl->takePendingImage(&out, error);
+    const Impl::Take outcome = m_impl->takePendingImage(&out, false, error);
     if (outcome == Impl::Take::Frame)
     {
         return out;
