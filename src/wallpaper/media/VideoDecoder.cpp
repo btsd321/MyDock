@@ -850,7 +850,12 @@ std::optional<DecodedFrame> VideoDecoder::takePending(QString* error)
 
 qint64 VideoDecoder::pendingDurationMs() const
 {
-    return m_impl != nullptr ? m_impl->pendingDurationMs : 0;
+    // 契约：没有待取帧时返回 0，调用方据此判断「本拍没有帧可显示」
+    if (m_impl == nullptr || !m_impl->pendingFrame)
+    {
+        return 0;
+    }
+    return m_impl->pendingDurationMs;
 }
 
 bool VideoDecoder::hasPendingFrame() const

@@ -482,7 +482,7 @@ std::optional<QImage> SharedFrameReader::takeLatest()
         }
 
         const QSize size = m_impl->frameSize;
-        // 像素缓冲从进程内池里取：同一尺寸的帧反复复用同一块内存，不再每帧 new 一次 33 MB
+        // 像素缓冲从进程内池里取：同一尺寸的帧复用同一块内存，不再每帧重新分配像素缓冲
         QImage image = sharedFrameBufferPool().acquire(size, QImage::Format_ARGB32_Premultiplied);
         if (image.isNull())
         {

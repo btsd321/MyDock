@@ -11,7 +11,8 @@
  * - 推进（`advance()`）只解码，实测 0.24 ms/帧，跨 8 帧也只要 2 ms；
  * - 回读（`takePending()`）只做一次，成本固定。
  *
- * 本类是这套决策的纯逻辑部分（不依赖 FFmpeg / Qt），便于单测复现「回读变慢」的退化场景。
+ * 本类是这套决策的纯逻辑部分（只用 Qt 的整型别名，不依赖 FFmpeg 与 Qt GUI / 多媒体层），
+ * 便于单测复现「回读变慢」的退化场景。
  *
  * @note 单位统一为毫秒；位置是「已解码帧的累计时长」，不是帧号。
  */
@@ -46,7 +47,9 @@ public:
      * @brief 本拍是否还需要再推进一帧。
      * @param targetMs 本拍应播到的墙钟位置。
      * @param advancedThisTick 本拍已经推进的帧数。
-     * @return 位置还没到目标、且没超过单拍上限时返回 true。
+     * @return 位置还没**超过**目标、且没超过单拍上限时返回 true。
+     * @note 判据是 `位置 <= 目标`：两者相等时仍要推进一帧 —— 当前这一帧只覆盖到
+     *       `位置`，要到「下一帧的起点」才算追平目标时刻。
      */
     bool shouldAdvance(qint64 targetMs, qint32 advancedThisTick) const;
 

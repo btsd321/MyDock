@@ -658,6 +658,8 @@ void VideoDecoderTest::advance_withoutTake_dropsFramesButAdvancesPosition()
     const std::optional<DecodedFrame> frame = decoder.takePending(&error);
     QVERIFY2(frame.has_value(), qPrintable(error));
     QVERIFY(!decoder.hasPendingFrame());
+    // 契约：没有待取帧时 pendingDurationMs() 归零，调用方据此判断「本拍没有帧」
+    QCOMPARE(decoder.pendingDurationMs(), qint64{0});
     // 样本 15fps：第三帧的时间戳约 2×66ms
     QVERIFY2(frame->timestampMs >= 100, qPrintable(QString::number(frame->timestampMs)));
 }

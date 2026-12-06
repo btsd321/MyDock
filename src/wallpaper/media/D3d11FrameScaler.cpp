@@ -421,7 +421,7 @@ bool D3d11FrameScaler::Impl::readBack(QImage* image, QString* error)
     const qint32 width = targetSize.width();
     const qint32 height = targetSize.height();
     const qsizetype rowBytes = qsizetype{width} * kBytesPerPixel;
-    // 回读目标从进程内池里取：同一尺寸反复复用同一块内存，不再每帧 new 一次几十 MB
+    // 回读目标从进程内池里取：同一尺寸复用同一块像素缓冲，避免每帧分配几十 MB
     QImage output = ipc::sharedFrameBufferPool().acquire(QSize(width, height),
                                                          QImage::Format_ARGB32_Premultiplied);
     if (output.isNull())

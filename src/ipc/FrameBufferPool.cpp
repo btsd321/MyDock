@@ -3,19 +3,26 @@
  * @brief  定长帧像素缓冲池实现：Boost.Pool 分档 + QImage cleanup 回调归还。
  *
  * @details
- * - 分档键是块字节数（`width × 4 × height`，与格式无关：32 位格式每像素字节数相同），
- *   每档一个 `boost::pool<>`，`next_size = maxIdle` 让每次扩容最多多出上限那么多块；
- * - 取块时优先用池内空闲块，没有空闲块就让 `boost::pool<>` 新建（不阻塞、不丢帧）；
- * - 归还走 `QImage` 的 cleanup 回调：块被归还后如果空闲块超过上限，整档 `purge_memory()`
- *   把完全空闲的块还给系统，常驻内存因此有界；
- * - 归还句柄（`BlockToken`）持有该档的 `shared_ptr`，所以图像比池对象活得久也不会悬垂。
+ * - 分档键是块字节数（`width × 4 × height`，与格式无关：32 位格式每像素字节数相同）；
+ *   同一时刻只保留「当前正在用的那个尺寸」一档：帧尺寸变了（分辨率 / DPI / 显示器切换）
+ *   就摘掉旧档，旧档里正在飞的图像仍在最后一次 unref 时把块还给旧档，旧档随最后一个
+ *   图像一起释放，不会长期占着两块 4K 像素；
+ * - 每档的 `boost::pool<>` 用 `next_size = max_size = 1`：一次只分配一块，因此池内空闲块
+ *   与 `idle` 计数严格一一对应（`next_size` 预分配出来的块会导致计数与实际不符）；
+ * - 取块优先复用空闲块，没有空闲块就让池新建（不阻塞、不丢帧）；
+ * - 归还走 `QImage` 的 cleanup 回调：归还后如果空闲块超过上限，`purge_memory()` 把这一档
+ *   的空闲块还给系统（每块独占一个 chunk，purge 只会释放空闲块），常驻内存因此有界；
+ * - 归还句柄（`BlockToken`）持有该档的 `shared_ptr`，所以图像比池对象活得久也不会悬垂；
+ * - 取块失败（`std::bad_alloc` 或分配不到块）返回空图，异常不会穿过调用方的事件循环。
  */
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QHash>
-#include <boost/pool/pool.hpp>
 #include <memory>
+#include <new>
 #include <utility>
+
+#include <boost/pool/pool.hpp>
 
 #include "ipc/FrameBufferPool.hpp"
 
@@ -51,20 +58,19 @@ struct PoolEntry
     /**
      * @brief 建一档池。
      * @param blockBytes 单块字节数。
-     * @param maxIdle 空闲块上限，同时作为 `boost::pool<>` 的 next_size。
+     * @param maxIdle 空闲块上限。
      */
     PoolEntry(qsizetype blockBytes, qint32 maxIdle)
-        : pool(static_cast<std::size_t>(blockBytes), static_cast<std::size_t>(maxIdle), 0),
-          maxIdle(maxIdle)
+        : pool(static_cast<std::size_t>(blockBytes), 1, 1), maxIdle(maxIdle)
     {
     }
 
-    boost::pool<> pool;      ///< 置长块池
-    qint32 maxIdle{1};       ///< 空闲块上限
-    qsizetype idle{0};       ///< 当前空闲块数
-    quint64 reuse{0};        ///< 复用次数
-    quint64 created{0};      ///< 新建次数
-    QMutex mutex;            ///< 保护本档（可能被图像的回调与池的取块并发访问）
+    boost::pool<> pool;  ///< 定长块池（每 chunk 一块，空闲计数才准确）
+    qint32 maxIdle{1};   ///< 空闲块上限
+    qsizetype idle{0};   ///< 当前空闲块数
+    quint64 reuse{0};    ///< 复用次数
+    quint64 created{0};  ///< 新建次数
+    QMutex mutex;        ///< 保护本档（图像回调与取块可能并发）
 };
 
 /**
@@ -77,6 +83,24 @@ struct BlockToken
 };
 
 /**
+ * @brief 把一块还给所属档，并在超过空闲上限时整档回收。
+ * @param entry 档位。
+ * @param block 块地址。
+ */
+void giveBackBlock(const std::shared_ptr<PoolEntry>& entry, void* block)
+{
+    const QMutexLocker locker(&entry->mutex);
+    entry->pool.free(block);
+    ++entry->idle;
+    if (entry->idle > entry->maxIdle)
+    {
+        // 每块独占一个 chunk：purge 只会释放空闲块，空闲计数与真实占用保持一致
+        entry->pool.purge_memory();
+        entry->idle = 0;
+    }
+}
+
+/**
  * @brief QImage 的 cleanup 回调：把块归还到所属档。
  * @param info `BlockToken*`。
  */
@@ -87,19 +111,35 @@ void releaseBlock(void* info)
     {
         return;
     }
-    {
-        const QMutexLocker locker(&token->entry->mutex);
-        token->entry->pool.free(token->block);
-        ++token->entry->idle;
-        if (token->entry->idle > token->entry->maxIdle)
-        {
-            // 超过上限：把完全空闲的块还给系统，空闲计数从零重来
-            token->entry->pool.purge_memory();
-            token->entry->idle = 0;
-        }
-    }
+    giveBackBlock(token->entry, token->block);
     delete token;
 }
+
+/**
+ * @brief 取块失败的兜底：块已从池里取出但还没交给 QImage 时用 RAII 还回去。
+ */
+struct BlockGuard
+{
+    std::shared_ptr<PoolEntry> entry;  ///< 档位
+    void* block{nullptr};              ///< 块地址
+    bool armed{true};                  ///< true 表示析构时需要归还
+
+    BlockGuard(std::shared_ptr<PoolEntry> target, void* targetBlock)
+        : entry(std::move(target)), block(targetBlock)
+    {
+    }
+
+    BlockGuard(const BlockGuard&) = delete;
+    BlockGuard& operator=(const BlockGuard&) = delete;
+
+    ~BlockGuard()
+    {
+        if (armed && block != nullptr)
+        {
+            giveBackBlock(entry, block);
+        }
+    }
+};
 
 /**
  * @brief 按尺寸与格式算块字节数。
@@ -119,18 +159,19 @@ qsizetype blockBytesFor(const QSize& size, QImage::Format format)
 }  // namespace
 
 /**
- * @brief 池的内部状态：块字节数 → 档位。
+ * @brief 池的内部状态：只保留当前尺寸的档位。
  */
 struct FrameBufferPool::Impl
 {
-    qint32 maxIdlePerSize{kFramePoolMaxIdlePerSize};        ///< 每档空闲块上限
-    QHash<qsizetype, std::shared_ptr<PoolEntry>> entries;   ///< 分档
-    QMutex entriesMutex;                                    ///< 保护 entries
+    qint32 maxIdlePerSize{kFramePoolMaxIdlePerSize};       ///< 每档空闲块上限
+    QHash<qsizetype, std::shared_ptr<PoolEntry>> entries;  ///< 当前档位（切换尺寸时清空）
+    QMutex entriesMutex;                                   ///< 保护 entries
 
     /**
-     * @brief 取（或建）指定块大小的档位。
+     * @brief 取（或建）指定块大小的档位；尺寸变化时摘掉旧档。
      * @param blockBytes 块字节数。
      * @return 档位（共享持有）。
+     * @note 摘掉的旧档由仍在飞的图像持有，最后一个图像释放时一起释放。
      */
     std::shared_ptr<PoolEntry> entryFor(qsizetype blockBytes);
 };
@@ -143,6 +184,8 @@ std::shared_ptr<PoolEntry> FrameBufferPool::Impl::entryFor(qsizetype blockBytes)
     {
         return existing.value();
     }
+    // 帧尺寸变了：旧尺寸不会再用，摘掉旧档，避免每个历史尺寸都常驻两块 4K 像素
+    entries.clear();
     auto entry = std::make_shared<PoolEntry>(blockBytes, maxIdlePerSize);
     entries.insert(blockBytes, entry);
     return entry;
@@ -158,14 +201,16 @@ FrameBufferPool::~FrameBufferPool() = default;
 QImage FrameBufferPool::acquire(const QSize& size, QImage::Format format)
 {
     const qsizetype blockBytes = blockBytesFor(size, format);
-    if (m_impl == nullptr || blockBytes <= 0)
+    if (blockBytes <= 0)
     {
         return QImage();
     }
     const std::shared_ptr<PoolEntry> entry = m_impl->entryFor(blockBytes);
     const qsizetype bytesPerLine = qsizetype{size.width()} * bytesPerPixelFor(format);
+
     void* block = nullptr;
     bool reused = false;
+    try
     {
         const QMutexLocker locker(&entry->mutex);
         if (entry->idle > 0)
@@ -194,18 +239,39 @@ QImage FrameBufferPool::acquire(const QSize& size, QImage::Format format)
             ++entry->created;
         }
     }
+    catch (const std::bad_alloc&)
+    {
+        // 池扩不出来：按契约返回空图，由调用方走自己的分配路径
+        return QImage();
+    }
 
-    auto token = std::make_unique<BlockToken>();
-    token->entry = entry;
-    token->block = block;
-    return QImage(static_cast<uchar*>(block), size.width(), size.height(), bytesPerLine, format,
-                  &releaseBlock, token.release());
+    // 块已取出：从这里到 QImage 构造成功之间任何失败都要把块还回去（cleanup 回调还没注册）
+    BlockGuard guard(entry, block);
+    try
+    {
+        auto token = std::make_unique<BlockToken>();
+        token->entry = entry;
+        token->block = block;
+        const QImage image(static_cast<uchar*>(block), size.width(), size.height(), bytesPerLine,
+                           format, &releaseBlock, token.get());
+        if (image.isNull())
+        {
+            return QImage();
+        }
+        token.release();  // 回调已登记，所有权交给 QImage
+        guard.armed = false;
+        return image;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return QImage();
+    }
 }
 
 qsizetype FrameBufferPool::idleCount(const QSize& size, QImage::Format format) const
 {
     const qsizetype blockBytes = blockBytesFor(size, format);
-    if (m_impl == nullptr || blockBytes <= 0)
+    if (blockBytes <= 0)
     {
         return 0;
     }

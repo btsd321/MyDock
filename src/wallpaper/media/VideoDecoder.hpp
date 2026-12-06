@@ -5,7 +5,12 @@
  * @details
  * 只在壁纸辅助进程里使用。职责：打开文件 → 选第一路视频流 → 解码 → 按目标尺寸以
  * 「等比铺满 + 居中裁切」缩放成 `QImage::Format_ARGB32_Premultiplied` → 播到结尾自动回到开头。
- * 节奏由调用方控制：`nextFrame()` 每调一次出一帧，并给出该帧的显示时长，调用方按它睡眠。
+ *
+ * 节奏由调用方控制，分两种用法：
+ * - `advance()` + `takePending()`：按墙钟跳帧时用。`advance()` 只解码并记下这帧的时间信息
+ *   （实测 4K60 约 0.24 ms/帧），`takePending()` 只把这一帧缩放 + 回读成图像；被跳过的帧
+ *   不必付出回读代价。壁纸宿主走这条路径。
+ * - `nextFrame()`：一次要一帧的便捷封装（内部就是上面两步），保留给简单调用方与用例。
  *
  * @note
  * - PIMPL：libav* 头文件只出现在 `media/` 目录内部的头与实现文件里（`FfmpegHandles.hpp`、
@@ -122,8 +127,9 @@ public:
      * @brief 把 `advance()` 解出的那一帧缩放并回读成图像。
      * @param error 失败原因，可为 nullptr。
      * @return 帧（图像 + 时间戳 / 时长 / 循环标记）；没有待取帧或取图失败返回 `nullopt`。
-     * @note 硬解的视频处理器不可用时会重开一次软解并丢弃当前帧，此时返回 `nullopt` 且
-     *       `error` 为空，下一次 `advance()` 会走软解。
+     * @note 硬解的视频处理器不可用时会重开一次软解并丢弃当前帧：此时返回 `nullopt` 且
+     *       `error` 为空，下一次 `advance()` 会走软解。**重开是重新打开文件**，播放位置随之
+     *       回到视频开头（与硬解退回软解时一致），调用方无需特殊处理，但要知道会有一次跳回。
      */
     std::optional<DecodedFrame> takePending(QString* error);
 

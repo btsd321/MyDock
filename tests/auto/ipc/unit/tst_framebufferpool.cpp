@@ -56,6 +56,8 @@ void TestFrameBufferPool::acquire_returnsUsableImage()
     QCOMPARE(image.size(), kTestSize);
     QCOMPARE(image.format(), kTestFormat);
     QCOMPARE(image.bytesPerLine(), kTestSize.width() * 4);
+    // 每块独占一个池 chunk：刚取走一块时没有空闲块，计数与实际占用一致
+    QCOMPARE(pool.idleCount(kTestSize, kTestFormat), qsizetype{0});
 
     // 像素可写可读：外部缓冲没有初始化，这里写入后立刻读回
     image.scanLine(0)[0] = static_cast<uchar>(0x12);
@@ -134,12 +136,15 @@ void TestFrameBufferPool::independentSizes_haveIndependentSlots()
 {
     FrameBufferPool pool;
     const QImage small = pool.acquire(QSize(8, 8), kTestFormat);
-    const QImage large = pool.acquire(QSize(16, 16), kTestFormat);
     QVERIFY(!small.isNull());
+    // 帧尺寸变化（分辨率 / DPI 切换）后旧档被摘掉：不让每个历史尺寸都常驻两块
+    const QImage large = pool.acquire(QSize(16, 16), kTestFormat);
     QVERIFY(!large.isNull());
     QCOMPARE(pool.idleCount(QSize(8, 8), kTestFormat), qsizetype{0});
     QCOMPARE(pool.idleCount(QSize(16, 16), kTestFormat), qsizetype{0});
-    // 默认上限是 2：两档各留一块不互相挤占
+    // 切回旧尺寸会重新建档，仍能正常取块
+    const QImage smallAgain = pool.acquire(QSize(8, 8), kTestFormat);
+    QVERIFY(!smallAgain.isNull());
     QVERIFY(kFramePoolMaxIdlePerSize >= 1);
 }
 
