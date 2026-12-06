@@ -92,7 +92,9 @@ mydock_add_module(
             media/FrameScaler.hpp
             media/VideoDecoder.cpp
             media/VideoDecoder.hpp
-    DEPS    Qt6::Core Qt6::Gui
+            media/VideoPacing.cpp
+            media/VideoPacing.hpp
+    DEPS    Qt6::Core Qt6::Gui my_dock_ipc
     PRIVATE_DEPS my_dock_ffmpeg
 )
 

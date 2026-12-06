@@ -35,6 +35,7 @@
     "volk",
     "vulkan-headers",
     "vulkan-memory-allocator",
-    "glslang"
+    "glslang",
+    "boost-pool"
   ]
 }
