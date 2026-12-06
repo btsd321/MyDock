@@ -41,6 +41,7 @@
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "win/shell/AppLaunch.hpp"
 
 namespace my_dock::ui
 {
@@ -405,15 +406,41 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
         m_source->recordLaunch(entry.id);
     }
 
-    // 本地绝对路径用 fromLocalFile（走 shell 的默认打开方式），URI 原样交给 QUrl
+    // 本地绝对路径交给「先激活、再启动」的统一入口（已在运行的应用 => 前置窗口），
+    // 解析不出本地路径的（URL / shell:）仍原样交给 QUrl
     const core::LaunchTarget target = core::analyzeLaunchTarget(entry.target);
-    const QUrl url = target.kind == core::LaunchTargetKind::LocalPath
-                         ? QUrl::fromLocalFile(QFileInfo(target.text).absoluteFilePath())
-                         : QUrl(target.text);
-    qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
-    if (!QDesktopServices::openUrl(url))
+    bool handled = false;
+    if (target.kind == core::LaunchTargetKind::LocalPath)
     {
-        qCWarning(lcLaunchpad) << "launch failed:" << url.toString();
+        QString openError;
+        const win::OpenPathResult result =
+            win::openPathPreferRunning(QFileInfo(target.text).absoluteFilePath(), &openError);
+        if (result == win::OpenPathResult::Activated)
+        {
+            qCInfo(lcLaunchpad) << "activate" << entry.name << target.text;
+            handled = true;
+        }
+        else if (result == win::OpenPathResult::Launched)
+        {
+            qCInfo(lcLaunchpad) << "launch" << entry.name << target.text;
+            handled = true;
+        }
+        else if (result == win::OpenPathResult::Failed)
+        {
+            qCWarning(lcLaunchpad).noquote() << "launch failed:" << entry.name << openError;
+            handled = true;
+        }
+    }
+    if (!handled)
+    {
+        const QUrl url = target.kind == core::LaunchTargetKind::LocalPath
+                             ? QUrl::fromLocalFile(QFileInfo(target.text).absoluteFilePath())
+                             : QUrl(target.text);
+        qCInfo(lcLaunchpad) << "launch" << entry.name << url.toString();
+        if (!QDesktopServices::openUrl(url))
+        {
+            qCWarning(lcLaunchpad) << "launch failed:" << url.toString();
+        }
     }
 
     // 通知上层「这一条被启动了」：窗口已经调用过数据源 recordLaunch()，

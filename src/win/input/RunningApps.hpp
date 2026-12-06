@@ -22,6 +22,7 @@
 #include <QString>
 #include <QTimer>
 #include <QtGlobal>
+#include <optional>
 
 namespace my_dock::win
 {
@@ -57,6 +58,17 @@ struct RunningSnapshot
  * @return 枚举结果；调用方线程无关，但通常在 GUI 线程调用。
  */
 RunningSnapshot enumerateRunningWindows();
+
+/**
+ * @brief 在快照里按进程路径键找可切换的窗口。
+ * @param snapshot 一次枚举的结果。
+ * @param pathKey `core::processPathKey()` 归一后的路径键。
+ * @return 命中的第一个窗口句柄（快照按 Z 序自顶向下，因此是最近用过的那个）；
+ *         没有命中或键为空时返回 `nullopt`。
+ * @note 纯逻辑：只读快照，不调用任何窗口 API，便于单测。
+ */
+std::optional<quintptr> findWindowForPathKey(const RunningSnapshot& snapshot,
+                                             const QString& pathKey);
 
 /**
  * @brief 把指定窗口恢复到前台：最小化先恢复，再置前。
