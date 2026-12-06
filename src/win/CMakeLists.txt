@@ -57,6 +57,8 @@ add_library(my_dock_win STATIC
     system/AutoStart.hpp
     system/InstallerOptions.cpp
     system/InstallerOptions.hpp
+    shell/AppLaunch.cpp
+    shell/AppLaunch.hpp
     shell/DesktopIcons.cpp
     shell/DesktopIcons.hpp
     shell/DesktopIconsGuard.cpp
@@ -74,9 +76,12 @@ add_library(my_dock_win STATIC
     shell/RecycleBin.cpp
     shell/RecycleBin.hpp
     input/RunningApps.cpp
+    input/RunningWindows.cpp
     input/RunningApps.hpp
     shell/ShellIcons.cpp
     shell/ShellIcons.hpp
+    shell/ShellLaunch.cpp
+    shell/ShellLaunch.hpp
     shell/Shortcut.cpp
     shell/Shortcut.hpp
     shell/Taskbar.cpp
