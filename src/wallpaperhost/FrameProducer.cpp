@@ -108,6 +108,9 @@ void FrameProducer::openSource(const wallpaper::WallpaperDescriptor& descriptor,
     m_clock.start();
     if (produce(true))
     {
+        // 硬解回读是非阻塞的：第一次 convert 只是把这一帧交给 GPU，图像下一拍才出，
+        // 这里再补一次把这帧取出来（否则「打开后暂停」会一直没有画面）
+        produce(true);
         updateTimer();
     }
 }
@@ -241,9 +244,11 @@ void FrameProducer::applySpec(const wallpaper::PlaybackSpec& spec,
             m_decoder.setTargetSize(m_frameSize);
         }
     }
-    // 新映射是空的：补一帧，暂停中或静态场景也能拿到新尺寸的画面
+    // 新映射是空的：补一帧，暂停中或静态场景也能拿到新尺寸的画面。
+    // 同 openSource()：非阻塞回读晚一拍，补第二次才能取到刚提交的那一帧
     if (produce(true))
     {
+        produce(true);
         updateTimer();
     }
     // 音轨跟着 spec 走：开关、音量变化都在这里落地
