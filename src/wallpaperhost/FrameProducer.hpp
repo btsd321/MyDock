@@ -13,8 +13,9 @@
  * - `closeSource()`：释放解码器、渲染器与写端。
  *
  * 节拍：定时器间隔 = 1000 / maxFps。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
- * 只发布其中最后一帧，因此帧率不超过 maxFps，播放速度仍与原片一致。
- * 静态场景（`SceneRenderer::isAnimated()` 为 false）只出一帧，之后不再启动定时器。
+ * **只把该显示的那一帧**缩放 + 回读，因此每拍的回读次数恒为 1（60fps 素材在 30fps 输出下
+ * 要跨两帧，被跨过的那帧只花解码的 0.2 ms）。静态场景（`SceneRenderer::isAnimated()` 为 false）
+ * 只出一帧，之后不再启动定时器。
  *
  * @note 失败经 `failed()` 上报：`fatal` 为 true 时来源已被关闭，dock 应回退到下一级来源。
  */
@@ -32,6 +33,7 @@
 #include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
+#include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
 
@@ -39,12 +41,6 @@ class QTimer;
 
 namespace my_dock::wallpaperhost
 {
-/// 视频每拍最多推进的解码帧数：落后太多时宁可跳到当前时间，也不让一拍解码几十帧。
-inline constexpr qint32 kMaxDecodeFramesPerTick = 8;
-
-/// 视频解码落后墙钟超过这个毫秒数时直接对齐到当前时间。
-inline constexpr qint64 kMaxVideoLagMs = 1000;
-
 /// 同一场景里渲染器设备丢失后允许重建的次数；超过即上报 `backend_unavailable`。
 inline constexpr qint32 kMaxRendererRebuilds = 3;
 
@@ -157,7 +153,7 @@ private:
     bool produce(bool force);
 
     /**
-     * @brief 视频：推进到当前播放时间并取最后一帧。
+     * @brief 视频：推进到当前播放时间，并只回读该显示的那一帧。
      * @param force true 时至少解一帧。
      * @param error 失败原因。
      * @return 帧；本拍没有新帧或出错返回 `nullopt`（出错时 error 非空）。
@@ -203,6 +199,6 @@ private:
     bool m_firstFrameSent{false};                    ///< 是否已发过 firstFrame
     QElapsedTimer m_clock;                           ///< 播放时钟（暂停时不计）
     qint64 m_playedBeforeMs{0};                      ///< 本次计时之前累计的播放毫秒数
-    qint64 m_videoPositionMs{0};                     ///< 已解码帧的累计时长
+    wallpaper::media::VideoPacing m_pacing;          ///< 视频解码位置与单拍推进决策
 };
 }  // namespace my_dock::wallpaperhost
