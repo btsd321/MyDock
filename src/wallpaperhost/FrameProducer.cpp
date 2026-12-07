@@ -333,7 +333,10 @@ qint64 FrameProducer::playedMs() const
 
 bool FrameProducer::canTick() const
 {
-    return m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
+    // 窗口呈现自己上屏，不需要共享内存写端；像素路径仍然要有写端才能出帧
+    const bool windowMode =
+        m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    return m_mode != Mode::None && m_animated && !m_paused && (windowMode || m_writer.has_value());
 }
 
 qint64 FrameProducer::pacerNowUs() const
@@ -533,8 +536,16 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
 
 bool FrameProducer::produce(bool force)
 {
-    if (m_mode == Mode::None || !m_writer.has_value())
+    const bool windowMode =
+        m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    if (m_mode == Mode::None || (!windowMode && !m_writer.has_value()))
     {
+        static qint32 guarded = 0;
+        if (++guarded % 30 == 1)
+        {
+            qCInfo(lcFrameProducer) << "produce skipped: mode" << static_cast<qint32>(m_mode)
+                                    << "writer" << m_writer.has_value() << "window" << windowMode;
+        }
         return false;
     }
     // 窗口呈现：解码 → 缩放 → 直接写进 swapchain，不回读也不发共享内存
