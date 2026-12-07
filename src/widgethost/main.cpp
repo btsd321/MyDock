@@ -31,6 +31,7 @@
 #include "widgets/host/WidgetHostConnection.hpp"
 #include "widgets/host/WidgetProtocol.hpp"
 #include "widgets/host/WidgetTypes.hpp"
+#include "win/common/PlatformPlugin.hpp"
 
 Q_LOGGING_CATEGORY(lcHostMain, "mydock.widgets.host")
 
@@ -66,7 +67,13 @@ int main(int argc, char* argv[])
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
+    // 发布包只带自编译的 windowsdcomp 平台插件，构造前把平台指到它
+    const bool platformSelected = my_dock::win::selectDefaultPlatformPlugin(argc, argv);
     QApplication app(argc, argv);
+    if (platformSelected)
+    {
+        my_dock::win::clearDefaultPlatformPlugin();
+    }
     my_dock::core::applyApplicationMetadata();
 
     const QByteArray tokenName = widgets::tokenEnvironmentVariable().toUtf8();

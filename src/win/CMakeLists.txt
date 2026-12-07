@@ -11,6 +11,8 @@
 
 add_library(my_dock_win_common STATIC
     common/ComApartment.cpp
+    common/PlatformPlugin.cpp
+    common/PlatformPlugin.hpp
     common/ComApartment.hpp
     common/Win32ErrorText.cpp
     common/Win32ErrorText.hpp

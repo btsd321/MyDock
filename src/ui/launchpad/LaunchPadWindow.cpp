@@ -77,7 +77,7 @@ namespace
 {
 /**
  * @brief 是否走「窗口内 GPU 合成」的呈现方式。
- * @return 显式要求 window 且不在测试构建里返回 true。
+ * @return 显式设置为 window、或平台插件是 windowsdcomp 时返回 true（测试构建恒 false）。
  * @note 测试用 QWidget::grab() 做像素断言，依赖 QPainter 渲染，因此测试构建一律走像素路径。
  */
 bool windowPresentationEnabled()
@@ -85,8 +85,14 @@ bool windowPresentationEnabled()
 #ifdef MYDOCK_TESTING
     return false;
 #else
+    // 显式设置优先（window / pixels 都可用于 A/B）；没设置时看平台插件：
+    // 自编译的 windowsdcomp 下走窗口内 DComp 合成，真透明只在它之下成立
     const QString mode = qEnvironmentVariable("MYDOCK_PRESENT_MODE");
-    return mode.compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
+    if (!mode.isEmpty())
+    {
+        return mode.compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
+    }
+    return QGuiApplication::platformName() == QLatin1String("windowsdcomp");
 #endif
 }
 }  // namespace

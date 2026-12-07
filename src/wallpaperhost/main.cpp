@@ -37,6 +37,7 @@
 #include "wallpaper/client/WallpaperIpc.hpp"
 #include "wallpaperhost/BackdropWindowProbe.hpp"
 #include "wallpaperhost/WallpaperHostSession.hpp"
+#include "win/common/PlatformPlugin.hpp"
 
 Q_LOGGING_CATEGORY(lcWallpaperHostMain, "mydock.wallpaper.host")
 
@@ -160,7 +161,13 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    // 发布包只带自编译的 windowsdcomp 平台插件，构造前把平台指到它
+    const bool platformSelected = my_dock::win::selectDefaultPlatformPlugin(argc, argv);
     QGuiApplication app(argc, argv);
+    if (platformSelected)
+    {
+        my_dock::win::clearDefaultPlatformPlugin();
+    }
     // 三个进程入口共用同一份元数据（配置目录 / 日志分类 / 版本号都从它来）
     my_dock::core::applyApplicationMetadata();
     // 本进程没有窗口：不因「最后一个窗口关闭」退出，只由连接决定生命周期
