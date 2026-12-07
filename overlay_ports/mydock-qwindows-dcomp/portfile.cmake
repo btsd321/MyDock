@@ -1,30 +1,35 @@
-# my_dock 的 Windows 平台插件：源码来自 fork 的 my_dock 分支（只含插件源码与许可文本），
-# 用本目录的 CMakeLists.txt 编成 qwindowsdcomp.dll。
+# my_dock 的 Windows 平台插件（windowsdcomp）
 #
-# 源码以 zip 归档固定（REF + SHA512）；vcpkg 会优先命中 downloads 缓存，离线也能构建。
-# 更新流程：在 fork 上提交 → 更新下面的 REF/URL/FILENAME/SHA512 → 重新下载并校验。
+# 源码是 Qt 官方的 qtbase 6.11.2（与 vcpkg 的 qtbase 同一份归档，命中下载缓存时零网络），
+# 我们的改动以 patch 形式应用，新增的 qwindowsdcomp.{h,cpp} 随 port 一起分发。
+# 编译只做插件本身：上游的 CMakeLists.txt 依赖 Qt 的构建设施，这里用本目录的脚本取代。
 
 vcpkg_download_distfile(
     ARCHIVE
-    URLS "https://github.com/btsd321/qtbase/archive/ee14fbbf5ec3eadafd3a71b69991841871eb8922.zip"
-    FILENAME "qtbase-ee14fbbf5ec3eadafd3a71b69991841871eb8922.zip"
-    SHA512 9771db698dfbd07fc399913800bd974b42d5d359ebca87eda2efdbcdc8689cf68f5c31871d3afb2e7dd821e6029596563ea39051397a85f11d4fdb6039b8fd39
+    URLS "https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz"
+         "https://mirrors.ocf.berkeley.edu/qt/official_releases/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz"
+    FILENAME "qtbase-everywhere-src-6.11.2.tar.xz"
+    SHA512 8dc4dbb4b3aac9e478361193ed8f8540dc70f1c22f25c91bdc5b6e6e574ea7f8c228800bc54e9a527baaa3334d106b4ecd882d05dc61ab7dcc4cdbe7b4fdb715
 )
 
 vcpkg_extract_source_archive(
     SOURCE_PATH
     ARCHIVE "${ARCHIVE}"
+    PATCHES
+        "${CMAKE_CURRENT_LIST_DIR}/patches/windowsdcomp.patch"
 )
 
-# fork 的源码包不带 CMake 构建描述（上游的 CMakeLists.txt 依赖 Qt 自己的构建系统），
-# 把 port 里的构建脚本放进去
+# 新增文件与构建脚本：patch 只改上游已有文件
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/qwindowsdcomp.h"
+          "${CMAKE_CURRENT_LIST_DIR}/qwindowsdcomp.cpp"
+     DESTINATION "${SOURCE_PATH}/src/plugins/platforms/windows")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/CMakeLists.txt" DESTINATION "${SOURCE_PATH}")
 
 vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}")
 vcpkg_cmake_install()
 
-# 只保留插件 DLL：源码包里的其它文件不属于运行时
+# 只保留插件 DLL
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/include" "${CURRENT_PACKAGES_DIR}/debug/include")
 
-# 许可：fork 内保留上游 LICENSES/，按 vcpkg 约定登记版权文件
+# 许可：官方归档里带完整 LICENSES/
 vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSES/LGPL-3.0-only.txt")
