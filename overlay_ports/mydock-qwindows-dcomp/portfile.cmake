@@ -6,9 +6,9 @@
 
 vcpkg_download_distfile(
     ARCHIVE
-    URLS "https://github.com/btsd321/qtbase/archive/0c4881df815b19600e0701e39eb3d2839f647b89.zip"
-    FILENAME "qtbase-0c4881df815b19600e0701e39eb3d2839f647b89.zip"
-    SHA512 c962ea2b9ece4933195bc3f3074a5f9d50f23bcefbbd6d018c17965598732493cfbd011647a9d32d07d6b0f798ec4685f9a13b128ae0d5d99bc8fb75ab604de5
+    URLS "https://github.com/btsd321/qtbase/archive/ee14fbbf5ec3eadafd3a71b69991841871eb8922.zip"
+    FILENAME "qtbase-ee14fbbf5ec3eadafd3a71b69991841871eb8922.zip"
+    SHA512 9771db698dfbd07fc399913800bd974b42d5d359ebca87eda2efdbcdc8689cf68f5c31871d3afb2e7dd821e6029596563ea39051397a85f11d4fdb6039b8fd39
 )
 
 vcpkg_extract_source_archive(
