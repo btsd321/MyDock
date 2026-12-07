@@ -127,6 +127,11 @@ bool BackdropPresenter::isCompositorReady() const
     return m_compositor.isReady();
 }
 
+bool BackdropPresenter::isCompositorAttached() const
+{
+    return m_compositor.isAttached();
+}
+
 void BackdropPresenter::setBackdropOpacity(qreal opacity)
 {
     m_compositorOpacity = opacity;
@@ -300,7 +305,9 @@ void BackdropPresenter::stopDynamicBackdrop()
     m_player.reset();
     m_playerKey.clear();
     m_backdropFrame = QImage();
-    // 播放器没了，共享纹理环随之失效：窗口内的 GPU 背景层不能继续采样
+    // 播放器没了，共享纹理环随之失效：合成器必须一起摘掉，否则 isCompositorReady() 仍为 true，
+    // 绘制会继续跳过静态壁纸/纯色，背景变成空的
+    m_compositor.detach();
 }
 
 void BackdropPresenter::attachFrameReadyCallback()

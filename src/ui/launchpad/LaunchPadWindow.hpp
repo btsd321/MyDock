@@ -761,7 +761,7 @@ private:
     bool usesWindowPresentation() const;
 
     /// @brief 把平台插件交出的 DComp 背景 visual 接到背景合成器上（窗口呈现方式）。
-    void attachWindowBackdrop();
+    bool attachWindowBackdrop();
 
     /// @brief 把设置里的背景不透明度应用到视频层（DComp visual 的 alpha）。
     void applyBackdropOpacity();

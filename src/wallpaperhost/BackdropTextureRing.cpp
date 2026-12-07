@@ -290,7 +290,9 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
 
 ID3D11Texture2D* BackdropTextureRing::texture(qint32 index) const
 {
-    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    // textures 与 proxies 必须一一对应：环重建后 proxies 为空，只按 textures 数量判断会越界
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()) ||
+        m_impl->proxies.size() != m_impl->textures.size())
     {
         return nullptr;
     }

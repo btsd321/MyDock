@@ -87,6 +87,9 @@ public:
     /// @brief 设置背景整体不透明度（窗口呈现方式映射到 visual alpha）。
     void setBackdropOpacity(qreal opacity);
 
+    /// @brief 合成器是否仍绑定在插件的 DComp visual 上（detach 后为 false）。
+    bool isCompositorAttached() const;
+
     /**
      * @brief 设置播放器创建函数。
      * @param factory 创建函数；为空表示不支持动态背景，只回退静态壁纸。

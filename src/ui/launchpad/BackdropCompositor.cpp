@@ -265,6 +265,11 @@ bool BackdropCompositor::isReady() const
     return m_impl->ready;
 }
 
+bool BackdropCompositor::isAttached() const
+{
+    return m_impl->visual != nullptr;
+}
+
 void BackdropCompositor::detach()
 {
     m_impl->release();

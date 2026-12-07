@@ -442,3 +442,14 @@ mydock_add_test(
     LABELS  widget
     TESTLIB OFF
 )
+# LaunchPadWindow 的「绑定 DComp 背景层」路径会调用 platformWindowResource：测试目标也重编
+# LaunchPadWindow.cpp，所以必须一起编 PlatformNativeBridge.cpp（只需要 QPA 私有头，不涉及 D3D）
+foreach (_launchpad_target IN ITEMS tst_launchpadwindow tst_launchpaddynamicbackdrop
+        tst_launchpadcontroller)
+    target_sources(${_launchpad_target} PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/ui/launchpad/PlatformNativeBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadContentOverlay.cpp)
+    get_filename_component(_mydock_qt_prefix "${Qt6Gui_DIR}/../.." ABSOLUTE)
+    target_include_directories(${_launchpad_target} PRIVATE
+        "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
+endforeach()

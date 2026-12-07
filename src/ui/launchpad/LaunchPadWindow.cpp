@@ -77,14 +77,11 @@ namespace
 {
 /**
  * @brief 是否走「窗口内 GPU 合成」的呈现方式。
- * @return 显式设置为 window、或平台插件是 windowsdcomp 时返回 true（测试构建恒 false）。
- * @note 测试用 QWidget::grab() 做像素断言，依赖 QPainter 渲染，因此测试构建一律走像素路径。
+ * @return 显式设置为 window、或平台插件是 windowsdcomp 时返回 true。
+ * @note 测试目标跑在 minimal/offscreen 平台上，因此这里自然走像素路径。
  */
 bool windowPresentationEnabled()
 {
-#ifdef MYDOCK_TESTING
-    return false;
-#else
     // 显式设置优先（window / pixels 都可用于 A/B）；没设置时看平台插件：
     // 自编译的 windowsdcomp 下走窗口内 DComp 合成，真透明只在它之下成立
     const QString mode = qEnvironmentVariable("MYDOCK_PRESENT_MODE");
@@ -93,7 +90,6 @@ bool windowPresentationEnabled()
         return mode.compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
     }
     return QGuiApplication::platformName() == QLatin1String("windowsdcomp");
-#endif
 }
 }  // namespace
 
@@ -209,18 +205,14 @@ void LaunchPadWindow::initWindowFlags()
     // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
-#ifndef MYDOCK_TESTING
     // 窗口呈现方式：视频由平台插件（windowsdcomp）的 DComp visual 提供，不在 Qt 的绘制链里；
-    // Qt 只画内容层（图标网格、搜索框、滚动条）。
-    // 测试目标不链接 my_dock_ui、也不编译相关实现，而它们在 windowPresentationEnabled()
-    // 里恒走像素路径，所以这里整段只在生产构建里存在
+    // Qt 只画内容层（图标网格、搜索框、滚动条）
     if (windowPresentationEnabled())
     {
         m_contentOverlay = new LaunchPadContentOverlay(this);
         m_contentOverlay->setGeometry(rect());
         m_contentOverlay->show();
     }
-#endif
 }
 
 void LaunchPadWindow::setSource(launcher::LaunchPadSource* source)
@@ -493,9 +485,8 @@ void LaunchPadWindow::prewarm()
     qCInfo(lcLaunchpad) << "launchpad prewarmed";
 }
 
-void LaunchPadWindow::attachWindowBackdrop()
+bool LaunchPadWindow::attachWindowBackdrop()
 {
-#ifndef MYDOCK_TESTING
     // 视频层由平台插件（windowsdcomp）在自己的 visual 树里提供：root → [背景 visual, UI visual]。
     // 这里取出背景 visual 与它的两台设备，交给合成器挂共享纹理交换链。
     // 窗口可能还没真正创建（winId 会强制创建），插件的 DComp visual 也要等窗口建好之后才存在：
@@ -505,7 +496,7 @@ void LaunchPadWindow::attachWindowBackdrop()
     if (handle == nullptr)
     {
         retryAttachWindowBackdrop();
-        return;
+        return false;
     }
     void* visual = platformWindowResource(handle, "dcompvideovisual");
     void* device = platformWindowResource(handle, "dcompdevice");
@@ -513,22 +504,23 @@ void LaunchPadWindow::attachWindowBackdrop()
     if (visual == nullptr || device == nullptr || composition == nullptr)
     {
         retryAttachWindowBackdrop();
-        return;
+        return false;
     }
     m_backdropAttachAttempts = 0;
     // 同一个 visual 上不重复绑定：attachCompositor 会先 release() 已打开的共享纹理帧，
     // 白绑一次会让画面停住。但窗口重新显示时插件会重建 visual（指针会变），那时必须重绑，
     // 否则帧会被提交到已经不在合成树里的旧 visual 上——表现就是重新打开启动台背景全透明
-    if (m_backdropAttached && m_backdropVisual == visual)
+    if (m_backdropAttached && m_backdropVisual == visual &&
+        m_backdropPresenter.isCompositorAttached())
     {
-        return;
+        return true;
     }
     const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
     m_backdropAttached = ok;
     m_backdropVisual = ok ? visual : nullptr;
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
     applyBackdropOpacity();
-#endif
+    return ok;
 }
 
 void LaunchPadWindow::showEvent(QShowEvent* event)

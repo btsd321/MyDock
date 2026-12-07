@@ -106,3 +106,10 @@ mydock_add_test(
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     TESTLIB    OFF
 )
+# LaunchPadWindow 会调 platformWindowResource：desktop 层同样重编该源文件
+get_filename_component(_mydock_qt_prefix "${Qt6Gui_DIR}/../.." ABSOLUTE)
+target_sources(tst_dockwindow PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/ui/launchpad/PlatformNativeBridge.cpp
+    ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadContentOverlay.cpp)
+target_include_directories(tst_dockwindow PRIVATE
+    "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")

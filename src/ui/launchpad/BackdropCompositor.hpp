@@ -70,6 +70,9 @@ public:
     /// @brief 是否已可用（visual 已绑定且交换链建好）。
     bool isReady() const;
 
+    /// @brief 是否已绑定到插件的 DComp visual（detach 后为 false）。
+    bool isAttached() const;
+
     /// @brief 释放交换链、纹理引用与 visual/设备引用。
     void detach();
 
