@@ -413,6 +413,14 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
 
 void FrameProducer::syncPresentMode()
 {
+    // 诊断开关：dock 还没下发 presentMode 时用 MYDOCK_FORCE_PRESENT=window 跑窗口呈现
+    static const bool forcedWindow =
+        qEnvironmentVariable("MYDOCK_FORCE_PRESENT")
+            .compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
+    if (forcedWindow && m_mode == Mode::Video)
+    {
+        m_spec.presentMode = wallpaper::BackdropPresentMode::Window;
+    }
     if (m_spec.presentMode != wallpaper::BackdropPresentMode::Window || m_mode != Mode::Video)
     {
         m_window.destroy();
