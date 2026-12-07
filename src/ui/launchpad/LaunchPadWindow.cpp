@@ -194,7 +194,7 @@ void LaunchPadWindow::initWindowFlags()
 {
     // Tool 窗口不进任务栏、不进 Alt+Tab；置顶后覆盖整个屏幕（含任务栏区域）
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
-    // 窗口呈现方式下视频是窗口内的 DComp visual：分层窗口（ULW）会把它盖住，因此不能开
+    // 窗口呈现方式下背景由窗口内子控件铺满整个窗口，窗口本身没有透明区域
     if (!windowPresentationEnabled())
     {
         setAttribute(Qt::WA_TranslucentBackground);
@@ -203,14 +203,22 @@ void LaunchPadWindow::initWindowFlags()
     // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
+#ifndef MYDOCK_TESTING
+    // 单层合成：背景由 QRhiWidget 画（QRhiWidget 在首次绘制时初始化后端）。
+    // 测试目标不链接 my_dock_ui、也不编译 QRhi 相关实现，而它们在 windowPresentationEnabled()
+    // 里恒走像素路径，所以这里整段只在生产构建里存在
     if (windowPresentationEnabled())
     {
-        // 单层合成：背景由 QRhiWidget 画（QRhiWidget 在首次绘制时初始化后端）
         m_rhiBackdrop = new RhiBackdropWidget(this);
-        m_rhiBackdrop->setGeometry(QRect(0, 0, 800, 600));
+        m_rhiBackdrop->setGeometry(rect());
         m_rhiBackdrop->setClearColor(QColor(24, 96, 160));
         m_rhiBackdrop->show();
+        // 内容层盖在背景控件之上：图标网格、搜索框与滚动条仍由 QPainter 画
+        m_contentOverlay = new LaunchPadContentOverlay(this);
+        m_contentOverlay->setGeometry(rect());
+        m_contentOverlay->show();
     }
+#endif
 }
 
 void LaunchPadWindow::setSource(launcher::LaunchPadSource* source)
@@ -478,13 +486,8 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     {
         // 让宿主的 spec 带上 Window 呈现方式，否则帧仍会写进共享内存
         m_backdropPresenter.setPreferWindowPresentation(true);
-        // 不再设置 WS_EX_NOREDIRECTIONBITMAP：QRhi 的 D3D11 后端需要窗口的 redirection
-        // surface 才能创建交换链（去掉后 QRhiWidget 无法初始化）
-        const HWND backdropHwnd = reinterpret_cast<HWND>(winId());
-        if (false && !m_backdropPresenter.attachCompositor(backdropHwnd))
-        {
-            qCWarning(lcLaunchpad) << "compositor attach failed, falling back to pixels";
-        }
+        // 共享纹理的句柄/帧事件交给窗口内的 GPU 背景层，由它直接采样绘制
+        m_backdropPresenter.setFrameLayer(m_rhiBackdrop);
     }
     if (qEnvironmentVariableIntValue("MYDOCK_DCOMP_PROBE") == 1)
     {
@@ -571,6 +574,15 @@ void LaunchPadWindow::closeWithoutSlide()
 void LaunchPadWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    // 背景控件铺满整个窗口，跟随窗口尺寸走
+    if (m_rhiBackdrop != nullptr)
+    {
+        m_rhiBackdrop->setGeometry(rect());
+    }
+    if (m_contentOverlay != nullptr)
+    {
+        m_contentOverlay->setGeometry(rect());
+    }
     // resizeEvent 内只做纯计算：重算几何 + 请求一次去抖刷新。
     // 读盘解码壁纸、解析 shell 图标都可能耗时几十毫秒，放在这里会让缩放卡顿
     updateLayout();

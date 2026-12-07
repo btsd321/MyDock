@@ -87,6 +87,7 @@
 #include "ui/launchpad/BackdropCompositor.hpp"
 #include "ui/launchpad/BackdropPresenter.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
+#include "ui/launchpad/LaunchPadContentOverlay.hpp"
 #include "ui/launchpad/RhiBackdropWidget.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
 #include "wallpaper/BackdropResolver.hpp"
@@ -197,6 +198,9 @@ public:
     friend struct LaunchPadWindowTestApi;
 #endif  // MYDOCK_TESTING
 
+    // 内容层要调用 paintContent() 把内容画在 GPU 背景之上
+    friend class LaunchPadContentOverlay;
+
 public slots:
     /**
      * @brief 按光标所在屏幕铺满显示启动台。
@@ -281,6 +285,14 @@ protected:
      *       保证。删掉它或改成 alpha 0 会让背景不透明度为 0 时启动台变成点得穿的透明层。
      */
     void paintEvent(QPaintEvent* event) override;
+
+    /**
+     * @brief 绘制启动台内容（背景、网格、选中高亮、滚动条与空态文案）。
+     * @param painter 目标画笔，坐标系是窗口逻辑坐标。
+     * @note 窗口呈现方式下由 LaunchPadContentOverlay 调用，把内容画在 GPU 背景之上；
+     *       像素路径下由 paintEvent 直接调用。
+     */
+    void paintContent(QPainter& painter);
 
     /**
      * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并让窗口拿到键盘焦点。
@@ -745,9 +757,10 @@ private:
     void showCompositorProbe();
 
     BackdropPresenter m_backdropPresenter;
-    BackdropCompositor m_compositorProbe;       ///< 探针用的合成器
-    RhiBackdropWidget* m_rhiBackdrop{nullptr};  ///< 单层合成方案的背景控件
-    QList<launcher::LaunchEntry> m_filtered;    ///< 当前过滤结果（数据源返回的副本）
+    BackdropCompositor m_compositorProbe;                ///< 探针用的合成器
+    RhiBackdropWidget* m_rhiBackdrop{nullptr};           ///< 单层合成方案的背景控件
+    LaunchPadContentOverlay* m_contentOverlay{nullptr};  ///< 背景之上的内容绘制层
+    QList<launcher::LaunchEntry> m_filtered;             ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
     QHash<qint32, qsizetype> m_slotToIndex;
     /// 已被占用的槽位，升序；拖入落点计算直接用它，不再逐次扫描条目

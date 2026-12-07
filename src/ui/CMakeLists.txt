@@ -46,6 +46,9 @@ add_library(my_dock_ui STATIC
     dock/ThumbnailView.hpp
     launchpad/RhiBackdropWidget.cpp
     launchpad/RhiBackdropWidget.hpp
+    launchpad/LaunchPadContentOverlay.cpp
+    launchpad/LaunchPadContentOverlay.hpp
+    launchpad/BackdropFrameLayer.hpp
     launchpad/BackdropCompositor.cpp
     launchpad/BackdropCompositor.hpp
     launchpad/CompositionTicker.cpp

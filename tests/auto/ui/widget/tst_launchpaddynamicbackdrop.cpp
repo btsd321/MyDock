@@ -57,7 +57,10 @@ struct FakePlayerState
     bool failed{false};        ///< hasFailed() 返回值
     QList<QImage> frames;      ///< 待取的帧（takeFrame 从头取）
     my_dock::wallpaper::BackdropPlayer::FrameReadyCallback frameReady;  ///< 帧就绪回调
-    my_dock::wallpaper::PlaybackSpec lastSpec;                          ///< 最近一次下发的参数
+    my_dock::wallpaper::BackdropPlayer::TextureHandlesCallback
+        textureHandles;                                                     ///< 共享纹理句柄回调
+    my_dock::wallpaper::BackdropPlayer::FrameTextureCallback frameTexture;  ///< 帧事件回调
+    my_dock::wallpaper::PlaybackSpec lastSpec;                              ///< 最近一次下发的参数
 };
 
 /**
@@ -86,13 +89,13 @@ public:
     /// @copydoc BackdropPlayer::setTextureHandlesCallback
     void setTextureHandlesCallback(TextureHandlesCallback callback) override
     {
-        Q_UNUSED(callback)
+        m_state->textureHandles = std::move(callback);
     }
 
     /// @copydoc BackdropPlayer::setFrameTextureCallback
     void setFrameTextureCallback(FrameTextureCallback callback) override
     {
-        Q_UNUSED(callback)
+        m_state->frameTexture = std::move(callback);
     }
 
     /// @copydoc BackdropPlayer::updateSpec
@@ -276,6 +279,64 @@ void publishFrame(FakePlayerState& state, const QImage& image)
         state.frameReady();
     }
 }
+
+/**
+ * @brief 假帧层：记录「窗口内 GPU 背景层」收到的共享纹理事件。
+ */
+struct FakeFrameLayerState
+{
+    qint32 handleCalls{0};           ///< setSharedTextures 次数
+    qint32 frameCalls{0};            ///< presentFrame 次数
+    qint32 clearCalls{0};            ///< clearSharedTextures 次数
+    QSize size;                      ///< 最近一次纹理尺寸
+    QStringList handles;             ///< 最近一次句柄
+    qint32 generation{-1};           ///< 最近一次环代号
+    qint32 lastIndex{-1};            ///< 最近一次环下标
+    qint32 lastFrameGeneration{-1};  ///< 最近一次帧事件的环代号
+};
+
+/**
+ * @brief 进程内的假帧层。
+ */
+class FakeFrameLayer final : public my_dock::ui::BackdropFrameLayer
+{
+public:
+    /**
+     * @brief 构造。
+     * @param state 共享状态；生命周期长于本对象。
+     */
+    explicit FakeFrameLayer(FakeFrameLayerState* state) : m_state(state)
+    {
+    }
+
+    /// @copydoc BackdropFrameLayer::setSharedTextures
+    bool setSharedTextures(const QSize& pixelSize, const QStringList& handles,
+                           qint32 generation) override
+    {
+        ++m_state->handleCalls;
+        m_state->size = pixelSize;
+        m_state->handles = handles;
+        m_state->generation = generation;
+        return true;
+    }
+
+    /// @copydoc BackdropFrameLayer::presentFrame
+    void presentFrame(qint32 index, qint32 generation) override
+    {
+        ++m_state->frameCalls;
+        m_state->lastIndex = index;
+        m_state->lastFrameGeneration = generation;
+    }
+
+    /// @copydoc BackdropFrameLayer::clearSharedTextures
+    void clearSharedTextures() override
+    {
+        ++m_state->clearCalls;
+    }
+
+private:
+    FakeFrameLayerState* m_state{nullptr};  ///< 共享状态（不持有）
+};
 }  // namespace
 
 /**
@@ -298,6 +359,10 @@ private slots:
     void hideAndShow_pauseAndResumePlayer();
     void slideIn_acceptsOnlyFirstFrame();
     void renderFps_capsBackdropFps();
+    /**
+     * @brief 共享纹理事件要转给窗口内 GPU 背景层，停止播放时要通知它丢纹理。
+     */
+    void frameLayer_receivesHandlesAndFrames();
 
 private:
     /**
@@ -538,6 +603,49 @@ void LaunchPadDynamicBackdropTest::renderFps_capsBackdropFps()
     QCOMPARE(state.lastSpec.maxFps, 30);
 }
 
-QTEST_MAIN(LaunchPadDynamicBackdropTest)
+void LaunchPadDynamicBackdropTest::frameLayer_receivesHandlesAndFrames()
+{
+    FakeBackdropEnvironment env(m_systemWallpaper);
+    FakePlayerState state;
+    my_dock::ui::LaunchPadWindow window;
+    prepare(window, env, state);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(state.started >= 1, kWaitMs);
+    // 播放器启动后回调已挂上；这时再接帧层，模拟窗口呈现方式下把控件注册进取景器
+    QVERIFY(state.textureHandles != nullptr);
+    QVERIFY(state.frameTexture != nullptr);
+    FakeFrameLayerState layerState;
+    FakeFrameLayer layer(&layerState);
+    LaunchPadWindowTestApi::setFrameLayer(window, &layer);
 
+    // 宿主重建纹理环：尺寸、句柄与环代号原样转给帧层
+    state.textureHandles(QSize(3840, 2160), QStringList{QStringLiteral("11"), QStringLiteral("12")},
+                         7);
+    QCOMPARE(layerState.handleCalls, 1);
+    QCOMPARE(layerState.size, QSize(3840, 2160));
+    QCOMPARE(layerState.handles.size(), 2);
+    QCOMPARE(layerState.generation, 7);
+
+    // 帧事件带同一个环代号：转发；代号过期：丢弃
+    state.frameTexture(1, 7);
+    QCOMPARE(layerState.frameCalls, 1);
+    QCOMPARE(layerState.lastIndex, 1);
+    state.frameTexture(0, 6);
+    QCOMPARE(layerState.frameCalls, 1);
+
+    // 切回静态壁纸会停掉播放器，帧层必须被通知丢弃共享纹理
+    my_dock::launcher::LaunchPadSettings staticSettings;
+    staticSettings.backgroundSource = my_dock::launcher::LaunchPadBackgroundSource::CustomImage;
+    staticSettings.backgroundPath = m_systemWallpaper;
+    staticSettings.backgroundBlur = 0;
+    LaunchPadWindowTestApi::setSettings(window, staticSettings);
+    LaunchPadWindowTestApi::reloadBackground(window);
+    QTRY_VERIFY_WITH_TIMEOUT(!LaunchPadWindowTestApi::hasBackdropPlayer(window), kWaitMs);
+    QVERIFY(layerState.clearCalls >= 1);
+
+    // 卸掉帧层：后续事件不再转给它
+    LaunchPadWindowTestApi::setFrameLayer(window, nullptr);
+}
+
+QTEST_MAIN(LaunchPadDynamicBackdropTest)
 #include "tst_launchpaddynamicbackdrop.moc"

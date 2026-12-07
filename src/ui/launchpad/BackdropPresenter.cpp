@@ -117,6 +117,11 @@ void BackdropPresenter::setPreferWindowPresentation(bool prefer)
     m_preferWindowPresentation = prefer;
 }
 
+void BackdropPresenter::setFrameLayer(BackdropFrameLayer* layer)
+{
+    m_frameLayer = layer;
+}
+
 bool BackdropPresenter::attachCompositor(void* hwnd)
 {
     return m_compositor.attach(hwnd);
@@ -300,6 +305,11 @@ void BackdropPresenter::stopDynamicBackdrop()
     m_player.reset();
     m_playerKey.clear();
     m_backdropFrame = QImage();
+    // 播放器没了，共享纹理环随之失效：窗口内的 GPU 背景层不能继续采样
+    if (m_frameLayer != nullptr)
+    {
+        m_frameLayer->clearSharedTextures();
+    }
 }
 
 void BackdropPresenter::attachFrameReadyCallback()
@@ -322,7 +332,7 @@ void BackdropPresenter::attachFrameReadyCallback()
             file.flush();
         }
     };
-    // 窗口呈现方式：句柄到了就打开共享纹理，每帧把下标交给合成器
+    // 窗口呈现方式：句柄到了就打开共享纹理，每帧把下标交给呈现层
     m_player->setTextureHandlesCallback(
         [this, &logLine](QSize frameSize, const QStringList& handles, qint32 generation)
         {
@@ -334,6 +344,14 @@ void BackdropPresenter::attachFrameReadyCallback()
                             .arg(frameSize.height())
                             .arg(handles.size())
                             .arg(generation));
+            }
+            if (m_frameLayer != nullptr)
+            {
+                if (!m_frameLayer->setSharedTextures(frameSize, handles, generation))
+                {
+                    qCWarning(lcBackdrop) << "frame layer rejected shared textures";
+                }
+                return;
             }
             if (!m_compositor.setHandles(frameSize, handles))
             {
@@ -354,6 +372,11 @@ void BackdropPresenter::attachFrameReadyCallback()
             if (generation != m_compositorGeneration)
             {
                 // 环重建过：旧句柄已失效，等新的 textureHandles 事件
+                return;
+            }
+            if (m_frameLayer != nullptr)
+            {
+                m_frameLayer->presentFrame(index, generation);
                 return;
             }
             m_compositor.setFrame(index);

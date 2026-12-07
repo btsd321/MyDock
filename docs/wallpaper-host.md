@@ -251,8 +251,8 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 ### 共享纹理环（`presentMode = window` 的宿主产出）
 
 独立背景窗口在 Windows 上不可行：窗口被启动台完全遮挡时会被判为 occluded，DWM 停止消费其帧，
-`Present` 最终阻塞（实测 1~2 秒后卡死、无崩溃）。因此视频改为作为 DirectComposition visual
-合成进启动台窗口，宿主只负责产出**共享纹理**：
+`Present` 最终阻塞（实测 1~2 秒后卡死、无崩溃）。因此视频帧改为**共享纹理**交付，由启动台窗口
+自己合成：
 
 - `wallpaperhost::BackdropTextureRing`：2~3 张 `D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
   SHARED_KEYEDMUTEX` 的 BGRA 纹理（尺寸为 `backdropFrameSize()` 的降采样尺寸）；
@@ -263,3 +263,18 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 - 下标轮换由纯函数 `wallpaper::nextRingIndex()` 决定（有单测）。
 
 对端在 `AcquireSync` 失败（宿主正在写）时跳过该帧，绝不阻塞出帧线程。
+
+### dock 侧合成（`presentMode = window` 的消费者）
+
+启动台是**一个窗口、一层合成**：窗口内一个 `RhiBackdropWidget`（`QRhiWidget`，D3D11 后端）把
+共享纹理画成整屏 quad，图标网格、搜索框与滚动条由 `LaunchPadContentOverlay`（透明子控件）画在
+它之上。层序由控件树决定，不需要 DirectComposition 的独立 visual。
+
+- 纹理导入：`RhiBackdropWidget` 用 `QRhi::nativeHandles()` 取到 QRhi 的 `ID3D11Device`，对每个句柄
+  `OpenSharedResource1` 后用 `QRhiTexture::createFrom()` 包装成采样源；不建 staging、不回读 CPU。
+  句柄换代（`generation` 变化）时整环重建。
+- 帧切换：`wallpaper.frameTexture` 的下标命中环里的某张纹理时，先 `AcquireSync(0, 0)` 拿到键控
+  互斥量再切；拿不到就继续画上一张，不阻塞 GUI 线程。互斥量持有到下一帧再释放，宿主因此不会在
+  GPU 仍在采样时覆写同一张纹理。
+- 回退：没有帧层可用（非 Windows / 后端不是 D3D11 / 纹理导入失败）时启动台仍走像素路径
+  （`presentMode = pixels` + QPainter），行为与旧版本一致。

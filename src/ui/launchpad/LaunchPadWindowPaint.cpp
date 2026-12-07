@@ -23,6 +23,20 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
 {
     // 透明窗口整块重绘：Qt 已按更新区域裁剪画笔，这里不需要再读 event
     Q_UNUSED(event)
+    // 窗口呈现方式下背景是覆盖整窗的 GPU 子控件，窗口自己画出来的内容会被它盖住；
+    // 内容改由内容层绘制（层序由控件树决定）。这里只把重绘请求转给它，
+    // 这样现有的每一处 update() 都不需要改。
+    if (m_contentOverlay != nullptr)
+    {
+        m_contentOverlay->update();
+        return;
+    }
+    QPainter windowPainter(this);
+    paintContent(windowPainter);
+}
+
+void LaunchPadWindow::paintContent(QPainter& painter)
+{
     // 第一帧才真正启动入场时钟：showEvent 之后的首帧可能被版面/索引/壁纸拖慢，
     // 提前起表会让动画在不可见时先走掉一截，看起来像「闪几下直接到终点」。
     // 只在入场阶段吃这个标记：退场先于首帧开始时（用户开完立刻关）不能重启动画时钟
@@ -34,7 +48,6 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         m_slideTimer.start();
     }
 
-    QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 

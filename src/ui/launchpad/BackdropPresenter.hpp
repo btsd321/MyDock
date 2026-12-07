@@ -23,6 +23,7 @@
 
 #include "launcher/LaunchPadModel.hpp"
 #include "ui/launchpad/BackdropCompositor.hpp"
+#include "ui/launchpad/BackdropFrameLayer.hpp"
 #include "ui/launchpad/CompositionTicker.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
@@ -70,6 +71,13 @@ public:
      * @param callbacks 回调集合。
      */
     void setCallbacks(Callbacks callbacks);
+
+    /**
+     * @brief 把「窗口内 GPU 背景层」挂到取景器上（窗口呈现方式下才需要）。
+     * @param layer 实现 BackdropFrameLayer 的控件；空表示不交付共享纹理。
+     * @note 设置后共享纹理句柄与帧事件都交给它，不再走 DComp 合成器。
+     */
+    void setFrameLayer(BackdropFrameLayer* layer);
 
     /**
      * @brief 把合成器绑到启动台窗口（窗口呈现方式下才需要）。
@@ -179,23 +187,24 @@ private:
     /// @brief 取当前设置副本。
     launcher::LaunchPadSettings currentSettings() const;
 
-    Callbacks m_callbacks;                   ///< 窗口上下文
-    LaunchPadBackdrop m_backdrop;            ///< 静态背景位图与缓存键
-    QColor m_solidBackdrop;                  ///< 纯色背景
-    PlayerFactory m_playerFactory;           ///< 播放器创建函数（可空）
-    wallpaper::BackdropPlayerPtr m_player;   ///< 动态播放器
-    BackdropCompositor m_compositor;         ///< 窗口呈现方式下的背景合成器
-    bool m_preferWindowPresentation{false};  ///< 是否要求宿主按共享纹理环交付
-    qint32 m_compositorGeneration{-1};       ///< 当前句柄对应的环代号
-    qreal m_compositorOpacity{1.0};          ///< 背景整体不透明度
-    QString m_playerKey;                     ///< 当前播放器对应来源的身份键
-    QString m_failedDynamicKey;              ///< 播放失败过的来源键
-    QImage m_backdropFrame;                  ///< 最近一帧动态画面
-    QTimer m_framePollTimer;                 ///< 兜底轮询（事件丢失时补取）
-    CompositionTicker m_compositionTicker;   ///< 桌面合成节拍（vsync 对齐）
-    qint32 m_refreshPeriods{0};              ///< 每帧占几个刷新周期（0 = 不按 vsync 走）
-    bool m_frameTakePending{false};          ///< 是否已排入一次队列化的取帧
-    wallpaper::BackdropProbes m_probes;      ///< 壁纸探测函数
+    Callbacks m_callbacks;                      ///< 窗口上下文
+    LaunchPadBackdrop m_backdrop;               ///< 静态背景位图与缓存键
+    QColor m_solidBackdrop;                     ///< 纯色背景
+    PlayerFactory m_playerFactory;              ///< 播放器创建函数（可空）
+    wallpaper::BackdropPlayerPtr m_player;      ///< 动态播放器
+    BackdropCompositor m_compositor;            ///< 窗口呈现方式下的背景合成器
+    BackdropFrameLayer* m_frameLayer{nullptr};  ///< 窗口内 GPU 背景层（可空）
+    bool m_preferWindowPresentation{false};     ///< 是否要求宿主按共享纹理环交付
+    qint32 m_compositorGeneration{-1};          ///< 当前句柄对应的环代号
+    qreal m_compositorOpacity{1.0};             ///< 背景整体不透明度
+    QString m_playerKey;                        ///< 当前播放器对应来源的身份键
+    QString m_failedDynamicKey;                 ///< 播放失败过的来源键
+    QImage m_backdropFrame;                     ///< 最近一帧动态画面
+    QTimer m_framePollTimer;                    ///< 兜底轮询（事件丢失时补取）
+    CompositionTicker m_compositionTicker;      ///< 桌面合成节拍（vsync 对齐）
+    qint32 m_refreshPeriods{0};                 ///< 每帧占几个刷新周期（0 = 不按 vsync 走）
+    bool m_frameTakePending{false};             ///< 是否已排入一次队列化的取帧
+    wallpaper::BackdropProbes m_probes;         ///< 壁纸探测函数
     qint32 m_maxFps{wallpaper::kDefaultBackdropMaxFps};  ///< 帧率上限
     qint32 m_reloadCount{0};                             ///< 位图重新生成次数（测试读）
 };
