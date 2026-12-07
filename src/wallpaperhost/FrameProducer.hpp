@@ -114,6 +114,11 @@ signals:
      */
     void framePublished(quint64 sequence);
 
+    /// @brief 共享纹理环里写好了一帧。
+    /// @param index 当前可读的环下标。
+    /// @param generation 环代号（重建后递增）。
+    void frameTexture(qint32 index, qint32 generation);
+
     /**
      * @brief 出错。
      * @param code 错误码线上字符串。

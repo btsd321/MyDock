@@ -36,6 +36,7 @@ struct BackdropTextureRing::Impl
     std::vector<HANDLE> handles;                                    ///< 每张纹理的共享句柄
     QSize size;                                                     ///< 帧尺寸
     qint32 index{-1};                                               ///< 最近写入的下标
+    qint32 generation{0};                                           ///< 环代号（重建递增）
 
     /// @brief 释放纹理与句柄。
     void release()
@@ -128,8 +129,15 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
     m_impl->device = device;
     m_impl->size = size;
     m_impl->index = -1;
-    qCInfo(lcRing) << "ring created" << size << "slots" << count;
+    ++m_impl->generation;
+    qCInfo(lcRing) << "ring created" << size << "slots" << count << "generation"
+                   << m_impl->generation;
     return true;
+}
+
+qint32 BackdropTextureRing::generation() const
+{
+    return m_impl->generation;
 }
 
 QSize BackdropTextureRing::frameSize() const

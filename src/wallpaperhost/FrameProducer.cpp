@@ -494,6 +494,8 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     const std::optional<wallpaper::media::DecodedFrame> frame =
         m_decoder.takePendingInto(target, error);
     m_ring.endWrite(slot);
+    // 通知 dock 取用这一帧（环下标 + 环代号）；句柄已由 wallpaper.textureHandles 交付
+    emit frameTexture(slot, m_ring.generation());
     if (!frame.has_value())
     {
         qCWarning(lcFrameProducer)

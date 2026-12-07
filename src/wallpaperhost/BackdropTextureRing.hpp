@@ -51,6 +51,9 @@ public:
      */
     bool create(ID3D11Device* device, const QSize& size, qint32 count = 3);
 
+    /// @brief 环代号：每次重建（尺寸/设备变化）递增，用于判断对端手上的句柄是否过期。
+    qint32 generation() const;
+
     /// @brief 环的帧尺寸；未创建时为空。
     QSize frameSize() const;
 
