@@ -47,6 +47,7 @@ struct MyDockDcompPrivate
     HWND hwnd = nullptr;
     QSize size;
     QSize textureSize;
+    bool needFullFrame{false};  ///< 纹理或交换链刚重建，必须整帧上传（累积内容已丢）
 
     /**
      * @brief 丢弃与窗口、尺寸绑定的全部状态，保留 D3D 设备供下次复用。
@@ -222,18 +223,30 @@ void* MyDockDcomp::compositionDevice(HWND hwnd)
 }
 
 /**
- * @brief 确保与目标尺寸匹配的 composition swapchain 就绪。
+ * @brief 确保交换链容量不小于目标尺寸（只增不减，窗口小幅变化不重建）。
  * @param size 目标像素尺寸（即 backing store 位图尺寸）。
  * @return 可用返回 true；失败返回 false 并清掉已建部分。
- * @note 尺寸变化时重建：两张缓冲、flip sequential，格式固定 B8G8R8A8_UNORM + 预乘 alpha。
+ * @note 容量按 256x64
+ * 向上取整申请并长期复用：窗口宽度会随图标悬停放大在几十像素范围内
+
+ * *
+ * 反复变化（实测一次滑动 220 次），每次重建都会出现空帧。两张缓冲、flip
+ * sequential，
+
+ * * 格式固定 B8G8R8A8_UNORM + 预乘 alpha；超出窗口的部分由 DWM 按窗口矩形裁掉。
  */
 bool MyDockDcomp::ensureSwapChain(const QSize& size)
 {
-    if (d->swapChain && d->size == size)
+    // 只增不减：窗口宽度随图标悬停放大在几十像素范围内反复变化（实测一次滑动能变 220 次），
+    // 每次都重建交换链既慢又会出现空帧。这里按 256x64 向上取整申请容量，窗口不超过容量就复用
+    if (d->swapChain && d->backBuffer && d->size.width() >= size.width() &&
+        d->size.height() >= size.height())
         return true;
     if (!d->dcomp)
         return false;
-    // 尺寸变化：重建 composition swapchain（预乘 alpha，两张缓冲）
+    const QSize capacity(qMax(256, ((size.width() + 255) / 256) * 256),
+                         qMax(64, ((size.height() + 63) / 64) * 64));
+    // 尺寸超出容量：重建 composition swapchain（预乘 alpha，两张缓冲）
     d->backBuffer.Reset();
     d->swapChain.Reset();
     ComPtr<IDXGIDevice> dxgiDevice;
@@ -245,8 +258,8 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
         return false;
     }
     DXGI_SWAP_CHAIN_DESC1 desc = {};
-    desc.Width = static_cast<UINT>(size.width());
-    desc.Height = static_cast<UINT>(size.height());
+    desc.Width = static_cast<UINT>(capacity.width());
+    desc.Height = static_cast<UINT>(capacity.height());
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -270,12 +283,14 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
         d->swapChain.Reset();
         return false;
     }
-    d->size = size;
+    d->size = capacity;
+    // 新交换链里没有任何内容：下一次必须整帧上传，否则未覆盖区域是透明的
+    d->needFullFrame = true;
     return true;
 }
 
 /**
- * @brief 确保 staging 纹理与全帧累积纹理与尺寸匹配。
+ * @brief 确保 staging 纹理与全帧累积纹理的容量不小于目标尺寸（只增不减）。
  * @param size 目标像素尺寸。
  * @return 两张纹理都可用且累积纹理已清零返回 true；任何一步失败返回 false 并清掉已建部分。
  * @note 新建的纹理内容未定义：这里把整帧清零（预乘 alpha 下 0 就是全透明），之后每次
@@ -285,14 +300,17 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
  */
 bool MyDockDcomp::ensureStaging(const QSize& size)
 {
-    if (d->staging && d->frameBuffer && d->textureSize == size)
+    // 与交换链同一套容量语义：现有纹理不小于当前窗口就复用（d->size 是交换链申请的容量）
+    if (d->staging && d->frameBuffer && d->textureSize.width() >= size.width() &&
+        d->textureSize.height() >= size.height())
         return true;
+    const QSize capacity = d->size.isValid() ? d->size : size;
     d->staging.Reset();
     d->frameBuffer.Reset();
     d->textureSize = QSize();
     D3D11_TEXTURE2D_DESC desc = {};
-    desc.Width = static_cast<UINT>(size.width());
-    desc.Height = static_cast<UINT>(size.height());
+    desc.Width = static_cast<UINT>(capacity.width());
+    desc.Height = static_cast<UINT>(capacity.height());
     desc.MipLevels = 1;
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -328,15 +346,16 @@ bool MyDockDcomp::ensureStaging(const QSize& size)
         d->frameBuffer.Reset();
         return false;
     }
-    const qsizetype rowBytes = qsizetype(size.width()) * 4;
-    for (qint32 y = 0; y < size.height(); ++y)
+    const qsizetype rowBytes = qsizetype(capacity.width()) * 4;
+    for (qint32 y = 0; y < capacity.height(); ++y)
     {
         memset(static_cast<uchar*>(mapped.pData) + qsizetype(y) * mapped.RowPitch, 0,
                static_cast<size_t>(rowBytes));
     }
     d->context->Unmap(d->staging.Get(), 0);
     d->context->CopyResource(d->frameBuffer.Get(), d->staging.Get());
-    d->textureSize = size;
+    d->textureSize = capacity;
+    d->needFullFrame = true;
     return true;
 }
 
@@ -358,16 +377,35 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
 {
     if (hwnd == nullptr || image.isNull() || targetSize.isEmpty())
         return false;
-    if (!ensureComposition(hwnd) || !ensureSwapChain(targetSize) || !ensureStaging(targetSize))
+    if (!ensureComposition(hwnd))
+        return false;
+
+    const QRect targetRect(QPoint(0, 0), targetSize);
+    const QRect sourceRect(QPoint(0, 0), image.size());
+
+    // 窗口尺寸刚变化、backing store 还没跟上（Qt 先改窗口尺寸再重画）：继续呈现上一帧，
+    // DWM 会把它拉伸到新尺寸。此时若重建交换链，新后缓冲是空的、而这次 flush 只覆盖旧尺寸
+    // 的区域，屏幕上就会闪一下空白/残影——dock 悬停放大时正是这种时序
+    if (d->swapChain != nullptr && d->size != targetSize && !sourceRect.contains(targetRect))
+    {
+        if (SUCCEEDED(d->swapChain->Present(0, 0)))
+        {
+            return true;
+        }
+    }
+
+    if (!ensureSwapChain(targetSize) || !ensureStaging(targetSize))
         return false;
 
     // 无效的 dirtyRect 表示「整幅重画」；两种来源都再与源图矩形求交，理由见函数注释
-    const QRect targetRect(QPoint(0, 0), targetSize);
-    const QRect sourceRect(QPoint(0, 0), image.size());
     const QRect area = (dirtyRect.isValid() ? dirtyRect : targetRect)
                            .intersected(targetRect)
                            .intersected(sourceRect);
-    if (area.isEmpty())
+    // 纹理/交换链刚重建时累积内容已清零：这次必须整帧上传，否则只有 dirty 区域有内容、
+    // 其余区域是透明的，屏幕上就是一闪
+    const QRect uploadRect = d->needFullFrame ? targetRect.intersected(sourceRect) : area;
+    d->needFullFrame = false;
+    if (uploadRect.isEmpty())
         return true;
 
     // 源格式决定拷贝方式。backing store 的格式是 ARGB32_Premultiplied：内存里就是
@@ -392,23 +430,22 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
             source = &converted;
             break;
     }
-
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (FAILED(d->context->Map(d->staging.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
         return false;
     // 只拷 dirty 区域的行：按行从源位图取，落到目标对应行偏移上
     auto* dstBase = static_cast<uchar*>(mapped.pData);
-    for (qint32 y = area.top(); y <= area.bottom(); ++y)
+    for (qint32 y = uploadRect.top(); y <= uploadRect.bottom(); ++y)
     {
-        const uchar* srcRow = source->constScanLine(y) + qsizetype(area.left()) * 4;
-        uchar* dstRow = dstBase + qsizetype(y) * mapped.RowPitch + qsizetype(area.left()) * 4;
+        const uchar* srcRow = source->constScanLine(y) + qsizetype(uploadRect.left()) * 4;
+        uchar* dstRow = dstBase + qsizetype(y) * mapped.RowPitch + qsizetype(uploadRect.left()) * 4;
         if (!premultiplyRows)
         {
-            memcpy(dstRow, srcRow, qsizetype(area.width()) * 4);
+            memcpy(dstRow, srcRow, qsizetype(uploadRect.width()) * 4);
             continue;
         }
         // ARGB32 → 预乘：逐通道乘 alpha 并四舍五入，避免整体偏暗
-        for (qsizetype x = 0; x < qsizetype(area.width()); ++x)
+        for (qsizetype x = 0; x < qsizetype(uploadRect.width()); ++x)
         {
             const qsizetype offset = x * 4;
             const qint32 alpha = srcRow[offset + 3];
@@ -421,16 +458,16 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
     d->context->Unmap(d->staging.Get(), 0);
 
     D3D11_BOX box = {};
-    box.left = UINT(area.left());
-    box.right = UINT(area.right() + 1);
-    box.top = UINT(area.top());
-    box.bottom = UINT(area.bottom() + 1);
+    box.left = UINT(uploadRect.left());
+    box.right = UINT(uploadRect.right() + 1);
+    box.top = UINT(uploadRect.top());
+    box.bottom = UINT(uploadRect.bottom() + 1);
     box.front = 0;
     box.back = 1;
     // 先把 dirty 区域叠进全帧累积纹理，再把整帧拷进后缓冲：
     // flip 交换链的每个后缓冲都要有完整内容，否则未覆盖区域会显示上一帧的残影
-    d->context->CopySubresourceRegion(d->frameBuffer.Get(), 0, area.left(), area.top(), 0,
-                                      d->staging.Get(), 0, &box);
+    d->context->CopySubresourceRegion(d->frameBuffer.Get(), 0, uploadRect.left(), uploadRect.top(),
+                                      0, d->staging.Get(), 0, &box);
     d->context->CopyResource(d->backBuffer.Get(), d->frameBuffer.Get());
 
     if (FAILED(d->swapChain->Present(0, 0)))
