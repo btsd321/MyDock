@@ -76,14 +76,13 @@ BackdropTextureRing::~BackdropTextureRing()
     m_impl = nullptr;
 }
 
-bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32 count)
+bool BackdropTextureRing::create(const QSize& size, qint32 count)
 {
-    if (device == nullptr || size.isEmpty() || count < 2)
+    if (size.isEmpty() || count < 2)
     {
         return false;
     }
-    if (m_impl->sourceDevice.Get() == device && m_impl->size == size &&
-        static_cast<qint32>(m_impl->textures.size()) == count)
+    if (m_impl->size == size && static_cast<qint32>(m_impl->textures.size()) == count)
     {
         return true;
     }
@@ -100,13 +99,6 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
         qCWarning(lcRing) << "cannot create ring device";
         return false;
     }
-    Microsoft::WRL::ComPtr<ID3D11Device1> sourceDevice1;
-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&sourceDevice1))))
-    {
-        qCWarning(lcRing) << "decoder device has no ID3D11Device1";
-        return false;
-    }
-
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = static_cast<UINT>(size.width());
     desc.Height = static_cast<UINT>(size.height());
@@ -147,26 +139,48 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
         {
             mutex->ReleaseSync(0);
         }
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> proxy;
-        if (FAILED(sourceDevice1->OpenSharedResource1(handle, IID_PPV_ARGS(&proxy))))
-        {
-            qCWarning(lcRing) << "OpenSharedResource1 failed for ring slot" << i;
-            CloseHandle(handle);
-            m_impl->release();
-            return false;
-        }
         m_impl->textures.push_back(texture);
-        m_impl->proxies.push_back(proxy);
         m_impl->handles.push_back(handle);
     }
 
     m_impl->ownDevice = ownDevice;
-    m_impl->sourceDevice = device;
     m_impl->size = size;
     m_impl->index = -1;
     ++m_impl->generation;
     qCInfo(lcRing) << "ring created" << size << "slots" << count << "generation"
                    << m_impl->generation;
+    return true;
+}
+
+bool BackdropTextureRing::attachProxies(ID3D11Device* device)
+{
+    if (device == nullptr || m_impl->textures.empty())
+    {
+        return false;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device1> device1;
+    qCInfo(lcRing) << "attachProxies: querying ID3D11Device1";
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device1))))
+    {
+        qCWarning(lcRing) << "decoder device has no ID3D11Device1";
+        return false;
+    }
+    m_impl->proxies.clear();
+    for (size_t i = 0; i < m_impl->handles.size(); ++i)
+    {
+        qCInfo(lcRing) << "attachProxies: opening slot" << static_cast<qint32>(i);
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> proxy;
+        if (FAILED(device1->OpenSharedResource1(m_impl->handles[i], IID_PPV_ARGS(&proxy))))
+        {
+            qCWarning(lcRing) << "OpenSharedResource1 failed for ring slot"
+                              << static_cast<qint32>(i);
+            m_impl->proxies.clear();
+            return false;
+        }
+        m_impl->proxies.push_back(proxy);
+    }
+    m_impl->sourceDevice = device;
+    qCInfo(lcRing) << "attachProxies: ready";
     return true;
 }
 

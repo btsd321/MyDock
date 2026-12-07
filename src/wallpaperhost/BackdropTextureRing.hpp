@@ -49,7 +49,15 @@ public:
      * @param count 环内纹理数（至少 2）。
      * @return 全部创建成功返回 true。
      */
-    bool create(ID3D11Device* device, const QSize& size, qint32 count = 3);
+    bool create(const QSize& size, qint32 count = 3);
+
+    /**
+     * @brief 在解码器设备上打开本环全部纹理的代理（供 `CopySubresourceRegion` 写入）。
+     * @param device 解码器设备。
+     * @return 全部代理打开成功返回 true。
+     * @note 必须在 `create()` 之后调用；代理只在解码器设备上有效。
+     */
+    bool attachProxies(ID3D11Device* device);
 
     /// @brief 环代号：每次重建（尺寸/设备变化）递增，用于判断对端手上的句柄是否过期。
     qint32 generation() const;

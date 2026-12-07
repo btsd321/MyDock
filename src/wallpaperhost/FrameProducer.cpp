@@ -134,6 +134,13 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
 {
     // 硬解优先（Options 默认 preferHardware）：硬解帧在 GPU 上缩放到目标尺寸后只回读小帧，
     // 4K 源比软解快一倍以上；设备或视频处理器不可用时解码器自行回退到自适应线程的软解
+    if (m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
+    {
+        // 解码器还没创建时就把共享纹理环建好（自有设备，不碰解码器设备）
+        const bool ringReady = m_ring.create(m_frameSize, 3);
+        qCInfo(lcFrameProducer) << "ring created before decode:" << ringReady << "generation"
+                                << m_ring.generation();
+    }
     wallpaper::media::VideoDecoder::Options options;
     options.targetSize = m_frameSize;
     options.loop = true;
@@ -148,15 +155,13 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
     m_audioUnavailable = false;  // 换了文件：重新给音轨一次机会
     qCInfo(lcFrameProducer) << "video opened, source" << m_decoder.sourceSize() << "frame"
                             << m_frameSize;
-    // 共享纹理环在这里建：解码还没开始、设备空闲；放到出帧过程中分配会让 CreateTexture2D
-    // 与解码器的设备使用相互阻塞（实测）
+    // 环已在 openVideo 开头建好（那时还没有解码器）；这里在解码器设备上打开代理纹理
     if (m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
     {
         if (ID3D11Device* sharedDevice = m_decoder.hardwareDevice(); sharedDevice != nullptr)
         {
-            const bool ringReady = m_ring.create(sharedDevice, m_frameSize, 3);
-            qCInfo(lcFrameProducer)
-                << "ring prepared at open:" << ringReady << "generation" << m_ring.generation();
+            const bool proxiesReady = m_ring.attachProxies(sharedDevice);
+            qCInfo(lcFrameProducer) << "ring proxies at open:" << proxiesReady;
         }
     }
     syncAudio();
@@ -499,8 +504,8 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         loggedCreate = true;
         qCInfo(lcFrameProducer) << "produceToWindow: creating ring for" << m_frameSize;
     }
-    // 环用自有设备分配，不碰解码设备：不要在这里持有解码器的设备锁
-    const bool ringReady = m_ring.create(device, m_frameSize, 3);
+    // 环在开流阶段就建好了；这里只补一次（例如窗口模式切换后才需要）
+    const bool ringReady = m_ring.create(m_frameSize, 3);
     if (!ringReady)
     {
         static qint32 ringFailures = 0;
