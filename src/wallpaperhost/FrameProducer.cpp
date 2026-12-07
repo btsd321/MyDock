@@ -25,6 +25,16 @@
 #include "wallpaperhost/EmbeddedVideo.hpp"
 #include "wallpaperhost/FrameProducer.hpp"
 
+// clang-format off
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
+
 namespace my_dock::wallpaperhost
 {
 namespace
@@ -337,6 +347,7 @@ void FrameProducer::updateTimer()
         return;
     }
     // 节拍器跟着 spec 的帧率上限走；每次重新起表都从当前时刻对齐，避免上一次暂停的旧相位
+    syncPresentMode();
     m_publishPacer.setMaxFps(m_spec.maxFps);
     m_publishPacer.setDisplayRefreshHz(m_spec.displayRefreshHz);
     m_publishPacer.align(pacerNowUs());
@@ -356,7 +367,7 @@ void FrameProducer::armNextTick()
     m_timer->start(static_cast<qint32>(qMax<qint64>(1, (waitUs + 999) / 1000)));
 }
 
-std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
+bool FrameProducer::advanceToNextFrame(bool force, QString* error)
 {
     const qint64 target = playedMs();
     qint32 advanced = 0;
@@ -364,14 +375,14 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
     {
         if (!m_decoder.advance(error))
         {
-            return std::nullopt;
+            return false;
         }
         m_pacing.onAdvanced(m_decoder.pendingDurationMs());
         ++advanced;
     }
     if (advanced == 0)
     {
-        return std::nullopt;  // 本拍还没到下一帧的显示时间
+        return false;  // 本拍还没到下一帧的显示时间
     }
     if (m_pacing.shouldResync(target))
     {
@@ -382,6 +393,15 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
             << "video lag resync:" << m_pacing.positionMs() << "->" << target;
         m_pacing.resyncTo(target);
     }
+    return true;
+}
+
+std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
+{
+    if (!advanceToNextFrame(force, error))
+    {
+        return std::nullopt;
+    }
     // 只对这一帧做缩放 + 回读：这是整条链路唯一的重活（4K 约 11~22 ms）
     const std::optional<wallpaper::media::DecodedFrame> frame = m_decoder.takePending(error);
     if (!frame.has_value())
@@ -391,12 +411,91 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
     return frame->image;
 }
 
+void FrameProducer::syncPresentMode()
+{
+    if (m_spec.presentMode != wallpaper::BackdropPresentMode::Window || m_mode != Mode::Video)
+    {
+        m_window.destroy();
+        return;
+    }
+    // 背景窗口铺满主屏物理像素；多显示器由 dock 的 presentTarget 指定（见 docs/wallpaper-host.md）
+    const QRect rect(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    if (rect.isEmpty() || !m_window.create(rect))
+    {
+        qCWarning(lcFrameProducer) << "backdrop window unavailable, falling back to pixels";
+        m_spec.presentMode = wallpaper::BackdropPresentMode::Pixels;
+        m_window.destroy();
+        return;
+    }
+    m_window.show();
+}
+
+bool FrameProducer::produceToWindow(bool force, QString* error)
+{
+    ID3D11Device* device = m_decoder.hardwareDevice();
+    if (device == nullptr)
+    {
+        // 软解路径没有可共用的设备：回退像素路径
+        return false;
+    }
+    if (!m_window.ensureSurface(device, m_frameSize))
+    {
+        syncPresentMode();
+        return false;
+    }
+    if (m_window.isBroken())
+    {
+        return false;
+    }
+    m_window.pumpMessages();
+    if (!advanceToNextFrame(force, error))
+    {
+        // 本拍还没到下一帧的显示时间：不算失败，也不 present
+        return error != nullptr && error->isEmpty();
+    }
+    const std::optional<wallpaper::media::DecodedFrame> frame =
+        m_decoder.takePendingInto(m_window.backBuffer(), error);
+    if (!frame.has_value())
+    {
+        // 空错误 = 本拍还没到下一帧；有错误 = 解码/缩放失败
+        return error != nullptr && error->isEmpty();
+    }
+    if (!m_window.present())
+    {
+        qCWarning(lcFrameProducer) << "backdrop present failed, falling back to pixels";
+        return false;
+    }
+    if (!m_firstFrameSent)
+    {
+        m_firstFrameSent = true;
+        emit firstFrame(m_animated, m_backend);
+    }
+    return true;
+}
+
 bool FrameProducer::produce(bool force)
 {
     if (m_mode == Mode::None || !m_writer.has_value())
     {
         return false;
     }
+    // 窗口呈现：解码 → 缩放 → 直接写进 swapchain，不回读也不发共享内存
+    if (m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
+    {
+        QString windowError;
+        if (produceToWindow(force, &windowError))
+        {
+            return true;
+        }
+        if (!windowError.isEmpty())
+        {
+            fail(wallpaper::WallpaperErrorCode::DecodeFailed, windowError);
+            return false;
+        }
+        // 空错误表示窗口呈现不可用：本拍按像素路径继续，保证画面不黑
+        syncPresentMode();
+    }
+
     QString error;
     std::optional<QImage> frame;
     if (m_mode == Mode::Video)

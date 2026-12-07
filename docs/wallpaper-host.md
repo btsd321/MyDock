@@ -234,3 +234,16 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 - 10-bit / HDR 源不做色调映射：视频处理器与 swscale 都直接转到 8 位 BGRA，HDR 素材看起来
   会比播放器偏灰；BT.2020 素材按 BT.709 系数转换（`YCbCr_Matrix` 只有 601/709 两档），
   高饱和区域颜色会略有偏差，与引入硬解之前的行为一致。
+
+### 窗口呈现的数据流（`presentMode = window`）
+
+1. `VideoDecoder::advance()` 解码出一帧（硬解纹理留在 GPU 上）；
+2. `VideoDecoder::takePendingInto(backBuffer, error)`：`ID3D11VideoProcessor` 把这一帧缩放到
+   `backdropFrameSize()` 并 `CopyResource` 进 swapchain 的 back buffer —— **不经过 staging、
+   不经过 CPU**；
+3. `BackdropWindow::present()`：`Present(1, 0)` 阻塞到 vsync，节拍由 `PublishPacer` 按
+   30/60fps 排拍（`spec.displayRefreshHz` 决定「几个刷新周期一帧」）；
+4. 宿主不再向共享内存发布帧，dock 也不需要为背景帧重绘 —— 背景窗口自己上屏。
+
+不可用时的回退：软解（没有可共用的 D3D11 设备）、窗口创建失败、`present` 失败 → 把
+`spec.presentMode` 改回 `pixels`，本拍继续按像素路径发布，画面不会变黑。

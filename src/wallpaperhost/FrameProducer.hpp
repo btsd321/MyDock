@@ -42,6 +42,7 @@
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
+#include "wallpaperhost/BackdropWindow.hpp"
 #include "wallpaperhost/PublishPacer.hpp"
 
 class QTimer;
@@ -168,6 +169,23 @@ private:
      */
     bool produce(bool force);
 
+    /// @brief 按当前 spec 决定是否启用窗口呈现；失败时把呈现方式回退到像素路径。
+    void syncPresentMode();
+
+    /**
+     * @brief 按墙钟把解码推进到下一帧要显示的时间。
+     * @param force 是否强制推进至少一帧。
+     * @param error 失败原因。
+     * @return 已推进返回 true；本拍还没到下一帧返回 false（`error` 为空）。
+     */
+    bool advanceToNextFrame(bool force, QString* error);
+
+    /// @brief 窗口呈现：解码 → 缩放 → 直接写进 swapchain → present。
+    /// @param force 是否强制推进到下一帧。
+    /// @param error 失败原因。
+    /// @return 已呈现返回 true；本拍还没到下一帧返回 true；不可用返回 false（调用方回退）。
+    bool produceToWindow(bool force, QString* error);
+
     /**
      * @brief 视频：推进到当前播放时间，并只回读该显示的那一帧。
      * @param force true 时至少解一帧。
@@ -212,6 +230,7 @@ private:
     PublishPacer m_publishPacer;                 ///< 发帧节拍（绝对截止时刻，误差不累积）
     Mode m_mode{Mode::None};                     ///< 当前出帧方式
     wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
+    BackdropWindow m_window;                     ///< 窗口呈现方式下的背景窗口
     wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
     wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
     qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数
