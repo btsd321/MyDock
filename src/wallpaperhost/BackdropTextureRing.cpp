@@ -116,6 +116,12 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
             m_impl->release();
             return false;
         }
+        // 创建后的 keyed mutex 由本进程持有（key 0）：不主动归还，对端永远拿不到锁
+        Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+        if (SUCCEEDED(texture.As(&mutex)))
+        {
+            mutex->ReleaseSync(0);
+        }
         m_impl->textures.push_back(texture);
         m_impl->handles.push_back(handle);
     }
@@ -136,6 +142,47 @@ qint32 BackdropTextureRing::textureCount() const
     return static_cast<qint32>(m_impl->textures.size());
 }
 
+ID3D11Texture2D* BackdropTextureRing::beginWrite(qint32* index)
+{
+    if (index == nullptr || m_impl->textures.empty())
+    {
+        return nullptr;
+    }
+    const qint32 next =
+        wallpaper::nextRingIndex(m_impl->index, static_cast<qint32>(m_impl->textures.size()));
+    if (next < 0)
+    {
+        return nullptr;
+    }
+    Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+    if (FAILED(m_impl->textures[next].As(&mutex)))
+    {
+        return nullptr;
+    }
+    // WAIT_TIMEOUT 是成功码，只能用「是否 S_OK / WAIT_ABANDONED」判断拿没拿到锁
+    const HRESULT acquired = mutex->AcquireSync(0, 0);
+    if (acquired != S_OK && acquired != WAIT_ABANDONED)
+    {
+        return nullptr;
+    }
+    *index = next;
+    return m_impl->textures[next].Get();
+}
+
+void BackdropTextureRing::endWrite(qint32 index)
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    {
+        return;
+    }
+    Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+    if (SUCCEEDED(m_impl->textures[index].As(&mutex)))
+    {
+        mutex->ReleaseSync(0);
+    }
+    m_impl->index = index;
+}
+
 qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D* source)
 {
     if (context == nullptr || source == nullptr || m_impl->textures.empty())
@@ -144,9 +191,13 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
     }
     D3D11_TEXTURE2D_DESC sourceDesc{};
     source->GetDesc(&sourceDesc);
+    // CopyResource 要求完整描述一致：只比宽高会在格式/mip/array/sample 不符时静默失败
     if (static_cast<qint32>(sourceDesc.Width) != m_impl->size.width() ||
-        static_cast<qint32>(sourceDesc.Height) != m_impl->size.height())
+        static_cast<qint32>(sourceDesc.Height) != m_impl->size.height() ||
+        sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || sourceDesc.MipLevels != 1 ||
+        sourceDesc.ArraySize != 1 || sourceDesc.SampleDesc.Count != 1)
     {
+        qCWarning(lcRing) << "source texture does not match ring format/size";
         return -1;
     }
     const qint32 next =
@@ -160,7 +211,8 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
     {
         return -1;
     }
-    if (FAILED(mutex->AcquireSync(0, 0)))
+    const HRESULT acquired = mutex->AcquireSync(0, 0);
+    if (acquired != S_OK && acquired != WAIT_ABANDONED)
     {
         // 对端正持有这一张：跳过本轮，下一拍再写
         return -1;

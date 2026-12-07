@@ -7,8 +7,13 @@
  * 的 D3D11 纹理，dock 侧用 `ID3D11Device::OpenSharedResource1` 打开同一块显存，再交给
  * DirectComposition 与启动台窗口一起合成。
  *
- * 每张纹理带 `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX`：两端各自 `AcquireSync`/`ReleaseSync`
- * 做一次帧级互斥，避免一边还在写、另一边已经拿去合成。
+ * 每张纹理带 `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX`：写之前必须 `beginWrite()` 拿到锁，
+ * 写完 `endWrite()` 释放并推进可读下标，对端只在拿到锁时才读取该张纹理。
+ * `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX` 创建后由本进程持有初始所有权，`create()` 里会主动
+ * 归还，否则对端永远拿不到锁。
+ *
+ * @note 共享句柄是**进程内**句柄：把这个数值直接传给 dock 再 `OpenSharedResource1` 不成立，
+ *       必须由宿主持有 dock 的进程句柄并 `DuplicateHandle` 复制过去（需要 `PROCESS_DUP_HANDLE`）。
  *
  * @note 只依赖 D3D11/DXGI；设备与尺寸变化时整环重建。
  * @note 环里存放的是**降采样后的帧**（`backdropFrameSize()`），由 DWM 放大到窗口尺寸。
@@ -51,6 +56,16 @@ public:
 
     /// @brief 环内纹理数量；未创建时为 0。
     qint32 textureCount() const;
+
+    /**
+     * @brief 取得下一张可写纹理（内部 `AcquireSync`）。
+     * @param index 输出：本次写入的下标。
+     * @return 可写纹理；对端正持有该张时返回 nullptr（本轮跳过，不阻塞）。
+     */
+    ID3D11Texture2D* beginWrite(qint32* index);
+
+    /// @brief 写完一张后释放锁并推进可读下标。
+    void endWrite(qint32 index);
 
     /**
      * @brief 把源纹理拷进下一张环纹理。

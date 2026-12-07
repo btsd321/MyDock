@@ -434,7 +434,7 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
 
 void FrameProducer::syncPresentMode()
 {
-    // 诊断开关：dock 还没下发 presentMode 时用 MYDOCK_FORCE_PRESENT=window 跑窗口呈现
+    // 诊断开关：dock 还没下发 presentMode 时用 MYDOCK_FORCE_PRESENT=window 跑共享纹理路径
     static const bool forcedWindow =
         qEnvironmentVariable("MYDOCK_FORCE_PRESENT")
             .compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
@@ -444,25 +444,10 @@ void FrameProducer::syncPresentMode()
     }
     if (m_spec.presentMode != wallpaper::BackdropPresentMode::Window || m_mode != Mode::Video)
     {
-        m_window.destroy();
+        m_ring.destroy();
         return;
     }
-    // 背景窗口铺满主屏物理像素；多显示器由 dock 的 presentTarget 指定（见 docs/wallpaper-host.md）
-    const QRect rect(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    qCInfo(lcFrameProducer).noquote() << QStringLiteral("syncPresentMode: window rect=%1,%2 %3x%4")
-                                             .arg(rect.x())
-                                             .arg(rect.y())
-                                             .arg(rect.width())
-                                             .arg(rect.height());
-    if (rect.isEmpty() || !m_window.create(rect))
-    {
-        qCWarning(lcFrameProducer) << "backdrop window unavailable, falling back to pixels";
-        m_spec.presentMode = wallpaper::BackdropPresentMode::Pixels;
-        m_window.destroy();
-        return;
-    }
-    m_window.show();
-    qCInfo(lcFrameProducer) << "syncPresentMode: window shown";
+    qCInfo(lcFrameProducer) << "present mode: shared texture ring";
 }
 
 bool FrameProducer::produceToWindow(bool force, QString* error)
@@ -493,62 +478,33 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         }
         return false;
     }
-    if (!m_window.ensureSurface(device, m_frameSize))
-    {
-        qCWarning(lcFrameProducer).noquote()
-            << QStringLiteral("produceToWindow: ensureSurface failed for %1x%2")
-                   .arg(m_frameSize.width())
-                   .arg(m_frameSize.height());
-        syncPresentMode();
-        return false;
-    }
-    if (m_window.isBroken())
-    {
-        return false;
-    }
-    m_window.pumpMessages();
-    static bool loggedSurface = false;
-    if (!loggedSurface)
-    {
-        loggedSurface = true;
-        qCInfo(lcFrameProducer).noquote()
-            << QStringLiteral("produceToWindow: surface %1x%2 backBuffer=%3")
-                   .arg(m_window.frameSize().width())
-                   .arg(m_window.frameSize().height())
-                   .arg(reinterpret_cast<quintptr>(m_window.backBuffer()), 0, 16);
-    }
     if (!advanceToNextFrame(force, error))
     {
-        // 本拍还没到下一帧的显示时间：不算失败，也不 present
-        static qint32 idleTicks = 0;
-        if (++idleTicks % 30 == 1)
-        {
-            qCInfo(lcFrameProducer) << "produceToWindow: no frame due, idle ticks" << idleTicks
-                                    << "error" << (error != nullptr ? *error : QString());
-        }
+        // 本拍还没到下一帧的显示时间：不算失败，也不写环
         return error != nullptr && error->isEmpty();
     }
-    // 直接写进共享纹理环：dock 侧打开同一块显存交给 DWM 合成，不经过 CPU
-    const qint32 slot = (m_ring.currentIndex() + 1) % qMax<qint32>(1, m_ring.textureCount());
+    // 写进共享纹理环：先按 keyed mutex 拿到可写的那张，写完再释放并推进可读下标
+    qint32 slot = -1;
+    ID3D11Texture2D* target = m_ring.beginWrite(&slot);
+    if (target == nullptr)
+    {
+        // 对端正持有要写的那张：跳过这一帧，下一拍继续
+        return true;
+    }
     const std::optional<wallpaper::media::DecodedFrame> frame =
-        m_decoder.takePendingInto(m_ring.texture(slot), error);
+        m_decoder.takePendingInto(target, error);
+    m_ring.endWrite(slot);
     if (!frame.has_value())
     {
-        // 空错误 = 本拍还没到下一帧；有错误 = 解码/缩放失败
         qCWarning(lcFrameProducer)
             << "produceToWindow: takePendingInto failed" << (error != nullptr ? *error : QString());
         return error != nullptr && error->isEmpty();
     }
-    if (frame.has_value())
-    {
-        // takePendingInto 已把画面拷进这张纹理：推进可读下标，由 IPC 通知 dock 取用
-        m_ring.advance();
-    }
-    static qint32 presented = 0;
-    if (++presented == 1 || presented % 120 == 0)
+    static qint32 written = 0;
+    if (++written == 1 || written % 120 == 0)
     {
         qCInfo(lcFrameProducer).noquote()
-            << QStringLiteral("produceToWindow: presented %1 frames").arg(presented);
+            << QStringLiteral("produceToWindow: wrote %1 frames into ring").arg(written);
     }
     if (!m_firstFrameSent)
     {
