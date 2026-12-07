@@ -454,8 +454,8 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(const ScaleRequest& request, S
                                 static_cast<UINT>(qMin(presentWidth, target.width())),
                                 static_cast<UINT>(qMin(presentHeight, target.height())),
                                 1};
-            context->CopySubresourceRegion(request.presentTarget, 0, 0, 0, 0,
-                                           outputTexture.Get(), 0, &box);
+            context->CopySubresourceRegion(request.presentTarget, 0, 0, 0, 0, outputTexture.Get(),
+                                           0, &box);
         }
         context->Flush();
         result->image = QImage();

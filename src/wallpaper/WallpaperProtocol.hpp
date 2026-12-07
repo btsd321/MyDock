@@ -14,9 +14,9 @@
  * | `host.ping` / `host.shutdown` | dock → 宿主 | — | — |
  * | `wallpaper.firstFrame` | 宿主 → dock（事件） | animated、backend | — |
  * | `wallpaper.frameReady` | 宿主 → dock（事件） | sequence | — |
- * | `wallpaper.textureHandles` | 宿主 → dock（事件） | width、height、count、handles、generation | — |
- * | `wallpaper.frameTexture` | 宿主 → dock（事件） | index、generation | — |
- * | `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
+ * | `wallpaper.textureHandles` | 宿主 → dock（事件） | width、height、count、handles、generation |
+ * — | | `wallpaper.frameTexture` | 宿主 → dock（事件） | index、generation | — | |
+ * `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
  *
  * 帧数据的两种通路都不走管道：像素路径每帧经 `ipc::SharedFrameBuffer` 发布；窗口呈现方式下
  * 宿主把缩放结果写进共享 NT 句柄纹理环，用 `wallpaper.textureHandles` 交付句柄、用

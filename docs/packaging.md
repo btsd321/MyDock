@@ -95,6 +95,10 @@ DLL 已经由 vcpkg applocal 与 `cmake/DeployQtPlugins.cmake` 放到产物目�
   Vulkan 走 volk 运行时加载系统的 `vulkan-1.dll`，volk / VMA / glslang 静态链接进
   `my_dock_wallpaper.exe`，不产生额外 DLL；
 - Qt 插件目录 `platforms` / `styles` / `imageformats` / `iconengines` / `tls`；
+  其中 `platforms/qwindowsdcomp.dll` 是本仓库自编译的平台插件（vcpkg overlay port
+  `overlay_ports/mydock-qwindows-dcomp`，官方 qtbase 6.11.2 源码 + patch），dock 默认加载它，
+  包里**不再带** stock `qwindows.dll`：脚本把它列为必需文件，缺它直接打包失败（宁可打不出来，
+  也不要打出一个「能装但起不来」的包）
 - `LICENSE` 与 `THIRD_PARTY_NOTICES.md`（MIT 许可要求随分发保留声明）。
 
 测试可执行文件（`tst_*.exe`、`FakeWidgetHost.exe`）一律不进包，脚本会断言。卸载自定义动作

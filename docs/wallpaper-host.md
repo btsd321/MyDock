@@ -93,13 +93,11 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   （120Hz→30、60Hz→30、144Hz→24…）。`PublishPacer` 因此按 33333µs（4 个刷新周期）而不是
   33ms 排拍 —— 按标称毫秒整数排会让每帧在 vsync 网格上以约 0.8ms/帧的速度漂移。
 - **呈现方式**由 `spec.presentMode` 选择：`pixels`（默认）把帧回读到共享内存交给 dock 绘制；
-  `window` 让辅助进程在自己的背景窗口里直接呈现（`BackdropWindow`：D3D11 flip-model swapchain），
+  `window` 由辅助进程把帧写进共享纹理环，dock 用 DirectComposition 在启动台窗口内合成，
   不回读、也不上传整屏位图。字段可缺省，未知字符串按 `pixels` 处理，类型不符算协议错误。
-- `BackdropWindow` 的窗口是「壁纸层」：铺满显示器物理像素、`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
-  | WS_EX_TRANSPARENT`、压到 z 序底部（不置顶），启动台（半透明分层窗口）叠在它上面。
-  swapchain 尺寸是**降采样后的帧尺寸**（`backdropFrameSize()`），由 DWM 放大到窗口，
-  因此 GPU 只处理小纹理，模糊观感与「降采样出帧 + GUI 平滑放大」等价。
-  呈现用 `Present(1, 0)` 阻塞到 vsync，调用方按目标帧率排拍。
+- 环里的纹理尺寸是**降采样后的帧尺寸**（`backdropFrameSize()`），交换链用
+  `DXGI_SCALING_STRETCH` 拉伸到窗口，因此 GPU 只处理小纹理，模糊观感与「降采样出帧 +
+  GUI 平滑放大」等价。呈现节拍由 dock 侧的 `CompositionTicker` 按目标帧率驱动。
 - **铺满窗口**的裁切由 `wallpaper::coverSourceRect()` 计算（等比覆盖 + 居中裁切）：`window`
   模式下它的结果直接作为视频处理器 `VideoProcessorBlt` 的源矩形，目标矩形是整个窗口。
 - **呈现**由 dock 侧 `ui/launchpad/CompositionTicker` 驱动：独立线程阻塞 `DwmFlush()`，
@@ -238,14 +236,15 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 ### 窗口呈现的数据流（`presentMode = window`）
 
 1. `VideoDecoder::advance()` 解码出一帧（硬解纹理留在 GPU 上）；
-2. `VideoDecoder::takePendingInto(backBuffer, error)`：`ID3D11VideoProcessor` 把这一帧缩放到
-   `backdropFrameSize()` 并 `CopyResource` 进 swapchain 的 back buffer —— **不经过 staging、
-   不经过 CPU**；
-3. `BackdropWindow::present()`：`Present(1, 0)` 阻塞到 vsync，节拍由 `PublishPacer` 按
-   30/60fps 排拍（`spec.displayRefreshHz` 决定「几个刷新周期一帧」）；
-4. 宿主不再向共享内存发布帧，dock 也不需要为背景帧重绘 —— 背景窗口自己上屏。
+2. `FrameProducer::produceToWindow()`：`ID3D11VideoProcessor` 把这一帧缩放到
+   `backdropFrameSize()` 并写进 `BackdropTextureRing` 的当前可写纹理 —— **不经过 staging、
+   不经过 CPU**，写完推进可读下标；
+3. 通知 dock 新帧可读（`wallpaper.frameTexture`），dock 侧 `CompositionTicker` 按
+   30/60fps 排拍（`spec.displayRefreshHz` 决定「几个刷新周期一帧」），把该纹理 `Present`
+   进自己的 composition swapchain；
+4. 宿主不再向共享内存发布帧，dock 也不需要为背景帧重绘 Qt 内容 —— 视频由 DWM 在 GPU 合成。
 
-不可用时的回退：软解（没有可共用的 D3D11 设备）、窗口创建失败、`present` 失败 → 把
+不可用时的回退：软解（没有可共用的 D3D11 设备）、环创建或代理打开失败 → 把
 `spec.presentMode` 改回 `pixels`，本拍继续按像素路径发布，画面不会变黑。
 
 ### 共享纹理环（`presentMode = window` 的宿主产出）
