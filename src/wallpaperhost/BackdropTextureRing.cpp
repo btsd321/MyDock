@@ -2,9 +2,9 @@
  * @file   BackdropTextureRing.cpp
  * @brief  BackdropTextureRing 的实现：共享 NT 句柄纹理环与帧级互斥。
  */
-#include "wallpaperhost/BackdropTextureRing.hpp"
-
 #include <QLoggingCategory>
+
+#include "wallpaperhost/BackdropTextureRing.hpp"
 
 // clang-format off
 #ifndef NOMINMAX
@@ -30,11 +30,11 @@ Q_LOGGING_CATEGORY(lcRing, "mydock.wallpaper.texturering")
 /// @brief 环的实现细节。
 struct BackdropTextureRing::Impl
 {
-    Microsoft::WRL::ComPtr<ID3D11Device> device;               ///< 创建纹理用的设备
+    Microsoft::WRL::ComPtr<ID3D11Device> device;                    ///< 创建纹理用的设备
     std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> textures;  ///< 环内纹理
-    std::vector<HANDLE> handles;                                ///< 每张纹理的共享句柄
-    QSize size;                                                 ///< 帧尺寸
-    qint32 index{-1};                                           ///< 最近写入的下标
+    std::vector<HANDLE> handles;                                    ///< 每张纹理的共享句柄
+    QSize size;                                                     ///< 帧尺寸
+    qint32 index{-1};                                               ///< 最近写入的下标
 
     /// @brief 释放纹理与句柄。
     void release()
@@ -55,7 +55,9 @@ struct BackdropTextureRing::Impl
 };
 
 /// @brief 构造：不分配显存。
-BackdropTextureRing::BackdropTextureRing() : m_impl(new Impl) {}
+BackdropTextureRing::BackdropTextureRing() : m_impl(new Impl)
+{
+}
 
 /// @brief 析构：释放纹理与句柄。
 BackdropTextureRing::~BackdropTextureRing()
@@ -88,8 +90,7 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     // 跨进程共享 + 帧级互斥：对端 OpenSharedResource1 打开同一块显存后要能加锁
-    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
-                     D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
 
     for (qint32 i = 0; i < count; ++i)
     {
@@ -107,9 +108,8 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
             return false;
         }
         HANDLE handle = nullptr;
-        if (FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ |
-                                                             DXGI_SHARED_RESOURCE_WRITE,
-                                                nullptr, &handle)))
+        if (FAILED(resource->CreateSharedHandle(
+                nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &handle)))
         {
             qCWarning(lcRing) << "CreateSharedHandle failed for ring slot" << i;
             m_impl->release();
@@ -163,6 +163,25 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
     mutex->ReleaseSync(0);
     m_impl->index = next;
     return next;
+}
+
+ID3D11Texture2D* BackdropTextureRing::texture(qint32 index) const
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    {
+        return nullptr;
+    }
+    return m_impl->textures[static_cast<size_t>(index)].Get();
+}
+
+qint32 BackdropTextureRing::advance()
+{
+    if (m_impl->textures.empty())
+    {
+        return -1;
+    }
+    m_impl->index = (m_impl->index + 1) % static_cast<qint32>(m_impl->textures.size());
+    return m_impl->index;
 }
 
 qint32 BackdropTextureRing::currentIndex() const

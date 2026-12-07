@@ -42,6 +42,7 @@
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
+#include "wallpaperhost/BackdropTextureRing.hpp"
 #include "wallpaperhost/BackdropWindow.hpp"
 #include "wallpaperhost/PublishPacer.hpp"
 
@@ -230,7 +231,8 @@ private:
     PublishPacer m_publishPacer;                 ///< 发帧节拍（绝对截止时刻，误差不累积）
     Mode m_mode{Mode::None};                     ///< 当前出帧方式
     wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
-    BackdropWindow m_window;                     ///< 窗口呈现方式下的背景窗口
+    BackdropWindow m_window;                     ///< 诊断用的独立背景窗口
+    BackdropTextureRing m_ring;                  ///< 窗口呈现方式下的共享纹理环
     wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
     wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
     qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数

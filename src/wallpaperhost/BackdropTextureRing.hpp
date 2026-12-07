@@ -60,7 +60,20 @@ public:
      */
     qint32 submit(ID3D11DeviceContext* context, ID3D11Texture2D* source);
 
-    /// @brief 最近一次 `submit()` 写入的下标；还没写过返回 -1。
+    /**
+     * @brief 某张环纹理（供渲染目标直接写入）。
+     * @param index 下标。
+     * @return 纹理指针；下标越界或未创建返回 nullptr。
+     */
+    ID3D11Texture2D* texture(qint32 index) const;
+
+    /**
+     * @brief 把「当前可读」下标推进到下一张（调用方已自己写进那张纹理时使用）。
+     * @return 新的可读下标；未创建返回 -1。
+     */
+    qint32 advance();
+
+    /// @brief 最近一次 `submit()` / `advance()` 后的可读下标；还没写过返回 -1。
     qint32 currentIndex() const;
 
     /**

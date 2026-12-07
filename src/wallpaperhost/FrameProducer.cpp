@@ -484,6 +484,15 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         // 软解路径没有可共用的设备：回退像素路径
         return false;
     }
+    if (!m_ring.create(device, m_frameSize, 3))
+    {
+        static qint32 ringFailures = 0;
+        if (++ringFailures % 30 == 1)
+        {
+            qCWarning(lcFrameProducer) << "produceToWindow: ring create failed for" << m_frameSize;
+        }
+        return false;
+    }
     if (!m_window.ensureSurface(device, m_frameSize))
     {
         qCWarning(lcFrameProducer).noquote()
@@ -519,8 +528,10 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         }
         return error != nullptr && error->isEmpty();
     }
+    // 直接写进共享纹理环：dock 侧打开同一块显存交给 DWM 合成，不经过 CPU
+    const qint32 slot = (m_ring.currentIndex() + 1) % qMax<qint32>(1, m_ring.textureCount());
     const std::optional<wallpaper::media::DecodedFrame> frame =
-        m_decoder.takePendingInto(m_window.backBuffer(), error);
+        m_decoder.takePendingInto(m_ring.texture(slot), error);
     if (!frame.has_value())
     {
         // 空错误 = 本拍还没到下一帧；有错误 = 解码/缩放失败
@@ -528,11 +539,10 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
             << "produceToWindow: takePendingInto failed" << (error != nullptr ? *error : QString());
         return error != nullptr && error->isEmpty();
     }
-    if (!m_window.present())
+    if (frame.has_value())
     {
-        qCWarning(lcFrameProducer) << "produceToWindow: present failed";
-        qCWarning(lcFrameProducer) << "backdrop present failed, falling back to pixels";
-        return false;
+        // takePendingInto 已把画面拷进这张纹理：推进可读下标，由 IPC 通知 dock 取用
+        m_ring.advance();
     }
     static qint32 presented = 0;
     if (++presented == 1 || presented % 120 == 0)
