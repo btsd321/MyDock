@@ -907,6 +907,32 @@ ID3D11Device* VideoDecoder::hardwareDevice() const
     return context != nullptr ? context->device : nullptr;
 }
 
+void VideoDecoder::lockDevice()
+{
+    if (!m_impl || !m_impl->hardwareDevice)
+    {
+        return;
+    }
+    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+    if (context != nullptr && context->lock != nullptr)
+    {
+        context->lock(context->lock_ctx);
+    }
+}
+
+void VideoDecoder::unlockDevice()
+{
+    if (!m_impl || !m_impl->hardwareDevice)
+    {
+        return;
+    }
+    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+    if (context != nullptr && context->unlock != nullptr)
+    {
+        context->unlock(context->lock_ctx);
+    }
+}
+
 std::optional<DecodedFrame> VideoDecoder::takePendingInto(ID3D11Texture2D* presentTarget,
                                                           QString* error)
 {

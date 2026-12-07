@@ -488,7 +488,10 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         loggedCreate = true;
         qCInfo(lcFrameProducer) << "produceToWindow: creating ring for" << m_frameSize;
     }
-    if (!m_ring.create(device, m_frameSize, 3))
+    m_decoder.lockDevice();
+    const bool ringReady = m_ring.create(device, m_frameSize, 3);
+    m_decoder.unlockDevice();
+    if (!ringReady)
     {
         static qint32 ringFailures = 0;
         if (++ringFailures % 30 == 1)
@@ -523,8 +526,10 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         // 对端正持有要写的那张：跳过这一帧，下一拍继续
         return true;
     }
+    m_decoder.lockDevice();
     const std::optional<wallpaper::media::DecodedFrame> frame =
         m_decoder.takePendingInto(target, error);
+    m_decoder.unlockDevice();
     m_ring.endWrite(slot);
     // 通知 dock 取用这一帧（环下标 + 环代号）；句柄已由 wallpaper.textureHandles 交付
     emit frameTexture(slot, m_ring.generation());

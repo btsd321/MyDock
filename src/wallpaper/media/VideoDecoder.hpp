@@ -143,6 +143,12 @@ public:
      */
     ID3D11Device* hardwareDevice() const;
 
+    /// @brief 取硬解设备锁（与解码器共用同一把，避免与其并发访问互等）。
+    void lockDevice();
+
+    /// @brief 释放硬解设备锁。
+    void unlockDevice();
+
     /**
      * @brief 取这一帧，并把缩放结果直接写进调用方纹理（不回读）。
      * @param error 失败原因，可为 nullptr。
