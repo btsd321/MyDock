@@ -446,9 +446,9 @@ void BackdropPresenter::onCompositionUnavailable()
 /**
  * @brief 按当前刷新率与帧率决定是否启用合成节拍。
  *
- * 播放器可能晚于窗口创建（窗口 show 时还没有播放器），所以启动播放与创建播放器两处都要调用；
- * 帧率或显示器变化后也用它重新对齐。节拍可用时停掉兜底轮询（它会在任意相位补画），
- * 不可用时反过来把兜底轮询恢复起来。
+ * 播放器可能晚于窗口创建（窗口 show 时还没有播放器），所以启动播放与创建播放器两处都要调用，
+ * 帧率设置变化时也用它重新对齐。节拍可用时停掉兜底轮询（它会在任意相位补画），
+ * 不可用时反过来把兜底轮询恢复起来；窗口不可见时不起节拍。
  */
 void BackdropPresenter::syncVsyncPacing()
 {
@@ -477,6 +477,13 @@ void BackdropPresenter::syncVsyncPacing()
         {
             m_framePollTimer.start();
         }
+        return;
+    }
+    // 隐藏时不起节拍：否则线程照常按周期投递 tick，onCompositionTick() 又一个个丢掉，
+    // 白白唤醒 GUI 线程
+    if (m_callbacks.isVisible != nullptr && !m_callbacks.isVisible())
+    {
+        m_compositionTicker.stop();
         return;
     }
     // 合成节拍在跑时不需要兜底轮询：它会以任意相位补一次重绘，把恒定的帧时长打乱

@@ -229,6 +229,32 @@ namespace
  * @warning 合成按键送到**当前前台窗口**：单独一次 ALT 在资源管理器 / 浏览器里就是菜单激活键；
  *          若用户正按住 ALT，强制抬起会让修饰键状态错位。因此只在需要置前时才调用。
  */
+/**
+ * @brief 前台窗口是否就是目标窗口（含它的根窗口、它的子窗口或同进程窗口）。
+ * @param hwnd 目标窗口。
+ * @return 目标及其同进程窗口处于前台返回 true。
+ * @note 只看 `GetForegroundWindow() == hwnd` 会把「激活后把焦点交给自己的对话框 / 启动画面」
+ *       判成失败，进而白跑一遍置顶翻转；只看 `SetForegroundWindow` 的返回值又会在前台锁拒绝时
+ *       误判成功。两者结合：句柄相等、根窗口相等、或前台窗口属于同一进程都算成功。
+ */
+bool isForegroundOf(HWND hwnd)
+{
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == nullptr)
+    {
+        return false;
+    }
+    if (foreground == hwnd || GetAncestor(foreground, GA_ROOTOWNER) == hwnd)
+    {
+        return true;
+    }
+    DWORD targetPid = 0;
+    DWORD foregroundPid = 0;
+    GetWindowThreadProcessId(hwnd, &targetPid);
+    GetWindowThreadProcessId(foreground, &foregroundPid);
+    return targetPid != 0 && targetPid == foregroundPid;
+}
+
 bool unlockForeground()
 {
     INPUT inputs[2] = {};
@@ -280,9 +306,9 @@ bool bringToForeground(HWND hwnd, bool* foreground)
     {
         return false;
     }
-    // 先直接试：dock 恰好在前台时这一级就够。SetForegroundWindow 成功即代表已置前，
-    // 目标若在激活过程中把焦点交给自己的另一个窗口（对话框 / 启动画面），句柄比对会误判失败
-    if (SetForegroundWindow(hwnd) != 0)
+    // 先直接试：dock 恰好在前台时这一级就够。判据不能只看 SetForegroundWindow 的返回值
+    // （前台锁拒绝时它可能仍然返回非零，只是闪一下任务栏），要看前台窗口是否真的落到目标上
+    if (SetForegroundWindow(hwnd) != 0 && isForegroundOf(hwnd))
     {
         if (foreground != nullptr)
         {
@@ -291,8 +317,8 @@ bool bringToForeground(HWND hwnd, bool* foreground)
         return true;
     }
 
-    // 绕过一：合成 ALT 解锁后再试（判据与上面一致：SetForegroundWindow 成功即算已置前）
-    if (unlockForeground() && SetForegroundWindow(hwnd) != 0)
+    // 绕过一：合成 ALT 解锁后再试（判据同上）
+    if (unlockForeground() && SetForegroundWindow(hwnd) != 0 && isForegroundOf(hwnd))
     {
         if (foreground != nullptr)
         {

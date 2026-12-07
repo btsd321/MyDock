@@ -2,9 +2,9 @@
  * @file   BackdropGeometry.cpp
  * @brief  BackdropGeometry 的实现：等比覆盖 + 居中裁切的源矩形计算。
  */
-#include "wallpaper/BackdropGeometry.hpp"
-
 #include <QtGlobal>
+
+#include "wallpaper/BackdropGeometry.hpp"
 
 namespace my_dock::wallpaper
 {

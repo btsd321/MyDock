@@ -307,14 +307,16 @@ void WallpaperProtocolTest::spec_presentModeOptionalAndTolerant()
              qPrintable(error));
     QCOMPARE(decoded.presentMode, BackdropPresentMode::Window);
 
-    // 未知取值 / 类型不符：按 Pixels 处理，不致命
-    for (const QJsonValue& bad : {QJsonValue(QStringLiteral("overlay")), QJsonValue(1)})
-    {
-        QJsonObject tolerant = encodePlaybackSpec(windowMode);
-        tolerant.insert(QStringLiteral("presentMode"), bad);
-        QVERIFY2(decodePlaybackSpec(tolerant, &decoded, &error), qPrintable(error));
-        QCOMPARE(decoded.presentMode, BackdropPresentMode::Pixels);
-    }
+    // 未知字符串：前向兼容，按 Pixels 处理
+    QJsonObject unknown = encodePlaybackSpec(windowMode);
+    unknown.insert(QStringLiteral("presentMode"), QStringLiteral("overlay"));
+    QVERIFY2(decodePlaybackSpec(unknown, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.presentMode, BackdropPresentMode::Pixels);
+
+    // 类型不符：发送端错误，整条 spec 失败（与 audio / backend 一致）
+    QJsonObject wrongType = encodePlaybackSpec(windowMode);
+    wrongType.insert(QStringLiteral("presentMode"), 1);
+    QVERIFY(!decodePlaybackSpec(wrongType, &decoded, &error));
 }
 
 void WallpaperProtocolTest::spec_displayRefreshHzOptionalAndTolerant()

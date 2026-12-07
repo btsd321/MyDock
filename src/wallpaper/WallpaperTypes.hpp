@@ -8,10 +8,11 @@
  *   启动台计算身份键的地方留了兜底 `else`，新增来源类型时要逐个检查这些兜底分支；
  * - `WallpaperDescriptor` 再带上来源出处（自定义 / Wallpaper Engine / 系统）与显示器键，
  *   出处只用于日志与回退决策，不影响解码；
- * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限、渲染后端偏好，
- *   显示器刷新率 `displayRefreshHz`（性能提示，0
- * 表示未知）、以及壁纸音轨的开关与音量。实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock
- *   分配共享内存与辅助进程渲染用同一个函数，两边不会各算一份。
+ * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限、显示器刷新率
+ *   `displayRefreshHz`（性能提示，0 表示未知）、背景帧呈现方式 `presentMode`
+ *   （`pixels` 回读给 dock 绘制、`window` 由辅助进程在自己的窗口里直接呈现）、渲染后端偏好、
+ *   壁纸音轨的开关与音量。实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock 分配共享内存
+ *   与辅助进程渲染用同一个函数，两边不会各算一份。
  *
  * @note
  * - 全部是可拷贝的值类型，只依赖 QtCore；线上编解码见 `WallpaperProtocol.hpp`。
@@ -105,9 +106,6 @@ struct WallpaperDescriptor
 };
 
 /**
- * @brief 输出帧的播放参数。
- */
-/**
  * @brief 背景帧的呈现方式。
  */
 enum class BackdropPresentMode : quint8
@@ -126,6 +124,20 @@ inline const char* backdropPresentModeName(BackdropPresentMode mode)
     return mode == BackdropPresentMode::Window ? "window" : "pixels";
 }
 
+/**
+ * @brief 把线上取值的呈现方式名解析回枚举。
+ * @param name 线上取值；空字符串表示缺省。
+ * @return 已知取值（`window` / `pixels`）返回对应枚举；缺省或未知取值返回 `Pixels`。
+ */
+inline BackdropPresentMode backdropPresentModeFromName(const QString& name)
+{
+    return name == QStringLiteral("window") ? BackdropPresentMode::Window
+                                            : BackdropPresentMode::Pixels;
+}
+
+/**
+ * @brief 输出帧的播放参数。
+ */
 struct PlaybackSpec
 {
     QSize logicalSize;                      ///< 目标逻辑尺寸（启动台窗口客户区）

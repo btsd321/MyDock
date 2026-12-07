@@ -52,7 +52,8 @@ ComPtr<ID3D11RenderTargetView> g_renderTargetView;  ///< 上面那个缓冲的�
 HWND g_window{nullptr};
 QThread* g_thread{nullptr};
 std::atomic<bool> g_running{false};
-bool g_useComposition{false};  ///< true = CreateSwapChainForComposition + DComp visual
+bool g_threadAbandoned{false};  ///< 线程未能 join：不再启动新线程
+bool g_useComposition{false};   ///< true = CreateSwapChainForComposition + DComp visual
 
 /// @brief 保护日志文件的互斥量：探针线程与主线程都会写。
 std::mutex& probeLogMutex()
@@ -134,7 +135,7 @@ void releaseProbeResources()
 /**
  * @brief 创建背景窗口：无边框、不激活、工具窗口（不进 Alt-Tab）、鼠标穿透、不置顶。
  */
-bool createProbeWindow(int width, int height)
+bool createProbeWindow(qint32 width, qint32 height)
 {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -151,7 +152,9 @@ bool createProbeWindow(int width, int height)
     const bool composition =
         qEnvironmentVariable("MYDOCK_BACKDROP_WINDOW_MODE", QStringLiteral("dcomp"))
             .compare(QStringLiteral("hwnd"), Qt::CaseInsensitive) != 0;
-    DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    // WS_EX_TRANSPARENT：鼠标事件真正穿透到下层窗口（WM_NCHITTEST 的 HTTRANSPARENT
+    // 只对同线程窗口生效，桌面与其它应用在别的进程里）
+    DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
     if (composition)
     {
         exStyle |= WS_EX_NOREDIRECTIONBITMAP;
@@ -191,7 +194,7 @@ bool createDevice()
 /**
  * @brief 建 HWND 直连 swapchain（对照路径）。
  */
-bool createSwapChain(int width, int height)
+bool createSwapChain(qint32 width, qint32 height)
 {
     ComPtr<IDXGIDevice> dxgiDevice;
     if (FAILED(g_device.As(&dxgiDevice)))
@@ -228,7 +231,7 @@ bool createSwapChain(int width, int height)
  * @brief 用 DirectComposition 承载 swapchain：由 DWM 合成，不受「窗口被遮挡限流」影响。
  * @return 全部成功返回 true。
  */
-bool createCompositionSwapChain(int width, int height)
+bool createCompositionSwapChain(qint32 width, qint32 height)
 {
     // DComp 设备必须绑定到同一个 DXGI 设备，否则后面 SetContent 一定失败
     ComPtr<IDXGIDevice> dxgiDevice;
@@ -441,7 +444,7 @@ struct PresentStats
 /**
  * @brief 背景窗口线程：按目标帧率 present，每秒统计一次呈现节奏。
  */
-void runProbe(int width, int height)
+void runProbe(qint32 width, qint32 height)
 {
     if (!createProbeWindow(width, height) || !createDevice())
     {
@@ -492,6 +495,7 @@ void runProbe(int width, int height)
     qint64 lastLog = 0;
     qint32 index = 0;
     bool hiddenForFullscreen = false;
+    HWND lastForeground = nullptr;  ///< 上一次见过的前台窗口（只在变化时重新判断是否全屏）
     PresentStats stats;
     while (g_running)
     {
@@ -505,7 +509,6 @@ void runProbe(int width, int height)
         // 只记录「前台是全屏应用」这一事实，不隐藏窗口：隐藏会让 present 被限流，
         // 反而测不出节奏
         // 只在最前台窗口变化时重新判断，避免在计时循环里反复 OpenProcess
-        static HWND lastForeground = nullptr;
         const HWND currentForeground = GetForegroundWindow();
         bool fullscreen = hiddenForFullscreen;
         if (currentForeground != lastForeground)
@@ -558,6 +561,11 @@ void runProbe(int width, int height)
 
 bool startBackdropWindowProbe()
 {
+    if (g_threadAbandoned)
+    {
+        // 上一个线程卡在 Present/DestroyWindow 里没能退出：不能再起第二个去抢同一批全局状态
+        return false;
+    }
     if (g_thread != nullptr)
     {
         return true;
@@ -591,6 +599,7 @@ void stopBackdropWindowProbe()
         // 线程仍卡在 Present/DestroyWindow 里：放弃线程对象，绝不 delete 运行中的 QThread
         probeLog(QStringLiteral("probe thread did not stop in time, abandoning it"));
         g_thread = nullptr;
+        g_threadAbandoned = true;
         return;
     }
     delete g_thread;

@@ -149,7 +149,6 @@ int main(int argc, char* argv[])
     // 失败时做两次延迟重试（共 3 次），仍失败只记日志，不打断启动
     applyDesktopIconsPreferenceWithRetry(dock, 2);
 
-#if defined(MYDOCK_TESTING)
     // MYDOCK_AUTOTEST_LAUNCHPAD_MS=毫秒：启动台打开后停留指定时长再退出（自测用）。
     // 解析一次并夹到合理范围；退出定时器在打开之后才挂，保证停留时长从真正打开算起
     {
@@ -171,7 +170,5 @@ int main(int argc, char* argv[])
                                });
         }
     }
-#endif  // MYDOCK_TESTING
-
     return QApplication::exec();
 }

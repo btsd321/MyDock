@@ -8,7 +8,8 @@
  *   `projectDir` / `pkgPath` / `weAssetsDir`（scene）、`origin`（custom / wallpaper_engine /
  *   system）、`monitor`；
  * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、
- *   `displayRefreshHz`（显示器刷新率，可选性能提示）、`backend`、
+ *   `displayRefreshHz`（显示器刷新率，可选性能提示）、`presentMode`（`pixels` / `window`）、
+ *   `backend`、
  *   `audio`（是否播放壁纸音轨）、`volume`（音轨音量 0–100）；
  * - 共享内存：`mapping`、`generation`、`width` / `height`（帧像素尺寸）。
  *
@@ -16,6 +17,7 @@
  * - 字段类型不符、必需字段缺失、字符串超长、整数字段带小数，一律返回 false；
  * - 例外：`displayRefreshHz` 只是性能提示，类型不符 / 非法 / 超范围都按「未知」处理，
  *   不让整条 updateSpec 失败；
+ * - `presentMode`：缺省按 `pixels`，未知字符串也按 `pixels`（前向兼容），但类型不符算错误；
  * - 播放参数里有明确取值范围的数值（`blur`、`maxFps`、`volume`、`dpr` 上限、逻辑边长上限）
  *   按契约钳制；`audio` 缺失按 false 处理；逻辑尺寸与像素比不是正数时没有可钳制的合理值，
  *   返回 false；
@@ -497,13 +499,16 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
         decoded.audioEnabled = audioValue.toBool();
     }
 
-    // 呈现方式：可缺省（旧 dock 不发）；未知取值按 Pixels 处理，保证旧宿主/新宿主都能播
+    // 呈现方式：可缺省（旧 dock 不发）；类型不符属于发送端错误，与其他字段一致按失败处理；
+    // 未知字符串按 Pixels，保证前向兼容
     const QJsonValue presentValue = object.value(kKeyPresentMode);
-    if (presentValue.isString())
+    if (!presentValue.isUndefined())
     {
-        const QString mode = presentValue.toString();
-        decoded.presentMode = mode == QStringLiteral("window") ? BackdropPresentMode::Window
-                                                               : BackdropPresentMode::Pixels;
+        if (!presentValue.isString())
+        {
+            return fail(error, QStringLiteral("字段 %1 不是字符串").arg(kKeyPresentMode));
+        }
+        decoded.presentMode = backdropPresentModeFromName(presentValue.toString());
     }
 
     const QJsonValue backendValue = object.value(kKeyBackend);

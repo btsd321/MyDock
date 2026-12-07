@@ -115,10 +115,10 @@ public:
     /// @brief 按当前刷新率与帧率决定是否启用合成节拍（播放器可能晚于窗口创建）。
     void syncVsyncPacing();
 
-    /// @brief 窗口显示：恢复播放器并开始轮询。
+    /// @brief 窗口显示：恢复播放器与帧就绪回调，并按当前刷新率启用合成节拍。
     void startPlayback();
 
-    /// @brief 窗口隐藏：暂停播放器并停止轮询。
+    /// @brief 窗口隐藏：暂停播放器、停掉合成节拍与兜底轮询。
     void pausePlayback();
 
     /// @brief 彻底停止播放并清掉动态帧（保留静态位图）。

@@ -51,6 +51,12 @@ public:
         m_running.store(false);
     }
 
+    /// @brief 关闭信号发送（宿主即将析构时调用，避免向已销毁对象投递）。
+    void disableEmit()
+    {
+        m_emitEnabled.store(false);
+    }
+
     /// @brief 设置「每几个合成发一次 tick」。
     void setPeriodsPerTick(qint32 periods)
     {
@@ -97,7 +103,7 @@ protected:
                 fastReturns = 0;
             }
             ++boundary;
-            if ((boundary % m_periods.load()) == 0)
+            if ((boundary % m_periods.load()) == 0 && m_emitEnabled.load())
             {
                 emit m_owner->tick();
             }
@@ -105,11 +111,16 @@ protected:
     }
 
 private:
-    CompositionTicker* m_owner{nullptr};  ///< 信号宿主（生命周期由宿主保证）
-    std::atomic<bool> m_running{false};   ///< 是否继续循环
-    std::atomic<qint32> m_periods{1};     ///< 每几个合成发一次 tick
+    CompositionTicker* m_owner{nullptr};    ///< 信号宿主（生命周期由宿主保证）
+    std::atomic<bool> m_running{false};     ///< 是否继续循环
+    std::atomic<qint32> m_periods{1};       ///< 每几个合成发一次 tick
+    std::atomic<bool> m_emitEnabled{true};  ///< 是否还允许往宿主投递 tick
 };
 
+/**
+ * @brief 构造节拍器：不创建线程，首次 start() 时才创建。
+ * @param parent 父对象。
+ */
 CompositionTicker::CompositionTicker(QObject* parent) : QObject(parent)
 {
 }
@@ -120,6 +131,10 @@ CompositionTicker::~CompositionTicker()
     stop();
 }
 
+/**
+ * @brief 启动节拍线程；已在运行时只更新节流参数。
+ * @param periodsPerTick 每经过几个合成发一次 `tick()`（至少 1）。
+ */
 void CompositionTicker::start(qint32 periodsPerTick)
 {
     if (m_worker == nullptr)
@@ -135,6 +150,9 @@ void CompositionTicker::start(qint32 periodsPerTick)
     m_worker->start();
 }
 
+/**
+ * @brief 停止节拍线程并尽量 join；无法在 3 秒内结束时放弃线程对象（不再向宿主投递）。
+ */
 void CompositionTicker::stop()
 {
     if (m_worker == nullptr)
@@ -142,18 +160,22 @@ void CompositionTicker::stop()
         return;
     }
     m_worker->requestStop();
-    // 必须 join：QThread 在仍运行时被析构会让进程直接 abort，而且它还会继续往半析构的
-    // 宿主发信号。正常情况下 DwmFlush 最多再等一次合成就返回；真的卡住（显示模式切换、
-    // 合成被挂起）时先 terminate，再**无上限**等待线程真正结束 —— 否则析构仍会撞上
-    // 运行中的 QThread。
-    if (!m_worker->wait(3000))
+    // 不能 terminate（可能在持有 CRT / Qt 锁时被杀），也不能无限等待（DwmFlush 卡在显示模式
+    // 切换里会让 GUI 线程一起挂住）。正常情况最多等一次合成；超时就先掐掉信号管道、
+    // 再把线程对象从本对象上摘下来放弃：运行中的 QThread 不能被析构。
+    if (m_worker->wait(3000))
     {
-        qCWarning(lcTicker) << "vsync thread did not stop in 3s, terminating";
-        m_worker->terminate();
-        m_worker->wait();
+        m_worker->deleteLater();
+        m_worker = nullptr;
+        return;
     }
+    qCWarning(lcTicker) << "vsync thread did not stop in 3s, abandoning it";
+    m_worker->disableEmit();
+    m_worker->setParent(nullptr);
+    m_worker = nullptr;
 }
 
+/// @brief 节拍线程是否在运行。
 bool CompositionTicker::isRunning() const
 {
     return m_worker != nullptr && m_worker->isRunning();
