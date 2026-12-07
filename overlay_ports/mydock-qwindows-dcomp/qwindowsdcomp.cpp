@@ -47,6 +47,7 @@ struct MyDockDcompPrivate
     HWND hwnd = nullptr;
     QSize size;
     QSize textureSize;
+    bool needFullFrame{false};  ///< 纹理或交换链刚重建，必须整帧上传（累积内容已丢）
 
     /**
      * @brief 丢弃与窗口、尺寸绑定的全部状态，保留 D3D 设备供下次复用。
@@ -271,6 +272,8 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
         return false;
     }
     d->size = size;
+    // 新交换链里没有任何内容：下一次必须整帧上传，否则未覆盖区域是透明的
+    d->needFullFrame = true;
     return true;
 }
 
@@ -337,6 +340,7 @@ bool MyDockDcomp::ensureStaging(const QSize& size)
     d->context->Unmap(d->staging.Get(), 0);
     d->context->CopyResource(d->frameBuffer.Get(), d->staging.Get());
     d->textureSize = size;
+    d->needFullFrame = true;
     return true;
 }
 
@@ -358,16 +362,33 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
 {
     if (hwnd == nullptr || image.isNull() || targetSize.isEmpty())
         return false;
-    if (!ensureComposition(hwnd) || !ensureSwapChain(targetSize) || !ensureStaging(targetSize))
+    if (!ensureComposition(hwnd))
+        return false;
+
+    const QRect targetRect(QPoint(0, 0), targetSize);
+    const QRect sourceRect(QPoint(0, 0), image.size());
+
+    // 窗口尺寸刚变化、backing store 还没跟上（Qt 先改窗口尺寸再重画）：继续呈现上一帧，
+    // DWM 会把它拉伸到新尺寸。此时若重建交换链，新后缓冲是空的、而这次 flush 只覆盖旧尺寸
+    // 的区域，屏幕上就会闪一下空白/残影——dock 悬停放大时正是这种时序
+    if (d->swapChain != nullptr && d->size != targetSize && !sourceRect.contains(targetRect))
+    {
+        if (SUCCEEDED(d->swapChain->Present(0, 0)))
+            return true;
+    }
+
+    if (!ensureSwapChain(targetSize) || !ensureStaging(targetSize))
         return false;
 
     // 无效的 dirtyRect 表示「整幅重画」；两种来源都再与源图矩形求交，理由见函数注释
-    const QRect targetRect(QPoint(0, 0), targetSize);
-    const QRect sourceRect(QPoint(0, 0), image.size());
     const QRect area = (dirtyRect.isValid() ? dirtyRect : targetRect)
                            .intersected(targetRect)
                            .intersected(sourceRect);
-    if (area.isEmpty())
+    // 纹理/交换链刚重建时累积内容已清零：这次必须整帧上传，否则只有 dirty 区域有内容、
+    // 其余区域是透明的，屏幕上就是一闪
+    const QRect uploadRect = d->needFullFrame ? targetRect.intersected(sourceRect) : area;
+    d->needFullFrame = false;
+    if (uploadRect.isEmpty())
         return true;
 
     // 源格式决定拷贝方式。backing store 的格式是 ARGB32_Premultiplied：内存里就是
@@ -398,17 +419,17 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
         return false;
     // 只拷 dirty 区域的行：按行从源位图取，落到目标对应行偏移上
     auto* dstBase = static_cast<uchar*>(mapped.pData);
-    for (qint32 y = area.top(); y <= area.bottom(); ++y)
+    for (qint32 y = uploadRect.top(); y <= uploadRect.bottom(); ++y)
     {
-        const uchar* srcRow = source->constScanLine(y) + qsizetype(area.left()) * 4;
-        uchar* dstRow = dstBase + qsizetype(y) * mapped.RowPitch + qsizetype(area.left()) * 4;
+        const uchar* srcRow = source->constScanLine(y) + qsizetype(uploadRect.left()) * 4;
+        uchar* dstRow = dstBase + qsizetype(y) * mapped.RowPitch + qsizetype(uploadRect.left()) * 4;
         if (!premultiplyRows)
         {
-            memcpy(dstRow, srcRow, qsizetype(area.width()) * 4);
+            memcpy(dstRow, srcRow, qsizetype(uploadRect.width()) * 4);
             continue;
         }
         // ARGB32 → 预乘：逐通道乘 alpha 并四舍五入，避免整体偏暗
-        for (qsizetype x = 0; x < qsizetype(area.width()); ++x)
+        for (qsizetype x = 0; x < qsizetype(uploadRect.width()); ++x)
         {
             const qsizetype offset = x * 4;
             const qint32 alpha = srcRow[offset + 3];
@@ -421,16 +442,16 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
     d->context->Unmap(d->staging.Get(), 0);
 
     D3D11_BOX box = {};
-    box.left = UINT(area.left());
-    box.right = UINT(area.right() + 1);
-    box.top = UINT(area.top());
-    box.bottom = UINT(area.bottom() + 1);
+    box.left = UINT(uploadRect.left());
+    box.right = UINT(uploadRect.right() + 1);
+    box.top = UINT(uploadRect.top());
+    box.bottom = UINT(uploadRect.bottom() + 1);
     box.front = 0;
     box.back = 1;
     // 先把 dirty 区域叠进全帧累积纹理，再把整帧拷进后缓冲：
     // flip 交换链的每个后缓冲都要有完整内容，否则未覆盖区域会显示上一帧的残影
-    d->context->CopySubresourceRegion(d->frameBuffer.Get(), 0, area.left(), area.top(), 0,
-                                      d->staging.Get(), 0, &box);
+    d->context->CopySubresourceRegion(d->frameBuffer.Get(), 0, uploadRect.left(), uploadRect.top(),
+                                      0, d->staging.Get(), 0, &box);
     d->context->CopyResource(d->backBuffer.Get(), d->frameBuffer.Get());
 
     if (FAILED(d->swapChain->Present(0, 0)))
