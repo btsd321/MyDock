@@ -223,10 +223,17 @@ void* MyDockDcomp::compositionDevice(HWND hwnd)
 }
 
 /**
- * @brief 确保与目标尺寸匹配的 composition swapchain 就绪。
+ * @brief 确保交换链容量不小于目标尺寸（只增不减，窗口小幅变化不重建）。
  * @param size 目标像素尺寸（即 backing store 位图尺寸）。
  * @return 可用返回 true；失败返回 false 并清掉已建部分。
- * @note 尺寸变化时重建：两张缓冲、flip sequential，格式固定 B8G8R8A8_UNORM + 预乘 alpha。
+ * @note 容量按 256x64
+ * 向上取整申请并长期复用：窗口宽度会随图标悬停放大在几十像素范围内
+
+ * *
+ * 反复变化（实测一次滑动 220 次），每次重建都会出现空帧。两张缓冲、flip
+ * sequential，
+
+ * * 格式固定 B8G8R8A8_UNORM + 预乘 alpha；超出窗口的部分由 DWM 按窗口矩形裁掉。
  */
 bool MyDockDcomp::ensureSwapChain(const QSize& size)
 {
@@ -283,7 +290,7 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
 }
 
 /**
- * @brief 确保 staging 纹理与全帧累积纹理与尺寸匹配。
+ * @brief 确保 staging 纹理与全帧累积纹理的容量不小于目标尺寸（只增不减）。
  * @param size 目标像素尺寸。
  * @return 两张纹理都可用且累积纹理已清零返回 true；任何一步失败返回 false 并清掉已建部分。
  * @note 新建的纹理内容未定义：这里把整帧清零（预乘 alpha 下 0 就是全透明），之后每次
@@ -396,7 +403,6 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
                            .intersected(sourceRect);
     // 纹理/交换链刚重建时累积内容已清零：这次必须整帧上传，否则只有 dirty 区域有内容、
     // 其余区域是透明的，屏幕上就是一闪
-    const bool wasFullFrame = d->needFullFrame;
     const QRect uploadRect = d->needFullFrame ? targetRect.intersected(sourceRect) : area;
     d->needFullFrame = false;
     if (uploadRect.isEmpty())
