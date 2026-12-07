@@ -1110,6 +1110,19 @@ void DockWindow::showEvent(QShowEvent* event)
     // 要等到第一次显示（devicePixelRatioF / screen 才确定）
     startHostAndHotkeys();
 
+    // 预热启动台：建原生窗口、算版面、重建索引与图标缓存、绑定 DComp 背景层。
+    // 延后一点做，先保证 dock 自己先画出来；之后每次打开都不必再付这些初始化成本
+    static bool prewarmScheduled = false;
+    if (!prewarmScheduled)
+    {
+        prewarmScheduled = true;
+        QTimer::singleShot(1200, this,
+                           [this]()
+                           {
+                               m_launchPad.prewarm();
+                           });
+    }
+
     if (windowHandle() != nullptr)
     {
         connect(windowHandle(), &QWindow::screenChanged, this, &DockWindow::updateScreenGeometry,

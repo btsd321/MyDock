@@ -214,6 +214,12 @@ public slots:
      */
     void refresh();
 
+    /**
+     * @brief 预热：建原生窗口、算版面、重建索引与图标缓存并绑定背景层，但不显示窗口。
+     * @note dock 启动时调用，避免首次打开启动台时再做这些耗时工作；不启动出帧。
+     */
+    void prewarm();
+
 signals:
     /**
      * @brief 窗口已关闭（Esc、启动条目或外部 close() 都会发出）。

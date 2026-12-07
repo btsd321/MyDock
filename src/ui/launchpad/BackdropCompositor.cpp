@@ -57,9 +57,11 @@ struct BackdropCompositor::Impl
     ComPtr<IDXGISwapChain1> swapChain;            ///< composition 交换链（尺寸 = 帧尺寸）
     ComPtr<ID3D11Texture2D> backBuffer;           ///< 交换链缓冲
     std::vector<ComPtr<ID3D11Texture2D>> frames;  ///< 打开的共享纹理
-    QSize size;                                   ///< 交换链尺寸
-    qreal opacity{1.0};                           ///< 视频层不透明度
-    bool ready{false};                            ///< visual 已绑定且交换链可用
+    QSize size;
+    QSize lastFrameSize;      ///< 最近一次成功打开的帧尺寸（重绑后据此重开）
+    QStringList lastHandles;  ///< 最近一次成功打开的共享纹理句柄（重绑后据此重开）
+    qreal opacity{1.0};       ///< 视频层不透明度
+    bool ready{false};        ///< visual 已绑定且交换链可用
 
     /// @brief 释放全部资源。
     void release()
@@ -126,6 +128,15 @@ bool BackdropCompositor::attachToVisual(void* visual, void* d3dDevice, void* com
         return false;
     }
     m_impl->applyOpacity();
+    // 重绑（visual 被插件重建）后宿主不会再发 textureHandles：用上次的句柄自己重开一次，
+    // 否则新 visual 没有内容，表现为重新打开启动台背景全透明
+    if (!m_impl->lastHandles.isEmpty())
+    {
+        const QSize frameSize = m_impl->lastFrameSize;
+        const QStringList handles = m_impl->lastHandles;
+        m_impl->lastHandles.clear();
+        setHandles(frameSize, handles);
+    }
     return true;
 }
 
@@ -202,6 +213,9 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
     m_impl->applyOpacity();
     m_impl->composition->Commit();
     m_impl->ready = true;
+    // 记下句柄：窗口重新显示时插件会重建 visual，重绑后要靠它们把纹理重新打开
+    m_impl->lastFrameSize = frameSize;
+    m_impl->lastHandles = handles;
     return true;
 }
 

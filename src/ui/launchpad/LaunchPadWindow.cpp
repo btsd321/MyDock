@@ -481,13 +481,25 @@ void LaunchPadWindow::retryAttachWindowBackdrop()
                        });
 }
 
+void LaunchPadWindow::prewarm()
+{
+    // dock 启动时就做掉首次打开要付的初始化成本：建原生窗口、算版面、重建索引并预热图标、
+    // 绑定 DComp 背景层。窗口全程不显示，也不启动出帧（帧留到真正打开时再开始）
+    (void)winId();
+    updateScreenGeometry();
+    updateLayout();
+    refresh();
+    attachWindowBackdrop();
+    qCInfo(lcLaunchpad) << "launchpad prewarmed";
+}
+
 void LaunchPadWindow::attachWindowBackdrop()
 {
 #ifndef MYDOCK_TESTING
     // 视频层由平台插件（windowsdcomp）在自己的 visual 树里提供：root → [背景 visual, UI visual]。
     // 这里取出背景 visual 与它的两台设备，交给合成器挂共享纹理交换链。
-    // showEvent 时窗口可能还没真正创建（winId 会强制创建），插件的 DComp visual 也要等窗口
-    // 建好之后才存在：取不到就短延迟重试有限次，而不是永久退回像素路径。
+    // 窗口可能还没真正创建（winId 会强制创建），插件的 DComp visual 也要等窗口建好之后才存在：
+    // 取不到就短延迟重试有限次，而不是永久退回像素路径
     (void)winId();
     QWindow* handle = windowHandle();
     if (handle == nullptr)
@@ -505,9 +517,8 @@ void LaunchPadWindow::attachWindowBackdrop()
     }
     m_backdropAttachAttempts = 0;
     // 同一个 visual 上不重复绑定：attachCompositor 会先 release() 已打开的共享纹理帧，
-    // 而宿主只在环换代时才重发 wallpaper.textureHandles，白绑一次会让画面停住。
-    // 但窗口重新显示时插件会重建 visual（指针会变），那时必须重绑，否则帧会被提交到
-    // 已经不在合成树里的旧 visual 上——表现就是第二次打开启动台背景全透明
+    // 白绑一次会让画面停住。但窗口重新显示时插件会重建 visual（指针会变），那时必须重绑，
+    // 否则帧会被提交到已经不在合成树里的旧 visual 上——表现就是重新打开启动台背景全透明
     if (m_backdropAttached && m_backdropVisual == visual)
     {
         return;

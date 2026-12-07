@@ -267,6 +267,16 @@ void LaunchPadController::open()
     qCInfo(lcLaunchPadController) << "launchpad opened, items" << m_items->items().size();
 }
 
+void LaunchPadController::prewarm()
+{
+    ensureItems();
+    ensureWindow();
+    if (m_window != nullptr)
+    {
+        m_window->prewarm();
+    }
+}
+
 void LaunchPadController::close()
 {
     if (m_window != nullptr && m_window->isVisible())
