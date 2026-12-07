@@ -552,6 +552,21 @@ bool FrameProducer::produce(bool force)
 {
     const bool windowMode =
         m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    static qint32 snapshots = 0;
+    if (++snapshots % 30 == 1)
+    {
+        qCInfo(lcFrameProducer).noquote()
+            << QStringLiteral(
+                   "produce snapshot #%1: present=%2 windowMode=%3 mode=%4 writer=%5 "
+                   "paused=%6 animated=%7")
+                   .arg(snapshots)
+                   .arg(QString::fromLatin1(wallpaper::backdropPresentModeName(m_spec.presentMode)))
+                   .arg(windowMode)
+                   .arg(static_cast<qint32>(m_mode))
+                   .arg(m_writer.has_value())
+                   .arg(m_paused)
+                   .arg(m_animated);
+    }
     if (m_mode == Mode::None || (!windowMode && !m_writer.has_value()))
     {
         static qint32 guarded = 0;
