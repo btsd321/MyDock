@@ -29,9 +29,13 @@
  *          KDSingleApplication 必须在 QApplication 之后、窗口之前构造。
  */
 #include <kdsingleapplication.h>
+#include <windows.h>
 
 #include <QApplication>
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLoggingCategory>
@@ -49,6 +53,46 @@ namespace
 QByteArray revealMessage()
 {
     return QByteArrayLiteral("reveal");
+}
+
+/**
+ * @brief 命令行里是否显式指定了 `-platform` / `--platform`。
+ * @param argc 参数个数。
+ * @param argv 参数数组。
+ * @return 显式指定返回 true。
+ */
+bool appHasPlatformArgument(int argc, char* argv[])
+{
+    for (int index = 1; index < argc; ++index)
+    {
+        const QByteArray argument(argv[index]);
+        if (argument == "-platform" || argument == "--platform" ||
+            argument == "-platformargument" || argument.startsWith("-platform "))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief 可执行文件旁边是否装了我们自编译的 `windowsdcomp` 平台插件。
+ * @return 插件 DLL 存在返回 true。
+ * @note 必须在 QApplication 之前调用，所以不能用 QCoreApplication::applicationDirPath()，
+ *       此时还没有应用实例；这里直接问 Win32 要模块路径。
+ */
+bool dcompPluginAvailable()
+{
+    wchar_t buffer[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
+    if (length == 0)
+    {
+        return false;
+    }
+    const QString exePath = QString::fromWCharArray(buffer, static_cast<int>(length));
+    const QFileInfo plugin(QFileInfo(exePath).absolutePath() +
+                           QStringLiteral("/platforms/qwindowsdcomp.dll"));
+    return plugin.isFile();
 }
 
 /**
@@ -85,7 +129,22 @@ int main(int argc, char* argv[])
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
+    // 装了 windowsdcomp 平台插件就以它为默认平台：启动台的「真透明」靠它的 DirectComposition
+    // 承载，stock windows 插件只有分层窗口（ULW）路径。显式 -platform 或已有的
+    // QT_QPA_PLATFORM 优先；插件不在时保持 Qt 默认，行为与旧版本一致。
+    // 环境变量只在构造 QApplication 期间设置，随后立即清除，避免子进程继承。
+    const bool hasExplicitPlatform =
+        qEnvironmentVariableIsSet("QT_QPA_PLATFORM") || appHasPlatformArgument(argc, argv);
+    const bool useDcompPlatform = !hasExplicitPlatform && dcompPluginAvailable();
+    if (useDcompPlatform)
+    {
+        qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("windowsdcomp"));
+    }
     QApplication app(argc, argv);
+    if (useDcompPlatform)
+    {
+        qunsetenv("QT_QPA_PLATFORM");
+    }
     my_dock::core::applyApplicationMetadata();
     // 应用图标编译在资源系统里（assets/icons/app/ 的玻璃砖图标之一）
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app/app-launcher.png")));

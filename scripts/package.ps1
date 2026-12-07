@@ -263,7 +263,7 @@ $required = @(
     'my_dock_widgets.exe',
     'my_dock_wallpaper.exe',
     'Qt6Core.dll',
-    'platforms\qwindows.dll',
+    'platforms\qwindowsdcomp.dll',
     'vcruntime140.dll'
 )
 foreach ($relative in $required)
@@ -292,7 +292,7 @@ Get-ChildItem -LiteralPath $buildDir -Filter '*.dll' -File |
     Where-Object { $_.Name -ne 'Qt6Test.dll' } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $stageDir }
 
-# Qt 插件目录：缺 platforms/qwindows.dll 进程起不来，缺 tls 插件天气连不上 HTTPS
+# Qt 插件目录：缺平台插件进程起不来（本包只带自编译的 windowsdcomp），缺 tls 插件天气连不上 HTTPS
 foreach ($pluginDir in @('platforms', 'styles', 'imageformats', 'iconengines', 'tls'))
 {
     $source = Join-Path $buildDir $pluginDir
@@ -303,6 +303,13 @@ foreach ($pluginDir in @('platforms', 'styles', 'imageformats', 'iconengines', '
     Copy-Item -LiteralPath $source -Destination $stageDir -Recurse
     Get-ChildItem -LiteralPath (Join-Path $stageDir $pluginDir) -Filter '*.pdb' -File -Recurse |
         Remove-Item -Force
+}
+
+# 平台插件只带自编译的 windowsdcomp（应用默认加载它）：再带一份 stock qwindows.dll 属于重复
+$stockPlatform = Join-Path $stageDir 'platforms\qwindows.dll'
+if (Test-Path -LiteralPath $stockPlatform)
+{
+    Remove-Item -LiteralPath $stockPlatform -Force
 }
 
 foreach ($document in @('LICENSE', 'THIRD_PARTY_NOTICES.md'))
@@ -517,7 +524,7 @@ if ($zipArtifact)
     {
         $entryNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
         foreach ($needed in @('my_dock.exe', 'my_dock_widgets.exe', 'my_dock_wallpaper.exe', 'Qt6Core.dll',
-                'platforms/qwindows.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md'))
+                'platforms/qwindowsdcomp.dll', 'LICENSE', 'THIRD_PARTY_NOTICES.md'))
         {
             if (-not ($entryNames | Where-Object { $_ -like "*$needed" }))
             {
