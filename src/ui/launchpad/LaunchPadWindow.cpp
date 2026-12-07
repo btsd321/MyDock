@@ -211,7 +211,8 @@ void LaunchPadWindow::initWindowFlags()
     {
         m_rhiBackdrop = new RhiBackdropWidget(this);
         m_rhiBackdrop->setGeometry(rect());
-        m_rhiBackdrop->setClearColor(QColor(24, 96, 160));
+        // 视频纹理就绪前显示的颜色：取兜底渐变的顶部色，避免换环/首帧时闪出无关色块
+        m_rhiBackdrop->setClearColor(m_skin.colors.wallpaperFallbackTop);
         m_rhiBackdrop->show();
         // 内容层盖在背景控件之上：图标网格、搜索框与滚动条仍由 QPainter 画
         m_contentOverlay = new LaunchPadContentOverlay(this);

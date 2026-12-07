@@ -223,8 +223,8 @@ bool RhiBackdropWidget::setSharedTextures(const QSize& pixelSize, const QStringL
     {
         return false;
     }
-    // 纹理必须在 rhi() 可用的时机创建（initialize/render 内），这里先记下请求
-    m_impl->releaseRing();
+    // 纹理必须在 rhi() 可用的时机创建（initialize/render 内），这里先记下请求。
+    // 旧环不在这里释放：等新环导入成功再换，换环期间屏幕上是上一帧而不是占位色
     m_impl->textureSize = pixelSize;
     m_impl->generation = generation;
     m_impl->ringHandles = handles;
@@ -382,7 +382,8 @@ bool RhiBackdropWidget::applyPendingHandles(QRhiCommandBuffer* cb)
         return false;
     }
 
-    m_impl->ring.clear();
+    // 先建新环、成功后再换下旧环：换环期间屏幕上仍是上一帧，不会闪出占位色
+    std::vector<Impl::Slot> built;
     for (const QString& text : m_impl->pendingHandles)
     {
         const HANDLE handle = parseHandle(text);
@@ -415,16 +416,24 @@ bool RhiBackdropWidget::applyPendingHandles(QRhiCommandBuffer* cb)
             delete slot.srb;
             continue;
         }
-        m_impl->ring.push_back(std::move(slot));
+        built.push_back(std::move(slot));
     }
     logToFile(QStringLiteral("imported %1 of %2 shared textures %3x%4 generation=%5")
-                  .arg(m_impl->ring.size())
+                  .arg(built.size())
                   .arg(m_impl->pendingHandles.size())
                   .arg(m_impl->pendingSize.width())
                   .arg(m_impl->pendingSize.height())
                   .arg(m_impl->pendingGeneration));
     m_impl->pendingHandles.clear();
-    return !m_impl->ring.empty();
+    if (built.empty())
+    {
+        return !m_impl->ring.empty();
+    }
+    m_impl->releaseRing();
+    m_impl->ring = std::move(built);
+    m_impl->generation = m_impl->pendingGeneration;
+    m_impl->textureSize = m_impl->pendingSize;
+    return true;
 }
 
 /**
