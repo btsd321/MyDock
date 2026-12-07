@@ -27,7 +27,7 @@ inline constexpr qint32 kMinBackdropFps = 15;
  * @brief 选一个「不超过上限、且整除刷新率」的帧率。
  * @param maxFps 用户设的帧率上限（会被钳制到至少 1）。
  * @param refreshHz 显示器刷新率（Hz）；查询不到时传 0（或任何 <= 1 的值）。
- * @return 选定帧率；找不到合法值时返回 `maxFps`（保持旧行为）。
+ * @return 选定帧率；找不到合法值时返回钳制后的 `maxFps`（至少 1）。
  * @note 优先取最接近上限的那个；若最接近的低于 `kMinBackdropFps`，则退而取上限本身
  *       （宁可轻微不整除，也不把画面降到看不下去的低帧率）。
  */

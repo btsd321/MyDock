@@ -98,11 +98,12 @@ std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
  *       窗口仍旧缩在任务栏里。恢复走 `ShowWindowAsync`（异步投递），因为用户要切过去的
  *       往往是「未响应」的应用，同步的 ShowWindow 会等目标进程处理完消息，把 dock 的
  *       GUI 线程一起冻住；它的返回值只表示请求是否投递成功，不代表窗口状态。
- * @note 判据按「窗口当时是否最小化」分开：最小化窗口只投递 `ShowWindowAsync(SW_RESTORE)`，
- *       返回值即投递结果（不再尝试置前 —— 恢复请求本身会激活窗口）；普通窗口依次尝试
- *       「直接置前 → 合成 ALT 解锁 → 异步置顶翻转」，任何一级成功即返回 true。
+ * @note 判据按「窗口当时是否最小化」分开：最小化窗口只投递 `ShowWindowAsync(SW_RESTORE)`
+ *       并返回 true（恢复请求是 fire-and-forget，返回值只表示窗口此前是否可见，不能当失败信号；
+ *       恢复请求本身会激活窗口）；普通窗口依次尝试「直接置前 → 合成 ALT 解锁 → 异步置顶翻转」，
+ *       任何一级成功即返回 true。
  * @note 置顶翻转是异步投递，拿到前台焦点做不到同步确认：这一级只保证把窗口提到最前，
- *       若确实没拿到焦点会以 `qCWarning` 记一行（release 日志里也可见）。
+ *       因此会把「是否拿到焦点」报告为 false，由 `activateWindow` 记一行 `qCWarning`。
  * @note 置前与置顶都失败时把原因写进 error 并返回 false，由调用方记日志。
  */
 bool activateWindow(quintptr handle, QString* error = nullptr);

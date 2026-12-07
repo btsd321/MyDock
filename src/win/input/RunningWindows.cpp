@@ -250,7 +250,13 @@ bool unlockForeground()
         release.type = INPUT_KEYBOARD;
         release.ki.wVk = VK_MENU;
         release.ki.dwFlags = KEYEVENTF_KEYUP;
-        ::SendInput(1, &release, sizeof(INPUT));
+        if (::SendInput(1, &release, sizeof(INPUT)) != 1)
+        {
+            qCWarning(lcRunningWindows) << "failed to release synthetic ALT";
+            return false;
+        }
+        // down + up 都投递成功就等于解锁完成，调用方可以继续尝试置前
+        return true;
     }
     return false;
 }
@@ -268,6 +274,12 @@ bool unlockForeground()
  */
 bool bringToForeground(HWND hwnd, bool* foreground)
 {
+    // 快照之后窗口可能已被隐藏（残留缩略图 / 菜单项）：先判可见性，
+    // 否则会对一个永远不可能置前的窗口合成按键
+    if (IsWindowVisible(hwnd) == 0)
+    {
+        return false;
+    }
     // 先直接试：dock 恰好在前台时这一级就够。SetForegroundWindow 成功即代表已置前，
     // 目标若在激活过程中把焦点交给自己的另一个窗口（对话框 / 启动画面），句柄比对会误判失败
     if (SetForegroundWindow(hwnd) != 0)
@@ -279,8 +291,8 @@ bool bringToForeground(HWND hwnd, bool* foreground)
         return true;
     }
 
-    // 绕过一：合成 ALT 解锁后再试
-    if (unlockForeground() && SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd)
+    // 绕过一：合成 ALT 解锁后再试（判据与上面一致：SetForegroundWindow 成功即算已置前）
+    if (unlockForeground() && SetForegroundWindow(hwnd) != 0)
     {
         if (foreground != nullptr)
         {
@@ -291,11 +303,6 @@ bool bringToForeground(HWND hwnd, bool* foreground)
 
     // 绕过二：用异步的 z-order 调整把窗口提到最前。SWP_ASYNCWINDOWPOS 把请求投递给窗口
     // 所属线程后立即返回，目标卡死也不会阻塞 dock 的 GUI 线程
-    if (IsWindowVisible(hwnd) == 0)
-    {
-        // 快照之后窗口被隐藏了（残留缩略图 / 菜单项）：这时候翻 z-order 什么也看不到
-        return false;
-    }
     ::SetLastError(0);
     const LONG_PTR exStyle = ::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     const bool styleKnown = exStyle != 0 || ::GetLastError() == 0;
@@ -323,8 +330,9 @@ bool bringToForeground(HWND hwnd, bool* foreground)
     }
     if (foreground != nullptr)
     {
-        // 异步请求刚投递，此刻读前台窗口读到的是旧值：只能报告「是否已尽力置前」
-        *foreground = raised && GetForegroundWindow() == hwnd;
+        // 异步请求刚投递，此刻 GetForegroundWindow() 仍是旧值，无法确认焦点是否转移：
+        // 这一级只报告「已把窗口提到最前」
+        *foreground = false;
     }
     return raised;
 }
@@ -355,21 +363,17 @@ bool activateWindow(quintptr handle, QString* error)
     // 用 ShowWindowAsync 而不是 ShowWindow：同步版要等目标进程处理完消息才返回，
     // 用户想切过去的往往正是「未响应」的应用，dock 主线程会被一起冻住。
     const bool wasIconic = IsIconic(hwnd) != 0;
-    bool restorePosted = true;
     if (wasIconic)
     {
-        restorePosted = ShowWindowAsync(hwnd, SW_RESTORE) != 0;
+        // ShowWindowAsync 的返回值是「之前是否可见」，不是投递结果：不能拿它判失败
+        ShowWindowAsync(hwnd, SW_RESTORE);
     }
 
     // 最小化窗口只投递恢复请求，不做置前升级：恢复请求本身就会激活窗口，而升级用的合成
     // 按键 / 置顶翻转会把「可能已经卡死」的目标一起卷进同步交互
     if (wasIconic)
     {
-        if (!restorePosted && error != nullptr)
-        {
-            *error = QStringLiteral("恢复请求投递失败（窗口可能已销毁或不在当前桌面）");
-        }
-        return restorePosted;
+        return true;
     }
 
     bool foreground = false;

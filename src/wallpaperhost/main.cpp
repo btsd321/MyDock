@@ -9,9 +9,12 @@
  * 2. `ipc::ChildConnection` 读令牌（读后立即从环境删除）、连管道、发 `host.hello`，
  *    并监视 dock 进程，dock 结束时本进程也退出；
  * 3. 收到 `host.shutdown`、握手失败或管道断开时关闭来源并退出。
+ * 4. `MYDOCK_BACKDROP_WINDOW=1` 时额外起一个独立的背景窗口（D3D11 flip-model swapchain），
+ *    用于把视频帧直接呈现到屏幕并统计呈现节奏。
  *
  * @note
- * - 用 `QGuiApplication`：出帧只用 QImage，不创建窗口；平台插件按产物目录里的 qwindows 加载。
+ * - 用 `QGuiApplication`：默认不创建窗口（出帧只用 QImage）；只有设置 `MYDOCK_BACKDROP_WINDOW`
+ *   时才创建背景窗口。平台插件按产物目录里的 qwindows 加载。
  * - 场景内嵌视频的缓存目录是 `QStandardPaths::CacheLocation` 下的 `wallpaper-video/`。
  */
 #include <QByteArray>

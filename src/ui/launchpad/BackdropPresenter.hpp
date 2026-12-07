@@ -80,8 +80,9 @@ public:
     /**
      * @brief 设置动态背景帧率上限。
      * @param maxFps 帧率上限；会被夹到 1 以上。
-     * @note 帧率随 spec 下发给宿主，同时重算 dock 侧的呈现节拍（每 N 个刷新周期换一帧）；
-     *       取帧本身由宿主的「帧就绪」事件驱动。
+     * @note 帧率随 spec 下发给宿主，同时重算 dock 侧的呈现节拍（每 N 个刷新周期换一帧）。
+     *       取帧有两条路径：合成节拍可用时由节拍驱动（`frameReady` 只更新最新帧），
+     *       不可用时退回「收到 `frameReady` 就重绘 + 250ms 兜底轮询」。
      */
     void setMaxFps(qint32 maxFps);
 

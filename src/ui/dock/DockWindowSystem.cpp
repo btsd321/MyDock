@@ -711,10 +711,12 @@ void DockWindow::refreshFolderMenu(qsizetype folderIndex)
     m_folderMenu->refresh(m_model.items().at(folderIndex).children);
 }
 
+#if defined(MYDOCK_TESTING)
 void DockWindow::openLaunchPadForDiagnostics()
 {
     openLaunchPad();
 }
+#endif  // MYDOCK_TESTING
 
 void DockWindow::openTarget(const core::DockItem& item)
 {

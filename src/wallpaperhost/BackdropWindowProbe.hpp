@@ -20,7 +20,8 @@ namespace my_dock::wallpaperhost
 {
 /**
  * @brief 启动背景窗口（幂等）；`MYDOCK_BACKDROP_WINDOW` 未设置时什么也不做。
- * @return 真正创建了窗口返回 true。
+ * @return 已经有一个窗口线程在跑、或本次成功把线程启动起来返回 true；窗口本身在线程里
+ *         异步创建，创建失败只体现在日志与 `stopBackdropWindowProbe()` 的行为上。
  */
 bool startBackdropWindowProbe();
 

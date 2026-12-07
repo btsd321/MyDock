@@ -149,23 +149,29 @@ int main(int argc, char* argv[])
     // 失败时做两次延迟重试（共 3 次），仍失败只记日志，不打断启动
     applyDesktopIconsPreferenceWithRetry(dock, 2);
 
-    // MYDOCK_AUTOTEST_LAUNCHPAD_MS=毫秒：到时自动打开启动台并退出（自测用）
+#if defined(MYDOCK_TESTING)
+    // MYDOCK_AUTOTEST_LAUNCHPAD_MS=毫秒：启动台打开后停留指定时长再退出（自测用）。
+    // 解析一次并夹到合理范围；退出定时器在打开之后才挂，保证停留时长从真正打开算起
     {
-        const QString holdMs = qEnvironmentVariable("MYDOCK_AUTOTEST_LAUNCHPAD_MS");
-        if (!holdMs.isEmpty() && holdMs.toInt() > 0)
+        constexpr qint32 kAutotestWarmupMs = 3000;
+        constexpr qint32 kMaxAutotestHoldMs = 3600 * 1000;
+        const qint32 holdMs =
+            qMin(qEnvironmentVariableIntValue("MYDOCK_AUTOTEST_LAUNCHPAD_MS"), kMaxAutotestHoldMs);
+        if (holdMs > 0)
         {
-            QTimer::singleShot(3000, &dock,
-                               [&dock]()
+            QTimer::singleShot(kAutotestWarmupMs, &dock,
+                               [&dock, holdMs]()
                                {
                                    dock.openLaunchPadForDiagnostics();
-                               });
-            QTimer::singleShot(3000 + holdMs.toInt(), &app,
-                               []()
-                               {
-                                   QCoreApplication::quit();
+                                   QTimer::singleShot(holdMs, qApp,
+                                                      []()
+                                                      {
+                                                          QCoreApplication::quit();
+                                                      });
                                });
         }
     }
+#endif  // MYDOCK_TESTING
 
     return QApplication::exec();
 }

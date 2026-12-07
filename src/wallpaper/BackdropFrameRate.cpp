@@ -66,7 +66,8 @@ qint32 chooseBackdropFps(qint32 maxFps, qreal refreshHz)
 
 qint32 refreshPeriodsFor(qint32 fps, qreal refreshHz)
 {
-    if (!std::isfinite(refreshHz) || !(refreshHz > 1.0) || fps <= 0)
+    if (!std::isfinite(refreshHz) || !(refreshHz > 1.0) || refreshHz > kMaxDisplayRefreshHz ||
+        fps <= 0)
     {
         return 0;
     }

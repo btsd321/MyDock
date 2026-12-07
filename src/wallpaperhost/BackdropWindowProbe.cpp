@@ -9,6 +9,8 @@
 #include <QTextStream>
 #include <QThread>
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <vector>
 
 #include "wallpaperhost/BackdropWindowProbe.hpp"
@@ -23,7 +25,6 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dcomp.h>
-#include <dwmapi.h>
 #include <dxgi1_2.h>
 // clang-format on
 
@@ -43,14 +44,22 @@ constexpr wchar_t kProbeTitle[] = L"my_dock backdrop probe";
 ComPtr<ID3D11Device> g_device;
 ComPtr<ID3D11DeviceContext> g_context;
 ComPtr<IDXGISwapChain1> g_swapChain;
-ComPtr<IDCompositionDevice> g_dcompDevice;  ///< DComp 设备（仅 composition 模式）
-ComPtr<IDCompositionTarget> g_dcompTarget;  ///< 绑定到该窗口的合成目标
-ComPtr<IDCompositionVisual> g_dcompVisual;  ///< 挂 swapchain 的 visual
-ComPtr<ID3D11Texture2D> g_backBuffer;
+ComPtr<IDCompositionDevice> g_dcompDevice;          ///< DComp 设备（仅 composition 模式）
+ComPtr<IDCompositionTarget> g_dcompTarget;          ///< 绑定到该窗口的合成目标
+ComPtr<IDCompositionVisual> g_dcompVisual;          ///< 挂 swapchain 的 visual
+ComPtr<ID3D11Texture2D> g_backBuffer;               ///< swapchain 第 0 号缓冲（创建后复用）
+ComPtr<ID3D11RenderTargetView> g_renderTargetView;  ///< 上面那个缓冲的渲染目标视图
 HWND g_window{nullptr};
 QThread* g_thread{nullptr};
-volatile bool g_running{false};
+std::atomic<bool> g_running{false};
 bool g_useComposition{false};  ///< true = CreateSwapChainForComposition + DComp visual
+
+/// @brief 保护日志文件的互斥量：探针线程与主线程都会写。
+std::mutex& probeLogMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
 
 /// @brief 日志文件（TEMP\my_dock-perf\backdrop-probe.log）；首次调用时创建。
 QFile* probeLogFile()
@@ -76,6 +85,7 @@ QFile* probeLogFile()
 void probeLog(const QString& line)
 {
     qCInfo(lcProbe).noquote() << line;
+    const std::lock_guard<std::mutex> lock(probeLogMutex());
     if (QFile* file = probeLogFile(); file != nullptr)
     {
         QTextStream stream(file);
@@ -97,6 +107,27 @@ LRESULT CALLBACK probeProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
             return MA_NOACTIVATE;
         default:
             return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+}
+
+/**
+ * @brief 释放所有 D3D / DComp 资源与窗口句柄（可重复调用）。
+ */
+void releaseProbeResources()
+{
+    g_renderTargetView.Reset();
+    g_backBuffer.Reset();
+    g_dcompVisual.Reset();
+    g_dcompTarget.Reset();
+    g_dcompDevice.Reset();
+    g_swapChain.Reset();
+    g_context.Reset();
+    g_device.Reset();
+    g_useComposition = false;
+    if (g_window != nullptr)
+    {
+        DestroyWindow(g_window);
+        g_window = nullptr;
     }
 }
 
@@ -138,9 +169,6 @@ bool createProbeWindow(int width, int height)
     return true;
 }
 
-/**
- * @brief 建 D3D11 设备与 flip-model swapchain。
- */
 /**
  * @brief 建 D3D11 设备（dcomp / hwnd 两条路径共用）。
  * @return 成功返回 true。
@@ -231,7 +259,7 @@ bool createCompositionSwapChain(int width, int height)
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    // 合成 swapchain 走 premultiplied alpha：窗口整体不透明即可
+    // 窗口整体不透明：合成 swapchain 忽略 alpha
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     HRESULT hr =
         factory->CreateSwapChainForComposition(g_device.Get(), &desc, nullptr, &g_swapChain);
@@ -241,7 +269,7 @@ bool createCompositionSwapChain(int width, int height)
             QStringLiteral("CreateSwapChainForComposition failed %1").arg(static_cast<qint64>(hr)));
         return false;
     }
-    // 逐步骤打日志：卡在哪一步一目了然（这一步之前只打出 requested mode 就没下文了）
+    // 逐步骤打日志：任何一步失败都能从日志看出是哪一个 API
     HRESULT stepHr = g_dcompDevice->CreateTargetForHwnd(g_window, FALSE, &g_dcompTarget);
     probeLog(QStringLiteral("dcomp CreateTargetForHwnd hr=%1 target=%2")
                  .arg(static_cast<qint64>(stepHr))
@@ -281,20 +309,14 @@ bool createCompositionSwapChain(int width, int height)
 /// @brief 把 backbuffer 清成随帧号变化的纯色：只用于肉眼确认窗口确实在刷新。
 bool renderFrame(qint32 index)
 {
-    if (FAILED(g_swapChain->GetBuffer(0, IID_PPV_ARGS(&g_backBuffer))))
+    if (g_backBuffer == nullptr || g_renderTargetView == nullptr)
     {
         return false;
     }
-    ComPtr<ID3D11RenderTargetView> rtv;
-    const bool ok = SUCCEEDED(g_device->CreateRenderTargetView(g_backBuffer.Get(), nullptr, &rtv));
-    if (ok)
-    {
-        const float phase = static_cast<float>(index % 120) / 120.0F;
-        const FLOAT color[4] = {phase, 1.0F - phase, 0.35F, 1.0F};
-        g_context->ClearRenderTargetView(rtv.Get(), color);
-    }
-    g_backBuffer.Reset();
-    return ok;
+    const float phase = static_cast<float>(index % 120) / 120.0F;
+    const FLOAT color[4] = {phase, 1.0F - phase, 0.35F, 1.0F};
+    g_context->ClearRenderTargetView(g_renderTargetView.Get(), color);
+    return true;
 }
 
 /**
@@ -330,6 +352,10 @@ bool belongsToOwnApp(HWND hwnd)
 /**
  * @brief 前台窗口是否全屏（用于判断是否需要让出屏幕）。
  * @note 自家进程的窗口（启动台本身就是全屏）不算。
+ */
+/**
+ * @brief 描述当前前台窗口（标题、类名、进程号），只用于日志。
+ * @return 描述字符串；没有前台窗口时返回 "<none>"。
  */
 QString describeForegroundWindow()
 {
@@ -419,28 +445,28 @@ void runProbe(int width, int height)
 {
     if (!createProbeWindow(width, height) || !createDevice())
     {
+        releaseProbeResources();
         return;
     }
-    // 模式：dcomp（默认，DWM 合成、不受遮挡限流）/ hwnd（Present(1,0) 直连窗口）
+    // 呈现方式：dcomp（DirectComposition 合成）/ hwnd（HWND 直连 flip-model swapchain）。
+    // 两者都按目标帧率排拍并 present 到 vsync；连续不限频 present 在被遮挡时会被 DXGI 限流。
     const QString mode =
         qEnvironmentVariable("MYDOCK_BACKDROP_WINDOW_MODE", QStringLiteral("dcomp"));
     const bool compositionFirst = mode.compare(QStringLiteral("hwnd"), Qt::CaseInsensitive) != 0;
     probeLog(QStringLiteral("probe requested mode=%1").arg(mode));
-    bool created = false;
-    if (compositionFirst)
-    {
-        created = createCompositionSwapChain(width, height);
-        if (!created)
-        {
-            probeLog(QStringLiteral("falling back to HWND swapchain"));
-        }
-    }
+    // 两种呈现方式互斥：DComp 窗口带 WS_EX_NOREDIRECTIONBITMAP，不能再用来建 HWND swapchain
+    const bool created = compositionFirst ? createCompositionSwapChain(width, height)
+                                          : createSwapChain(width, height);
     if (!created)
     {
-        created = createSwapChain(width, height);
+        releaseProbeResources();
+        return;
     }
-    if (!created)
+    if (FAILED(g_swapChain->GetBuffer(0, IID_PPV_ARGS(&g_backBuffer))) ||
+        FAILED(g_device->CreateRenderTargetView(g_backBuffer.Get(), nullptr, &g_renderTargetView)))
     {
+        probeLog(QStringLiteral("failed to create render target view"));
+        releaseProbeResources();
         return;
     }
     // Alt-Tab 检查：带 WS_EX_TOOLWINDOW 且没有 WS_EX_APPWINDOW 的窗口不会出现在任务列表
@@ -455,9 +481,9 @@ void runProbe(int width, int height)
                  .arg((exStyle & WS_EX_TOPMOST) != 0 ? 1 : 0));
 
     // 期望帧率：默认不降频（present 跟 vsync），MYDOCK_BACKDROP_WINDOW_FPS 可降到 60 等
-    const qint32 targetFps =
-        qMax<qint32>(1, qEnvironmentVariableIntValue("MYDOCK_BACKDROP_WINDOW_FPS"));
-    const qreal targetMs = 1000.0 / static_cast<qreal>(targetFps);
+    // 0（未设置或非法）= 不限频：只靠 present 的 vsync 等待决定节奏
+    const qint32 targetFps = qEnvironmentVariableIntValue("MYDOCK_BACKDROP_WINDOW_FPS");
+    const qreal targetMs = targetFps > 0 ? 1000.0 / static_cast<qreal>(targetFps) : 0.0;
 
     QElapsedTimer clock;
     clock.start();
@@ -469,9 +495,24 @@ void runProbe(int width, int height)
     PresentStats stats;
     while (g_running)
     {
+        // 窗口线程必须泵消息：否则广播消息（WM_SETTINGCHANGE 等）会一直卡住发送方
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0)
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
         // 只记录「前台是全屏应用」这一事实，不隐藏窗口：隐藏会让 present 被限流，
         // 反而测不出节奏
-        const bool fullscreen = foregroundIsFullscreen();
+        // 只在最前台窗口变化时重新判断，避免在计时循环里反复 OpenProcess
+        static HWND lastForeground = nullptr;
+        const HWND currentForeground = GetForegroundWindow();
+        bool fullscreen = hiddenForFullscreen;
+        if (currentForeground != lastForeground)
+        {
+            lastForeground = currentForeground;
+            fullscreen = foregroundIsFullscreen();
+        }
         if (fullscreen != hiddenForFullscreen)
         {
             hiddenForFullscreen = fullscreen;
@@ -479,7 +520,7 @@ void runProbe(int width, int height)
                          .arg(describeForegroundWindow())
                          .arg(fullscreen ? 1 : 0));
         }
-        // 降频：到点才 present（Present(1,0) 仍会阻塞到下一个 vsync）
+        // 降频：到点才 present；present 本身再阻塞到下一个 vsync
         if (targetMs > 0.0 && presentClock.elapsed() < static_cast<qint64>(targetMs))
         {
             QThread::msleep(1);
@@ -490,20 +531,19 @@ void runProbe(int width, int height)
         {
             break;
         }
-        // DComp 模式：Present(0,0) 交给 DWM 合成，不等 vsync、也不会被判「被遮挡」；
-        // 节奏由下面的降频逻辑或 DwmFlush 决定
-        const HRESULT hr = g_swapChain->Present(0, 0);
+        // sync interval 1：present 阻塞到下一个 vsync，节奏天然与显示同步；
+        // 连续不限频 present 在被遮挡时会被 DXGI 限流，所以上方按目标帧率排拍
+        const HRESULT hr = g_swapChain->Present(1, 0);
         if (FAILED(hr))
         {
             probeLog(QStringLiteral("Present failed %1").arg(static_cast<qint64>(hr)));
             break;
         }
-        if (g_useComposition && targetMs <= 0.0)
+        if (index > 1)
         {
-            // 没有 vsync 等待时用 DwmFlush 把节奏钉在合成节拍上
-            DwmFlush();
+            // 第一次 present 没有上一个间隔，不采样，避免污染该秒的 p50/p95
+            stats.add(intervalMs);
         }
-        stats.add(index > 1 ? intervalMs : (targetMs > 0.0 ? targetMs : 0.0));
         const qint64 elapsed = clock.elapsed();
         if (elapsed - lastLog >= 1000)
         {
@@ -512,18 +552,7 @@ void runProbe(int width, int height)
         }
     }
     probeLog(QStringLiteral("probe window destroyed"));
-    g_backBuffer.Reset();
-    g_dcompVisual.Reset();
-    g_dcompTarget.Reset();
-    g_dcompDevice.Reset();
-    g_swapChain.Reset();
-    g_context.Reset();
-    g_device.Reset();
-    if (g_window != nullptr)
-    {
-        DestroyWindow(g_window);
-        g_window = nullptr;
-    }
+    releaseProbeResources();
 }
 }  // namespace
 
@@ -559,7 +588,10 @@ void stopBackdropWindowProbe()
     }
     if (!g_thread->wait(3000))
     {
-        probeLog(QStringLiteral("probe thread did not stop in time"));
+        // 线程仍卡在 Present/DestroyWindow 里：放弃线程对象，绝不 delete 运行中的 QThread
+        probeLog(QStringLiteral("probe thread did not stop in time, abandoning it"));
+        g_thread = nullptr;
+        return;
     }
     delete g_thread;
     g_thread = nullptr;

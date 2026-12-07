@@ -102,7 +102,7 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
         painter.setOpacity(1.0);
     }
-    else
+    else if (!transparentBackdrop)
     {
         // 兜底渐变始终不透明：它是「壁纸不可用」时的可读性降级路径，
         // 跟着调透会变成深色底透桌面、白字直接看不清

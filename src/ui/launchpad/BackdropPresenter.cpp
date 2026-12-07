@@ -382,7 +382,13 @@ wallpaper::PlaybackSpec BackdropPresenter::playbackSpec(qint32 blur) const
     // 帧率取「刷新率的整数分之一」：30fps 在 120Hz 上应当是每 4 个刷新周期一帧，
     // 否则屏幕上的帧时长会在 N / N+1 个周期之间来回跳（肉眼可见的微微一顿）
     const qreal refreshHz = m_callbacks.refreshHz != nullptr ? m_callbacks.refreshHz() : 0.0;
+    // 用例跑在最小平台上，刷新率取决于测试机（144Hz 会算成 24、165Hz 会算成 15）：
+    // 测试构建里固定用设置值，保证断言与机器无关
+#if defined(MYDOCK_TESTING)
+    spec.maxFps = m_maxFps;
+#else
     spec.maxFps = wallpaper::chooseBackdropFps(m_maxFps, refreshHz);
+#endif  // MYDOCK_TESTING
     spec.displayRefreshHz = refreshHz;
     // 壁纸音轨：静态来源（系统壁纸 / 纯色 / 指定图片）本来就没有音轨，宿主会忽略这两个字段
     spec.audioEnabled = settings.backgroundAudioEnabled;
@@ -399,9 +405,19 @@ launcher::LaunchPadSettings BackdropPresenter::currentSettings() const
     return launcher::LaunchPadSettings();
 }
 
+/**
+ * @brief 一次桌面合成完成：按「每 N 个刷新周期换一帧」重绘。
+ *
+ * 隐藏后可能还有一拍 tick 已经在队列里（停止节拍时正在投递），所以这里必须再看一次可见性，
+ * 否则会在不可见窗口上取帧与重绘 —— 与 pausePlayback() 的约定相反。
+ */
 void BackdropPresenter::onCompositionTick()
 {
     if (m_player == nullptr || m_refreshPeriods <= 0)
+    {
+        return;
+    }
+    if (m_callbacks.isVisible != nullptr && !m_callbacks.isVisible())
     {
         return;
     }
@@ -410,6 +426,11 @@ void BackdropPresenter::onCompositionTick()
     pollFrame();
 }
 
+/**
+ * @brief 合成节拍不可用（DwmFlush 失败或合成未被驱动）时的回退。
+ *
+ * 关掉节拍、清掉周期数，并把「帧就绪 → 重绘」需要的兜底轮询恢复起来。
+ */
 void BackdropPresenter::onCompositionUnavailable()
 {
     qCInfo(lcBackdrop) << "vsync pacing unavailable, falling back to frame-ready repaint";
@@ -422,6 +443,13 @@ void BackdropPresenter::onCompositionUnavailable()
     }
 }
 
+/**
+ * @brief 按当前刷新率与帧率决定是否启用合成节拍。
+ *
+ * 播放器可能晚于窗口创建（窗口 show 时还没有播放器），所以启动播放与创建播放器两处都要调用；
+ * 帧率或显示器变化后也用它重新对齐。节拍可用时停掉兜底轮询（它会在任意相位补画），
+ * 不可用时反过来把兜底轮询恢复起来。
+ */
 void BackdropPresenter::syncVsyncPacing()
 {
 #if defined(MYDOCK_TESTING)
@@ -443,6 +471,12 @@ void BackdropPresenter::syncVsyncPacing()
     if (m_player == nullptr || m_refreshPeriods <= 0)
     {
         m_compositionTicker.stop();
+        // 与 onCompositionUnavailable() 一致：退回「收到新帧就重绘」时兜底轮询必须一起回来，
+        // 否则丢一次唤醒就冻住一帧
+        if (m_player != nullptr && (m_callbacks.isVisible == nullptr || m_callbacks.isVisible()))
+        {
+            m_framePollTimer.start();
+        }
         return;
     }
     // 合成节拍在跑时不需要兜底轮询：它会以任意相位补一次重绘，把恒定的帧时长打乱
@@ -451,6 +485,12 @@ void BackdropPresenter::syncVsyncPacing()
     m_compositionTicker.start(m_refreshPeriods);
 }
 
+/**
+ * @brief 恢复播放：同步节拍、恢复播放器与帧就绪回调。
+ *
+ * 首次打开时播放器还在异步创建，此时只同步节拍与兜底轮询；播放器建好后由
+ * startDynamicBackdrop() 再同步一次。
+ */
 void BackdropPresenter::startPlayback()
 {
     syncVsyncPacing();

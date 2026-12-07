@@ -209,8 +209,10 @@ public slots:
      */
     void reveal();
 
-    /// 自测用：打开启动台（转发到私有实现 openLaunchPad()）。
+#if defined(MYDOCK_TESTING)
+    /// 自测用：切换启动台（转发到私有实现 openLaunchPad()，它是打开/收起切换语义）。
     void openLaunchPadForDiagnostics();
+#endif  // MYDOCK_TESTING
 
 #ifdef MYDOCK_TESTING
     // 用例专用接口全部收在 DockWindowTestApi（tests/support/ui/dock/）：这里只保留友元，

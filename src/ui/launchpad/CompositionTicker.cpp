@@ -8,14 +8,18 @@
 
 #include "ui/launchpad/CompositionTicker.hpp"
 
+// clang-format off
+// windows.h 必须先于 dwmapi.h（dwmapi.h 依赖 HWND / HRESULT 等基础类型），
+// 且不能被 clang-format 重排
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <dwmapi.h>
 #include <windows.h>
+#include <dwmapi.h>
+// clang-format on
 
 namespace my_dock::ui
 {
@@ -76,7 +80,7 @@ protected:
                 emit m_owner->failed();
                 break;
             }
-            // 连续 16 次都不到 1ms 就认为合成没在推进（远程会话 / 合成被禁用）：
+            // 连续 16 次以上都不到 1ms 就认为合成没在推进（远程会话 / 合成被禁用）：
             // 否则这个循环会变成满核空转，并往 GUI 线程灌 tick
             if (clock.restart() < 1)
             {
@@ -139,13 +143,14 @@ void CompositionTicker::stop()
     }
     m_worker->requestStop();
     // 必须 join：QThread 在仍运行时被析构会让进程直接 abort，而且它还会继续往半析构的
-    // 宿主发信号。DwmFlush 正常情况下最多再等一次合成；真的卡住（显示模式切换等）时
-    // 退化为强制终止，保证析构安全。
+    // 宿主发信号。正常情况下 DwmFlush 最多再等一次合成就返回；真的卡住（显示模式切换、
+    // 合成被挂起）时先 terminate，再**无上限**等待线程真正结束 —— 否则析构仍会撞上
+    // 运行中的 QThread。
     if (!m_worker->wait(3000))
     {
         qCWarning(lcTicker) << "vsync thread did not stop in 3s, terminating";
         m_worker->terminate();
-        m_worker->wait(1000);
+        m_worker->wait();
     }
 }
 
