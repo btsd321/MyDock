@@ -755,12 +755,11 @@ private:
     /// @brief 是否走「窗口内 GPU 合成」呈现（视频由背景控件用 QRhi 画，绘制层不画背景像素）。
     bool usesWindowPresentation() const;
 
-    /// @brief 探针：用 DComp visual 铺一块纯色，验证与 Qt 绘制内容的层序。
-    void showCompositorProbe();
+    /// @brief 把平台插件交出的 DComp 背景 visual 接到背景合成器上（窗口呈现方式）。
+    void attachWindowBackdrop();
 
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
     BackdropPresenter m_backdropPresenter;
-    BackdropCompositor m_compositorProbe;                ///< 探针用的合成器
     RhiBackdropWidget* m_rhiBackdrop{nullptr};           ///< 单层合成方案的背景控件
     LaunchPadContentOverlay* m_contentOverlay{nullptr};  ///< 背景之上的内容绘制层
     QList<launcher::LaunchEntry> m_filtered;             ///< 当前过滤结果（数据源返回的副本）

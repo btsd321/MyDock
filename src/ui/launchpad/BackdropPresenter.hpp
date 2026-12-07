@@ -83,12 +83,14 @@ public:
     bool windowLayerHasVideo() const;
 
     /**
-     * @brief 把合成器绑到启动台窗口（窗口呈现方式下才需要）。
-     * @param hwnd 启动台窗口句柄。
+     * @brief 把合成器绑到平台插件交出的 DComp visual（窗口呈现方式下才需要）。
+     * @param visual `IDCompositionVisual*`：UI visual 之下的背景层。
+     * @param d3dDevice `ID3D11Device*`：插件用来建交换链的同一台设备。
+     * @param compositionDevice `IDCompositionDevice*`：提交变更要用。
      * @return 合成器可用返回 true。
      * @note 失败时调用方应回退到像素路径。
      */
-    bool attachCompositor(void* hwnd);
+    bool attachCompositor(void* visual, void* d3dDevice, void* compositionDevice);
 
     /// @brief 合成器是否已可用（句柄已交付且交换链建好）。
     bool isCompositorReady() const;

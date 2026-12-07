@@ -1,6 +1,6 @@
 /**
  * @file   BackdropCompositor.cpp
- * @brief  BackdropCompositor 的实现：D3D11 + DirectComposition 承载共享纹理。
+ * @brief  BackdropCompositor 的实现：共享纹理 → composition 交换链 → 插件的 DComp visual。
  */
 #include <QLoggingCategory>
 
@@ -16,7 +16,7 @@
 #include <windows.h>
 #include <d3d11_1.h>
 #include <dcomp.h>
-#include <dxgi1_3.h>
+#include <dxgi1_2.h>
 // clang-format on
 
 #include <wrl/client.h>
@@ -47,16 +47,16 @@ HANDLE parseHandle(const QString& text)
 /// @brief 合成器的实现细节。
 struct BackdropCompositor::Impl
 {
-    ComPtr<ID3D11Device> device;                  ///< 本地设备（只用于呈现）
-    ComPtr<ID3D11DeviceContext> context;          ///< 设备上下文
-    ComPtr<IDCompositionDevice> composition;      ///< DComp 设备
-    ComPtr<IDCompositionTarget> target;           ///< 绑定到窗口的合成目标
-    ComPtr<IDCompositionVisual> visual;           ///< 承载交换链的 visual
-    ComPtr<IDXGISwapChain1> swapChain;            ///< composition 交换链
-    ComPtr<ID3D11Texture2D> backBuffer;           ///< 交换链缓冲
-    QSize size;                                   ///< 帧尺寸
+    ComPtr<ID3D11Device> device;              ///< 平台插件的设备（交换链必须建在它上面）
+    ComPtr<ID3D11DeviceContext> context;      ///< 设备上下文
+    ComPtr<IDCompositionDevice> composition;  ///< 用于提交 visual 变更
+    ComPtr<IDCompositionVisual> visual;       ///< UI visual 之下的背景层
+    ComPtr<IDXGISwapChain1> swapChain;        ///< composition 交换链（尺寸 = 帧尺寸）
+    ComPtr<ID3D11Texture2D> backBuffer;       ///< 交换链缓冲
     std::vector<ComPtr<ID3D11Texture2D>> frames;  ///< 打开的共享纹理
-    bool ready{false};                            ///< attach + setHandles 都成功
+    QSize size;                                   ///< 交换链尺寸
+    qreal opacity{1.0};                           ///< 视频层不透明度
+    bool ready{false};                            ///< visual 已绑定且交换链可用
 
     /// @brief 释放全部资源。
     void release()
@@ -65,86 +65,80 @@ struct BackdropCompositor::Impl
         backBuffer.Reset();
         swapChain.Reset();
         visual.Reset();
-        target.Reset();
         composition.Reset();
         context.Reset();
         device.Reset();
         size = QSize();
         ready = false;
     }
+
+    /// @brief 把当前不透明度应用到 visual 上。
+    void applyOpacity()
+    {
+        if (visual == nullptr || composition == nullptr)
+        {
+            return;
+        }
+        ComPtr<IDCompositionEffectGroup> effect;
+        if (FAILED(composition->CreateEffectGroup(&effect)) || effect == nullptr)
+        {
+            return;
+        }
+        effect->SetOpacity(static_cast<float>(qBound(0.0, opacity, 1.0)));
+        visual->SetEffect(effect.Get());
+        composition->Commit();
+    }
 };
 
-/// @brief 构造：不创建任何设备。
+/// @brief 构造：不创建任何设备（设备由平台插件提供）。
 BackdropCompositor::BackdropCompositor() : m_impl(new Impl)
 {
 }
 
-/// @brief 析构：释放 D3D11 与 DComp 资源。
+/// @brief 析构：释放交换链与引用。
 BackdropCompositor::~BackdropCompositor()
 {
-    detach();
     delete m_impl;
     m_impl = nullptr;
 }
 
-bool BackdropCompositor::attach(void* hwnd)
+bool BackdropCompositor::attachToVisual(void* visual, void* d3dDevice, void* compositionDevice)
 {
-    if (hwnd == nullptr)
+    if (visual == nullptr || d3dDevice == nullptr || compositionDevice == nullptr)
     {
         return false;
     }
-    if (m_impl->target != nullptr)
-    {
-        return true;
-    }
-    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                   D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
-                                   D3D11_SDK_VERSION, &m_impl->device, nullptr, &m_impl->context);
-    if (FAILED(hr))
-    {
-        qCWarning(lcCompositor) << "D3D11CreateDevice failed" << static_cast<qint64>(hr);
-        return false;
-    }
-    ComPtr<IDXGIDevice> dxgiDevice;
-    if (FAILED(m_impl->device.As(&dxgiDevice)))
+    m_impl->release();
+    // 三个指针都由平台插件持有；这里 AddRef 保证生命周期覆盖本对象
+    m_impl->visual = static_cast<IDCompositionVisual*>(visual);
+    m_impl->visual->AddRef();
+    m_impl->device = static_cast<ID3D11Device*>(d3dDevice);
+    m_impl->device->AddRef();
+    m_impl->composition = static_cast<IDCompositionDevice*>(compositionDevice);
+    m_impl->composition->AddRef();
+    m_impl->device->GetImmediateContext(&m_impl->context);
+    if (m_impl->context == nullptr)
     {
         m_impl->release();
         return false;
     }
-    hr = DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&m_impl->composition));
-    if (FAILED(hr))
-    {
-        qCWarning(lcCompositor) << "DCompositionCreateDevice failed" << static_cast<qint64>(hr);
-        m_impl->release();
-        return false;
-    }
-    // topmost=FALSE：visual 在窗口内容之下，图标层由 Qt 绘制在上面
-    hr = m_impl->composition->CreateTargetForHwnd(static_cast<HWND>(hwnd), FALSE, &m_impl->target);
-    if (FAILED(hr))
-    {
-        qCWarning(lcCompositor) << "CreateTargetForHwnd failed" << static_cast<qint64>(hr);
-        m_impl->release();
-        return false;
-    }
-    if (FAILED(m_impl->composition->CreateVisual(&m_impl->visual)) ||
-        FAILED(m_impl->target->SetRoot(m_impl->visual.Get())) ||
-        FAILED(m_impl->composition->Commit()))
-    {
-        qCWarning(lcCompositor) << "DComp visual setup failed";
-        m_impl->release();
-        return false;
-    }
+    m_impl->applyOpacity();
     return true;
 }
 
 bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& handles)
 {
-    if (m_impl->target == nullptr || frameSize.isEmpty() || handles.isEmpty())
+    if (m_impl->visual == nullptr || m_impl->device == nullptr || frameSize.isEmpty()
+        || handles.isEmpty())
     {
         return false;
     }
     m_impl->frames.clear();
+    ComPtr<ID3D11Device1> device1;
+    if (FAILED(m_impl->device.As(&device1)))
+    {
+        return false;
+    }
     for (const QString& text : handles)
     {
         const HANDLE handle = parseHandle(text);
@@ -152,10 +146,8 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         {
             continue;
         }
-        ComPtr<ID3D11Device1> device1;
         ComPtr<ID3D11Texture2D> texture;
-        if (FAILED(m_impl->device.As(&device1)) ||
-            FAILED(device1->OpenSharedResource1(handle, IID_PPV_ARGS(&texture))))
+        if (FAILED(device1->OpenSharedResource1(handle, IID_PPV_ARGS(&texture))))
         {
             qCWarning(lcCompositor) << "OpenSharedResource1 failed";
             continue;
@@ -166,86 +158,46 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
     {
         return false;
     }
-    // 交换链承载其中一张：每帧把共享纹理拷进来再 Present
-    m_impl->backBuffer.Reset();
-    m_impl->swapChain.Reset();
-    ComPtr<IDXGIDevice> dxgiDevice;
-    ComPtr<IDXGIAdapter> adapter;
-    ComPtr<IDXGIFactory2> factory;
-    if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
-        FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
-    {
-        return false;
-    }
-    DXGI_SWAP_CHAIN_DESC1 desc{};
-    desc.Width = static_cast<UINT>(frameSize.width());
-    desc.Height = static_cast<UINT>(frameSize.height());
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    desc.SampleDesc.Count = 1;
-    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
-    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    desc.Scaling = DXGI_SCALING_STRETCH;
-    if (FAILED(factory->CreateSwapChainForComposition(m_impl->device.Get(), &desc, nullptr,
-                                                      &m_impl->swapChain)) ||
-        FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))) ||
-        FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
-    {
-        qCWarning(lcCompositor) << "composition swapchain setup failed";
-        return false;
-    }
-    m_impl->size = frameSize;
-    m_impl->ready = SUCCEEDED(m_impl->composition->Commit());
-    return m_impl->ready;
-}
 
-bool BackdropCompositor::showSolid(const QSize& size, qint32 red, qint32 green, qint32 blue)
-{
-    if (m_impl->target == nullptr || size.isEmpty())
+    // 交换链按帧尺寸建：帧与窗口同尺寸（窗口呈现方式下宿主出全分辨率帧），DWM 1:1 合成
+    if (m_impl->swapChain == nullptr || m_impl->size != frameSize)
     {
-        return false;
+        m_impl->backBuffer.Reset();
+        m_impl->swapChain.Reset();
+        ComPtr<IDXGIDevice> dxgiDevice;
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIFactory2> factory;
+        if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter))
+            || FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
+        {
+            return false;
+        }
+        DXGI_SWAP_CHAIN_DESC1 desc = {};
+        desc.Width = static_cast<UINT>(frameSize.width());
+        desc.Height = static_cast<UINT>(frameSize.height());
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = 2;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        desc.Scaling = DXGI_SCALING_STRETCH;
+        if (FAILED(factory->CreateSwapChainForComposition(m_impl->device.Get(), &desc, nullptr,
+                                                         &m_impl->swapChain))
+            || FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer)))
+            || FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
+        {
+            qCWarning(lcCompositor) << "composition swapchain setup failed";
+            m_impl->backBuffer.Reset();
+            m_impl->swapChain.Reset();
+            return false;
+        }
+        m_impl->size = frameSize;
     }
-    m_impl->backBuffer.Reset();
-    m_impl->swapChain.Reset();
-    ComPtr<IDXGIDevice> dxgiDevice;
-    ComPtr<IDXGIAdapter> adapter;
-    ComPtr<IDXGIFactory2> factory;
-    if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
-        FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
-    {
-        return false;
-    }
-    DXGI_SWAP_CHAIN_DESC1 desc{};
-    desc.Width = static_cast<UINT>(size.width());
-    desc.Height = static_cast<UINT>(size.height());
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    desc.SampleDesc.Count = 1;
-    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
-    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    desc.Scaling = DXGI_SCALING_STRETCH;
-    if (FAILED(factory->CreateSwapChainForComposition(m_impl->device.Get(), &desc, nullptr,
-                                                      &m_impl->swapChain)) ||
-        FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))))
-    {
-        return false;
-    }
-    ComPtr<ID3D11RenderTargetView> view;
-    if (FAILED(m_impl->device->CreateRenderTargetView(m_impl->backBuffer.Get(), nullptr, &view)))
-    {
-        return false;
-    }
-    const FLOAT color[4] = {red / 255.0F, green / 255.0F, blue / 255.0F, 1.0F};
-    m_impl->context->ClearRenderTargetView(view.Get(), color);
-    m_impl->swapChain->Present(0, 0);
-    if (FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
-    {
-        return false;
-    }
-    m_impl->ready = SUCCEEDED(m_impl->composition->Commit());
-    return m_impl->ready;
+    m_impl->applyOpacity();
+    m_impl->composition->Commit();
+    m_impl->ready = true;
+    return true;
 }
 
 bool BackdropCompositor::setFrame(qint32 index)
@@ -284,20 +236,8 @@ bool BackdropCompositor::setFrame(qint32 index)
 
 void BackdropCompositor::setOpacity(qreal opacity)
 {
-    if (m_impl->visual == nullptr || m_impl->composition == nullptr)
-    {
-        return;
-    }
-    const float clamped = static_cast<float>(qBound(0.0, opacity, 1.0));
-    // 透明度挂在 effect group 上（IDCompositionVisual 本身没有 SetOpacity）
-    ComPtr<IDCompositionEffectGroup> effect;
-    if (FAILED(m_impl->composition->CreateEffectGroup(&effect)) || effect == nullptr)
-    {
-        return;
-    }
-    effect->SetOpacity(clamped);
-    m_impl->visual->SetEffect(effect.Get());
-    m_impl->composition->Commit();
+    m_impl->opacity = qBound(0.0, opacity, 1.0);
+    m_impl->applyOpacity();
 }
 
 bool BackdropCompositor::isReady() const

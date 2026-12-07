@@ -5,13 +5,16 @@
  * @details
  * 视频帧由辅助进程解码、缩放后写进共享纹理环（`SHARED_NTHANDLE | SHARED_KEYEDMUTEX`），
  * dock 侧用 `OpenSharedResource1` 打开同一块显存，再把它 `CopyResource` 进一张
- * `CreateSwapChainForComposition` 的交换链，挂到 DirectComposition visual 上由 DWM 合成。
+ * `CreateSwapChainForComposition` 的交换链，挂到 **平台插件交出的 visual** 上由 DWM 合成。
  * 整条链路不经过 CPU，也不存在「窗口被遮挡 → Present 阻塞」的问题。
  *
- * 用法：`attach(hwnd)` → `setHandles()`（配合 `wallpaper.textureHandles`）→ 每帧
- * `setFrame(index)`；不透明度用 `setOpacity()`；关闭时 `detach()`。
+ * visual 由 `windowsdcomp` 平台插件创建：窗口的 visual 树是「root → [背景 visual（本类挂视频）,
+ * UI visual（Qt 绘制的内容）]」，因此视频在图标网格之下、桌面之上。
  *
- * @note 只有 Windows 且窗口带 `WS_EX_NOREDIRECTIONBITMAP` 时 visual 才能与 Qt 绘制的内容共存。
+ * 用法：`attachToVisual(visual, device, compositionDevice)` → `setHandles()`（配合
+ * `wallpaper.textureHandles`）→ 每帧 `setFrame(index)`；不透明度用 `setOpacity()`；
+ * 关闭时 `detach()`。
+ *
  * @note 任一步失败都返回 false，调用方应回退到 QPainter + 分层窗口的像素路径。
  */
 #pragma once
@@ -35,11 +38,13 @@ public:
     BackdropCompositor& operator=(const BackdropCompositor&) = delete;
 
     /**
-     * @brief 在窗口上建立合成目标。
-     * @param hwnd 启动台窗口句柄。
-     * @return 成功返回 true；无 D3D11 / DComp 时返回 false。
+     * @brief 绑定平台插件交出的 DComp visual 与设备。
+     * @param visual `IDCompositionVisual*`：UI visual 之下的背景层。
+     * @param d3dDevice `ID3D11Device*`：插件用来建交换链的同一台设备。
+     * @param compositionDevice `IDCompositionDevice*`：提交变更要用。
+     * @return 三个指针都有效返回 true。
      */
-    bool attach(void* hwnd);
+    bool attachToVisual(void* visual, void* d3dDevice, void* compositionDevice);
 
     /**
      * @brief 打开辅助进程交付的共享纹理。
@@ -57,23 +62,15 @@ public:
     bool setFrame(qint32 index);
 
     /**
-     * @brief 用纯色填满 visual（用于验证 visual 与 Qt 绘制内容的层序）。
-     * @param size 交换链尺寸。
-     * @param red/green/blue 颜色分量 0~255。
-     * @return 成功返回 true。
-     */
-    bool showSolid(const QSize& size, qint32 red, qint32 green, qint32 blue);
-
-    /**
-     * @brief 设置整体不透明度。
-     * @param opacity 0.0~1.0。
+     * @brief 设置视频层整体不透明度（映射到 visual 的 effect group）。
+     * @param opacity 0.0~1.0；0 时完全透出桌面。
      */
     void setOpacity(qreal opacity);
 
-    /// @brief 是否已可用（attach 与 setHandles 都成功）。
+    /// @brief 是否已可用（visual 已绑定且交换链建好）。
     bool isReady() const;
 
-    /// @brief 释放合成目标、交换链与纹理引用。
+    /// @brief 释放交换链、纹理引用与 visual/设备引用。
     void detach();
 
 private:

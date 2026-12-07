@@ -127,9 +127,9 @@ bool BackdropPresenter::windowLayerHasVideo() const
     return m_frameLayer != nullptr && m_frameLayer->hasVideoTexture();
 }
 
-bool BackdropPresenter::attachCompositor(void* hwnd)
+bool BackdropPresenter::attachCompositor(void* visual, void* d3dDevice, void* compositionDevice)
 {
-    return m_compositor.attach(hwnd);
+    return m_compositor.attachToVisual(visual, d3dDevice, compositionDevice);
 }
 
 bool BackdropPresenter::isCompositorReady() const

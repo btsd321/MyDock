@@ -62,6 +62,8 @@
 #include <windows.h>
 // clang-format on
 
+#include "ui/launchpad/PlatformNativeBridge.hpp"
+
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -204,17 +206,12 @@ void LaunchPadWindow::initWindowFlags()
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
 #ifndef MYDOCK_TESTING
-    // 单层合成：背景由 QRhiWidget 画（QRhiWidget 在首次绘制时初始化后端）。
-    // 测试目标不链接 my_dock_ui、也不编译 QRhi 相关实现，而它们在 windowPresentationEnabled()
+    // 窗口呈现方式：视频由平台插件（windowsdcomp）的 DComp visual 提供，不在 Qt 的绘制链里；
+    // Qt 只画内容层（图标网格、搜索框、滚动条）。
+    // 测试目标不链接 my_dock_ui、也不编译相关实现，而它们在 windowPresentationEnabled()
     // 里恒走像素路径，所以这里整段只在生产构建里存在
     if (windowPresentationEnabled())
     {
-        m_rhiBackdrop = new RhiBackdropWidget(this);
-        m_rhiBackdrop->setGeometry(rect());
-        // 视频纹理就绪前显示的颜色：取兜底渐变的顶部色，避免换环/首帧时闪出无关色块
-        m_rhiBackdrop->setClearColor(m_skin.colors.wallpaperFallbackTop);
-        m_rhiBackdrop->show();
-        // 内容层盖在背景控件之上：图标网格、搜索框与滚动条仍由 QPainter 画
         m_contentOverlay = new LaunchPadContentOverlay(this);
         m_contentOverlay->setGeometry(rect());
         m_contentOverlay->show();
@@ -452,21 +449,27 @@ bool LaunchPadWindow::usesWindowPresentation() const
     return enabled;
 }
 
-void LaunchPadWindow::showCompositorProbe()
+void LaunchPadWindow::attachWindowBackdrop()
 {
-    // 探针：加 WS_EX_NOREDIRECTIONBITMAP（visual 才能与 Qt 绘制内容共存），
-    // 然后叠一块红色纯色验证层序
-    const HWND hwnd = reinterpret_cast<HWND>(winId());
-    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOREDIRECTIONBITMAP);
-    if (!m_compositorProbe.attach(hwnd))
+#ifndef MYDOCK_TESTING
+    // 视频层由平台插件（windowsdcomp）在自己的 visual 树里提供：root → [背景 visual, UI visual]。
+    // 这里取出背景 visual 与它的两台设备，交给合成器挂共享纹理交换链。
+    QWindow* handle = windowHandle();
+    if (handle == nullptr)
     {
-        qCWarning(lcLaunchpad) << "compositor probe: attach failed";
         return;
     }
-    const bool ok =
-        m_compositorProbe.showSolid(QSize(width(), height()) * devicePixelRatioF(), 220, 40, 40);
-    qCInfo(lcLaunchpad) << "compositor probe showSolid" << ok;
+    void* visual = platformWindowResource(handle, "dcompvideovisual");
+    void* device = platformWindowResource(handle, "dcompdevice");
+    void* composition = platformWindowResource(handle, "dcompcompositiondevice");
+    if (visual == nullptr || device == nullptr || composition == nullptr)
+    {
+        qCWarning(lcLaunchpad) << "windowsdcomp visual unavailable, backdrop stays on pixels";
+        return;
+    }
+    const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
+    qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
+#endif
 }
 
 void LaunchPadWindow::showEvent(QShowEvent* event)
@@ -489,12 +492,8 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     {
         // 让宿主的 spec 带上 Window 呈现方式，否则帧仍会写进共享内存
         m_backdropPresenter.setPreferWindowPresentation(true);
-        // 共享纹理的句柄/帧事件交给窗口内的 GPU 背景层，由它直接采样绘制
-        m_backdropPresenter.setFrameLayer(m_rhiBackdrop);
-    }
-    if (qEnvironmentVariableIntValue("MYDOCK_DCOMP_PROBE") == 1)
-    {
-        showCompositorProbe();
+        // 窗口必须先真正创建（有 HWND 与 DComp visual）才能挂背景层
+        attachWindowBackdrop();
     }
 
     // 动态背景：恢复出帧并开始轮询；上次的最后一帧仍在，入场期间先显示它

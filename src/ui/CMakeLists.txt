@@ -49,6 +49,8 @@ add_library(my_dock_ui STATIC
     launchpad/LaunchPadContentOverlay.cpp
     launchpad/LaunchPadContentOverlay.hpp
     launchpad/BackdropFrameLayer.hpp
+    launchpad/PlatformNativeBridge.cpp
+    launchpad/PlatformNativeBridge.hpp
     launchpad/BackdropCompositor.cpp
     launchpad/BackdropCompositor.hpp
     launchpad/CompositionTicker.cpp
