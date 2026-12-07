@@ -384,7 +384,7 @@ bool activateWindow(quintptr handle, QString* error)
         return false;
     }
 
-    // 最小化时只投递恢复请求、不再升级：恢复请求本身会激活窗口，而对最小化窗口直接
+    // 最小化时只投递恢复请求，不做置前升级：恢复请求本身会激活窗口，而对最小化窗口直接
     // SetForegroundWindow 只会让任务栏闪一下。
     // 用 ShowWindowAsync 而不是 ShowWindow：同步版要等目标进程处理完消息才返回，
     // 用户想切过去的往往正是「未响应」的应用，dock 主线程会被一起冻住。

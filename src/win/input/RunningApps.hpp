@@ -97,7 +97,7 @@ std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
  * @note 已最小化的窗口必须先恢复：对它直接 SetForegroundWindow 只会让任务栏闪一下，
  *       窗口仍旧缩在任务栏里。恢复走 `ShowWindowAsync`（异步投递），因为用户要切过去的
  *       往往是「未响应」的应用，同步的 ShowWindow 会等目标进程处理完消息，把 dock 的
- *       GUI 线程一起冻住；它的返回值只表示请求是否投递成功，不代表窗口状态。
+ *       GUI 线程一起冻住；它的返回值是「窗口此前是否可见」，不代表请求是否投递成功。
  * @note 判据按「窗口当时是否最小化」分开：最小化窗口只投递 `ShowWindowAsync(SW_RESTORE)`
  *       并返回 true（恢复请求是 fire-and-forget，返回值只表示窗口此前是否可见，不能当失败信号；
  *       恢复请求本身会激活窗口）；普通窗口依次尝试「直接置前 → 合成 ALT 解锁 → 异步置顶翻转」，
