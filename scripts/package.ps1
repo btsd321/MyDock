@@ -305,7 +305,16 @@ foreach ($pluginDir in @('platforms', 'styles', 'imageformats', 'iconengines', '
         Remove-Item -Force
 }
 
-# 平台插件只带自编译的 windowsdcomp（应用默认加载它）：再带一份 stock qwindows.dll 属于重复
+# 平台插件只带自编译的 windowsdcomp（src/main.cpp 里默认把它设为 QT_QPA_PLATFORM），
+# 再带一份 stock qwindows.dll 属于重复，且会让「实际加载的是哪个插件」变得不可验证
+# （Qt 先查应用目录，测试中出现过改了插件却没被加载的情况）。
+#
+# 取舍：包里没有备用平台插件。qwindowsdcomp.dll 缺失或加载失败时，
+# src/win/common/PlatformPlugin.cpp 的 selectDefaultPlatformPlugin() 会因为 `platforms/`
+# 下找不到插件而直接跳过设置平台名，Qt 的插件查找随后失败，程序**直接起不来**（没有
+# 回退到 stock qwindows 的可能）。这是有意的：宁可起不来，也不要出现「装上了、跑起来了，
+# 但透明与视频层悄悄走回旧路径」这种更难排查的状态。为保证坏包不外流，上面的 $required
+# 清单里列了 platforms\qwindowsdcomp.dll，缺它时打包直接 throw，不会产出 ZIP / MSI。
 $stockPlatform = Join-Path $stageDir 'platforms\qwindows.dll'
 if (Test-Path -LiteralPath $stockPlatform)
 {

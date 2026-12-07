@@ -29,13 +29,10 @@
  *          KDSingleApplication 必须在 QApplication 之后、窗口之前构造。
  */
 #include <kdsingleapplication.h>
-#include <windows.h>
 
 #include <QApplication>
 #include <QByteArray>
 #include <QCoreApplication>
-#include <QDir>
-#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLoggingCategory>
