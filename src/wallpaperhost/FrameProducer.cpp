@@ -163,6 +163,11 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
             const bool proxiesReady = m_ring.attachProxies(sharedDevice);
             qCInfo(lcFrameProducer) << "ring proxies at open:" << proxiesReady << "device"
                                     << reinterpret_cast<quintptr>(sharedDevice);
+            if (proxiesReady)
+            {
+                // 句柄在此刻才可用：通知 dock 取句柄（环在解码器创建前就建好了）
+                emit textureRingReady(m_ring.frameSize(), m_ring.generation());
+            }
         }
     }
     syncAudio();

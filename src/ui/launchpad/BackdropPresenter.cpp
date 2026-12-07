@@ -2,6 +2,8 @@
  * @file   BackdropPresenter.cpp
  * @brief  背景取景实现：来源解析、静态位图生成、动态播放器生命周期与帧轮询。
  */
+#include <QDir>
+#include <QFile>
 #include <QLoggingCategory>
 #include <QScreen>
 #include <QWidget>
@@ -306,11 +308,33 @@ void BackdropPresenter::attachFrameReadyCallback()
     {
         return;
     }
+    // 诊断：把合成器链路上的关键结果写到 %TEMP%\my_dock-perf\dock-dcomp.log（MYDOCK_DOCK_LOG=1）
+    static const bool dcompLog = qEnvironmentVariableIntValue("MYDOCK_DOCK_LOG") == 1;
+    const auto logLine = [](const QString& text)
+    {
+        const QString dir = QDir(QDir::tempPath()).filePath(QStringLiteral("my_dock-perf"));
+        QDir().mkpath(dir);
+        QFile file(QDir(dir).filePath(QStringLiteral("dock-dcomp.log")));
+        if (file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        {
+            file.write(text.toUtf8());
+            file.write("\n");
+            file.flush();
+        }
+    };
     // 窗口呈现方式：句柄到了就打开共享纹理，每帧把下标交给合成器
     m_player->setTextureHandlesCallback(
-        [this](QSize frameSize, const QStringList& handles, qint32 generation)
+        [this, &logLine](QSize frameSize, const QStringList& handles, qint32 generation)
         {
             m_compositorGeneration = generation;
+            if (dcompLog)
+            {
+                logLine(QStringLiteral("textureHandles size=%1x%2 count=%3 generation=%4")
+                            .arg(frameSize.width())
+                            .arg(frameSize.height())
+                            .arg(handles.size())
+                            .arg(generation));
+            }
             if (!m_compositor.setHandles(frameSize, handles))
             {
                 qCWarning(lcBackdrop) << "shared texture handles rejected, staying on pixels";
@@ -319,8 +343,14 @@ void BackdropPresenter::attachFrameReadyCallback()
             m_compositor.setOpacity(m_compositorOpacity);
         });
     m_player->setFrameTextureCallback(
-        [this](qint32 index, qint32 generation)
+        [this, &logLine](qint32 index, qint32 generation)
         {
+            if (dcompLog && index == 0)
+            {
+                logLine(QStringLiteral("frameTexture index=%1 generation=%2")
+                            .arg(index)
+                            .arg(generation));
+            }
             if (generation != m_compositorGeneration)
             {
                 // 环重建过：旧句柄已失效，等新的 textureHandles 事件

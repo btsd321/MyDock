@@ -427,6 +427,10 @@ bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& deco
                                             levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
                                             &ownDevice, nullptr, &ownContext)))
             {
+                qCInfo(lcVideoDecoder).noquote()
+                    << QStringLiteral("injected device=%1 context=%2")
+                           .arg(reinterpret_cast<quintptr>(ownDevice.Get()), 0, 16)
+                           .arg(reinterpret_cast<quintptr>(ownContext.Get()), 0, 16);
                 rawDevice = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
                 if (rawDevice != nullptr)
                 {
@@ -940,9 +944,21 @@ ID3D11Device* VideoDecoder::hardwareDevice() const
     // 只从 hwdevice 上下文取：缩放器缓存的那份在解码器重开后可能悬空
     if (!m_impl->hardwareDevice)
     {
+        qCInfo(lcVideoDecoder) << "hardwareDevice: no hwdevice";
         return nullptr;
     }
-    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+    auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
+    auto* context = hwDeviceContext != nullptr
+                        ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
+                        : nullptr;
+    qCInfo(lcVideoDecoder).noquote()
+        << QStringLiteral("hardwareDevice: hwdevice=%1 device=%2 context=%3")
+               .arg(reinterpret_cast<quintptr>(m_impl->hardwareDevice.get()), 0, 16)
+               .arg(context != nullptr ? reinterpret_cast<quintptr>(context->device) : 0, 0, 16)
+               .arg(context != nullptr && context->device_context != nullptr
+                        ? reinterpret_cast<quintptr>(context->device_context)
+                        : 0,
+                    0, 16);
     return context != nullptr ? context->device : nullptr;
 }
 
@@ -952,7 +968,10 @@ void VideoDecoder::lockDevice()
     {
         return;
     }
-    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+    auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
+    auto* context = hwDeviceContext != nullptr
+                        ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
+                        : nullptr;
     if (context != nullptr && context->lock != nullptr)
     {
         context->lock(context->lock_ctx);
@@ -965,7 +984,10 @@ void VideoDecoder::unlockDevice()
     {
         return;
     }
-    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+    auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
+    auto* context = hwDeviceContext != nullptr
+                        ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
+                        : nullptr;
     if (context != nullptr && context->unlock != nullptr)
     {
         context->unlock(context->lock_ctx);
