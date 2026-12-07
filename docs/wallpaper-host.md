@@ -247,3 +247,19 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 
 不可用时的回退：软解（没有可共用的 D3D11 设备）、窗口创建失败、`present` 失败 → 把
 `spec.presentMode` 改回 `pixels`，本拍继续按像素路径发布，画面不会变黑。
+
+### 共享纹理环（`presentMode = window` 的宿主产出）
+
+独立背景窗口在 Windows 上不可行：窗口被启动台完全遮挡时会被判为 occluded，DWM 停止消费其帧，
+`Present` 最终阻塞（实测 1~2 秒后卡死、无崩溃）。因此视频改为作为 DirectComposition visual
+合成进启动台窗口，宿主只负责产出**共享纹理**：
+
+- `wallpaperhost::BackdropTextureRing`：2~3 张 `D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
+  SHARED_KEYEDMUTEX` 的 BGRA 纹理（尺寸为 `backdropFrameSize()` 的降采样尺寸）；
+- 每拍：`VideoDecoder::takePendingInto(环纹理)` → `ID3D11VideoProcessor` 缩放到该纹理 →
+  `advance()` 推进可读下标（全程不经过 CPU）；
+- drop 侧（`wallpaper.textureHandles`）请求一次环的句柄与尺寸，之后靠 `wallpaper.frameTexture`
+  事件里的环下标取最新一帧；
+- 下标轮换由纯函数 `wallpaper::nextRingIndex()` 决定（有单测）。
+
+对端在 `AcquireSync` 失败（宿主正在写）时跳过该帧，绝不阻塞出帧线程。
