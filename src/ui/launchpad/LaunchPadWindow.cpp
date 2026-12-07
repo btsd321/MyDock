@@ -196,11 +196,10 @@ void LaunchPadWindow::initWindowFlags()
 {
     // Tool 窗口不进任务栏、不进 Alt+Tab；置顶后覆盖整个屏幕（含任务栏区域）
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
-    // 窗口呈现方式下背景由窗口内子控件铺满整个窗口，窗口本身没有透明区域
-    if (!windowPresentationEnabled())
-    {
-        setAttribute(Qt::WA_TranslucentBackground);
-    }
+    // 两种呈现方式下窗口都必须是透明的：像素路径由 QPainter 画全部内容；窗口呈现方式下
+    // Qt 的内容层（图标/搜索框）由平台插件的 DComp 承载，视频在它下面另一个 visual 里。
+    // 透明属性必须在窗口创建前生效，否则 backing store 会是 RGB32、alpha 被丢弃。
+    setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_NoSystemBackground);
     // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
