@@ -758,8 +758,12 @@ private:
     /// @brief 把平台插件交出的 DComp 背景 visual 接到背景合成器上（窗口呈现方式）。
     void attachWindowBackdrop();
 
+    /// @brief 取不到 DComp visual 时短延迟重试（窗口刚创建时插件可能还没建好 visual）。
+    void retryAttachWindowBackdrop();
+
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
     BackdropPresenter m_backdropPresenter;
+    qint32 m_backdropAttachAttempts{0};                  ///< 背景层绑定重试次数
     RhiBackdropWidget* m_rhiBackdrop{nullptr};           ///< 单层合成方案的背景控件
     LaunchPadContentOverlay* m_contentOverlay{nullptr};  ///< 背景之上的内容绘制层
     QList<launcher::LaunchEntry> m_filtered;             ///< 当前过滤结果（数据源返回的副本）

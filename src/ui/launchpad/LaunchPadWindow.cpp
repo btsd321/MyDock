@@ -449,14 +449,34 @@ bool LaunchPadWindow::usesWindowPresentation() const
     return enabled;
 }
 
+void LaunchPadWindow::retryAttachWindowBackdrop()
+{
+    constexpr qint32 kMaxAttachAttempts = 20;
+    if (m_backdropAttachAttempts >= kMaxAttachAttempts)
+    {
+        qCWarning(lcLaunchpad) << "windowsdcomp visual unavailable, backdrop stays on pixels";
+        return;
+    }
+    ++m_backdropAttachAttempts;
+    QTimer::singleShot(50, this,
+                       [this]()
+                       {
+                           attachWindowBackdrop();
+                       });
+}
+
 void LaunchPadWindow::attachWindowBackdrop()
 {
 #ifndef MYDOCK_TESTING
     // 视频层由平台插件（windowsdcomp）在自己的 visual 树里提供：root → [背景 visual, UI visual]。
     // 这里取出背景 visual 与它的两台设备，交给合成器挂共享纹理交换链。
+    // showEvent 时窗口可能还没真正创建（winId 会强制创建），插件的 DComp visual 也要等窗口
+    // 建好之后才存在：取不到就短延迟重试有限次，而不是永久退回像素路径。
+    (void)winId();
     QWindow* handle = windowHandle();
     if (handle == nullptr)
     {
+        retryAttachWindowBackdrop();
         return;
     }
     void* visual = platformWindowResource(handle, "dcompvideovisual");
@@ -464,9 +484,10 @@ void LaunchPadWindow::attachWindowBackdrop()
     void* composition = platformWindowResource(handle, "dcompcompositiondevice");
     if (visual == nullptr || device == nullptr || composition == nullptr)
     {
-        qCWarning(lcLaunchpad) << "windowsdcomp visual unavailable, backdrop stays on pixels";
+        retryAttachWindowBackdrop();
         return;
     }
+    m_backdropAttachAttempts = 0;
     const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
 #endif

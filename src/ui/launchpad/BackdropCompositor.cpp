@@ -2,6 +2,9 @@
  * @file   BackdropCompositor.cpp
  * @brief  BackdropCompositor 的实现：共享纹理 → composition 交换链 → 插件的 DComp visual。
  */
+#include <QDir>
+#include <QFile>
+#include <QImage>
 #include <QLoggingCategory>
 
 #include "ui/launchpad/BackdropCompositor.hpp"
@@ -28,6 +31,66 @@ namespace
 Q_LOGGING_CATEGORY(lcCompositor, "mydock.launchpad.compositor")
 
 using Microsoft::WRL::ComPtr;
+
+/// @brief 把诊断信息追加到 %TEMP%\my_dock-perf\dock-dcomp.log（MYDOCK_DOCK_LOG=1 时）。
+void logLine(const QString& text)
+{
+    if (qEnvironmentVariableIntValue("MYDOCK_DOCK_LOG") != 1)
+    {
+        return;
+    }
+    const QString dir = QDir(QDir::tempPath()).filePath(QStringLiteral("my_dock-perf"));
+    QDir().mkpath(dir);
+    QFile file(QDir(dir).filePath(QStringLiteral("dock-dcomp.log")));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+    {
+        file.write(text.toUtf8());
+        file.write("\n");
+        file.flush();
+    }
+}
+
+/**
+ * @brief 把 D3D11 纹理读回成 PNG（诊断用）。
+ * @param texture 源纹理（非 staging）。
+ * @param path 输出文件。
+ * @return 成功返回 true。
+ */
+bool dumpTexture(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* texture,
+                 const QString& path)
+{
+    if (device == nullptr || context == nullptr || texture == nullptr)
+    {
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC desc = {};
+    texture->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(device->CreateTexture2D(&desc, nullptr, &staging)))
+    {
+        return false;
+    }
+    context->CopyResource(staging.Get(), texture);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+    {
+        return false;
+    }
+    QImage image(static_cast<int>(desc.Width), static_cast<int>(desc.Height),
+                 QImage::Format_ARGB32_Premultiplied);
+    for (UINT y = 0; y < desc.Height; ++y)
+    {
+        memcpy(image.scanLine(static_cast<int>(y)),
+               static_cast<const uchar*>(mapped.pData) + qsizetype(y) * mapped.RowPitch,
+               qMin<qsizetype>(mapped.RowPitch, qsizetype(desc.Width) * 4));
+    }
+    context->Unmap(staging.Get(), 0);
+    return image.save(path);
+}
 
 /**
  * @brief 把字符串形式的句柄解析成 HANDLE。
@@ -56,6 +119,8 @@ struct BackdropCompositor::Impl
     std::vector<ComPtr<ID3D11Texture2D>> frames;  ///< 打开的共享纹理
     QSize size;                                   ///< 交换链尺寸
     qreal opacity{1.0};                           ///< 视频层不透明度
+    quint64 frameAttempts{0};                     ///< setFrame 调用次数（诊断）
+    quint64 framePresents{0};                     ///< 成功 Present 次数（诊断）
     bool ready{false};                            ///< visual 已绑定且交换链可用
 
     /// @brief 释放全部资源。
@@ -123,6 +188,7 @@ bool BackdropCompositor::attachToVisual(void* visual, void* d3dDevice, void* com
         return false;
     }
     m_impl->applyOpacity();
+    logLine(QStringLiteral("compositor: attached to plugin visual"));
     return true;
 }
 
@@ -197,6 +263,10 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
     m_impl->applyOpacity();
     m_impl->composition->Commit();
     m_impl->ready = true;
+    logLine(QStringLiteral("compositor: handles ok frames=%1 size=%2x%3")
+                .arg(m_impl->frames.size())
+                .arg(frameSize.width())
+                .arg(frameSize.height()));
     return true;
 }
 
@@ -216,14 +286,34 @@ bool BackdropCompositor::setFrame(qint32 index)
     const HRESULT acquired = mutex->AcquireSync(0, 0);
     if (acquired != S_OK && acquired != WAIT_ABANDONED)
     {
+        if (m_impl->frameAttempts < 5)
+        {
+            logLine(QStringLiteral("compositor: acquire failed hr=%1").arg(qint64(acquired)));
+        }
+        ++m_impl->frameAttempts;
         return false;
     }
     m_impl->context->CopyResource(m_impl->backBuffer.Get(), source);
     mutex->ReleaseSync(0);
-    if (FAILED(m_impl->swapChain->Present(0, 0)))
+    const HRESULT presentResult = m_impl->swapChain->Present(0, 0);
+    if (FAILED(presentResult))
     {
+        logLine(QStringLiteral("compositor: present failed hr=%1").arg(qint64(presentResult)));
         return false;
     }
+    // 首帧把源纹理与后缓冲各导一张，确认「有没有拿到画面」
+    if (m_impl->framePresents == 0 && qEnvironmentVariableIntValue("MYDOCK_DCOMP_DUMP") == 1)
+    {
+        const QString dir = QDir(QDir::tempPath()).filePath(QStringLiteral("my_dock-perf"));
+        QDir().mkpath(dir);
+        const bool srcOk = dumpTexture(m_impl->device.Get(), m_impl->context.Get(), source,
+                                       QDir(dir).filePath(QStringLiteral("dcomp-source.png")));
+        const bool bbOk = dumpTexture(m_impl->device.Get(), m_impl->context.Get(),
+                                      m_impl->backBuffer.Get(),
+                                      QDir(dir).filePath(QStringLiteral("dcomp-backbuffer.png")));
+        logLine(QStringLiteral("compositor: dump source=%1 backbuffer=%2").arg(srcOk).arg(bbOk));
+    }
+    ++m_impl->framePresents;
     // flip model：Present 后重新取第 0 号缓冲
     m_impl->backBuffer.Reset();
     if (FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))))
