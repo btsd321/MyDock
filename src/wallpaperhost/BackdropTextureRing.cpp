@@ -89,6 +89,24 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
     }
     m_impl->release();
 
+    // 共享纹理在**本环自己的设备**上分配：在解码器设备上分配会阻塞（实测）；解码器设备
+    // 只用来打开代理纹理，这是社区通行做法（自有共享纹理 + OpenSharedResource + 拷贝）
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    Microsoft::WRL::ComPtr<ID3D11Device> ownDevice;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
+                                 D3D11_SDK_VERSION, &ownDevice, nullptr, nullptr)))
+    {
+        qCWarning(lcRing) << "cannot create ring device";
+        return false;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device1> sourceDevice1;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&sourceDevice1))))
+    {
+        qCWarning(lcRing) << "decoder device has no ID3D11Device1";
+        return false;
+    }
+
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = static_cast<UINT>(size.width());
     desc.Height = static_cast<UINT>(size.height());
@@ -98,9 +116,51 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-    // 跨进程共享 + 帧级互斥：对端 OpenSharedResource1 打开同一块显存后要能加锁
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
 
+    for (qint32 i = 0; i < count; ++i)
+    {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        if (FAILED(ownDevice->CreateTexture2D(&desc, nullptr, &texture)))
+        {
+            qCWarning(lcRing) << "CreateTexture2D failed for ring slot" << i;
+            m_impl->release();
+            return false;
+        }
+        Microsoft::WRL::ComPtr<IDXGIResource1> resource;
+        if (FAILED(texture.As(&resource)))
+        {
+            m_impl->release();
+            return false;
+        }
+        HANDLE handle = nullptr;
+        if (FAILED(resource->CreateSharedHandle(
+                nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &handle)))
+        {
+            qCWarning(lcRing) << "CreateSharedHandle failed for ring slot" << i;
+            m_impl->release();
+            return false;
+        }
+        // 创建后的 keyed mutex 由本进程持有（key 0）：不主动归还，对端永远拿不到锁
+        Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+        if (SUCCEEDED(texture.As(&mutex)))
+        {
+            mutex->ReleaseSync(0);
+        }
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> proxy;
+        if (FAILED(sourceDevice1->OpenSharedResource1(handle, IID_PPV_ARGS(&proxy))))
+        {
+            qCWarning(lcRing) << "OpenSharedResource1 failed for ring slot" << i;
+            CloseHandle(handle);
+            m_impl->release();
+            return false;
+        }
+        m_impl->textures.push_back(texture);
+        m_impl->proxies.push_back(proxy);
+        m_impl->handles.push_back(handle);
+    }
+
+    m_impl->ownDevice = ownDevice;
     m_impl->sourceDevice = device;
     m_impl->size = size;
     m_impl->index = -1;

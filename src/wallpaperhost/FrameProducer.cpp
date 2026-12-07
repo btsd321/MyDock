@@ -148,6 +148,17 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
     m_audioUnavailable = false;  // 换了文件：重新给音轨一次机会
     qCInfo(lcFrameProducer) << "video opened, source" << m_decoder.sourceSize() << "frame"
                             << m_frameSize;
+    // 共享纹理环在这里建：解码还没开始、设备空闲；放到出帧过程中分配会让 CreateTexture2D
+    // 与解码器的设备使用相互阻塞（实测）
+    if (m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
+    {
+        if (ID3D11Device* sharedDevice = m_decoder.hardwareDevice(); sharedDevice != nullptr)
+        {
+            const bool ringReady = m_ring.create(sharedDevice, m_frameSize, 3);
+            qCInfo(lcFrameProducer)
+                << "ring prepared at open:" << ringReady << "generation" << m_ring.generation();
+        }
+    }
     syncAudio();
     return true;
 }
