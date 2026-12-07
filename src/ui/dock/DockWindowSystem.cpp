@@ -711,6 +711,11 @@ void DockWindow::refreshFolderMenu(qsizetype folderIndex)
     m_folderMenu->refresh(m_model.items().at(folderIndex).children);
 }
 
+void DockWindow::openLaunchPadForDiagnostics()
+{
+    openLaunchPad();
+}
+
 void DockWindow::openTarget(const core::DockItem& item)
 {
     // 已在运行的应用程序先前置它的窗口（Windows 上点任务栏图标就是这个行为），

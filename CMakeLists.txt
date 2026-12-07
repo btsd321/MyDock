@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.24...4.0)
 
-project(my_dock VERSION 0.2.4 LANGUAGES CXX)
+project(my_dock VERSION 0.3.0 LANGUAGES CXX)
 
 # 中文版 MSVC 下修正 Ninja 头文件依赖前缀，否则改头文件不会触发重编
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MsvcShowIncludes.cmake)
@@ -38,7 +38,7 @@ endif()
 # （契约见 docs/widget-host.md §1、§8）。
 # 因此判据不是「链接了哪个 Qt 模块」，而是「dock 目标链接的源码里不出现
 # QNetworkAccessManager」，由 scripts/offline-check.ps1 按 src/**/*.cpp|hpp 的白名单核对。
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network Test ShaderTools)
 qt_standard_project_setup(REQUIRES 6.5)
 
 # 单实例：KDSingleApplication（MIT，vcpkg 端口），底层为 QLocalServer/QLocalSocket + 锁
@@ -351,6 +351,12 @@ add_dependencies(my_dock_widgets my_dock)
 # 必须与 my_dock.exe 同目录：WallpaperHostSupervisor 按同目录找可执行文件。
 qt_add_executable(my_dock_wallpaper
     src/wallpaperhost/main.cpp
+    # 共享纹理环：窗口呈现方式下把缩放结果写进共享 NT 句柄纹理
+    src/wallpaperhost/BackdropTextureRing.cpp
+    src/wallpaperhost/BackdropTextureRing.hpp
+    # 诊断窗口：MYDOCK_BACKDROP_WINDOW=1 时呈现视频帧并统计呈现节奏
+    src/wallpaperhost/BackdropWindowProbe.cpp
+    src/wallpaperhost/BackdropWindowProbe.hpp
     src/wallpaperhost/AudioChannel.cpp
     src/wallpaperhost/AudioChannel.hpp
     src/wallpaperhost/EmbeddedVideo.cpp
@@ -379,6 +385,12 @@ target_link_libraries(my_dock_wallpaper PRIVATE
     my_dock_wallpaper_format
     my_dock_core
     my_dock_win_audio
+    # 诊断窗口：D3D11 flip-model swapchain 与 DirectComposition（d3d11 / dxgi / dcomp
+    # 由 Windows SDK 提供），共享纹理环另需 d3d11 / dxgi
+    d3d11
+    dxgi
+    dcomp
+    dwmapi
     Qt6::Core
     Qt6::Gui
     Qt6::Network
@@ -402,4 +414,3 @@ add_subdirectory(tests)
 # ---- 打包（CPack：ZIP 便携包 + WiX MSI 安装包）----
 # 放在最后：include(CPack) 之前的所有 install()/CPack 变量都会生效。
 include(cmake/Package.cmake)
-

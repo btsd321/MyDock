@@ -26,10 +26,18 @@
 #include "wallpaper/media/FrameScaler.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
 
+// D3D11 头必须先在 C++ 链接下引入，FFmpeg 的 C 头再放进 extern "C"：
+// hwcontext_d3d11va.h 会包含 d3d11.h，顺序反过来会让 d3d11.h 落进 C 链接里（运算符无法重载）
+#include <d3d10_1.h>
+#include <d3d11.h>
+#include <d3d11_1.h>
+#include <wrl/client.h>
+
 extern "C"
 {
 #include <libavutil/dict.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/log.h>
 #include <libavutil/mathematics.h>
 }
@@ -149,7 +157,8 @@ struct VideoDecoder::Impl
     enum class Take : qint32
     {
         Frame,     ///< 成功，`out` 里有一帧图像
-        NotReady,  ///< 回读还没完成（不阻塞）：解码帧留着，下一拍再试
+        NotReady,  ///< 回读还没完成（不阻塞）：这一帧已提交给 GPU，本拍不出图；它的时间信息先记下，
+                   ///< 下一拍读到图时再配回去
         Retry,     ///< 缩放失败已重开为软解：这一帧丢了，调用方可以再推进一次
         Fail       ///< 出错（或当前没有待取帧），原因已写入 error
     };
@@ -198,9 +207,11 @@ struct VideoDecoder::Impl
      * @param out 成功时写入输出帧（图像 + 时间信息）。
      * @param blocking true：同步等到这一帧的图（同步取帧接口用）；false：非阻塞，晚一拍出图。
      * @param error 失败原因，可为 nullptr。
+     * @param presentTarget 非空时把缩放结果直接写进这块纹理（硬解路径），不回读。
      * @return 取图结果。
      */
-    Take takePendingImage(DecodedFrame* out, bool blocking, QString* error);
+    Take takePendingImage(DecodedFrame* out, bool blocking, QString* error,
+                          ID3D11Texture2D* presentTarget = nullptr);
     std::optional<DecodedFrame> pull(QString* error);
 };
 
@@ -404,10 +415,58 @@ bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& deco
     {
         AVBufferRef* rawDevice = nullptr;
         // 解码纹理只能带 D3D11_BIND_DECODER：再加 RENDER_TARGET 会让 CreateTexture2D 直接失败。
-        // 视频处理器的输入视图接受解码器纹理，不需要别的标志
-        rc = av_hwdevice_ctx_create(&rawDevice, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
+        // 视频处理器的输入视图接受解码器纹理，不需要别的标志。
+        // 设备由本进程创建后注入 FFmpeg：FFmpeg 自建的设备拒绝共享纹理相关调用
+        // （在其上 CreateTexture2D(SHARED_*) 与 QueryInterface(ID3D11Device1) 都会永久阻塞）。
+        {
+            Microsoft::WRL::ComPtr<ID3D11Device> ownDevice;
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext> ownContext;
+            const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+            // 不带 VIDEO_SUPPORT：带该标志的设备拒绝创建 RENDER_TARGET + SHARED_*
+            // 纹理（驱动直接阻塞）
+            const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+            if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+                                            levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+                                            &ownDevice, nullptr, &ownContext)))
+            {
+                qCInfo(lcVideoDecoder).noquote()
+                    << QStringLiteral("injected device=%1 context=%2")
+                           .arg(reinterpret_cast<quintptr>(ownDevice.Get()), 0, 16)
+                           .arg(reinterpret_cast<quintptr>(ownContext.Get()), 0, 16);
+                rawDevice = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+                if (rawDevice != nullptr)
+                {
+                    auto* hwContext = reinterpret_cast<AVHWDeviceContext*>(rawDevice->data);
+                    auto* d3dContext = reinterpret_cast<AVD3D11VADeviceContext*>(hwContext->hwctx);
+                    // VIDEO_SUPPORT 会关掉 D3D11 的默认多线程保护：不开回去的话，
+                    // 从别的线程调用该设备（分配共享纹理等）会被驱动阻塞
+                    {
+                        Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
+                        if (SUCCEEDED(ownContext.As(&multithread)))
+                        {
+                            multithread->SetMultithreadProtected(TRUE);
+                        }
+                    }
+                    ownDevice.CopyTo(&d3dContext->device);
+                    ownContext.CopyTo(&d3dContext->device_context);
+                    if (av_hwdevice_ctx_init(rawDevice) < 0)
+                    {
+                        av_buffer_unref(&rawDevice);
+                    }
+                }
+            }
+        }
+        if (rawDevice == nullptr)
+        {
+            // 注入失败时退回 FFmpeg 自建设备（共享纹理不可用，但像素路径照常工作）
+            rc = av_hwdevice_ctx_create(&rawDevice, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
+        }
+        else
+        {
+            rc = 0;
+        }
         device.reset(rawDevice);
-        if (rc < 0)
+        if (rc < 0 || rawDevice == nullptr)
         {
             setError(error, QStringLiteral("创建 D3D11VA 设备失败：%1").arg(avErrorString(rc)));
             return false;
@@ -661,11 +720,14 @@ bool VideoDecoder::Impl::advanceFrame(QString* error)
 /**
  * @brief 把待取帧缩放并回读成图像；GPU 缩放不可用时重开为软解。
  * @param out 成功时写入输出帧（图像 + 时间信息）。
+ * @param blocking true：同步等到这一帧的图；false：非阻塞，晚一拍出图。
  * @param error 失败原因，可为 nullptr。
+ * @param presentTarget 非空时把缩放结果直接写进这块纹理（硬解路径），不回读。
  * @return 取图结果。
  */
 VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out, bool blocking,
-                                                              QString* error)
+                                                              QString* error,
+                                                              ID3D11Texture2D* presentTarget)
 {
     if (!pendingFrame)
     {
@@ -688,6 +750,7 @@ VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out,
         request.frame = decoded.get();
         request.target = options.targetSize;
         request.blocking = blocking;
+        request.presentTarget = presentTarget;
         detail::D3d11FrameScaler::ScaleResult scaled;
         const detail::ScalerStatus status = gpuScaler.convert(request, &scaled);
         scaleError = scaled.error;
@@ -878,6 +941,80 @@ bool VideoDecoder::advance(QString* error)
         return false;
     }
     return m_impl->advanceFrame(error);
+}
+
+ID3D11Device* VideoDecoder::hardwareDevice() const
+{
+    // 只从 hwdevice 上下文取：缩放器缓存的那份在解码器重开后可能悬空。
+    // 出帧线程每帧都会调到这里，因此不在热路径上打日志
+    if (!m_impl || !m_impl->hardwareDevice)
+    {
+        return nullptr;
+    }
+    auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
+    auto* context = hwDeviceContext != nullptr
+                        ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
+                        : nullptr;
+    return context != nullptr ? context->device : nullptr;
+}
+
+void VideoDecoder::lockDevice()
+{
+    if (!m_impl || !m_impl->hardwareDevice)
+    {
+        return;
+    }
+    auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
+    auto* context = hwDeviceContext != nullptr
+                        ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
+                        : nullptr;
+    if (context != nullptr && context->lock != nullptr)
+    {
+        context->lock(context->lock_ctx);
+    }
+}
+
+void VideoDecoder::unlockDevice()
+{
+    if (!m_impl || !m_impl->hardwareDevice)
+    {
+        return;
+    }
+    auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
+    auto* context = hwDeviceContext != nullptr
+                        ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
+                        : nullptr;
+    if (context != nullptr && context->unlock != nullptr)
+    {
+        context->unlock(context->lock_ctx);
+    }
+}
+
+std::optional<DecodedFrame> VideoDecoder::takePendingInto(ID3D11Texture2D* presentTarget,
+                                                          QString* error)
+{
+    if (!m_impl)
+    {
+        setError(error, QStringLiteral("视频未打开"));
+        return std::nullopt;
+    }
+    if (presentTarget == nullptr)
+    {
+        return takePending(error);
+    }
+    if (!m_impl->hardwareActive)
+    {
+        // 软解帧在系统内存里，写不进共享纹理：让调用方回退像素路径
+        setError(error, QStringLiteral("软解路径不能写入共享纹理"));
+        return std::nullopt;
+    }
+    DecodedFrame out;
+    const Impl::Take outcome = m_impl->takePendingImage(&out, true, error, presentTarget);
+    if (outcome == Impl::Take::Frame)
+    {
+        return out;
+    }
+    return std::nullopt;
 }
 
 std::optional<DecodedFrame> VideoDecoder::takePending(QString* error)

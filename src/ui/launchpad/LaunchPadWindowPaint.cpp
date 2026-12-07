@@ -23,6 +23,20 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
 {
     // 透明窗口整块重绘：Qt 已按更新区域裁剪画笔，这里不需要再读 event
     Q_UNUSED(event)
+    // 窗口呈现方式下背景是覆盖整窗的 GPU 子控件，窗口自己画出来的内容会被它盖住；
+    // 内容改由内容层绘制（层序由控件树决定）。这里只把重绘请求转给它，
+    // 这样现有的每一处 update() 都不需要改。
+    if (m_contentOverlay != nullptr)
+    {
+        m_contentOverlay->update();
+        return;
+    }
+    QPainter windowPainter(this);
+    paintContent(windowPainter);
+}
+
+void LaunchPadWindow::paintContent(QPainter& painter)
+{
     // 第一帧才真正启动入场时钟：showEvent 之后的首帧可能被版面/索引/壁纸拖慢，
     // 提前起表会让动画在不可见时先走掉一截，看起来像「闪几下直接到终点」。
     // 只在入场阶段吃这个标记：退场先于首帧开始时（用户开完立刻关）不能重启动画时钟
@@ -34,7 +48,6 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         m_slideTimer.start();
     }
 
-    QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
@@ -57,9 +70,18 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
     // 背景：动态背景帧是降采样尺寸，按窗口逻辑尺寸平滑放大（SmoothPixmapTransform 已开）；
     // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
-    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
-    const bool hasDynamicFrame = !m_backdropPresenter.frame().isNull();
-    const bool hasStaticBackdrop = !m_backdropPresenter.staticBackdrop().isNull();
+    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读。
+    // 窗口呈现方式下视频由平台插件的 DComp visual 提供，合成器就绪时不再画自己的背景像素。
+    // isCompositorReady() 只说明交换链存在，不说明背后仍是视频源（重绑时会用缓存句柄重开），
+    // 因此再要求有动态播放器；来源切到静态图 / 纯色、播放器失败或被替换时
+    // BackdropPresenter::stopDynamicBackdrop() 会摘掉合成器，ready 与播放器同时归零，
+    // 绘制因此回到静态壁纸 / 纯色 / 兜底渐变，不会出现背景全空
+    const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.hasPlayer() &&
+                               m_backdropPresenter.isCompositorReady();
+    const bool transparentBackdrop = hasVideoLayer;
+    const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
+    const bool hasStaticBackdrop =
+        !transparentBackdrop && !m_backdropPresenter.staticBackdrop().isNull();
     // 纯色不需要读盘：首帧可能在去抖的 reloadBackground() 之前就画了，这里直接按设置取色，
     // 避免先闪一下深色渐变再变成用户选的纯色
     QColor solidBackdrop = m_backdropPresenter.solidColor();
@@ -72,7 +94,7 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
             solidBackdrop = QColor(launcher::defaultBackgroundColor());
         }
     }
-    const bool hasSolidBackdrop = solidBackdrop.isValid();
+    const bool hasSolidBackdrop = !transparentBackdrop && solidBackdrop.isValid();
     if (hasDynamicFrame || hasStaticBackdrop || hasSolidBackdrop)
     {
         const qint32 opacity =
@@ -98,7 +120,7 @@ void LaunchPadWindow::paintEvent(QPaintEvent* event)
         // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
         painter.setOpacity(1.0);
     }
-    else
+    else if (!transparentBackdrop)
     {
         // 兜底渐变始终不透明：它是「壁纸不可用」时的可读性降级路径，
         // 跟着调透会变成深色底透桌面、白字直接看不清

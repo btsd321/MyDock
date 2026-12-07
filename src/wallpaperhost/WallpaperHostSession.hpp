@@ -62,6 +62,13 @@ public:
      */
     ipc::Reply handleRequest(const QString& method, const QJsonObject& params);
 
+    /**
+     * @brief 环建好/重建时把复制进 dock 进程的句柄作为事件发出去。
+     * @param frameSize 帧尺寸。
+     * @param generation 环代号。
+     */
+    void onTextureRingReady(QSize frameSize, qint32 generation);
+
     /// @brief 关闭当前来源（收到 `host.shutdown` 或连接断开时调用，幂等）。
     void shutdown();
 

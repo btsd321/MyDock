@@ -1,0 +1,205 @@
+diff --git a/src/plugins/platforms/windows/main.cpp b/src/plugins/platforms/windows/main.cpp
+index f92834b..6c73d73 100644
+--- a/src/plugins/platforms/windows/main.cpp
++++ b/src/plugins/platforms/windows/main.cpp
+@@ -65,8 +65,12 @@ public:
+ 
+ QPlatformIntegration *QWindowsIntegrationPlugin::create(const QString& system, const QStringList& paramList, int &, char **)
+ {
+-    if (system.compare(system, "windows"_L1, Qt::CaseInsensitive) == 0)
++    // my_dock fork：插件元数据的 key 是 windowsdcomp（与 Qt 自带 windows 插件并存），
++    // 平台名也要接受它，否则 create() 返回空、Qt 报「found but could not load」
++    if (system.compare(system, "windows"_L1, Qt::CaseInsensitive) == 0
++        || system.compare(system, "windowsdcomp"_L1, Qt::CaseInsensitive) == 0) {
+         return new QWindowsGdiIntegration(paramList);
++    }
+     return nullptr;
+ }
+ 
+diff --git a/src/plugins/platforms/windows/qwindowsbackingstore.cpp b/src/plugins/platforms/windows/qwindowsbackingstore.cpp
+index 384743a..e0d7e7a 100644
+--- a/src/plugins/platforms/windows/qwindowsbackingstore.cpp
++++ b/src/plugins/platforms/windows/qwindowsbackingstore.cpp
+@@ -53,6 +53,16 @@ void QWindowsBackingStore::flush(QWindow *window, const QRegion &region,
+ 
+     const bool hasAlpha = rw->format().hasAlpha();
+     const Qt::WindowFlags flags = window->flags();
++
++    // my_dock fork：DComp 窗口（WS_EX_NOREDIRECTIONBITMAP）没有 redirection surface，
++    // 也没法用 UpdateLayeredWindow。位图经 DYNAMIC 纹理 + composition swapchain 以预乘
++    // alpha 呈现，只上传损坏区域所在的行。
++    if (rw->isDcomp()) {
++        const QRect dirtyRect = br.translated(offset);
++        if (!rw->dcomp().present(rw->handle(), m_image->image(), m_image->image().size(), dirtyRect))
++            qCWarning(lcQpaBackingStore) << "DComp present failed";
++        return;
++    }
+     // Note: This condition must be in sync with setWindowOpacity. FIXME: Improve this :)
+     if (rw->isLayered() && hasAlpha && QWindowsWindow::hasNoNativeFrame(rw->handle(), flags)) {
+         // Windows with alpha: Use blend function to update.
+diff --git a/src/plugins/platforms/windows/qwindowsbackingstore.h b/src/plugins/platforms/windows/qwindowsbackingstore.h
+index 8207ebb..75ef4a7 100644
+--- a/src/plugins/platforms/windows/qwindowsbackingstore.h
++++ b/src/plugins/platforms/windows/qwindowsbackingstore.h
+@@ -10,6 +10,7 @@
+ #include <qpa/qplatformbackingstore.h>
+ #include <QtCore/qscopedpointer.h>
+ 
++
+ QT_BEGIN_NAMESPACE
+ 
+ class QWindowsWindow;
+diff --git a/src/plugins/platforms/windows/qwindowsnativeinterface.cpp b/src/plugins/platforms/windows/qwindowsnativeinterface.cpp
+index 7d22a82..547e4f1 100644
+--- a/src/plugins/platforms/windows/qwindowsnativeinterface.cpp
++++ b/src/plugins/platforms/windows/qwindowsnativeinterface.cpp
+@@ -25,7 +25,10 @@ enum ResourceType {
+     GlHandleType,
+     GetDCType,
+     ReleaseDCType,
+-    VkSurface
++    VkSurface,
++    DcompVideoVisual,
++    DcompDevice,
++    DcompCompositionDevice
+ };
+ 
+ static int resourceType(const QByteArray &key)
+@@ -36,7 +39,10 @@ static int resourceType(const QByteArray &key)
+         "glhandle",
+         "getdc",
+         "releasedc",
+-        "vkSurface"
++        "vkSurface",
++        "dcompvideovisual",
++        "dcompdevice",
++        "dcompcompositiondevice"
+     };
+     const char ** const end = names + sizeof(names) / sizeof(names[0]);
+     const char **result = std::find(names, end, key);
+@@ -55,6 +61,13 @@ void *QWindowsNativeInterface::nativeResourceForWindow(const QByteArray &resourc
+     int type = resourceType(resource);
+     if (type == HandleType)
+         return bw->handle();
++    // my_dock fork：把「Qt 内容之下」的 DComp visual 交给应用方挂视频层
++    if (type == DcompDevice)
++        return bw->isDcomp() ? bw->dcomp().d3dDevice(bw->handle()) : nullptr;
++    if (type == DcompCompositionDevice)
++        return bw->isDcomp() ? bw->dcomp().compositionDevice(bw->handle()) : nullptr;
++    if (type == DcompVideoVisual)
++        return bw->isDcomp() ? bw->dcomp().createBackgroundVisual(bw->handle()) : nullptr;
+     switch (window->surfaceType()) {
+     case QWindow::RasterSurface:
+         if (type == GetDCType)
+diff --git a/src/plugins/platforms/windows/qwindowswindow.cpp b/src/plugins/platforms/windows/qwindowswindow.cpp
+index 45ad938..25aff7e 100644
+--- a/src/plugins/platforms/windows/qwindowswindow.cpp
++++ b/src/plugins/platforms/windows/qwindowswindow.cpp
+@@ -5,6 +5,9 @@
+ #include <QtCore/qt_windows.h>
+ #include <QtGui/qstylehints.h>
+ 
++#include <QDir>
++#include <QFile>
++
+ #include "qwindowswindow.h"
+ #include "qwindowscontext.h"
+ #include "qwindowstheme.h"
+@@ -494,9 +497,18 @@ bool QWindowsWindow::hasNoNativeFrame(HWND hwnd, Qt::WindowFlags flags)
+ bool QWindowsWindow::setWindowLayered(HWND hwnd, Qt::WindowFlags flags, bool hasAlpha, qreal opacity)
+ {
+     const LONG_PTR exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
++    // my_dock fork：需要 per-pixel alpha 的无边框窗口改走 DirectComposition。
++    // 这类窗口带 WS_EX_NOREDIRECTIONBITMAP（没有 redirection surface），内容由
++    // composition swapchain 以预乘 alpha 呈现，因此不再使用 WS_EX_LAYERED 的
++    // UpdateLayeredWindow 位图路径。
++
++    if (hasNoNativeFrame(hwnd, flags)) {
++        if (!(exStyle & WS_EX_NOREDIRECTIONBITMAP))
++            SetWindowLongPtr(hwnd, GWL_EXSTYLE, exStyle | WS_EX_NOREDIRECTIONBITMAP);
++        return false;
++    }
+     // Native children are frameless by nature, so check for that as well.
+-    const bool needsLayered = (flags & Qt::WindowTransparentForInput)
+-        || (hasAlpha && hasNoNativeFrame(hwnd, flags)) || opacity < 1.0;
++    const bool needsLayered = (flags & Qt::WindowTransparentForInput) || opacity < 1.0;
+     const bool isLayered = (exStyle & WS_EX_LAYERED);
+     if (needsLayered != isLayered) {
+         if (needsLayered) {
+@@ -854,6 +866,12 @@ void WindowCreationData::fromWindow(const QWindow *w, const Qt::WindowFlags flag
+         if (flagsIn & Qt::WindowTransparentForInput)
+             exStyle |= WS_EX_TRANSPARENT;
+ 
++        // my_dock fork：需要 per-pixel alpha 的无边框顶层窗口直接建成 DComp 窗口。
++        // 必须在 CreateWindowEx 时带上这个样式；窗口建好后再加，DWM 已经给它分配了
++        // redirection surface，visual 会被窗口自己的表面盖住。
++        if (flags & Qt::FramelessWindowHint)
++            exStyle |= WS_EX_NOREDIRECTIONBITMAP;
++
+         // Currently only compatible with D3D surfaces, use it with care.
+         if (qEnvironmentVariableIntValue("QT_QPA_DISABLE_REDIRECTION_SURFACE"))
+             exStyle |= WS_EX_NOREDIRECTIONBITMAP;
+@@ -1844,6 +1862,7 @@ QWindowsWindowData
+                                        const QWindowsWindowData &parameters,
+                                        const QString &title)
+ {
++
+     WindowCreationData creationData;
+     creationData.fromWindow(w, parameters.flags);
+     QWindowsWindowData result = creationData.create(w, parameters, title);
+diff --git a/src/plugins/platforms/windows/qwindowswindow.h b/src/plugins/platforms/windows/qwindowswindow.h
+index 931e3ff..ac4d11f 100644
+--- a/src/plugins/platforms/windows/qwindowswindow.h
++++ b/src/plugins/platforms/windows/qwindowswindow.h
+@@ -9,6 +9,7 @@
+ #include <QtCore/qpointer.h>
+ #include "qwindowsapplication.h"
+ #include "qwindowscursor.h"
++#include "qwindowsdcomp.h"
+ 
+ #include <qpa/qplatformwindow.h>
+ #include <qpa/qplatformwindow_p.h>
+@@ -312,6 +313,9 @@ public:
+     static bool hasNoNativeFrame(HWND hwnd, Qt::WindowFlags flags);
+     static bool setWindowLayered(HWND hwnd, Qt::WindowFlags flags, bool hasAlpha, qreal opacity);
+     bool isLayered() const;
++    bool isDcomp() const;
++    // my_dock fork：这个窗口的 DirectComposition 承载（backing store 与视频层共用）
++    MyDockDcomp &dcomp() { return m_dcomp; }
+ 
+     HDC getDC();
+     void releaseDC();
+@@ -383,6 +387,7 @@ private:
+     void correctWindowPlacement(WINDOWPLACEMENT &windowPlacement);
+ 
+     mutable QWindowsWindowData m_data;
++    MyDockDcomp m_dcomp;
+     QPointer<QWindowsMenuBar> m_menuBar;
+     mutable unsigned m_flags = WithinCreate;
+     HDC m_hdc = nullptr;
+@@ -499,7 +504,14 @@ inline void QWindowsWindow::destroyIcon()
+ 
+ inline bool QWindowsWindow::isLayered() const
+ {
+-    return GetWindowLongPtr(m_data.hwnd, GWL_EXSTYLE) & WS_EX_LAYERED;
++    // my_dock fork：DComp 窗口（NOREDIRECTIONBITMAP）同样收不到 WM_PAINT，expose 逻辑
++    // 必须按分层窗口处理；真正的呈现由 QWindowsBackingStore::flush 里的 DComp 分支负责。
++    return GetWindowLongPtr(m_data.hwnd, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP);
++}
++
++inline bool QWindowsWindow::isDcomp() const
++{
++    return (GetWindowLongPtr(m_data.hwnd, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0;
+ }
+ 
+ QT_END_NAMESPACE
+diff --git a/src/plugins/platforms/windows/windows.json b/src/plugins/platforms/windows/windows.json
+index 05032c1..8fa776c 100644
+--- a/src/plugins/platforms/windows/windows.json
++++ b/src/plugins/platforms/windows/windows.json
+@@ -1,3 +1 @@
+-{
+-    "Keys": [ "windows" ]
+-}
++{ "Keys": [ "windowsdcomp" ] }
+\ No newline at end of file

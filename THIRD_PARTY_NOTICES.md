@@ -2123,3 +2123,14 @@ NVIDIA HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 ````
 </details>
+## 派生的 Qt 平台插件（`qwindowsdcomp.dll`）
+
+`overlay_ports/mydock-qwindows-dcomp` 用**官方 Qt 6.11.2 源码**（`qtbase-everywhere-src-6.11.2.tar.xz`，
+SHA512 固定）+ 本仓库的 `patches/windowsdcomp.patch` 与新增文件
+`qwindowsdcomp.{h,cpp}`（`qwindowsdcomp.cpp`）构建出 `qwindowsdcomp.dll`。
+
+- 来源：https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/ （Qt 官方发布）
+- 许可：随 Qt 本体，**LGPL-3.0-only**（`LGPL-3.0-only.txt` 取自 Qt 归档的 `LICENSES/`）。
+  插件作为可替换的动态库分发，对应源码为「官方归档 + 本仓库的 patch 与新增文件」，
+  二者均可从本仓库与上述官方地址获得，满足 LGPL 的源码可用要求。
+- 只链接 Qt 的动态库（`Qt6Core` / `Qt6Gui` / `Qt6OpenGL`），不含静态链接或修改过的 Qt 私有分支。

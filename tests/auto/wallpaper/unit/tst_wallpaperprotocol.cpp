@@ -12,6 +12,7 @@
 #include <variant>
 
 #include "wallpaper/WallpaperProtocol.hpp"
+#include "wallpaper/client/WallpaperIpc.hpp"
 
 using namespace my_dock::wallpaper;
 
@@ -34,16 +35,20 @@ private slots:
     void spec_roundTrips();
     void spec_optionalFieldsDefaultAndClamp();
     void spec_invalidInputRejected();
+    void spec_displayRefreshHzOptionalAndTolerant();
+    void spec_presentModeOptionalAndTolerant();
+    void texturePayload_roundTripsAndRejectsBadInput();
     void surface_roundTrips();
     void surface_invalidInputRejected();
 };
 
 void WallpaperProtocolTest::methodName_roundTripsAllMethods()
 {
-    const QList<WallpaperMethod> methods = {WallpaperMethod::Open,  WallpaperMethod::UpdateSpec,
-                                            WallpaperMethod::Pause, WallpaperMethod::Resume,
-                                            WallpaperMethod::Close, WallpaperMethod::FirstFrame,
-                                            WallpaperMethod::Error, WallpaperMethod::FrameReady};
+    const QList<WallpaperMethod> methods = {
+        WallpaperMethod::Open,       WallpaperMethod::TextureHandles, WallpaperMethod::FrameTexture,
+        WallpaperMethod::UpdateSpec, WallpaperMethod::Pause,          WallpaperMethod::Resume,
+        WallpaperMethod::Close,      WallpaperMethod::FirstFrame,     WallpaperMethod::Error,
+        WallpaperMethod::FrameReady};
     // 清单必须覆盖到 Count 之前的每一个值：追加枚举却忘了加进清单，这个断言会先失败，
     // 而不是等到线上一端认不出新方法（`wallpaper.frameReady` 就曾因此被静默丢弃）
     QCOMPARE(methods.size(), static_cast<qint32>(WallpaperMethod::Count));
@@ -281,6 +286,108 @@ void WallpaperProtocolTest::spec_optionalFieldsDefaultAndClamp()
     QCOMPARE(decoded.blur, 0);
     QCOMPARE(decoded.maxFps, kMaxBackdropFps);
     QVERIFY(decoded.logicalSize.width() > 0);
+}
+
+void WallpaperProtocolTest::texturePayload_roundTripsAndRejectsBadInput()
+{
+    // textureHandles：尺寸 + 句柄列表往返
+    const QJsonObject handles = my_dock::wallpaper::wallpaperTextureHandlesPayload(
+        QSize(1920, 1080), {QStringLiteral("0x2a4"), QStringLiteral("0x2a8")});
+    QSize frameSize;
+    QStringList parsed;
+    QVERIFY(my_dock::wallpaper::wallpaperTextureHandlesFromPayload(handles, &frameSize, &parsed));
+    QCOMPARE(frameSize, QSize(1920, 1080));
+    QCOMPARE(parsed.size(), 2);
+
+    // 缺字段 / 尺寸非正 / 句柄不是字符串 / 空列表：一律拒绝
+    QJsonObject broken = handles;
+    broken.remove(QStringLiteral("width"));
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+    broken = handles;
+    broken.insert(QStringLiteral("height"), 0);
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+    broken = handles;
+    broken.insert(QStringLiteral("handles"), QJsonArray{1});
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+    broken = handles;
+    broken.insert(QStringLiteral("handles"), QJsonArray{});
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+
+    // frameTexture：下标 + 环代号往返，负数拒绝
+    qint32 index = -1;
+    qint32 generation = -1;
+    QVERIFY(my_dock::wallpaper::wallpaperFrameTextureFromPayload(
+        my_dock::wallpaper::wallpaperFrameTexturePayload(2, 5), &index, &generation));
+    QCOMPARE(index, qint32{2});
+    QCOMPARE(generation, qint32{5});
+    QVERIFY(!my_dock::wallpaper::wallpaperFrameTextureFromPayload(
+        my_dock::wallpaper::wallpaperFrameTexturePayload(-1, 5), &index, &generation));
+}
+
+void WallpaperProtocolTest::spec_presentModeOptionalAndTolerant()
+{
+    PlaybackSpec base;
+    base.logicalSize = QSize(2560, 1440);
+    base.devicePixelRatio = 1.5;
+    base.maxFps = 30;
+
+    // 缺省：旧 dock 不发这个字段 → Pixels
+    PlaybackSpec decoded;
+    QString error;
+    QJsonObject object = encodePlaybackSpec(base);
+    object.remove(QStringLiteral("presentMode"));
+    QVERIFY2(decodePlaybackSpec(object, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.presentMode, BackdropPresentMode::Pixels);
+
+    // 往返：Window
+    PlaybackSpec windowMode = base;
+    windowMode.presentMode = BackdropPresentMode::Window;
+    QVERIFY2(decodePlaybackSpec(encodePlaybackSpec(windowMode), &decoded, &error),
+             qPrintable(error));
+    QCOMPARE(decoded.presentMode, BackdropPresentMode::Window);
+
+    // 未知字符串：前向兼容，按 Pixels 处理
+    QJsonObject unknown = encodePlaybackSpec(windowMode);
+    unknown.insert(QStringLiteral("presentMode"), QStringLiteral("overlay"));
+    QVERIFY2(decodePlaybackSpec(unknown, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.presentMode, BackdropPresentMode::Pixels);
+
+    // 类型不符：发送端错误，整条 spec 失败（与 audio / backend 一致）
+    QJsonObject wrongType = encodePlaybackSpec(windowMode);
+    wrongType.insert(QStringLiteral("presentMode"), 1);
+    QVERIFY(!decodePlaybackSpec(wrongType, &decoded, &error));
+}
+
+void WallpaperProtocolTest::spec_displayRefreshHzOptionalAndTolerant()
+{
+    // 缺失 → 未知（0）
+    PlaybackSpec decoded;
+    QString error;
+    PlaybackSpec base;
+    base.logicalSize = QSize(2560, 1440);
+    base.devicePixelRatio = 1.5;
+    base.maxFps = 30;
+    QJsonObject object = encodePlaybackSpec(base);
+    object.remove(QStringLiteral("displayRefreshHz"));
+    QVERIFY2(decodePlaybackSpec(object, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.displayRefreshHz, 0.0);
+
+    // 正常值往返
+    PlaybackSpec withRefresh = base;
+    withRefresh.displayRefreshHz = 119.88;
+    QVERIFY2(decodePlaybackSpec(encodePlaybackSpec(withRefresh), &decoded, &error),
+             qPrintable(error));
+    QCOMPARE(decoded.displayRefreshHz, 119.88);
+
+    // 类型不符 / 非正 / 超范围：按「未知」处理，不致命（它只是性能提示）
+    for (const QJsonValue& bad :
+         {QJsonValue(QStringLiteral("120")), QJsonValue(0.0), QJsonValue(-60.0), QJsonValue(1.0e9)})
+    {
+        QJsonObject tolerant = encodePlaybackSpec(withRefresh);
+        tolerant.insert(QStringLiteral("displayRefreshHz"), bad);
+        QVERIFY2(decodePlaybackSpec(tolerant, &decoded, &error), qPrintable(error));
+        QCOMPARE(decoded.displayRefreshHz, 0.0);
+    }
 }
 
 void WallpaperProtocolTest::spec_invalidInputRejected()

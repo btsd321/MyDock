@@ -10,8 +10,9 @@
  * - 每档的 `boost::pool<>` 用 `next_size = max_size = 1`：一次只分配一块，因此池内空闲块
  *   与 `idle` 计数严格一一对应（`next_size` 预分配出来的块会导致计数与实际不符）；
  * - 取块优先复用空闲块，没有空闲块就让池新建（不阻塞、不丢帧）；
- * - 归还走 `QImage` 的 cleanup 回调：归还后如果空闲块超过上限，`purge_memory()` 把这一档
- *   的空闲块还给系统（每块独占一个 chunk，purge 只会释放空闲块），常驻内存因此有界；
+ * - 归还走 `QImage` 的 cleanup 回调：归还后如果空闲块超过上限，`release_memory()` 把这一档
+ *   已经没有块在用的 chunk 还给系统，常驻内存因此有界（不能用 `purge_memory()`：它会把仍被
+ *   在飞图像占用的 chunk 一起释放，那些图像随后会写已释放内存）；
  * - 归还句柄（`BlockToken`）持有该档的 `shared_ptr`，所以图像比池对象活得久也不会悬垂；
  * - 取块失败（`std::bad_alloc` 或分配不到块）返回空图，异常不会穿过调用方的事件循环。
  */
@@ -94,8 +95,10 @@ void giveBackBlock(const std::shared_ptr<PoolEntry>& entry, void* block)
     ++entry->idle;
     if (entry->idle > entry->maxIdle)
     {
-        // 每块独占一个 chunk：purge 只会释放空闲块，空闲计数与真实占用保持一致
-        entry->pool.purge_memory();
+        // release_memory() 只释放「没有任何块在用」的 chunk；purge_memory() 会把仍在使用的
+        // chunk 一起释放（Boost 文档原话：Releases *all* memory blocks, even if chunks are
+        // still allocated），那会让其他在飞的图像写已释放内存
+        entry->pool.release_memory();
         entry->idle = 0;
     }
 }
@@ -205,7 +208,16 @@ QImage FrameBufferPool::acquire(const QSize& size, QImage::Format format)
     {
         return QImage();
     }
-    const std::shared_ptr<PoolEntry> entry = m_impl->entryFor(blockBytes);
+    std::shared_ptr<PoolEntry> entry;
+    try
+    {
+        // 取档位本身也可能分配内存（make_shared）：与取块放进同一条异常边界
+        entry = m_impl->entryFor(blockBytes);
+    }
+    catch (const std::bad_alloc&)
+    {
+        return QImage();
+    }
     const qsizetype bytesPerLine = qsizetype{size.width()} * bytesPerPixelFor(format);
 
     void* block = nullptr;

@@ -17,11 +17,22 @@
 #include <QMetaObject>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
 #include "wallpaperhost/FrameProducer.hpp"
+// clang-format off
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
+
 #include "wallpaperhost/WallpaperHostSession.hpp"
 
 namespace my_dock::wallpaperhost
@@ -106,6 +117,21 @@ WallpaperHostSession::WallpaperHostSession(const QString& cacheDir, QObject* par
             &WallpaperHostSession::onProducerFirstFrame, Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::framePublished, this,
             &WallpaperHostSession::onProducerFramePublished, Qt::QueuedConnection);
+    connect(
+        m_producer, &FrameProducer::frameTexture, this,
+        [this](qint32 index, qint32 generation)
+        {
+            if (m_connection == nullptr)
+            {
+                return;
+            }
+            m_connection->sendEvent(
+                wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FrameTexture),
+                wallpaper::wallpaperFrameTexturePayload(index, generation));
+        },
+        Qt::QueuedConnection);
+    connect(m_producer, &FrameProducer::textureRingReady, this,
+            &WallpaperHostSession::onTextureRingReady, Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::failed, this, &WallpaperHostSession::onProducerFailed,
             Qt::QueuedConnection);
     m_thread.start();
@@ -307,6 +333,55 @@ void WallpaperHostSession::onProducerFirstFrame(bool animated, const QString& ba
     params.insert(wallpaper::kParamBackend, backend);
     m_connection->sendEvent(wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FirstFrame),
                             params);
+}
+
+void WallpaperHostSession::onTextureRingReady(QSize frameSize, qint32 generation)
+{
+    if (m_connection == nullptr)
+    {
+        return;
+    }
+    // 句柄必须复制进 dock 进程：CreateSharedHandle 的原值只在本进程有效
+    const qint64 parentPid = ipc::parentProcessId();
+    if (parentPid <= 0)
+    {
+        qCWarning(lcWallpaperSession) << "texture ring ready but parent pid unknown";
+        return;
+    }
+    const HANDLE parent = OpenProcess(PROCESS_DUP_HANDLE, FALSE, static_cast<DWORD>(parentPid));
+    if (parent == nullptr)
+    {
+        qCWarning(lcWallpaperSession) << "OpenProcess(PROCESS_DUP_HANDLE) failed";
+        return;
+    }
+    // 读环（句柄表 / 代号 / 尺寸）必须回到出帧线程做：create() 与 destroy() 都在那个线程执行，
+    // 在本线程直接读会和环重建撞上，可能拿到半新半旧的句柄表。阻塞等待的代价只是复制几张句柄，
+    // 远小于一帧解码，不会拖住 dock。
+    std::vector<void*> handles;
+    if (m_thread.isRunning())
+    {
+        QMetaObject::invokeMethod(
+            m_producer,
+            [producer = m_producer, parent]()
+            {
+                return producer->textureHandles(parent);
+            },
+            Qt::BlockingQueuedConnection, &handles);
+    }
+    CloseHandle(parent);
+    QStringList encoded;
+    for (void* handle : handles)
+    {
+        encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
+    }
+    if (encoded.isEmpty())
+    {
+        return;
+    }
+    QJsonObject params = wallpaper::wallpaperTextureHandlesPayload(frameSize, encoded);
+    params.insert(wallpaper::kParamTextureGeneration, generation);
+    m_connection->sendEvent(
+        wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::TextureHandles), params);
 }
 
 void WallpaperHostSession::onProducerFramePublished(quint64 sequence)

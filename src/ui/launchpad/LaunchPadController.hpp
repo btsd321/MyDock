@@ -63,6 +63,12 @@ public:
     void open();
 
     /**
+     * @brief 预热启动台（建窗、索引、图标缓存、背景层绑定），不显示窗口。
+     * @note dock 启动时调用；重复调用无副作用。
+     */
+    void prewarm();
+
+    /**
      * @brief 关闭启动台（Alt+Q 第二次按下时走这里）。
      * @note 走窗口的 close()，与 Esc 同一条路径：发出 closed() 让 dock 恢复自动隐藏。
      */

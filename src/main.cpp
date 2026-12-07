@@ -32,6 +32,7 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLoggingCategory>
@@ -40,6 +41,7 @@
 
 #include "core/AppInfo.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "win/common/PlatformPlugin.hpp"
 
 Q_LOGGING_CATEGORY(lcApp, "mydock.app")
 
@@ -85,7 +87,14 @@ int main(int argc, char* argv[])
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
+    // 发布包只带自编译的 windowsdcomp 平台插件（启动台的真透明靠它的 DirectComposition 承载），
+    // 所以构造前把平台指到它；子进程不继承该环境变量
+    const bool platformSelected = my_dock::win::selectDefaultPlatformPlugin(argc, argv);
     QApplication app(argc, argv);
+    if (platformSelected)
+    {
+        my_dock::win::clearDefaultPlatformPlugin();
+    }
     my_dock::core::applyApplicationMetadata();
     // 应用图标编译在资源系统里（assets/icons/app/ 的玻璃砖图标之一）
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app/app-launcher.png")));
@@ -149,5 +158,28 @@ int main(int argc, char* argv[])
     // 失败时做两次延迟重试（共 3 次），仍失败只记日志，不打断启动
     applyDesktopIconsPreferenceWithRetry(dock, 2);
 
+    // 诊断钩子（发布版同样生效）：MYDOCK_AUTOTEST_LAUNCHPAD_MS=毫秒 时自动打开启动台，
+    // 停留指定时长后退出；只有显式设置该环境变量才会走这里，正常启动不受影响。
+    // 解析一次并夹到合理范围；退出定时器在打开之后才挂，保证停留时长从真正打开算起
+    {
+        constexpr qint32 kAutotestWarmupMs = 3000;
+        constexpr qint32 kMaxAutotestHoldMs = 3600 * 1000;
+        const qint32 holdMs =
+            qMin(qEnvironmentVariableIntValue("MYDOCK_AUTOTEST_LAUNCHPAD_MS"), kMaxAutotestHoldMs);
+        if (holdMs > 0)
+        {
+            qCInfo(lcApp) << "autotest hook active, holding launchpad for" << holdMs << "ms";
+            QTimer::singleShot(kAutotestWarmupMs, &dock,
+                               [&dock, holdMs]()
+                               {
+                                   dock.openLaunchPadForDiagnostics();
+                                   QTimer::singleShot(holdMs, qApp,
+                                                      []()
+                                                      {
+                                                          QCoreApplication::quit();
+                                                      });
+                               });
+        }
+    }
     return QApplication::exec();
 }

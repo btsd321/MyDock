@@ -166,6 +166,8 @@ target_include_directories(WidgetHostSmoke PRIVATE
 
 target_link_libraries(WidgetHostSmoke PRIVATE
     my_dock_ipc
+    # 入口里的平台插件选择函数在这个库里（发布包只带自编译的 windowsdcomp 插件）
+    my_dock_win_common
     Qt6::Widgets
     Qt6::Gui
     Qt6::Network

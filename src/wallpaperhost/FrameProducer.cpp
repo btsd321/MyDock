@@ -11,11 +11,11 @@
  * - 共享内存写端在 `openSource()` / `applySpec()` 时按 `SurfaceInfo` 打开，尺寸与代号
  *   由写端逐项核对，任何一项不符都上报 `surface_invalid`。
  */
-#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QTimer>
+#include <QtMath>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -23,6 +23,16 @@
 #include "wallpaper/client/WallpaperIpc.hpp"
 #include "wallpaperhost/EmbeddedVideo.hpp"
 #include "wallpaperhost/FrameProducer.hpp"
+
+// clang-format off
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
 
 namespace my_dock::wallpaperhost
 {
@@ -119,6 +129,14 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
 {
     // 硬解优先（Options 默认 preferHardware）：硬解帧在 GPU 上缩放到目标尺寸后只回读小帧，
     // 4K 源比软解快一倍以上；设备或视频处理器不可用时解码器自行回退到自适应线程的软解
+    if (m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
+    {
+        // 解码器还没创建时就把共享纹理环建好（自有设备，不碰解码器设备）
+        const bool ringReady = m_ring.create(m_frameSize, 3);
+        m_ringProxiesReady = false;  // 新建/重建都让旧代理失效
+        qCInfo(lcFrameProducer) << "ring created before decode:" << ringReady << "generation"
+                                << m_ring.generation();
+    }
     wallpaper::media::VideoDecoder::Options options;
     options.targetSize = m_frameSize;
     options.loop = true;
@@ -133,6 +151,22 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
     m_audioUnavailable = false;  // 换了文件：重新给音轨一次机会
     qCInfo(lcFrameProducer) << "video opened, source" << m_decoder.sourceSize() << "frame"
                             << m_frameSize;
+    // 环已在 openVideo 开头建好（那时还没有解码器）；这里在解码器设备上打开代理纹理
+    if (m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
+    {
+        if (ID3D11Device* sharedDevice = m_decoder.hardwareDevice(); sharedDevice != nullptr)
+        {
+            const bool proxiesReady = m_ring.attachProxies(sharedDevice);
+            m_ringProxiesReady = proxiesReady;
+            qCInfo(lcFrameProducer) << "ring proxies at open:" << proxiesReady << "device"
+                                    << reinterpret_cast<quintptr>(sharedDevice);
+            if (proxiesReady)
+            {
+                // 句柄在此刻才可用：通知 dock 取句柄（环在解码器创建前就建好了）
+                emit textureRingReady(m_ring.frameSize(), m_ring.generation());
+            }
+        }
+    }
     syncAudio();
     return true;
 }
@@ -261,6 +295,7 @@ void FrameProducer::setPaused(bool paused)
     {
         return;
     }
+    qCInfo(lcFrameProducer) << "setPaused" << paused << "mode" << static_cast<qint32>(m_mode);
     m_paused = paused;
     m_audio.setPaused(paused);
     if (paused)
@@ -278,6 +313,9 @@ void FrameProducer::setPaused(bool paused)
 void FrameProducer::closeSource()
 {
     m_timer->stop();
+    // 环里的共享纹理与 NT 句柄必须随来源一起释放，否则会一直钉住设备与显存
+    m_ring.destroy();
+    m_ringProxiesReady = false;
     m_audio.stop();
     m_audioUnavailable = false;
     m_videoPath.clear();
@@ -318,25 +356,38 @@ qint64 FrameProducer::playedMs() const
 
 bool FrameProducer::canTick() const
 {
-    return m_mode != Mode::None && m_animated && !m_paused && m_writer.has_value();
+    // 窗口呈现写共享纹理环，不需要共享内存写端；像素路径仍然要有写端才能出帧
+    const bool windowMode =
+        m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    return m_mode != Mode::None && m_animated && !m_paused && (windowMode || m_writer.has_value());
 }
 
-qint64 FrameProducer::pacerNowMs() const
+qint64 FrameProducer::pacerNowUs() const
 {
-    return m_pacerClock.isValid() ? m_pacerClock.elapsed() : 0;
+    // 用纳秒计时换算成微秒：毫秒精度下 `waitAfter` 只能拿到截断值，节拍会落在 33ms 而不是
+    // 4 个刷新周期的 33.333ms（实测帧间距 32.44ms），累积起来就是 vsync 相位漂移
+    return m_pacerClock.isValid() ? m_pacerClock.nsecsElapsed() / 1000 : 0;
 }
 
 void FrameProducer::updateTimer()
 {
     if (!canTick())
     {
+        qCInfo(lcFrameProducer) << "updateTimer: cannot tick, mode" << static_cast<qint32>(m_mode)
+                                << "animated" << m_animated << "paused" << m_paused << "writer"
+                                << m_writer.has_value() << "present"
+                                << QString::fromLatin1(
+                                       wallpaper::backdropPresentModeName(m_spec.presentMode));
         m_timer->stop();
         return;
     }
     // 节拍器跟着 spec 的帧率上限走；每次重新起表都从当前时刻对齐，避免上一次暂停的旧相位
+    syncPresentMode();
     m_publishPacer.setMaxFps(m_spec.maxFps);
-    m_publishPacer.align(pacerNowMs());
-    m_timer->start(m_publishPacer.intervalMs());
+    m_publishPacer.setDisplayRefreshHz(m_spec.displayRefreshHz);
+    m_publishPacer.align(pacerNowUs());
+    m_timer->start(
+        static_cast<qint32>(qCeil(static_cast<qreal>(m_publishPacer.intervalUs()) / 1000.0)));
 }
 
 void FrameProducer::armNextTick()
@@ -346,10 +397,13 @@ void FrameProducer::armNextTick()
         // 本拍里来源已关闭 / 已暂停：不要再排下一拍
         return;
     }
-    m_timer->start(m_publishPacer.waitAfter(pacerNowMs()));
+    // 等待时间向上取整到毫秒：宁可晚一点点（绝对截止时刻会把误差吸收掉），也不要提前
+    const qint64 waitUs = m_publishPacer.waitAfter(pacerNowUs());
+    const qint32 waitMs = static_cast<qint32>(qMax<qint64>(1, (waitUs + 999) / 1000));
+    m_timer->start(waitMs);
 }
 
-std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
+bool FrameProducer::advanceToNextFrame(bool force, QString* error)
 {
     const qint64 target = playedMs();
     qint32 advanced = 0;
@@ -357,14 +411,14 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
     {
         if (!m_decoder.advance(error))
         {
-            return std::nullopt;
+            return false;
         }
         m_pacing.onAdvanced(m_decoder.pendingDurationMs());
         ++advanced;
     }
     if (advanced == 0)
     {
-        return std::nullopt;  // 本拍还没到下一帧的显示时间
+        return false;  // 本拍还没到下一帧的显示时间
     }
     if (m_pacing.shouldResync(target))
     {
@@ -375,6 +429,15 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
             << "video lag resync:" << m_pacing.positionMs() << "->" << target;
         m_pacing.resyncTo(target);
     }
+    return true;
+}
+
+std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
+{
+    if (!advanceToNextFrame(force, error))
+    {
+        return std::nullopt;
+    }
     // 只对这一帧做缩放 + 回读：这是整条链路唯一的重活（4K 约 11~22 ms）
     const std::optional<wallpaper::media::DecodedFrame> frame = m_decoder.takePending(error);
     if (!frame.has_value())
@@ -384,12 +447,114 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
     return frame->image;
 }
 
+std::vector<void*> FrameProducer::textureHandles(void* targetProcess)
+{
+    return m_ring.duplicateHandlesInto(targetProcess);
+}
+
+void FrameProducer::syncPresentMode()
+{
+    // 只有视频 + 窗口呈现方式才用共享纹理环；其余情况把环放掉，别让它继续占着显存与 NT 句柄
+    if (m_spec.presentMode != wallpaper::BackdropPresentMode::Window || m_mode != Mode::Video)
+    {
+        m_ring.destroy();
+        m_ringProxiesReady = false;
+    }
+}
+
+bool FrameProducer::produceToWindow(bool force, QString* error)
+{
+    ID3D11Device* device = m_decoder.hardwareDevice();
+    if (device == nullptr)
+    {
+        // 软解路径没有可共用的设备：回退像素路径
+        return false;
+    }
+    const qint32 ringGenerationBefore = m_ring.generation();
+    // 环在开流阶段就建好了；尺寸变化后会在这里按新尺寸重建
+    if (!m_ring.create(m_frameSize, 3))
+    {
+        qCWarning(lcFrameProducer) << "produceToWindow: ring create failed for" << m_frameSize;
+        return false;
+    }
+    if (m_ring.generation() != ringGenerationBefore)
+    {
+        // 刚建好或刚重建：代理纹理随重建一起作废，必须在解码器设备上重新打开，
+        // 否则 beginWrite() 拿不到可写纹理，写入会一直失败
+        m_ringProxiesReady = false;
+    }
+    if (!m_ringProxiesReady)
+    {
+        if (!m_ring.attachProxies(device))
+        {
+            qCWarning(lcFrameProducer) << "produceToWindow: ring proxies failed for" << m_frameSize;
+            return false;
+        }
+        m_ringProxiesReady = true;
+        // 代理就绪句柄才可用：把新尺寸与新代号告诉 dock（句柄由会话另行复制发送）
+        emit textureRingReady(m_ring.frameSize(), m_ring.generation());
+    }
+    const bool advanced = advanceToNextFrame(force, error);
+    if (!advanced)
+    {
+        // 本拍还没到下一帧的显示时间：不算失败，也不写环
+        return error != nullptr && error->isEmpty();
+    }
+    // 写进共享纹理环：先按 keyed mutex 拿到可写的那张，写完再释放并推进可读下标
+    qint32 slot = -1;
+    ID3D11Texture2D* target = m_ring.beginWrite(&slot);
+    if (target == nullptr)
+    {
+        // 对端正持有要写的那张：跳过这一帧，下一拍继续
+        return true;
+    }
+    m_decoder.lockDevice();
+    const std::optional<wallpaper::media::DecodedFrame> frame =
+        m_decoder.takePendingInto(target, error);
+    m_decoder.unlockDevice();
+    m_ring.endWrite(slot);
+    if (!frame.has_value())
+    {
+        // 这一帧没写进环：不能通知 dock 取用，否则它会把环里的旧画面当成新帧
+        qCWarning(lcFrameProducer)
+            << "produceToWindow: takePendingInto failed" << (error != nullptr ? *error : QString());
+        return error != nullptr && error->isEmpty();
+    }
+    // 通知 dock 取用这一帧（环下标 + 环代号）；句柄已由 wallpaper.textureHandles 交付
+    emit frameTexture(slot, m_ring.generation());
+    if (!m_firstFrameSent)
+    {
+        m_firstFrameSent = true;
+        emit firstFrame(m_animated, m_backend);
+    }
+    return true;
+}
+
 bool FrameProducer::produce(bool force)
 {
-    if (m_mode == Mode::None || !m_writer.has_value())
+    const bool windowMode =
+        m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    if (m_mode == Mode::None || (!windowMode && !m_writer.has_value()))
     {
         return false;
     }
+    // 窗口呈现：解码 → GPU 缩放到环纹理，不回读也不发共享内存
+    if (windowMode)
+    {
+        QString windowError;
+        if (produceToWindow(force, &windowError))
+        {
+            return true;
+        }
+        if (!windowError.isEmpty())
+        {
+            fail(wallpaper::WallpaperErrorCode::DecodeFailed, windowError);
+            return false;
+        }
+        // 空错误表示窗口呈现不可用：本拍按像素路径继续，保证画面不黑
+        syncPresentMode();
+    }
+
     QString error;
     std::optional<QImage> frame;
     if (m_mode == Mode::Video)
