@@ -219,6 +219,15 @@ bool BackdropWindow::present()
         m_impl->broken = true;
         return false;
     }
+    // flip model 下 Present 之后 back buffer 会轮换：必须重新取第 0 号缓冲，
+    // 否则后续帧都画在已经不再显示的那一块上（表现为「present 正常但屏幕没画面」）
+    m_impl->backBuffer.Reset();
+    if (FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))))
+    {
+        qCWarning(lcWindow) << "GetBuffer after Present failed";
+        m_impl->broken = true;
+        return false;
+    }
     return true;
 }
 
