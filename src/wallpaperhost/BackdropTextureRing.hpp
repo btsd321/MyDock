@@ -1,0 +1,81 @@
+/**
+ * @file   BackdropTextureRing.hpp
+ * @brief  供跨进程呈现用的共享纹理环：宿主渲染进环，dock 侧按句柄打开并交给 DWM 合成。
+ *
+ * @details
+ * 背景视频不再回读到 CPU，也不再经由独立窗口上屏：辅助进程把缩放结果写进一组**共享 NT 句柄**
+ * 的 D3D11 纹理，dock 侧用 `ID3D11Device::OpenSharedResource1` 打开同一块显存，再交给
+ * DirectComposition 与启动台窗口一起合成。
+ *
+ * 每张纹理带 `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX`：两端各自 `AcquireSync`/`ReleaseSync`
+ * 做一次帧级互斥，避免一边还在写、另一边已经拿去合成。
+ *
+ * @note 只依赖 D3D11/DXGI；设备与尺寸变化时整环重建。
+ * @note 环里存放的是**降采样后的帧**（`backdropFrameSize()`），由 DWM 放大到窗口尺寸。
+ */
+#pragma once
+
+#include <QSize>
+#include <QtGlobal>
+#include <vector>
+
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+struct ID3D11Texture2D;
+
+namespace my_dock::wallpaperhost
+{
+/**
+ * @brief 共享纹理环：固定几张纹理，按顺序轮换写入。
+ */
+class BackdropTextureRing
+{
+public:
+    BackdropTextureRing();
+    ~BackdropTextureRing();
+
+    BackdropTextureRing(const BackdropTextureRing&) = delete;
+    BackdropTextureRing& operator=(const BackdropTextureRing&) = delete;
+
+    /**
+     * @brief 创建（或按新尺寸/新设备重建）纹理环。
+     * @param device D3D11 设备（与解码器同一块）。
+     * @param size 帧像素尺寸。
+     * @param count 环内纹理数（至少 2）。
+     * @return 全部创建成功返回 true。
+     */
+    bool create(ID3D11Device* device, const QSize& size, qint32 count = 3);
+
+    /// @brief 环的帧尺寸；未创建时为空。
+    QSize frameSize() const;
+
+    /// @brief 环内纹理数量；未创建时为 0。
+    qint32 textureCount() const;
+
+    /**
+     * @brief 把源纹理拷进下一张环纹理。
+     * @param context 设备上下文。
+     * @param source 源纹理（尺寸必须与环一致）。
+     * @return 写入的环下标；未创建或尺寸不符返回 -1。
+     */
+    qint32 submit(ID3D11DeviceContext* context, ID3D11Texture2D* source);
+
+    /// @brief 最近一次 `submit()` 写入的下标；还没写过返回 -1。
+    qint32 currentIndex() const;
+
+    /**
+     * @brief 某张环纹理的共享 NT 句柄（供对端 `OpenSharedResource1`）。
+     * @param index 下标。
+     * @return 句柄；下标越界或未创建返回 nullptr。
+     * @note 句柄由本对象持有，析构时关闭；对端只借用。
+     */
+    void* sharedHandle(qint32 index) const;
+
+    /// @brief 释放全部纹理与句柄。
+    void destroy();
+
+private:
+    struct Impl;
+    Impl* m_impl{nullptr};
+};
+}  // namespace my_dock::wallpaperhost

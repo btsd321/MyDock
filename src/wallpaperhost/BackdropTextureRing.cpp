@@ -1,0 +1,186 @@
+/**
+ * @file   BackdropTextureRing.cpp
+ * @brief  BackdropTextureRing 的实现：共享 NT 句柄纹理环与帧级互斥。
+ */
+#include "wallpaperhost/BackdropTextureRing.hpp"
+
+#include <QLoggingCategory>
+
+// clang-format off
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+// clang-format on
+
+#include <wrl/client.h>
+
+namespace my_dock::wallpaperhost
+{
+namespace
+{
+Q_LOGGING_CATEGORY(lcRing, "mydock.wallpaper.texturering")
+}  // namespace
+
+/// @brief 环的实现细节。
+struct BackdropTextureRing::Impl
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> device;               ///< 创建纹理用的设备
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> textures;  ///< 环内纹理
+    std::vector<HANDLE> handles;                                ///< 每张纹理的共享句柄
+    QSize size;                                                 ///< 帧尺寸
+    qint32 index{-1};                                           ///< 最近写入的下标
+
+    /// @brief 释放纹理与句柄。
+    void release()
+    {
+        for (HANDLE handle : handles)
+        {
+            if (handle != nullptr)
+            {
+                CloseHandle(handle);
+            }
+        }
+        handles.clear();
+        textures.clear();
+        device.Reset();
+        size = QSize();
+        index = -1;
+    }
+};
+
+/// @brief 构造：不分配显存。
+BackdropTextureRing::BackdropTextureRing() : m_impl(new Impl) {}
+
+/// @brief 析构：释放纹理与句柄。
+BackdropTextureRing::~BackdropTextureRing()
+{
+    destroy();
+    delete m_impl;
+    m_impl = nullptr;
+}
+
+bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32 count)
+{
+    if (device == nullptr || size.isEmpty() || count < 2)
+    {
+        return false;
+    }
+    if (m_impl->device.Get() == device && m_impl->size == size &&
+        static_cast<qint32>(m_impl->textures.size()) == count)
+    {
+        return true;
+    }
+    m_impl->release();
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = static_cast<UINT>(size.width());
+    desc.Height = static_cast<UINT>(size.height());
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    // 跨进程共享 + 帧级互斥：对端 OpenSharedResource1 打开同一块显存后要能加锁
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
+                     D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+
+    for (qint32 i = 0; i < count; ++i)
+    {
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)))
+        {
+            qCWarning(lcRing) << "CreateTexture2D failed for ring slot" << i;
+            m_impl->release();
+            return false;
+        }
+        Microsoft::WRL::ComPtr<IDXGIResource1> resource;
+        if (FAILED(texture.As(&resource)))
+        {
+            m_impl->release();
+            return false;
+        }
+        HANDLE handle = nullptr;
+        if (FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ |
+                                                             DXGI_SHARED_RESOURCE_WRITE,
+                                                nullptr, &handle)))
+        {
+            qCWarning(lcRing) << "CreateSharedHandle failed for ring slot" << i;
+            m_impl->release();
+            return false;
+        }
+        m_impl->textures.push_back(texture);
+        m_impl->handles.push_back(handle);
+    }
+    m_impl->device = device;
+    m_impl->size = size;
+    m_impl->index = -1;
+    qCInfo(lcRing) << "ring created" << size << "slots" << count;
+    return true;
+}
+
+QSize BackdropTextureRing::frameSize() const
+{
+    return m_impl->size;
+}
+
+qint32 BackdropTextureRing::textureCount() const
+{
+    return static_cast<qint32>(m_impl->textures.size());
+}
+
+qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D* source)
+{
+    if (context == nullptr || source == nullptr || m_impl->textures.empty())
+    {
+        return -1;
+    }
+    D3D11_TEXTURE2D_DESC sourceDesc{};
+    source->GetDesc(&sourceDesc);
+    if (static_cast<qint32>(sourceDesc.Width) != m_impl->size.width() ||
+        static_cast<qint32>(sourceDesc.Height) != m_impl->size.height())
+    {
+        return -1;
+    }
+    const qint32 next = (m_impl->index + 1) % static_cast<qint32>(m_impl->textures.size());
+    Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+    if (FAILED(m_impl->textures[next].As(&mutex)))
+    {
+        return -1;
+    }
+    if (FAILED(mutex->AcquireSync(0, 0)))
+    {
+        // 对端正持有这一张：跳过本轮，下一拍再写
+        return -1;
+    }
+    context->CopyResource(m_impl->textures[next].Get(), source);
+    mutex->ReleaseSync(0);
+    m_impl->index = next;
+    return next;
+}
+
+qint32 BackdropTextureRing::currentIndex() const
+{
+    return m_impl->index;
+}
+
+void* BackdropTextureRing::sharedHandle(qint32 index) const
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->handles.size()))
+    {
+        return nullptr;
+    }
+    return m_impl->handles[static_cast<size_t>(index)];
+}
+
+void BackdropTextureRing::destroy()
+{
+    m_impl->release();
+}
+}  // namespace my_dock::wallpaperhost
