@@ -1,13 +1,17 @@
 /**
  * @file   BackdropWindowProbe.cpp
- * @brief  G5 穿刺窗口的实现：flip-model swapchain + 动画 + present 统计。
+ * @brief  G5 穿刺窗口的实现：flip-model swapchain + 动画 + present 节奏统计。
  */
-#include "wallpaperhost/BackdropWindowProbe.hpp"
-
+#include <QDir>
 #include <QElapsedTimer>
-#include <QSize>
+#include <QFile>
 #include <QLoggingCategory>
+#include <QTextStream>
 #include <QThread>
+#include <algorithm>
+#include <vector>
+
+#include "wallpaperhost/BackdropWindowProbe.hpp"
 
 // clang-format off
 #ifndef NOMINMAX
@@ -42,25 +46,56 @@ HWND g_window{nullptr};
 QThread* g_thread{nullptr};
 volatile bool g_running{false};
 
+/// @brief 是否把穿刺日志同时落盘（TEMP\my_dock-perf\backdrop-probe.log）。
+QFile* probeLogFile()
+{
+    static QFile* file = []() -> QFile*
+    {
+        const QString dir = QDir::tempPath() + QStringLiteral("/my_dock-perf");
+        QDir().mkpath(dir);
+        auto* opened = new QFile(dir + QStringLiteral("/backdrop-probe.log"));
+        if (!opened->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        {
+            delete opened;
+            return nullptr;
+        }
+        return opened;
+    }();
+    return file;
+}
+
 /**
- * @brief 窗口过程：穿刺窗口只需要「不激活、不处理输入」，其余交给默认实现。
+ * @brief 写一行穿刺日志（同时进 qCInfo，便于 VS 输出窗口观察）。
+ */
+void probeLog(const QString& line)
+{
+    qCInfo(lcProbe).noquote() << line;
+    if (QFile* file = probeLogFile(); file != nullptr)
+    {
+        QTextStream stream(file);
+        stream << line << '\n';
+        file->flush();
+    }
+}
+
+/**
+ * @brief 窗口过程：不激活、鼠标穿透。
  */
 LRESULT CALLBACK probeProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message)
     {
-    case WM_NCHITTEST:
-        // 鼠标穿透：点击落到下面的窗口
-        return HTTRANSPARENT;
-    case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
-    default:
-        return DefWindowProcW(hwnd, message, wParam, lParam);
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        default:
+            return DefWindowProcW(hwnd, message, wParam, lParam);
     }
 }
 
 /**
- * @brief 创建穿刺窗口：无边框、不激活、工具窗口（不进 Alt-Tab）、鼠标穿透。
+ * @brief 创建穿刺窗口：无边框、不激活、工具窗口（不进 Alt-Tab）、鼠标穿透、**不置顶**。
  */
 bool createProbeWindow(int width, int height)
 {
@@ -71,18 +106,21 @@ bool createProbeWindow(int width, int height)
     wc.lpszClassName = kProbeClass;
     if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
     {
-        qCWarning(lcProbe) << "RegisterClassExW failed" << GetLastError();
+        probeLog(QStringLiteral("RegisterClassExW failed %1").arg(GetLastError()));
         return false;
     }
-    const DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    // 不置顶：这样它像「壁纸层」一样待在 z 序底部，启动台（在上面）才能覆盖它
+    const DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     g_window = CreateWindowExW(exStyle, kProbeClass, kProbeTitle, WS_POPUP, 0, 0, width, height,
                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (g_window == nullptr)
     {
-        qCWarning(lcProbe) << "CreateWindowExW failed" << GetLastError();
+        probeLog(QStringLiteral("CreateWindowExW failed %1").arg(GetLastError()));
         return false;
     }
     ShowWindow(g_window, SW_SHOWNOACTIVATE);
+    // 压到 z 序最底：像壁纸层一样常驻桌面之下，不会挡住任何普通窗口
+    SetWindowPos(g_window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     return true;
 }
 
@@ -92,13 +130,13 @@ bool createProbeWindow(int width, int height)
 bool createSwapChain(int width, int height)
 {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
-                                   ARRAYSIZE(levels), D3D11_SDK_VERSION, &g_device,
-                                   nullptr, &g_context);
+    const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+    HRESULT hr =
+        D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
+                          ARRAYSIZE(levels), D3D11_SDK_VERSION, &g_device, nullptr, &g_context);
     if (FAILED(hr))
     {
-        qCWarning(lcProbe) << "D3D11CreateDevice failed" << static_cast<qint64>(hr);
+        probeLog(QStringLiteral("D3D11CreateDevice failed %1").arg(static_cast<qint64>(hr)));
         return false;
     }
     ComPtr<IDXGIDevice> dxgiDevice;
@@ -120,39 +158,136 @@ bool createSwapChain(int width, int height)
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 2;
-    // flip model：back buffer 直接与 DWM 共享，才能走合成器直通
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     hr = factory->CreateSwapChainForHwnd(g_device.Get(), g_window, &desc, nullptr, nullptr,
                                          &g_swapChain);
     if (FAILED(hr))
     {
-        qCWarning(lcProbe) << "CreateSwapChainForHwnd failed" << static_cast<qint64>(hr);
+        probeLog(QStringLiteral("CreateSwapChainForHwnd failed %1").arg(static_cast<qint64>(hr)));
         return false;
     }
     return true;
 }
 
-/**
- * @brief 清屏成一条随时间滚动的渐变色（用来肉眼确认窗口真的在动）。
- */
-void renderFrame(qint32 index)
+/// @brief 把 backbuffer 清成随帧号变化的纯色（穿刺只验证「能不能稳定上屏」）。
+bool renderFrame(qint32 index)
 {
-    g_swapChain->GetBuffer(0, IID_PPV_ARGS(&g_backBuffer));
-    ComPtr<ID3D11RenderTargetView> rtv;
-    if (FAILED(g_device->CreateRenderTargetView(g_backBuffer.Get(), nullptr, &rtv)))
+    if (FAILED(g_swapChain->GetBuffer(0, IID_PPV_ARGS(&g_backBuffer))))
     {
-        return;
+        return false;
     }
-    // 用一个随帧号变化的纯色：穿刺阶段只验证「能不能稳定上屏」，不做真正的绘制
-    const float phase = static_cast<float>(index % 120) / 120.0F;
-    const FLOAT color[4] = {phase, 1.0F - phase, 0.35F, 1.0F};
-    g_context->ClearRenderTargetView(rtv.Get(), color);
+    ComPtr<ID3D11RenderTargetView> rtv;
+    const bool ok = SUCCEEDED(g_device->CreateRenderTargetView(g_backBuffer.Get(), nullptr, &rtv));
+    if (ok)
+    {
+        const float phase = static_cast<float>(index % 120) / 120.0F;
+        const FLOAT color[4] = {phase, 1.0F - phase, 0.35F, 1.0F};
+        g_context->ClearRenderTargetView(rtv.Get(), color);
+    }
     g_backBuffer.Reset();
+    return ok;
 }
 
 /**
- * @brief 穿刺线程：按 vsync present，每秒打一行节奏统计。
+ * @brief 该窗口是否属于 my_dock 自己的进程（启动台是全屏窗口，不能当成「全屏应用」）。
+ */
+bool belongsToOwnApp(HWND hwnd)
+{
+    DWORD processId = 0;
+    GetWindowThreadProcessId(hwnd, &processId);
+    if (processId == 0)
+    {
+        return false;
+    }
+    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (process == nullptr)
+    {
+        return false;
+    }
+    wchar_t path[MAX_PATH]{};
+    DWORD size = MAX_PATH;
+    bool own = false;
+    if (QueryFullProcessImageNameW(process, 0, path, &size) != 0)
+    {
+        const QString name = QString::fromWCharArray(path).section(QLatin1Char('\\'), -1);
+        own = name.compare(QStringLiteral("my_dock.exe"), Qt::CaseInsensitive) == 0 ||
+              name.compare(QStringLiteral("my_dock_wallpaper.exe"), Qt::CaseInsensitive) == 0 ||
+              name.compare(QStringLiteral("my_dock_widgets.exe"), Qt::CaseInsensitive) == 0;
+    }
+    CloseHandle(process);
+    return own;
+}
+
+/**
+ * @brief 前台窗口是否全屏（全屏时穿刺窗口应当隐藏，避免干扰游戏/播放器）。
+ * @note 自家进程的窗口（启动台本身就是全屏）不算。
+ */
+bool foregroundIsFullscreen()
+{
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == nullptr || foreground == g_window || belongsToOwnApp(foreground))
+    {
+        return false;
+    }
+    RECT bounds{};
+    if (GetWindowRect(foreground, &bounds) == 0)
+    {
+        return false;
+    }
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    const HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+    if (GetMonitorInfoW(monitor, &info) == 0)
+    {
+        return false;
+    }
+    const RECT& screen = info.rcMonitor;
+    return bounds.left <= screen.left && bounds.top <= screen.top && bounds.right >= screen.right &&
+           bounds.bottom >= screen.bottom;
+}
+
+/// @brief 一秒窗口的 present 间隔统计。
+struct PresentStats
+{
+    qint32 presents{0};            ///< 本窗口内的 present 次数
+    std::vector<qreal> intervals;  ///< present 间隔（毫秒）
+
+    /// @brief 记录一次 present。
+    void add(qreal intervalMs)
+    {
+        ++presents;
+        if (intervals.size() < 4096)
+        {
+            intervals.push_back(intervalMs);
+        }
+    }
+
+    /// @brief 输出并复位。
+    void flush(qreal seconds, qint32 frameIndex)
+    {
+        if (intervals.empty())
+        {
+            presents = 0;
+            return;
+        }
+        std::vector<qreal> sorted = intervals;
+        std::sort(sorted.begin(), sorted.end());
+        const qreal p50 = sorted[sorted.size() / 2];
+        const qreal p95 = sorted[std::min(sorted.size() - 1, sorted.size() * 95 / 100)];
+        probeLog(QStringLiteral("probe present/s=%1 p50=%2ms p95=%3ms max=%4ms frames=%5")
+                     .arg(QString::number(presents / seconds, 'f', 1))
+                     .arg(QString::number(p50, 'f', 2))
+                     .arg(QString::number(p95, 'f', 2))
+                     .arg(QString::number(sorted.back(), 'f', 2))
+                     .arg(frameIndex));
+        presents = 0;
+        intervals.clear();
+    }
+};
+
+/**
+ * @brief 穿刺线程：按 vsync present（可选降频），每秒统计一次，前台全屏时隐藏自己。
  */
 void runProbe(int width, int height)
 {
@@ -160,33 +295,70 @@ void runProbe(int width, int height)
     {
         return;
     }
-    qCInfo(lcProbe).noquote() << "probe window created" << width << "x" << height;
+    // Alt-Tab 检查：带 WS_EX_TOOLWINDOW 且没有 WS_EX_APPWINDOW 的窗口不会出现在任务列表
+    const LONG_PTR exStyle = GetWindowLongPtrW(g_window, GWL_EXSTYLE);
+    probeLog(QStringLiteral("probe window created %1x%2 toolwindow=%3 appwindow=%4 topmost=%5")
+                 .arg(width)
+                 .arg(height)
+                 .arg((exStyle & WS_EX_TOOLWINDOW) != 0 ? 1 : 0)
+                 .arg((exStyle & WS_EX_APPWINDOW) != 0 ? 1 : 0)
+                 .arg((exStyle & WS_EX_TOPMOST) != 0 ? 1 : 0));
+
+    // 期望帧率：默认不降频（present 跟 vsync），MYDOCK_BACKDROP_WINDOW_FPS 可降到 60 等
+    const qint32 targetFps =
+        qMax<qint32>(1, qEnvironmentVariableIntValue("MYDOCK_BACKDROP_WINDOW_FPS"));
+    const qreal targetMs = 1000.0 / static_cast<qreal>(targetFps);
+
     QElapsedTimer clock;
     clock.start();
+    QElapsedTimer presentClock;
+    presentClock.start();
     qint64 lastLog = 0;
-    qint32 presents = 0;
     qint32 index = 0;
+    bool hiddenForFullscreen = false;
+    PresentStats stats;
     while (g_running)
     {
-        renderFrame(index++);
-        // 阻塞到 vsync：present 的节奏就是屏幕的合成节奏
+        // 前台全屏应用时隐藏自己（游戏、全屏播放器）
+        const bool fullscreen = foregroundIsFullscreen();
+        if (fullscreen != hiddenForFullscreen)
+        {
+            hiddenForFullscreen = fullscreen;
+            ShowWindow(g_window, fullscreen ? SW_HIDE : SW_SHOWNOACTIVATE);
+            probeLog(QStringLiteral("probe %1 for fullscreen app")
+                         .arg(fullscreen ? QStringLiteral("hidden") : QStringLiteral("shown")));
+        }
+        if (fullscreen)
+        {
+            QThread::msleep(50);
+            continue;
+        }
+        // 降频：到点才 present（Present(1,0) 仍会阻塞到下一个 vsync）
+        if (targetMs > 0.0 && presentClock.elapsed() < static_cast<qint64>(targetMs))
+        {
+            QThread::msleep(1);
+            continue;
+        }
+        const qreal intervalMs = static_cast<qreal>(presentClock.restart());
+        if (!renderFrame(index++))
+        {
+            break;
+        }
         const HRESULT hr = g_swapChain->Present(1, 0);
         if (FAILED(hr))
         {
-            qCWarning(lcProbe) << "Present failed" << static_cast<qint64>(hr);
+            probeLog(QStringLiteral("Present failed %1").arg(static_cast<qint64>(hr)));
             break;
         }
-        ++presents;
+        stats.add(index > 1 ? intervalMs : (targetMs > 0.0 ? targetMs : 0.0));
         const qint64 elapsed = clock.elapsed();
         if (elapsed - lastLog >= 1000)
         {
-            const qreal seconds = static_cast<qreal>(elapsed - lastLog) / 1000.0;
-            qCInfo(lcProbe).noquote() << "probe present rate" << (presents / seconds) << "/s";
-            presents = 0;
+            stats.flush(static_cast<qreal>(elapsed - lastLog) / 1000.0, index);
             lastLog = elapsed;
         }
     }
-    qCInfo(lcProbe) << "probe window destroyed";
+    probeLog(QStringLiteral("probe window destroyed"));
     g_backBuffer.Reset();
     g_swapChain.Reset();
     g_context.Reset();
@@ -212,10 +384,11 @@ bool startBackdropWindowProbe()
     const qint32 screenWidth = GetSystemMetrics(SM_CXSCREEN);
     const qint32 screenHeight = GetSystemMetrics(SM_CYSCREEN);
     g_running = true;
-    g_thread = QThread::create([screenWidth, screenHeight]()
-                               {
-                                   runProbe(screenWidth, screenHeight);
-                               });
+    g_thread = QThread::create(
+        [screenWidth, screenHeight]()
+        {
+            runProbe(screenWidth, screenHeight);
+        });
     g_thread->setObjectName(QStringLiteral("backdrop-probe"));
     g_thread->start();
     return true;
@@ -228,10 +401,9 @@ void stopBackdropWindowProbe()
     {
         return;
     }
-    // Present(1, 0) 每帧都会返回，线程在一个刷新周期内退出
     if (!g_thread->wait(3000))
     {
-        qCWarning(lcProbe) << "probe thread did not stop in time";
+        probeLog(QStringLiteral("probe thread did not stop in time"));
     }
     delete g_thread;
     g_thread = nullptr;
