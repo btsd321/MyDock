@@ -72,6 +72,23 @@ Q_LOGGING_CATEGORY(lcLaunchpad, "mydock.launcher")
 
 namespace my_dock::ui
 {
+namespace
+{
+/**
+ * @brief 是否走「窗口内 GPU 合成」的呈现方式。
+ * @return 显式要求 window 且不在测试构建里返回 true。
+ * @note 测试用 QWidget::grab() 做像素断言，依赖 QPainter 渲染，因此测试构建一律走像素路径。
+ */
+bool windowPresentationEnabled()
+{
+#ifdef MYDOCK_TESTING
+    return false;
+#else
+    const QString mode = qEnvironmentVariable("MYDOCK_PRESENT_MODE");
+    return mode.compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
+#endif
+}
+}  // namespace
 
 LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoader)
 {
@@ -177,7 +194,11 @@ void LaunchPadWindow::initWindowFlags()
 {
     // Tool 窗口不进任务栏、不进 Alt+Tab；置顶后覆盖整个屏幕（含任务栏区域）
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
-    setAttribute(Qt::WA_TranslucentBackground);
+    // 窗口呈现方式下视频是窗口内的 DComp visual：分层窗口（ULW）会把它盖住，因此不能开
+    if (!windowPresentationEnabled())
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
     setAttribute(Qt::WA_NoSystemBackground);
     // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
@@ -440,6 +461,17 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     // 避免「窗口还没出来就已经在解码 4K 壁纸」
     scheduleBackgroundRefresh();
 
+    if (windowPresentationEnabled())
+    {
+        // WS_EX_NOREDIRECTIONBITMAP：让 DComp visual 与 Qt 绘制内容共存（visual 在下）
+        const HWND backdropHwnd = reinterpret_cast<HWND>(winId());
+        const LONG_PTR exStyle = GetWindowLongPtrW(backdropHwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(backdropHwnd, GWL_EXSTYLE, exStyle | WS_EX_NOREDIRECTIONBITMAP);
+        if (!m_backdropPresenter.attachCompositor(backdropHwnd))
+        {
+            qCWarning(lcLaunchpad) << "compositor attach failed, falling back to pixels";
+        }
+    }
     if (qEnvironmentVariableIntValue("MYDOCK_DCOMP_PROBE") == 1)
     {
         showCompositorProbe();
