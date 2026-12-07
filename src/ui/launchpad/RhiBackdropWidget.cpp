@@ -2,22 +2,35 @@
  * @file   RhiBackdropWidget.cpp
  * @brief  RhiBackdropWidget 的实现。
  */
-#include "ui/launchpad/RhiBackdropWidget.hpp"
-
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QLoggingCategory>
-#include <QVector4D>
-
-#include <rhi/qrhi.h>
 #include <QPalette>
 
+#include <QVector4D>
+#include <rhi/qrhi.h>
+#include <rhi/qshader.h>
+
+#include "ui/launchpad/RhiBackdropWidget.hpp"
 
 namespace my_dock::ui
 {
 namespace
 {
 Q_LOGGING_CATEGORY(lcRhiBackdrop, "mydock.launchpad.rhibackdrop")
+
+/// @brief 从 Qt 资源读取 .qsb 字节并解析成 QShader。
+QShader loadShader(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        qCWarning(lcRhiBackdrop) << "cannot open shader" << path;
+        return QShader();
+    }
+    return QShader::fromSerialized(file.readAll());
+}
 }  // namespace
 
 /// @brief 构造：交给 QRhiWidget 在首次显示时初始化后端。

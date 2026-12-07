@@ -15,7 +15,13 @@
 #include <QRhiWidget>
 #include <QtGlobal>
 
+class QRhiBuffer;
 class QRhiCommandBuffer;
+class QRhiGraphicsPipeline;
+class QRhiResourceUpdateBatch;
+class QRhiSampler;
+class QRhiShaderResourceBindings;
+class QRhiTexture;
 
 namespace my_dock::ui
 {
@@ -44,6 +50,15 @@ protected:
     void render(QRhiCommandBuffer* cb) override;
 
 private:
-    QColor m_clear{30, 30, 34};  ///< 无纹理时的填充色
+    /// @brief 建顶点缓冲、占位纹理、采样器与图形管线（只建一次）。
+    void ensurePipeline();
+
+    QColor m_clear{30, 30, 34};                   ///< 无纹理时的填充色
+    QRhiBuffer* m_vertexBuffer{nullptr};          ///< 全屏 quad 顶点
+    QRhiTexture* m_texture{nullptr};              ///< 占位纹理
+    QRhiSampler* m_sampler{nullptr};              ///< 线性采样
+    QRhiShaderResourceBindings* m_srb{nullptr};   ///< 纹理绑定
+    QRhiGraphicsPipeline* m_pipeline{nullptr};    ///< 图形管线
+    QRhiResourceUpdateBatch* m_updates{nullptr};  ///< 首帧提交的上传批次
 };
 }  // namespace my_dock::ui

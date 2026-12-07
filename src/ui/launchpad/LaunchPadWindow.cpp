@@ -203,6 +203,14 @@ void LaunchPadWindow::initWindowFlags()
     // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
+    if (windowPresentationEnabled())
+    {
+        // 单层合成：背景由 QRhiWidget 画（QRhiWidget 在首次绘制时初始化后端）
+        m_rhiBackdrop = new RhiBackdropWidget(this);
+        m_rhiBackdrop->setGeometry(QRect(0, 0, 800, 600));
+        m_rhiBackdrop->setClearColor(QColor(24, 96, 160));
+        m_rhiBackdrop->show();
+    }
 }
 
 void LaunchPadWindow::setSource(launcher::LaunchPadSource* source)
@@ -477,16 +485,6 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
         {
             qCWarning(lcLaunchpad) << "compositor attach failed, falling back to pixels";
         }
-    }
-    if (windowPresentationEnabled() && m_rhiBackdrop == nullptr)
-    {
-        // 单层合成：背景由 QRhiWidget 画，图标层稍后由覆盖控件绘制
-        m_rhiBackdrop = new RhiBackdropWidget(this);
-        // 诊断用：只铺左半屏，用来区分「RHI 没出帧」与「被父窗口内容盖住」
-        m_rhiBackdrop->setGeometry(QRect(0, 0, width() / 2, height()));
-        m_rhiBackdrop->setClearColor(QColor(24, 96, 160));
-        m_rhiBackdrop->show();
-        qCInfo(lcLaunchpad) << "rhi backdrop widget created";
     }
     if (qEnvironmentVariableIntValue("MYDOCK_DCOMP_PROBE") == 1)
     {
