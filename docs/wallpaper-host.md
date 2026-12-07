@@ -266,15 +266,20 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 
 ### dock 侧合成（`presentMode = window` 的消费者）
 
-启动台是**一个窗口、一层合成**：窗口内一个 `RhiBackdropWidget`（`QRhiWidget`，D3D11 后端）把
-共享纹理画成整屏 quad，图标网格、搜索框与滚动条由 `LaunchPadContentOverlay`（透明子控件）画在
-它之上。层序由控件树决定，不需要 DirectComposition 的独立 visual。
+启动台是**一个透明窗口、两层 visual**：窗口由平台插件 `windowsdcomp`（overlay port
+`overlay_ports/mydock-qwindows-dcomp`，源码是官方 qtbase 6.11.2 加 `patches/windowsdcomp.patch`）
+用 DirectComposition 承载，visual 树为 `root → [背景 visual（视频）, UI visual（Qt 内容）]`。
 
-- 纹理导入：`RhiBackdropWidget` 用 `QRhi::nativeHandles()` 取到 QRhi 的 `ID3D11Device`，对每个句柄
-  `OpenSharedResource1` 后用 `QRhiTexture::createFrom()` 包装成采样源；不建 staging、不回读 CPU。
-  句柄换代（`generation` 变化）时整环重建。
-- 帧切换：`wallpaper.frameTexture` 的下标命中环里的某张纹理时，先 `AcquireSync(0, 0)` 拿到键控
-  互斥量再切；拿不到就继续画上一张，不阻塞 GUI 线程。互斥量持有到下一帧再释放，宿主因此不会在
-  GPU 仍在采样时覆写同一张纹理。
-- 回退：没有帧层可用（非 Windows / 后端不是 D3D11 / 纹理导入失败）时启动台仍走像素路径
-  （`presentMode = pixels` + QPainter），行为与旧版本一致。
+- 窗口样式：透明 + 无边框的顶层窗口在 `CreateWindowEx` 时就带上 `WS_EX_NOREDIRECTIONBITMAP`，
+  不再用 `WS_EX_LAYERED` / `UpdateLayeredWindow`；Qt 的 backing store 位图按 dirty 区域逐行拷进
+  DYNAMIC 纹理，再经 composition swapchain 以**预乘 alpha** 呈现，所以窗口能做真透明
+- 视频层：`BackdropCompositor` 通过 native resource（`dcompvideovisual` / `dcompdevice` /
+  `dcompcompositiondevice`）拿到插件的背景 visual，用同一台 D3D11 设备把共享纹理环
+  `CopyResource` 进自己的 composition swapchain 后 `Present`；帧下标来自
+  `wallpaper.frameTexture`，句柄换代时整环重建
+- 层序：背景 visual 插在 UI visual 之下，所以图标、搜索框、滚动条永远盖在视频上；两者由 DWM
+  在 GPU 合成，不经过 CPU
+- 不透明度：设置里的背景不透明度映射到 `IDCompositionEffectGroup::SetOpacity`（整层 alpha）——
+  0% 完全透出桌面，100% 是完整视频；像素路径仍由 QPainter 按同一设置绘制
+- 回退：拿不到 DComp 资源（非 Windows / 未以 `-platform windowsdcomp` 启动）时启动台走像素路径，
+  行为与旧版本一致
