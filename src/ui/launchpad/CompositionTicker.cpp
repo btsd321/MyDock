@@ -51,7 +51,7 @@ public:
         m_running.store(false);
     }
 
-    /// @brief 关闭信号发送（宿主即将析构时调用，避免向已销毁对象投递）。
+    /// @brief 关闭信号发送（放弃线程或宿主析构时调用，避免向宿主投递）。
     void disableEmit()
     {
         m_emitEnabled.store(false);
@@ -83,7 +83,10 @@ protected:
             {
                 qCWarning(lcTicker).noquote()
                     << "DwmFlush failed, falling back to timer pacing:" << static_cast<qint64>(hr);
-                emit m_owner->failed();
+                if (m_emitEnabled.load())
+                {
+                    emit m_owner->failed();
+                }
                 break;
             }
             // 连续 16 次以上都不到 1ms 就认为合成没在推进（远程会话 / 合成被禁用）：
@@ -94,7 +97,10 @@ protected:
                 {
                     qCWarning(lcTicker)
                         << "DwmFlush returns immediately, composition is not driven";
-                    emit m_owner->failed();
+                    if (m_emitEnabled.load())
+                    {
+                        emit m_owner->failed();
+                    }
                     break;
                 }
             }
@@ -125,7 +131,7 @@ CompositionTicker::CompositionTicker(QObject* parent) : QObject(parent)
 {
 }
 
-/// @brief 析构：先 join 节拍线程，避免销毁仍在运行的 QThread。
+/// @brief 析构：尝试停止并 join 节拍线程；超时则摘除线程对象并放弃（由其自行结束与被回收）。
 CompositionTicker::~CompositionTicker()
 {
     stop();
@@ -147,11 +153,13 @@ void CompositionTicker::start(qint32 periodsPerTick)
         return;
     }
     m_worker->requestStart();
+    // 线程结束时自删：正常停止与「超时摘除后放弃」两条路径都不会留下泄漏的 QThread
+    connect(m_worker, &QThread::finished, m_worker, &QObject::deleteLater);
     m_worker->start();
 }
 
 /**
- * @brief 停止节拍线程并尽量 join；无法在 3 秒内结束时放弃线程对象（不再向宿主投递）。
+ * @brief 尝试停止并 join 节拍线程；3 秒内没结束就摘除线程对象并放弃，不再向宿主投递。
  */
 void CompositionTicker::stop()
 {

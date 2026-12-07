@@ -11,13 +11,15 @@
  * 模糊的观感与「按降采样尺寸出帧、GUI 侧平滑放大」等价，而 GPU 只需要处理小纹理。
  *
  * @note 只依赖 QtCore 与 D3D11/DXGI；窗口与 swapchain 都由创建它的线程使用。
- * @note 呈现必须按目标帧率排拍（例如 60fps = 每个 vsync 一次、30fps = 每 4 个 vsync 一次）：
- *       连续不限频 present 在被遮挡时会被 DXGI 限流到 1Hz。
+ * @note 呈现必须按目标帧率排拍：120Hz 屏上 60fps 是每 2 个 vsync 一次、30fps 是每 4 个；
+ *       60Hz 屏上 30fps 是每 2 个。连续不限频 present 在被遮挡时会被 DXGI 限流到 1Hz。
  */
 #pragma once
 
+#include <QRect>
 #include <QSize>
 #include <QtGlobal>
+#include <memory>
 
 struct ID3D11Device;
 struct ID3D11Texture2D;
@@ -37,11 +39,11 @@ public:
     BackdropWindow& operator=(const BackdropWindow&) = delete;
 
     /**
-     * @brief 创建窗口（不创建 swapchain）。
-     * @param pixelSize 窗口覆盖的物理像素尺寸（通常等于显示器分辨率）。
-     * @return 创建成功返回 true；重复调用返回当前状态。
+     * @brief 创建窗口（不创建 swapchain），或把已有窗口搬到新的物理矩形。
+     * @param pixelRect 窗口覆盖的物理像素矩形（显示器坐标 + 分辨率）。
+     * @return 创建/搬迁成功返回 true；矩形为空返回 false。
      */
-    bool create(const QSize& pixelSize);
+    bool create(const QRect& pixelRect);
 
     /**
      * @brief 按帧尺寸准备 swapchain（尺寸变化时重建）。
@@ -59,7 +61,8 @@ public:
 
     /**
      * @brief 把当前 back buffer 呈现到屏幕。
-     * @return 呈现成功返回 true；失败后 `isBroken()` 为 true，调用方应回退像素路径。
+     * @return 呈现成功返回 true；失败（含尚未创建 surface）返回 false 并把对象标记为
+     *         `isBroken()`，调用方应回退像素路径。
      * @note 阻塞到下一个 vsync（sync interval 1），调用方按目标帧率排拍即可。
      */
     bool present();
@@ -87,6 +90,6 @@ public:
 
 private:
     struct Impl;
-    Impl* m_impl{nullptr};
+    std::unique_ptr<Impl> m_impl;
 };
 }  // namespace my_dock::wallpaperhost

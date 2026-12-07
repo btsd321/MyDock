@@ -13,8 +13,9 @@
  * @note 只在 Windows 桌面可用：远程会话 / 合成被禁用时 `DwmFlush()` 会失败，此时发
  *       `failed()`，调用方退回「收到新帧就重绘 + 兜底轮询」。
  * @note 线程只做「等一次合成 + 发信号」，没有其它工作。
- *       `stop()` 会 join 线程：正常情况下最多等一次合成（约 16ms）；线程卡在 `DwmFlush()`
- *       里超过 3 秒时先 `terminate()` 再无上限等待，保证析构时线程一定已结束。
+ *       `stop()` 会尝试 join：正常情况下最多等一次合成（约 16ms）；线程卡在 `DwmFlush()`
+ *       里超过 3 秒时摘除线程对象并放弃（先关闭信号发送，线程自行结束并回收自己），
+ *       因此 `stop()` 不会无限阻塞调用它的 GUI 线程。
  */
 #pragma once
 
@@ -46,14 +47,14 @@ public:
      */
     void start(qint32 periodsPerTick = 1);
 
-    /// @brief 停止节拍线程并 join（最多等 3 秒，超时终止后再无上限等待）；未运行时为空操作。
+    /// @brief 尝试停止并 join（最多等 3 秒，超时摘除线程对象并放弃）；未运行时为空操作。
     void stop();
 
     /// @brief 节拍线程是否在运行。
     bool isRunning() const;
 
 signals:
-    /// @brief 一次桌面合成已完成。
+    /// @brief 已数够 N 次桌面合成（N 由 `start()` 指定），可以重绘一帧。
     void tick();
 
     /// @brief 合成节拍不可用（远程会话、合成被禁用等），调用方应退回定时重绘。

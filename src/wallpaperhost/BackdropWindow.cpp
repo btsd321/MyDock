@@ -2,9 +2,9 @@
  * @file   BackdropWindow.cpp
  * @brief  BackdropWindow 的实现：窗口、flip-model swapchain 与呈现。
  */
-#include "wallpaperhost/BackdropWindow.hpp"
-
 #include <QLoggingCategory>
+
+#include "wallpaperhost/BackdropWindow.hpp"
 
 // clang-format off
 // windows.h 必须先于 dwmapi.h 等依赖 HWND / HRESULT 的头
@@ -18,6 +18,8 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 // clang-format on
+
+#include <memory>
 
 #include <wrl/client.h>
 
@@ -42,13 +44,13 @@ LRESULT CALLBACK backdropProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
 {
     switch (message)
     {
-    case WM_NCHITTEST:
-        // 鼠标事件交给下层窗口：背景窗口不接受任何输入
-        return HTTRANSPARENT;
-    case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
-    default:
-        return DefWindowProcW(hwnd, message, wParam, lParam);
+        case WM_NCHITTEST:
+            // 鼠标事件交给下层窗口：背景窗口不接受任何输入
+            return HTTRANSPARENT;
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        default:
+            return DefWindowProcW(hwnd, message, wParam, lParam);
     }
 }
 }  // namespace
@@ -56,37 +58,41 @@ LRESULT CALLBACK backdropProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPa
 /// @brief 窗口与 swapchain 的实现细节。
 struct BackdropWindow::Impl
 {
-    HWND window{nullptr};                                  ///< 背景窗口
-    QSize pixelSize;                                       ///< 窗口物理尺寸
-    QSize surfaceSize;                                     ///< swapchain 的帧尺寸
-    Microsoft::WRL::ComPtr<ID3D11Device> device;           ///< 解码器所在的设备
-    Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain;      ///< flip-model swapchain
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer;     ///< 第 0 号缓冲
-    bool broken{false};                                     ///< 呈现失败 / 设备丢失
+    HWND window{nullptr};                                ///< 背景窗口
+    QRect pixelRect;                                     ///< 窗口覆盖的物理像素矩形
+    QSize surfaceSize;                                   ///< swapchain 的帧尺寸
+    Microsoft::WRL::ComPtr<ID3D11Device> device;         ///< 解码器所在的设备
+    Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain;   ///< flip-model swapchain
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer;  ///< 第 0 号缓冲
+    bool broken{false};                                  ///< 呈现失败 / 设备丢失
 };
 
 /**
  * @brief 构造：不创建任何系统资源。
  */
-BackdropWindow::BackdropWindow() : m_impl(new Impl) {}
+BackdropWindow::BackdropWindow() : m_impl(std::make_unique<Impl>())
+{
+}
 
 /// @brief 析构：释放窗口与 swapchain。
 BackdropWindow::~BackdropWindow()
 {
     destroy();
-    delete m_impl;
-    m_impl = nullptr;
 }
 
-bool BackdropWindow::create(const QSize& pixelSize)
+bool BackdropWindow::create(const QRect& pixelRect)
 {
-    if (m_impl->window != nullptr)
-    {
-        return true;
-    }
-    if (pixelSize.isEmpty())
+    if (pixelRect.isEmpty())
     {
         return false;
+    }
+    if (m_impl->window != nullptr)
+    {
+        // 已经在另一个显示器/尺寸上：直接搬到新矩形，swapchain 尺寸不变
+        m_impl->pixelRect = pixelRect;
+        SetWindowPos(m_impl->window, nullptr, pixelRect.x(), pixelRect.y(), pixelRect.width(),
+                     pixelRect.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+        return true;
     }
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -100,15 +106,15 @@ bool BackdropWindow::create(const QSize& pixelSize)
     }
     // 壁纸层：不激活、工具窗口（不进 Alt-Tab）、鼠标穿透；不置顶，压在 z 序底部
     const DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
-    m_impl->window =
-        CreateWindowExW(exStyle, kWindowClass, kWindowTitle, WS_POPUP, 0, 0, pixelSize.width(),
-                        pixelSize.height(), nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    m_impl->window = CreateWindowExW(exStyle, kWindowClass, kWindowTitle, WS_POPUP, pixelRect.x(),
+                                     pixelRect.y(), pixelRect.width(), pixelRect.height(), nullptr,
+                                     nullptr, GetModuleHandleW(nullptr), nullptr);
     if (m_impl->window == nullptr)
     {
         qCWarning(lcWindow) << "CreateWindowExW failed" << GetLastError();
         return false;
     }
-    m_impl->pixelSize = pixelSize;
+    m_impl->pixelRect = pixelRect;
     return true;
 }
 
@@ -118,7 +124,8 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
     {
         return false;
     }
-    if (m_impl->swapChain != nullptr && m_impl->surfaceSize == frameSize &&
+    // 只有「尺寸与设备都没变、且没有标记为损坏」才复用现有 surface：present 失败后要能重建
+    if (m_impl->swapChain != nullptr && !m_impl->broken && m_impl->surfaceSize == frameSize &&
         m_impl->device.Get() == device)
     {
         return true;
@@ -134,10 +141,16 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
         return false;
     }
     Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-    dxgiDevice->GetAdapter(&adapter);
+    if (FAILED(dxgiDevice->GetAdapter(&adapter)) || adapter == nullptr)
+    {
+        qCWarning(lcWindow) << "GetAdapter failed";
+        m_impl->broken = true;
+        return false;
+    }
     Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
     if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
     {
+        m_impl->broken = true;
         return false;
     }
     DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -181,7 +194,13 @@ ID3D11Texture2D* BackdropWindow::backBuffer() const
 
 bool BackdropWindow::present()
 {
-    if (m_impl->swapChain == nullptr || m_impl->broken)
+    if (m_impl->swapChain == nullptr)
+    {
+        // 没有 surface 就谈不上呈现：按契约标记为不可用，调用方回退像素路径
+        m_impl->broken = true;
+        return false;
+    }
+    if (m_impl->broken)
     {
         return false;
     }
@@ -208,9 +227,8 @@ void BackdropWindow::show()
         return;
     }
     ShowWindow(m_impl->window, SW_SHOWNOACTIVATE);
-    // 压到 z 序最底：像壁纸一样待在桌面之下、启动台之上（启动台是另一个窗口）
-    SetWindowPos(m_impl->window, HWND_BOTTOM, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // 压到 z 序最底：位于所有普通窗口之下，启动台（另一个顶层窗口）因此叠在它上面
+    SetWindowPos(m_impl->window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 void BackdropWindow::hide()
@@ -230,7 +248,7 @@ bool BackdropWindow::isVisible() const
 void BackdropWindow::pumpMessages()
 {
     MSG message{};
-    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0)
+    while (PeekMessageW(&message, m_impl->window, 0, 0, PM_REMOVE) != 0)
     {
         TranslateMessage(&message);
         DispatchMessageW(&message);

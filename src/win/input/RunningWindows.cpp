@@ -222,14 +222,6 @@ std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
 namespace
 {
 /**
- * @brief 用合成 ALT 键解除前台锁。
- * @return 按键注入成功返回 true。
- * @note `SetForegroundWindow` 的文档写明「用户按下 ALT 键后系统会自动解锁前台锁定」，
- *       合成按键同样生效 —— 这是非前台进程把别的应用切到前台的标准做法。
- * @warning 合成按键送到**当前前台窗口**：单独一次 ALT 在资源管理器 / 浏览器里就是菜单激活键；
- *          若用户正按住 ALT，强制抬起会让修饰键状态错位。因此只在需要置前时才调用。
- */
-/**
  * @brief 前台窗口是否就是目标窗口（含它的根窗口、它的子窗口或同进程窗口）。
  * @param hwnd 目标窗口。
  * @return 目标及其同进程窗口处于前台返回 true。
@@ -255,6 +247,14 @@ bool isForegroundOf(HWND hwnd)
     return targetPid != 0 && targetPid == foregroundPid;
 }
 
+/**
+ * @brief 用合成 ALT 键解除前台锁。
+ * @return 按键注入成功返回 true。
+ * @note `SetForegroundWindow` 的文档写明「用户按下 ALT 键后系统会自动解锁前台锁定」，
+ *       合成按键同样生效 —— 这是非前台进程把别的应用切到前台的标准做法。
+ * @warning 合成按键送到**当前前台窗口**：单独一次 ALT 在资源管理器 / 浏览器里就是菜单激活键；
+ *          若用户正按住 ALT，强制抬起会让修饰键状态错位。因此只在需要置前时才调用。
+ */
 bool unlockForeground()
 {
     INPUT inputs[2] = {};

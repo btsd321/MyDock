@@ -564,6 +564,12 @@ bool startBackdropWindowProbe()
     if (g_threadAbandoned)
     {
         // 上一个线程卡在 Present/DestroyWindow 里没能退出：不能再起第二个去抢同一批全局状态
+        static bool warned = false;
+        if (!warned)
+        {
+            warned = true;
+            probeLog(QStringLiteral("probe disabled: previous thread was abandoned"));
+        }
         return false;
     }
     if (g_thread != nullptr)
