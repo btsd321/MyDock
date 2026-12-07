@@ -12,6 +12,7 @@
 #include <variant>
 
 #include "wallpaper/WallpaperProtocol.hpp"
+#include "wallpaper/client/WallpaperIpc.hpp"
 
 using namespace my_dock::wallpaper;
 
@@ -36,6 +37,7 @@ private slots:
     void spec_invalidInputRejected();
     void spec_displayRefreshHzOptionalAndTolerant();
     void spec_presentModeOptionalAndTolerant();
+    void texturePayload_roundTripsAndRejectsBadInput();
     void surface_roundTrips();
     void surface_invalidInputRejected();
 };
@@ -284,6 +286,42 @@ void WallpaperProtocolTest::spec_optionalFieldsDefaultAndClamp()
     QCOMPARE(decoded.blur, 0);
     QCOMPARE(decoded.maxFps, kMaxBackdropFps);
     QVERIFY(decoded.logicalSize.width() > 0);
+}
+
+void WallpaperProtocolTest::texturePayload_roundTripsAndRejectsBadInput()
+{
+    // textureHandles：尺寸 + 句柄列表往返
+    const QJsonObject handles = my_dock::wallpaper::wallpaperTextureHandlesPayload(
+        QSize(1920, 1080), {QStringLiteral("0x2a4"), QStringLiteral("0x2a8")});
+    QSize frameSize;
+    QStringList parsed;
+    QVERIFY(my_dock::wallpaper::wallpaperTextureHandlesFromPayload(handles, &frameSize, &parsed));
+    QCOMPARE(frameSize, QSize(1920, 1080));
+    QCOMPARE(parsed.size(), 2);
+
+    // 缺字段 / 尺寸非正 / 句柄不是字符串 / 空列表：一律拒绝
+    QJsonObject broken = handles;
+    broken.remove(QStringLiteral("width"));
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+    broken = handles;
+    broken.insert(QStringLiteral("height"), 0);
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+    broken = handles;
+    broken.insert(QStringLiteral("handles"), QJsonArray{1});
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+    broken = handles;
+    broken.insert(QStringLiteral("handles"), QJsonArray{});
+    QVERIFY(!my_dock::wallpaper::wallpaperTextureHandlesFromPayload(broken, &frameSize, &parsed));
+
+    // frameTexture：下标 + 环代号往返，负数拒绝
+    qint32 index = -1;
+    qint32 generation = -1;
+    QVERIFY(my_dock::wallpaper::wallpaperFrameTextureFromPayload(
+        my_dock::wallpaper::wallpaperFrameTexturePayload(2, 5), &index, &generation));
+    QCOMPARE(index, qint32{2});
+    QCOMPARE(generation, qint32{5});
+    QVERIFY(!my_dock::wallpaper::wallpaperFrameTextureFromPayload(
+        my_dock::wallpaper::wallpaperFrameTexturePayload(-1, 5), &index, &generation));
 }
 
 void WallpaperProtocolTest::spec_presentModeOptionalAndTolerant()

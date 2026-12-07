@@ -294,6 +294,8 @@ void FrameProducer::setPaused(bool paused)
 void FrameProducer::closeSource()
 {
     m_timer->stop();
+    // 环里的共享纹理与 NT 句柄必须随来源一起释放，否则会一直钉住设备与显存
+    m_ring.destroy();
     m_audio.stop();
     m_audioUnavailable = false;
     m_videoPath.clear();

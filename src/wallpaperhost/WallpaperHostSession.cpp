@@ -125,11 +125,9 @@ WallpaperHostSession::WallpaperHostSession(const QString& cacheDir, QObject* par
             {
                 return;
             }
-            QJsonObject params;
-            params.insert(wallpaper::kParamTextureIndex, index);
-            params.insert(wallpaper::kParamTextureGeneration, generation);
             m_connection->sendEvent(
-                wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FrameTexture), params);
+                wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FrameTexture),
+                wallpaper::wallpaperFrameTexturePayload(index, generation));
         },
         Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::failed, this, &WallpaperHostSession::onProducerFailed,
@@ -361,17 +359,14 @@ ipc::Reply WallpaperHostSession::handleTextureHandles()
     {
         return failure(ipc::errorInternal(), QStringLiteral("共享纹理环尚未就绪"));
     }
-    QJsonArray list;
+    QStringList encoded;
+    encoded.reserve(static_cast<qsizetype>(handles.size()));
     for (void* handle : handles)
     {
-        list.append(QString::number(reinterpret_cast<quintptr>(handle)));
+        encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
     }
-    QJsonObject result;
-    result.insert(wallpaper::kParamTextureWidth, m_producer->textureFrameSize().width());
-    result.insert(wallpaper::kParamTextureHeight, m_producer->textureFrameSize().height());
-    result.insert(wallpaper::kParamTextureCount, static_cast<qint32>(handles.size()));
-    result.insert(wallpaper::kParamTextureHandles, list);
-    return success(result);
+    return success(
+        wallpaper::wallpaperTextureHandlesPayload(m_producer->textureFrameSize(), encoded));
 }
 
 void WallpaperHostSession::onProducerFramePublished(quint64 sequence)

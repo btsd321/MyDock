@@ -24,6 +24,10 @@
  */
 #pragma once
 
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -113,6 +117,119 @@ inline QStringList wallpaperHostEventNames()
             wallpaperMethodName(WallpaperMethod::FrameReady),
             wallpaperMethodName(WallpaperMethod::FrameTexture),
             wallpaperMethodName(WallpaperMethod::Error)};
+}
+
+/**
+ * @brief 组装 `wallpaper.textureHandles` 的返回参数。
+ * @param frameSize 环的帧像素尺寸。
+ * @param handles 已复制进 dock 进程的句柄列表（数值以字符串传输，避免 JSON 精度问题）。
+ * @return 参数对象。
+ */
+inline QJsonObject wallpaperTextureHandlesPayload(const QSize& frameSize,
+                                                  const QStringList& handles)
+{
+    QJsonArray list;
+    for (const QString& handle : handles)
+    {
+        list.append(handle);
+    }
+    QJsonObject params;
+    params.insert(kParamTextureWidth, frameSize.width());
+    params.insert(kParamTextureHeight, frameSize.height());
+    params.insert(kParamTextureCount, static_cast<qint32>(handles.size()));
+    params.insert(kParamTextureHandles, list);
+    return params;
+}
+
+/**
+ * @brief 解析 `wallpaper.textureHandles` 的返回参数。
+ * @param params 参数对象。
+ * @param frameSize 输出：帧像素尺寸。
+ * @param handles 输出：句柄字符串列表。
+ * @return 字段齐全且合法返回 true；缺字段、尺寸非正、句柄不是字符串都返回 false。
+ */
+inline bool wallpaperTextureHandlesFromPayload(const QJsonObject& params, QSize* frameSize,
+                                               QStringList* handles)
+{
+    if (frameSize == nullptr || handles == nullptr)
+    {
+        return false;
+    }
+    const QJsonValue width = params.value(kParamTextureWidth);
+    const QJsonValue height = params.value(kParamTextureHeight);
+    const QJsonValue list = params.value(kParamTextureHandles);
+    if (!width.isDouble() || !height.isDouble() || !list.isArray())
+    {
+        return false;
+    }
+    const qint32 w = width.toInt();
+    const qint32 h = height.toInt();
+    if (w <= 0 || h <= 0)
+    {
+        return false;
+    }
+    QStringList parsed;
+    const QJsonArray array = list.toArray();
+    for (const QJsonValue& value : array)
+    {
+        if (!value.isString())
+        {
+            return false;
+        }
+        parsed.append(value.toString());
+    }
+    if (parsed.isEmpty())
+    {
+        return false;
+    }
+    *frameSize = QSize(w, h);
+    *handles = parsed;
+    return true;
+}
+
+/**
+ * @brief 组装 `wallpaper.frameTexture` 的事件参数。
+ * @param index 当前可读的环下标。
+ * @param generation 环代号。
+ * @return 参数对象。
+ */
+inline QJsonObject wallpaperFrameTexturePayload(qint32 index, qint32 generation)
+{
+    QJsonObject params;
+    params.insert(kParamTextureIndex, index);
+    params.insert(kParamTextureGeneration, generation);
+    return params;
+}
+
+/**
+ * @brief 解析 `wallpaper.frameTexture` 的事件参数。
+ * @param params 参数对象。
+ * @param index 输出：环下标。
+ * @param generation 输出：环代号。
+ * @return 两个字段都是非负整数返回 true。
+ */
+inline bool wallpaperFrameTextureFromPayload(const QJsonObject& params, qint32* index,
+                                             qint32* generation)
+{
+    if (index == nullptr || generation == nullptr)
+    {
+        return false;
+    }
+    const QJsonValue indexValue = params.value(kParamTextureIndex);
+    const QJsonValue generationValue = params.value(kParamTextureGeneration);
+    if (!indexValue.isDouble() || !generationValue.isDouble())
+    {
+        return false;
+    }
+    const qint32 parsedIndex = indexValue.toInt();
+    const qint32 parsedGeneration = generationValue.toInt();
+    if (parsedIndex < 0 || parsedGeneration < 0)
+    {
+        return false;
+    }
+    *index = parsedIndex;
+    *generation = parsedGeneration;
+    return true;
 }
 
 /**
