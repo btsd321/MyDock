@@ -12,6 +12,7 @@
  * - 其他方法回 `unknown_method`（连接层只会把 dock → 宿主方向的方法交过来）。
  * 未打开来源时收到 `updateSpec` / `pause` / `resume` 回成功（没有可调整的对象，不当作错误）。
  */
+#include <QJsonArray>
 #include <QJsonValue>
 #include <QLoggingCategory>
 #include <QMetaObject>
@@ -22,6 +23,16 @@
 #include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
 #include "wallpaperhost/FrameProducer.hpp"
+// clang-format off
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
+
 #include "wallpaperhost/WallpaperHostSession.hpp"
 
 namespace my_dock::wallpaperhost
@@ -106,6 +117,21 @@ WallpaperHostSession::WallpaperHostSession(const QString& cacheDir, QObject* par
             &WallpaperHostSession::onProducerFirstFrame, Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::framePublished, this,
             &WallpaperHostSession::onProducerFramePublished, Qt::QueuedConnection);
+    connect(
+        m_producer, &FrameProducer::frameTexture, this,
+        [this](qint32 index, qint32 generation)
+        {
+            if (m_connection == nullptr)
+            {
+                return;
+            }
+            QJsonObject params;
+            params.insert(wallpaper::kParamTextureIndex, index);
+            params.insert(wallpaper::kParamTextureGeneration, generation);
+            m_connection->sendEvent(
+                wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FrameTexture), params);
+        },
+        Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::failed, this, &WallpaperHostSession::onProducerFailed,
             Qt::QueuedConnection);
     m_thread.start();
@@ -156,6 +182,8 @@ ipc::Reply WallpaperHostSession::handleRequest(const QString& method, const QJso
     {
         case wallpaper::WallpaperMethod::Open:
             return handleOpen(params);
+        case wallpaper::WallpaperMethod::TextureHandles:
+            return handleTextureHandles();
         case wallpaper::WallpaperMethod::UpdateSpec:
             return handleUpdateSpec(params);
         case wallpaper::WallpaperMethod::Pause:
@@ -307,6 +335,43 @@ void WallpaperHostSession::onProducerFirstFrame(bool animated, const QString& ba
     params.insert(wallpaper::kParamBackend, backend);
     m_connection->sendEvent(wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::FirstFrame),
                             params);
+}
+
+ipc::Reply WallpaperHostSession::handleTextureHandles()
+{
+    if (m_connection == nullptr)
+    {
+        return failure(ipc::errorNotReady(), QStringLiteral("还没有连接"));
+    }
+    // 句柄必须复制进 dock 进程：CreateSharedHandle 的原值只在本进程有效
+    // 连接层能取出本进程的父进程 id（dock），句柄必须复制到它里面
+    const qint64 parentPid = ipc::parentProcessId();
+    if (parentPid <= 0)
+    {
+        return failure(ipc::errorInternal(), QStringLiteral("拿不到 dock 进程 id"));
+    }
+    const HANDLE parent = OpenProcess(PROCESS_DUP_HANDLE, FALSE, static_cast<DWORD>(parentPid));
+    if (parent == nullptr)
+    {
+        return failure(ipc::errorInternal(), QStringLiteral("打开 dock 进程失败"));
+    }
+    const std::vector<void*> handles = m_producer->textureHandles(parent);
+    CloseHandle(parent);
+    if (handles.empty())
+    {
+        return failure(ipc::errorInternal(), QStringLiteral("共享纹理环尚未就绪"));
+    }
+    QJsonArray list;
+    for (void* handle : handles)
+    {
+        list.append(QString::number(reinterpret_cast<quintptr>(handle)));
+    }
+    QJsonObject result;
+    result.insert(wallpaper::kParamTextureWidth, m_producer->textureFrameSize().width());
+    result.insert(wallpaper::kParamTextureHeight, m_producer->textureFrameSize().height());
+    result.insert(wallpaper::kParamTextureCount, static_cast<qint32>(handles.size()));
+    result.insert(wallpaper::kParamTextureHandles, list);
+    return success(result);
 }
 
 void WallpaperHostSession::onProducerFramePublished(quint64 sequence)

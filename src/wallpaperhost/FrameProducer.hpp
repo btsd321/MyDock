@@ -97,6 +97,16 @@ public:
     /// @brief 关闭当前来源；没有来源时为空操作。
     void closeSource();
 
+    /**
+     * @brief 把共享纹理环的句柄复制进目标进程。
+     * @param targetProcess 目标进程句柄（需 `PROCESS_DUP_HANDLE`）。
+     * @return 目标进程内有效的句柄；环未创建或复制失败返回空。
+     */
+    std::vector<void*> textureHandles(void* targetProcess);
+
+    /// @brief 共享纹理环的帧尺寸；环未创建时为空。
+    QSize textureFrameSize() const;
+
 signals:
     /**
      * @brief 第一帧已发布到共享内存。

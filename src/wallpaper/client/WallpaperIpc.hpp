@@ -54,6 +54,15 @@ inline constexpr QStringView kParamFatal = u"fatal";
 /// `wallpaper.frameReady` 参数：刚发布的帧序号（与共享内存头里的序号一致）。
 inline constexpr QStringView kParamSequence = u"sequence";
 
+/// 共享纹理环的返回字段：帧尺寸、张数、句柄列表（已复制进 dock 进程）。
+inline constexpr QStringView kParamTextureWidth = u"width";
+inline constexpr QStringView kParamTextureHeight = u"height";
+inline constexpr QStringView kParamTextureCount = u"count";
+inline constexpr QStringView kParamTextureHandles = u"handles";
+/// 共享纹理环事件的字段：环下标与环代号。
+inline constexpr QStringView kParamTextureIndex = u"index";
+inline constexpr QStringView kParamTextureGeneration = u"generation";
+
 /// `wallpaper.firstFrame` 的 backend 取值：视频解码出帧。
 inline QString videoBackendKey()
 {

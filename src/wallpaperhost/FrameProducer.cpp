@@ -432,6 +432,16 @@ std::optional<QImage> FrameProducer::nextVideoFrame(bool force, QString* error)
     return frame->image;
 }
 
+std::vector<void*> FrameProducer::textureHandles(void* targetProcess)
+{
+    return m_ring.duplicateHandlesInto(targetProcess);
+}
+
+QSize FrameProducer::textureFrameSize() const
+{
+    return m_ring.frameSize();
+}
+
 void FrameProducer::syncPresentMode()
 {
     // 诊断开关：dock 还没下发 presentMode 时用 MYDOCK_FORCE_PRESENT=window 跑共享纹理路径
