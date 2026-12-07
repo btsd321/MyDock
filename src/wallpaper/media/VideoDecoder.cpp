@@ -28,7 +28,10 @@
 
 // D3D11 头必须先在 C++ 链接下引入，FFmpeg 的 C 头再放进 extern "C"：
 // hwcontext_d3d11va.h 会包含 d3d11.h，顺序反过来会让 d3d11.h 落进 C 链接里（运算符无法重载）
+#include <d3d10_1.h>
 #include <d3d11.h>
+#include <d3d11_1.h>
+#include <wrl/client.h>
 
 extern "C"
 {
@@ -410,10 +413,52 @@ bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& deco
     {
         AVBufferRef* rawDevice = nullptr;
         // 解码纹理只能带 D3D11_BIND_DECODER：再加 RENDER_TARGET 会让 CreateTexture2D 直接失败。
-        // 视频处理器的输入视图接受解码器纹理，不需要别的标志
-        rc = av_hwdevice_ctx_create(&rawDevice, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
+        // 视频处理器的输入视图接受解码器纹理，不需要别的标志。
+        // 设备由本进程创建后注入 FFmpeg：FFmpeg 自建的设备拒绝共享纹理相关调用
+        // （在其上 CreateTexture2D(SHARED_*) 与 QueryInterface(ID3D11Device1) 都会永久阻塞）。
+        {
+            Microsoft::WRL::ComPtr<ID3D11Device> ownDevice;
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext> ownContext;
+            const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+            const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+            if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+                                            levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+                                            &ownDevice, nullptr, &ownContext)))
+            {
+                rawDevice = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+                if (rawDevice != nullptr)
+                {
+                    auto* hwContext = reinterpret_cast<AVHWDeviceContext*>(rawDevice->data);
+                    auto* d3dContext = reinterpret_cast<AVD3D11VADeviceContext*>(hwContext->hwctx);
+                    // VIDEO_SUPPORT 会关掉 D3D11 的默认多线程保护：不开回去的话，
+                    // 从别的线程调用该设备（分配共享纹理等）会被驱动阻塞
+                    {
+                        Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
+                        if (SUCCEEDED(ownContext.As(&multithread)))
+                        {
+                            multithread->SetMultithreadProtected(TRUE);
+                        }
+                    }
+                    ownDevice.CopyTo(&d3dContext->device);
+                    ownContext.CopyTo(&d3dContext->device_context);
+                    if (av_hwdevice_ctx_init(rawDevice) < 0)
+                    {
+                        av_buffer_unref(&rawDevice);
+                    }
+                }
+            }
+        }
+        if (rawDevice == nullptr)
+        {
+            // 注入失败时退回 FFmpeg 自建设备（共享纹理不可用，但像素路径照常工作）
+            rc = av_hwdevice_ctx_create(&rawDevice, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0);
+        }
+        else
+        {
+            rc = 0;
+        }
         device.reset(rawDevice);
-        if (rc < 0)
+        if (rc < 0 || rawDevice == nullptr)
         {
             setError(error, QStringLiteral("创建 D3D11VA 设备失败：%1").arg(avErrorString(rc)));
             return false;

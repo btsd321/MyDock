@@ -15,7 +15,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi1_2.h>
 // clang-format on
 
@@ -33,8 +33,10 @@ Q_LOGGING_CATEGORY(lcRing, "mydock.wallpaper.texturering")
 /// @brief 环的实现细节。
 struct BackdropTextureRing::Impl
 {
-    Microsoft::WRL::ComPtr<ID3D11Device> device;                    ///< 创建纹理用的设备
+    Microsoft::WRL::ComPtr<ID3D11Device> ownDevice;                 ///< 分配共享纹理的设备
+    Microsoft::WRL::ComPtr<ID3D11Device> sourceDevice;              ///< 解码器设备（开代理用）
     std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> textures;  ///< 环内纹理
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Texture2D>> proxies;   ///< 源设备上的代理纹理
     std::vector<HANDLE> handles;                                    ///< 每张纹理的共享句柄
     QSize size;                                                     ///< 帧尺寸
     qint32 index{-1};                                               ///< 最近写入的下标
@@ -53,7 +55,9 @@ struct BackdropTextureRing::Impl
         }
         handles.clear();
         textures.clear();
-        device.Reset();
+        proxies.clear();
+        sourceDevice.Reset();
+        ownDevice.Reset();
         size = QSize();
         index = -1;
     }
@@ -78,7 +82,7 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
     {
         return false;
     }
-    if (m_impl->device.Get() == device && m_impl->size == size &&
+    if (m_impl->sourceDevice.Get() == device && m_impl->size == size &&
         static_cast<qint32>(m_impl->textures.size()) == count)
     {
         return true;
@@ -97,41 +101,7 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
     // 跨进程共享 + 帧级互斥：对端 OpenSharedResource1 打开同一块显存后要能加锁
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
 
-    for (qint32 i = 0; i < count; ++i)
-    {
-        qCInfo(lcRing) << "slot" << i << "creating texture";
-        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)))
-        {
-            qCWarning(lcRing) << "CreateTexture2D failed for ring slot" << i;
-            m_impl->release();
-            return false;
-        }
-        Microsoft::WRL::ComPtr<IDXGIResource1> resource;
-        if (FAILED(texture.As(&resource)))
-        {
-            m_impl->release();
-            return false;
-        }
-        HANDLE handle = nullptr;
-        if (FAILED(resource->CreateSharedHandle(
-                nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &handle)))
-        {
-            qCWarning(lcRing) << "CreateSharedHandle failed for ring slot" << i;
-            m_impl->release();
-            return false;
-        }
-        qCInfo(lcRing) << "slot" << i << "shared handle ok, releasing initial mutex ownership";
-        // 创建后的 keyed mutex 由本进程持有（key 0）：不主动归还，对端永远拿不到锁
-        Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
-        if (SUCCEEDED(texture.As(&mutex)))
-        {
-            mutex->ReleaseSync(0);
-        }
-        m_impl->textures.push_back(texture);
-        m_impl->handles.push_back(handle);
-    }
-    m_impl->device = device;
+    m_impl->sourceDevice = device;
     m_impl->size = size;
     m_impl->index = -1;
     ++m_impl->generation;
@@ -170,7 +140,7 @@ ID3D11Texture2D* BackdropTextureRing::beginWrite(qint32* index)
         return nullptr;
     }
     Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
-    if (FAILED(m_impl->textures[next].As(&mutex)))
+    if (FAILED(m_impl->proxies[next].As(&mutex)))
     {
         return nullptr;
     }
@@ -181,7 +151,7 @@ ID3D11Texture2D* BackdropTextureRing::beginWrite(qint32* index)
         return nullptr;
     }
     *index = next;
-    return m_impl->textures[next].Get();
+    return m_impl->proxies[next].Get();
 }
 
 void BackdropTextureRing::endWrite(qint32 index)
@@ -191,7 +161,7 @@ void BackdropTextureRing::endWrite(qint32 index)
         return;
     }
     Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
-    if (SUCCEEDED(m_impl->textures[index].As(&mutex)))
+    if (SUCCEEDED(m_impl->proxies[index].As(&mutex)))
     {
         mutex->ReleaseSync(0);
     }
@@ -222,7 +192,7 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
         return -1;
     }
     Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
-    if (FAILED(m_impl->textures[next].As(&mutex)))
+    if (FAILED(m_impl->proxies[next].As(&mutex)))
     {
         return -1;
     }
@@ -232,7 +202,7 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
         // 对端正持有这一张：跳过本轮，下一拍再写
         return -1;
     }
-    context->CopyResource(m_impl->textures[next].Get(), source);
+    context->CopyResource(m_impl->proxies[next].Get(), source);
     mutex->ReleaseSync(0);
     m_impl->index = next;
     return next;
@@ -244,7 +214,7 @@ ID3D11Texture2D* BackdropTextureRing::texture(qint32 index) const
     {
         return nullptr;
     }
-    return m_impl->textures[static_cast<size_t>(index)].Get();
+    return m_impl->proxies[static_cast<size_t>(index)].Get();
 }
 
 qint32 BackdropTextureRing::advance()
