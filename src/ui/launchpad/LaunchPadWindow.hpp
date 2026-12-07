@@ -87,6 +87,7 @@
 #include "ui/launchpad/BackdropCompositor.hpp"
 #include "ui/launchpad/BackdropPresenter.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
+#include "ui/launchpad/RhiBackdropWidget.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
 #include "wallpaper/BackdropResolver.hpp"
 #include "wallpaper/WallpaperTypes.hpp"
@@ -744,8 +745,9 @@ private:
     void showCompositorProbe();
 
     BackdropPresenter m_backdropPresenter;
-    BackdropCompositor m_compositorProbe;     ///< 探针用的合成器
-    QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
+    BackdropCompositor m_compositorProbe;       ///< 探针用的合成器
+    RhiBackdropWidget* m_rhiBackdrop{nullptr};  ///< 单层合成方案的背景控件
+    QList<launcher::LaunchEntry> m_filtered;    ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
     QHash<qint32, qsizetype> m_slotToIndex;
     /// 已被占用的槽位，升序；拖入落点计算直接用它，不再逐次扫描条目

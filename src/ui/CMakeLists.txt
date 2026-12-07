@@ -44,6 +44,8 @@ add_library(my_dock_ui STATIC
     dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
     dock/ThumbnailView.hpp
+    launchpad/RhiBackdropWidget.cpp
+    launchpad/RhiBackdropWidget.hpp
     launchpad/BackdropCompositor.cpp
     launchpad/BackdropCompositor.hpp
     launchpad/CompositionTicker.cpp
@@ -112,6 +114,11 @@ target_include_directories(my_dock_ui PUBLIC
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_BINARY_DIR}/generated
 )
+
+# QRhi 头位于 Qt 的私有包含路径下（QRhiWidget::render() 的签名用到 QRhiCommandBuffer）
+get_filename_component(_mydock_qt_prefix "${Qt6Gui_DIR}/../.." ABSOLUTE)
+target_include_directories(my_dock_ui PRIVATE
+    "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
 
 target_link_libraries(my_dock_ui PUBLIC
     my_dock_core

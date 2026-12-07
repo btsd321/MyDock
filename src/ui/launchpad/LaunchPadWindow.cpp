@@ -470,14 +470,23 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     {
         // 让宿主的 spec 带上 Window 呈现方式，否则帧仍会写进共享内存
         m_backdropPresenter.setPreferWindowPresentation(true);
-        // WS_EX_NOREDIRECTIONBITMAP：让 DComp visual 与 Qt 绘制内容共存（visual 在下）
+        // 不再设置 WS_EX_NOREDIRECTIONBITMAP：QRhi 的 D3D11 后端需要窗口的 redirection
+        // surface 才能创建交换链（去掉后 QRhiWidget 无法初始化）
         const HWND backdropHwnd = reinterpret_cast<HWND>(winId());
-        const LONG_PTR exStyle = GetWindowLongPtrW(backdropHwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(backdropHwnd, GWL_EXSTYLE, exStyle | WS_EX_NOREDIRECTIONBITMAP);
-        if (!m_backdropPresenter.attachCompositor(backdropHwnd))
+        if (false && !m_backdropPresenter.attachCompositor(backdropHwnd))
         {
             qCWarning(lcLaunchpad) << "compositor attach failed, falling back to pixels";
         }
+    }
+    if (windowPresentationEnabled() && m_rhiBackdrop == nullptr)
+    {
+        // 单层合成：背景由 QRhiWidget 画，图标层稍后由覆盖控件绘制
+        m_rhiBackdrop = new RhiBackdropWidget(this);
+        // 诊断用：只铺左半屏，用来区分「RHI 没出帧」与「被父窗口内容盖住」
+        m_rhiBackdrop->setGeometry(QRect(0, 0, width() / 2, height()));
+        m_rhiBackdrop->setClearColor(QColor(24, 96, 160));
+        m_rhiBackdrop->show();
+        qCInfo(lcLaunchpad) << "rhi backdrop widget created";
     }
     if (qEnvironmentVariableIntValue("MYDOCK_DCOMP_PROBE") == 1)
     {
