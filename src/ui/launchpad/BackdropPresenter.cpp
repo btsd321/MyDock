@@ -117,16 +117,6 @@ void BackdropPresenter::setPreferWindowPresentation(bool prefer)
     m_preferWindowPresentation = prefer;
 }
 
-void BackdropPresenter::setFrameLayer(BackdropFrameLayer* layer)
-{
-    m_frameLayer = layer;
-}
-
-bool BackdropPresenter::windowLayerHasVideo() const
-{
-    return m_frameLayer != nullptr && m_frameLayer->hasVideoTexture();
-}
-
 bool BackdropPresenter::attachCompositor(void* visual, void* d3dDevice, void* compositionDevice)
 {
     return m_compositor.attachToVisual(visual, d3dDevice, compositionDevice);
@@ -311,16 +301,6 @@ void BackdropPresenter::stopDynamicBackdrop()
     m_playerKey.clear();
     m_backdropFrame = QImage();
     // 播放器没了，共享纹理环随之失效：窗口内的 GPU 背景层不能继续采样
-    if (m_frameLayer != nullptr)
-    {
-        m_frameLayer->clearSharedTextures();
-        m_windowLayerHadVideo = false;
-        // GPU 层不再有画面，绘制层要重新铺满整窗（静态壁纸 / 兜底渐变）
-        if (m_callbacks.repaint)
-        {
-            m_callbacks.repaint();
-        }
-    }
 }
 
 void BackdropPresenter::attachFrameReadyCallback()
@@ -329,47 +309,11 @@ void BackdropPresenter::attachFrameReadyCallback()
     {
         return;
     }
-    // 诊断：把合成器链路上的关键结果写到 %TEMP%\my_dock-perf\dock-dcomp.log（MYDOCK_DOCK_LOG=1）
-    static const bool dcompLog = qEnvironmentVariableIntValue("MYDOCK_DOCK_LOG") == 1;
-    const auto logLine = [](const QString& text)
-    {
-        const QString dir = QDir(QDir::tempPath()).filePath(QStringLiteral("my_dock-perf"));
-        QDir().mkpath(dir);
-        QFile file(QDir(dir).filePath(QStringLiteral("dock-dcomp.log")));
-        if (file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-        {
-            file.write(text.toUtf8());
-            file.write("\n");
-            file.flush();
-        }
-    };
     // 窗口呈现方式：句柄到了就打开共享纹理，每帧把下标交给呈现层
     m_player->setTextureHandlesCallback(
-        [this, &logLine](QSize frameSize, const QStringList& handles, qint32 generation)
+        [this](QSize frameSize, const QStringList& handles, qint32 generation)
         {
             m_compositorGeneration = generation;
-            if (dcompLog)
-            {
-                logLine(QStringLiteral("textureHandles size=%1x%2 count=%3 generation=%4")
-                            .arg(frameSize.width())
-                            .arg(frameSize.height())
-                            .arg(handles.size())
-                            .arg(generation));
-            }
-            if (m_frameLayer != nullptr)
-            {
-                if (!m_frameLayer->setSharedTextures(frameSize, handles, generation))
-                {
-                    qCWarning(lcBackdrop) << "frame layer rejected shared textures";
-                }
-                // 纹理环建好前窗口画的是自己的背景（静态壁纸 / 兜底渐变），
-                // 现在要改由 GPU 层显示：请求一次重绘让绘制层不再铺满整窗
-                if (m_callbacks.repaint)
-                {
-                    m_callbacks.repaint();
-                }
-                return;
-            }
             if (!m_compositor.setHandles(frameSize, handles))
             {
                 qCWarning(lcBackdrop) << "shared texture handles rejected, staying on pixels";
@@ -378,32 +322,11 @@ void BackdropPresenter::attachFrameReadyCallback()
             m_compositor.setOpacity(m_compositorOpacity);
         });
     m_player->setFrameTextureCallback(
-        [this, &logLine](qint32 index, qint32 generation)
+        [this](qint32 index, qint32 generation)
         {
-            if (dcompLog && index == 0)
-            {
-                logLine(QStringLiteral("frameTexture index=%1 generation=%2")
-                            .arg(index)
-                            .arg(generation));
-            }
             if (generation != m_compositorGeneration)
             {
                 // 环重建过：旧句柄已失效，等新的 textureHandles 事件
-                return;
-            }
-            if (m_frameLayer != nullptr)
-            {
-                m_frameLayer->presentFrame(index, generation);
-                // 第一帧真正到手上时纹理才建好：这时再请求一次重绘，绘制层才会让出背景。
-                // 句柄事件那一刻纹理还只是「待建立」，绘制层仍会去铺自己的背景
-                if (!m_windowLayerHadVideo && m_frameLayer->hasVideoTexture())
-                {
-                    m_windowLayerHadVideo = true;
-                    if (m_callbacks.repaint)
-                    {
-                        m_callbacks.repaint();
-                    }
-                }
                 return;
             }
             m_compositor.setFrame(index);

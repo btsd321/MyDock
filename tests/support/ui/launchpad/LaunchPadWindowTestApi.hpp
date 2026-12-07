@@ -235,16 +235,6 @@ struct LaunchPadWindowTestApi
         window.m_backdropPresenter.reload();
     }
 
-    /**
-     * @brief 把窗口内 GPU 背景层换成用例提供的实现（观察共享纹理事件的转发）。
-     * @param window 目标窗口。
-     * @param layer 帧层实现；空表示还原成不转发。
-     */
-    static void setFrameLayer(LaunchPadWindow& window, BackdropFrameLayer* layer)
-    {
-        window.m_backdropPresenter.setFrameLayer(layer);
-    }
-
     // ---- 几何与命中 ----
 
     /**

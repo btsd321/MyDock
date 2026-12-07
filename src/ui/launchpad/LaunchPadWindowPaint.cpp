@@ -71,13 +71,11 @@ void LaunchPadWindow::paintContent(QPainter& painter)
     // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
     // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
-    static const bool forcedTransparent =
-        qEnvironmentVariableIntValue("MYDOCK_BACKDROP_TRANSPARENT") == 1;
     // 只有「窗口内 GPU 层确实有视频纹理」时才不画背景像素：静态壁纸、纯色与系统壁纸
     // 仍由这里绘制（视频还没到、或播放失败时也一样），因此不会出现只有底色的空屏
     // 窗口呈现方式下视频由平台插件的 DComp visual 提供：合成器就绪就不再画自己的背景
     const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.isCompositorReady();
-    const bool transparentBackdrop = forcedTransparent || hasVideoLayer;
+    const bool transparentBackdrop = hasVideoLayer;
     const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
     const bool hasStaticBackdrop =
         !transparentBackdrop && !m_backdropPresenter.staticBackdrop().isNull();

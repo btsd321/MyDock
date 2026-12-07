@@ -285,13 +285,6 @@ void LaunchPadWindow::applyBackdropOpacity()
         qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
                        launcher::kMaxBackgroundOpacity);
     qreal opacity = qreal(percent) / qreal(launcher::kMaxBackgroundOpacity);
-    // 诊断：允许环境变量覆盖，便于截图取证（收口前删除）
-    if (qEnvironmentVariableIsSet("MYDOCK_BACKDROP_OPACITY"))
-    {
-        const qint32 forced =
-            qBound(0, qEnvironmentVariableIntValue("MYDOCK_BACKDROP_OPACITY"), 100);
-        opacity = qreal(forced) / 100.0;
-    }
     m_backdropPresenter.setBackdropOpacity(opacity);
 }
 
@@ -615,11 +608,6 @@ void LaunchPadWindow::closeWithoutSlide()
 void LaunchPadWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    // 背景控件铺满整个窗口，跟随窗口尺寸走
-    if (m_rhiBackdrop != nullptr)
-    {
-        m_rhiBackdrop->setGeometry(rect());
-    }
     if (m_contentOverlay != nullptr)
     {
         m_contentOverlay->setGeometry(rect());
