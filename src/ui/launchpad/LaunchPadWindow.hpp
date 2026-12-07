@@ -44,8 +44,10 @@
  * 日志类别为 `mydock.launcher`，与数据层共用同一个类别名，一次打开即可看到两侧输出。
  *
  * @note
- * - 窗口无边框、透明背景、置顶、不进任务栏与 Alt+Tab；几何在每次 showEvent 按光标所在屏幕
+ * - 窗口无边框、置顶、不进任务栏与 Alt+Tab；几何在每次 showEvent 按光标所在屏幕
  *   重算，覆盖任务栏所在区域。
+ * - 像素呈现方式下窗口是透明顶层窗口（WA_TranslucentBackground）；窗口呈现方式下背景由
+ *   窗口内的 GPU 控件铺满整窗，窗口没有透明区域，因此不设该属性。
  * - **显示期间吃掉整个屏幕的鼠标输入**：透明顶层窗口（WA_TranslucentBackground）在 Windows 上
  *   按像素 alpha 做命中测试，alpha 为 0 的像素会把鼠标消息透给下层窗口。因此 paintEvent 每帧
  *   先铺一层 alpha = 1 的底色（见 kInputFloorAlpha），背景不透明度调到 0（视觉全透明）时
@@ -749,13 +751,14 @@ private:
     QHash<QString, QPixmap> m_indexedIcons;
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
-    /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
-    /// @brief 是否走「窗口内 GPU 合成」呈现（视频由 DComp visual 显示，绘制层不画背景像素）。
+
+    /// @brief 是否走「窗口内 GPU 合成」呈现（视频由背景控件用 QRhi 画，绘制层不画背景像素）。
     bool usesWindowPresentation() const;
 
     /// @brief 探针：用 DComp visual 铺一块纯色，验证与 Qt 绘制内容的层序。
     void showCompositorProbe();
 
+    /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
     BackdropPresenter m_backdropPresenter;
     BackdropCompositor m_compositorProbe;                ///< 探针用的合成器
     RhiBackdropWidget* m_rhiBackdrop{nullptr};           ///< 单层合成方案的背景控件

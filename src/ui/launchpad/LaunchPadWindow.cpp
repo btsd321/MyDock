@@ -446,7 +446,9 @@ QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
 
 bool LaunchPadWindow::usesWindowPresentation() const
 {
-    return windowPresentationEnabled();
+    // 呈现方式是进程级常量：读一次环境变量即可。paintEvent 每帧都会问，不能在热路径上读环境
+    static const bool enabled = windowPresentationEnabled();
+    return enabled;
 }
 
 void LaunchPadWindow::showCompositorProbe()

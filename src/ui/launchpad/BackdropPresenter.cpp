@@ -314,6 +314,7 @@ void BackdropPresenter::stopDynamicBackdrop()
     if (m_frameLayer != nullptr)
     {
         m_frameLayer->clearSharedTextures();
+        m_windowLayerHadVideo = false;
         // GPU 层不再有画面，绘制层要重新铺满整窗（静态壁纸 / 兜底渐变）
         if (m_callbacks.repaint)
         {
@@ -393,6 +394,16 @@ void BackdropPresenter::attachFrameReadyCallback()
             if (m_frameLayer != nullptr)
             {
                 m_frameLayer->presentFrame(index, generation);
+                // 第一帧真正到手上时纹理才建好：这时再请求一次重绘，绘制层才会让出背景。
+                // 句柄事件那一刻纹理还只是「待建立」，绘制层仍会去铺自己的背景
+                if (!m_windowLayerHadVideo && m_frameLayer->hasVideoTexture())
+                {
+                    m_windowLayerHadVideo = true;
+                    if (m_callbacks.repaint)
+                    {
+                        m_callbacks.repaint();
+                    }
+                }
                 return;
             }
             m_compositor.setFrame(index);
@@ -491,7 +502,7 @@ wallpaper::PlaybackSpec BackdropPresenter::playbackSpec(qint32 blur) const
     spec.devicePixelRatio =
         m_callbacks.devicePixelRatio != nullptr ? m_callbacks.devicePixelRatio() : 1.0;
     spec.blur = blur;
-    // 视频由启动台窗口内的 DComp visual 显示：宿主改按共享纹理环交付，不再走共享内存像素
+    // 视频由启动台窗口内的 GPU 控件采样共享纹理显示：宿主改按共享纹理环交付，不再走共享内存像素
     spec.presentMode = m_preferWindowPresentation ? wallpaper::BackdropPresentMode::Window
                                                   : wallpaper::BackdropPresentMode::Pixels;
     // 帧率取「刷新率的整数分之一」：30fps 在 120Hz 上应当是每 4 个刷新周期一帧，

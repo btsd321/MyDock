@@ -333,11 +333,10 @@ std::vector<void*> BackdropTextureRing::duplicateHandlesInto(void* targetProcess
         if (DuplicateHandle(GetCurrentProcess(), handle, static_cast<HANDLE>(targetProcess), &copy,
                             0, FALSE, DUPLICATE_SAME_ACCESS) == 0)
         {
-            qCWarning(lcRing) << "DuplicateHandle failed" << GetLastError();
-            for (void* done : duplicated)
-            {
-                CloseHandle(static_cast<HANDLE>(done));
-            }
+            // 已经复制过去的句柄属于目标进程，本进程 CloseHandle 既关不掉它、还可能误关
+            // 一个数值相同的无关句柄；这一批不会交给目标进程，只能随它退出时一起回收
+            qCWarning(lcRing) << "DuplicateHandle failed" << GetLastError() << "duplicated so far"
+                              << duplicated.size();
             return {};
         }
         duplicated.push_back(copy);

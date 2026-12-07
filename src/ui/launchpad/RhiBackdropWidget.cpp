@@ -114,6 +114,9 @@ struct RhiBackdropWidget::Impl
     bool grabRequested{false};                            ///< 是否已排过读回（诊断）
     bool hasPendingHandles{false};                        ///< 是否有待建立的纹理环
     QStringList pendingHandles;                           ///< 待建立的句柄
+    QStringList ringHandles;                              ///< 当前环的句柄（QRhi 换代后按它重建）
+    QSize ringSize;                                       ///< 当前环的纹理像素尺寸
+    qint32 ringGeneration{-1};                            ///< 当前环的代号
     QSize pendingSize;                                    ///< 待建立的纹理像素尺寸
     qint32 pendingGeneration{-1};                         ///< 待建立的环代号
     QRhiResourceUpdateBatch* pendingUpdates{nullptr};     ///< 未能在 initialize 里提交的上传批次
@@ -224,7 +227,9 @@ bool RhiBackdropWidget::setSharedTextures(const QSize& pixelSize, const QStringL
     m_impl->releaseRing();
     m_impl->textureSize = pixelSize;
     m_impl->generation = generation;
-    Q_UNUSED(handles)
+    m_impl->ringHandles = handles;
+    m_impl->ringSize = pixelSize;
+    m_impl->ringGeneration = generation;
     m_impl->pendingHandles = handles;
     m_impl->pendingSize = pixelSize;
     m_impl->pendingGeneration = generation;
@@ -249,6 +254,9 @@ void RhiBackdropWidget::clearSharedTextures()
     m_impl->releaseRing();
     m_impl->hasPendingHandles = false;
     m_impl->pendingHandles.clear();
+    m_impl->ringHandles.clear();
+    m_impl->ringSize = QSize();
+    m_impl->ringGeneration = -1;
     m_impl->textureSize = QSize();
     update();
 }
@@ -258,6 +266,10 @@ bool RhiBackdropWidget::hasVideoTexture() const
     return !m_impl->ring.empty();
 }
 
+/**
+ * @brief 第一次渲染前（以及纹理尺寸/格式变化后）建管线并提交待建的纹理环。
+ * @param cb 当前帧的命令缓冲，用于立刻提交顶点与占位纹理上传。
+ */
 void RhiBackdropWidget::initialize(QRhiCommandBuffer* cb)
 {
     ensurePipeline(cb);
@@ -415,6 +427,10 @@ bool RhiBackdropWidget::applyPendingHandles(QRhiCommandBuffer* cb)
     return !m_impl->ring.empty();
 }
 
+/**
+ * @brief 画一帧：清屏、按环下标切换采样纹理、画整屏 quad。
+ * @param cb 当前帧的命令缓冲；调用时没有活动的 render pass，由本函数自己 begin/end。
+ */
 void RhiBackdropWidget::render(QRhiCommandBuffer* cb)
 {
     QRhiRenderTarget* target = renderTarget();
@@ -435,8 +451,14 @@ void RhiBackdropWidget::render(QRhiCommandBuffer* cb)
         const qint32 wanted = m_impl->wantedSlot;
         m_impl->wantedSlot = -1;
         Impl::Slot& slot = m_impl->ring[static_cast<size_t>(wanted)];
-        if (slot.mutex == nullptr || slot.mutex->AcquireSync(0, 0) == S_OK ||
-            slot.mutex->AcquireSync(0, 0) == WAIT_ABANDONED)
+        // 只调一次 AcquireSync：WAIT_ABANDONED 也代表「已经持有了」，再调一次会重复加锁
+        bool acquired = slot.mutex == nullptr;
+        if (slot.mutex != nullptr)
+        {
+            const HRESULT lockResult = slot.mutex->AcquireSync(0, 0);
+            acquired = lockResult == S_OK || lockResult == WAIT_ABANDONED;
+        }
+        if (acquired)
         {
             m_impl->releaseHeldMutex();
             m_impl->heldSlot = wanted;
@@ -503,11 +525,15 @@ void RhiBackdropWidget::releaseResources()
     // QRhi 换代（reparent 或换了窗口）：手上所有 GPU 资源都属于旧的 QRhi，必须当场丢掉
     m_impl->releaseRhiResources();
     m_impl->pendingUpdates = nullptr;
-    if (m_impl->hasPendingHandles)
+    // 句柄本身还有效（宿主那边没重建环）：留着，等新的 QRhi 就绪后按同一批句柄重建纹理，
+    // 否则后续 presentFrame() 会因为环代号被清空而全部丢弃，画面再也回不来
+    if (!m_impl->ringHandles.isEmpty())
     {
-        // 句柄属于旧环：让上层重新下发
-        m_impl->hasPendingHandles = false;
-        m_impl->pendingHandles.clear();
+        m_impl->hasPendingHandles = true;
+        m_impl->pendingHandles = m_impl->ringHandles;
+        m_impl->pendingSize = m_impl->ringSize;
+        m_impl->pendingGeneration = m_impl->ringGeneration;
+        m_impl->generation = m_impl->ringGeneration;
     }
 }
 }  // namespace my_dock::ui

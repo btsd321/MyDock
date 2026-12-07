@@ -101,13 +101,13 @@ public:
      * @param factory 创建函数；为空表示不支持动态背景，只回退静态壁纸。
      * @note 设置后清空失败键：允许重新尝试之前失败过的来源。
      */
+    void setPlayerFactory(PlayerFactory factory);
+
     /**
      * @brief 指定是否用「窗口内 GPU 合成」交付视频帧。
      * @param prefer true 表示下发给宿主的 spec 用 `Window` 呈现方式。
      */
     void setPreferWindowPresentation(bool prefer);
-
-    void setPlayerFactory(PlayerFactory factory);
 
     /**
      * @brief 设置动态背景帧率上限。
@@ -197,6 +197,7 @@ private:
     wallpaper::BackdropPlayerPtr m_player;      ///< 动态播放器
     BackdropCompositor m_compositor;            ///< 窗口呈现方式下的背景合成器
     BackdropFrameLayer* m_frameLayer{nullptr};  ///< 窗口内 GPU 背景层（可空）
+    bool m_windowLayerHadVideo{false};          ///< 帧层是否已经有过可采样的纹理
     bool m_preferWindowPresentation{false};     ///< 是否要求宿主按共享纹理环交付
     qint32 m_compositorGeneration{-1};          ///< 当前句柄对应的环代号
     qreal m_compositorOpacity{1.0};             ///< 背景整体不透明度

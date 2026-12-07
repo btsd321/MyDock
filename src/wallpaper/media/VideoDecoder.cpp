@@ -941,24 +941,16 @@ bool VideoDecoder::advance(QString* error)
 
 ID3D11Device* VideoDecoder::hardwareDevice() const
 {
-    // 只从 hwdevice 上下文取：缩放器缓存的那份在解码器重开后可能悬空
-    if (!m_impl->hardwareDevice)
+    // 只从 hwdevice 上下文取：缩放器缓存的那份在解码器重开后可能悬空。
+    // 出帧线程每帧都会调到这里，因此不在热路径上打日志
+    if (!m_impl || !m_impl->hardwareDevice)
     {
-        qCInfo(lcVideoDecoder) << "hardwareDevice: no hwdevice";
         return nullptr;
     }
     auto* hwDeviceContext = reinterpret_cast<AVHWDeviceContext*>(m_impl->hardwareDevice->data);
     auto* context = hwDeviceContext != nullptr
                         ? reinterpret_cast<AVD3D11VADeviceContext*>(hwDeviceContext->hwctx)
                         : nullptr;
-    qCInfo(lcVideoDecoder).noquote()
-        << QStringLiteral("hardwareDevice: hwdevice=%1 device=%2 context=%3")
-               .arg(reinterpret_cast<quintptr>(m_impl->hardwareDevice.get()), 0, 16)
-               .arg(context != nullptr ? reinterpret_cast<quintptr>(context->device) : 0, 0, 16)
-               .arg(context != nullptr && context->device_context != nullptr
-                        ? reinterpret_cast<quintptr>(context->device_context)
-                        : 0,
-                    0, 16);
     return context != nullptr ? context->device : nullptr;
 }
 
