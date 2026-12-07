@@ -90,9 +90,9 @@ std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
  * @param error  可选错误输出；失败时写入可读中文原因，成功时不清空。
  * @return 已拿到前台焦点、或已用置顶翻转把窗口提到最前、或已对最小化窗口投递恢复请求时
  *         返回 true；完全失败返回 false。
- * @note dock 是非激活窗口，点它的图标不会让 dock 成为前台进程，而前台锁只允许前台进程调用
- *       `SetForegroundWindow`，因此这里会按「直接置前 → 合成 ALT 解锁 → 异步置顶翻转」逐级
- *       绕过，见 `RunningWindows.cpp` 里 `bringToForeground()` 的说明。
+ * @note 前台锁只允许前台进程调用 `SetForegroundWindow`，而点击 dock 时前台进程不保证是 dock，
+ *       因此这里会按「直接置前 → 合成 ALT 解锁 → 异步置顶翻转」逐级绕过，见
+ *       `RunningWindows.cpp` 里 `bringToForeground()` 的说明。
  * @note 句柄为 0 或窗口已销毁时直接返回 false，不调用任何窗口 API。
  * @note 已最小化的窗口必须先恢复：对它直接 SetForegroundWindow 只会让任务栏闪一下，
  *       窗口仍旧缩在任务栏里。恢复走 `ShowWindowAsync`（异步投递），因为用户要切过去的
@@ -105,6 +105,8 @@ std::optional<quintptr> findWindowForTargetKey(const RunningSnapshot& snapshot,
  * @note 置顶翻转是异步投递，拿到前台焦点做不到同步确认：这一级只保证把窗口提到最前，
  *       因此会把「是否拿到焦点」报告为 false，由 `activateWindow` 记一行 `qCWarning`。
  * @note 置前与置顶都失败时把原因写进 error 并返回 false，由调用方记日志。
+ * @note 置前前会复查窗口可见性：窗口在枚举之后被隐藏（缩略图残留、菜单项已关）时同样返回
+ *       false，error 写明「窗口已不可见（快照已过期）」，调用方据此把目标当作不在运行处理。
  */
 bool activateWindow(quintptr handle, QString* error = nullptr);
 
