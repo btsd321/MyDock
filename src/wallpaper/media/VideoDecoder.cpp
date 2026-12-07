@@ -420,7 +420,9 @@ bool VideoDecoder::Impl::createCodec(const AVStream& stream, const AVCodec& deco
             Microsoft::WRL::ComPtr<ID3D11Device> ownDevice;
             Microsoft::WRL::ComPtr<ID3D11DeviceContext> ownContext;
             const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-            const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+            // 不带 VIDEO_SUPPORT：带该标志的设备拒绝创建 RENDER_TARGET + SHARED_*
+            // 纹理（驱动直接阻塞）
+            const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
             if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
                                             levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
                                             &ownDevice, nullptr, &ownContext)))

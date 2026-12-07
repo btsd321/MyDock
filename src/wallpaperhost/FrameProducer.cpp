@@ -488,9 +488,8 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         loggedCreate = true;
         qCInfo(lcFrameProducer) << "produceToWindow: creating ring for" << m_frameSize;
     }
-    m_decoder.lockDevice();
+    // 环用自有设备分配，不碰解码设备：不要在这里持有解码器的设备锁
     const bool ringReady = m_ring.create(device, m_frameSize, 3);
-    m_decoder.unlockDevice();
     if (!ringReady)
     {
         static qint32 ringFailures = 0;
