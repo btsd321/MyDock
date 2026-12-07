@@ -72,6 +72,7 @@ constexpr QStringView kKeyBlur = u"blur";
 constexpr QStringView kKeyMaxFps = u"maxFps";
 /// 显示器刷新率（Hz）；0 表示未知。让宿主能把发布节拍排成刷新周期的整数倍。
 constexpr QStringView kKeyDisplayRefreshHz = u"displayRefreshHz";
+constexpr QStringView kKeyPresentMode = u"presentMode";
 constexpr QStringView kKeyBackend = u"backend";
 constexpr QStringView kKeyAudioEnabled = u"audio";
 constexpr QStringView kKeyAudioVolume = u"volume";
@@ -410,6 +411,7 @@ QJsonObject encodePlaybackSpec(const PlaybackSpec& spec)
     object.insert(kKeyBlur, spec.blur);
     object.insert(kKeyMaxFps, spec.maxFps);
     object.insert(kKeyDisplayRefreshHz, spec.displayRefreshHz);
+    object.insert(kKeyPresentMode, QString::fromLatin1(backdropPresentModeName(spec.presentMode)));
     object.insert(kKeyBackend, renderBackendPreferenceKey(spec.backend));
     object.insert(kKeyAudioEnabled, spec.audioEnabled);
     object.insert(kKeyAudioVolume, spec.audioVolume);
@@ -493,6 +495,15 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
             return fail(error, QStringLiteral("字段 %1 不是布尔值").arg(kKeyAudioEnabled));
         }
         decoded.audioEnabled = audioValue.toBool();
+    }
+
+    // 呈现方式：可缺省（旧 dock 不发）；未知取值按 Pixels 处理，保证旧宿主/新宿主都能播
+    const QJsonValue presentValue = object.value(kKeyPresentMode);
+    if (presentValue.isString())
+    {
+        const QString mode = presentValue.toString();
+        decoded.presentMode = mode == QStringLiteral("window") ? BackdropPresentMode::Window
+                                                               : BackdropPresentMode::Pixels;
     }
 
     const QJsonValue backendValue = object.value(kKeyBackend);

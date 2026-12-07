@@ -16,6 +16,8 @@
 mydock_add_module(
     NAME    my_dock_wallpaper_client
     SOURCES BackdropFrameRate.cpp
+            BackdropGeometry.cpp
+            BackdropGeometry.hpp
             BackdropFrameRate.hpp
             BackdropPlayer.hpp
             BackdropResolver.cpp

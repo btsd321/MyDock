@@ -107,6 +107,25 @@ struct WallpaperDescriptor
 /**
  * @brief 输出帧的播放参数。
  */
+/**
+ * @brief 背景帧的呈现方式。
+ */
+enum class BackdropPresentMode : quint8
+{
+    Pixels = 0,  ///< 回读到共享内存，由 dock 绘制（默认；不依赖 D3D11 呈现）
+    Window = 1   ///< 辅助进程在自己的背景窗口里直接呈现，不回读
+};
+
+/**
+ * @brief 取呈现方式的显示 / 日志名。
+ * @param mode 呈现方式。
+ * @return `pixels` 或 `window`。
+ */
+inline const char* backdropPresentModeName(BackdropPresentMode mode)
+{
+    return mode == BackdropPresentMode::Window ? "window" : "pixels";
+}
+
 struct PlaybackSpec
 {
     QSize logicalSize;                      ///< 目标逻辑尺寸（启动台窗口客户区）
@@ -114,6 +133,7 @@ struct PlaybackSpec
     qint32 blur{0};                         ///< 模糊强度 0..100，越界钳制
     qint32 maxFps{kDefaultBackdropMaxFps};  ///< 帧率上限，钳制到 1..kMaxBackdropFps
     qreal displayRefreshHz{0.0};  ///< 显示器刷新率（Hz）；0 表示未知，宿主退回按 maxFps 排拍
+    BackdropPresentMode presentMode{BackdropPresentMode::Pixels};    ///< 背景帧呈现方式
     RenderBackendPreference backend{RenderBackendPreference::Auto};  ///< 场景渲染后端偏好
     bool audioEnabled{false};                         ///< 是否播放壁纸自带的音轨（默认关）
     qint32 audioVolume{kDefaultBackdropAudioVolume};  ///< 音轨音量 0..100，越界钳制

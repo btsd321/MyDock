@@ -35,6 +35,7 @@ private slots:
     void spec_optionalFieldsDefaultAndClamp();
     void spec_invalidInputRejected();
     void spec_displayRefreshHzOptionalAndTolerant();
+    void spec_presentModeOptionalAndTolerant();
     void surface_roundTrips();
     void surface_invalidInputRejected();
 };
@@ -282,6 +283,38 @@ void WallpaperProtocolTest::spec_optionalFieldsDefaultAndClamp()
     QCOMPARE(decoded.blur, 0);
     QCOMPARE(decoded.maxFps, kMaxBackdropFps);
     QVERIFY(decoded.logicalSize.width() > 0);
+}
+
+void WallpaperProtocolTest::spec_presentModeOptionalAndTolerant()
+{
+    PlaybackSpec base;
+    base.logicalSize = QSize(2560, 1440);
+    base.devicePixelRatio = 1.5;
+    base.maxFps = 30;
+
+    // 缺省：旧 dock 不发这个字段 → Pixels
+    PlaybackSpec decoded;
+    QString error;
+    QJsonObject object = encodePlaybackSpec(base);
+    object.remove(QStringLiteral("presentMode"));
+    QVERIFY2(decodePlaybackSpec(object, &decoded, &error), qPrintable(error));
+    QCOMPARE(decoded.presentMode, BackdropPresentMode::Pixels);
+
+    // 往返：Window
+    PlaybackSpec windowMode = base;
+    windowMode.presentMode = BackdropPresentMode::Window;
+    QVERIFY2(decodePlaybackSpec(encodePlaybackSpec(windowMode), &decoded, &error),
+             qPrintable(error));
+    QCOMPARE(decoded.presentMode, BackdropPresentMode::Window);
+
+    // 未知取值 / 类型不符：按 Pixels 处理，不致命
+    for (const QJsonValue& bad : {QJsonValue(QStringLiteral("overlay")), QJsonValue(1)})
+    {
+        QJsonObject tolerant = encodePlaybackSpec(windowMode);
+        tolerant.insert(QStringLiteral("presentMode"), bad);
+        QVERIFY2(decodePlaybackSpec(tolerant, &decoded, &error), qPrintable(error));
+        QCOMPARE(decoded.presentMode, BackdropPresentMode::Pixels);
+    }
 }
 
 void WallpaperProtocolTest::spec_displayRefreshHzOptionalAndTolerant()

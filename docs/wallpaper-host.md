@@ -92,6 +92,11 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   查询），帧率由 `wallpaper::BackdropFrameRate` 选成「不超过上限、且能整除刷新率」的值
   （120Hz→30、60Hz→30、144Hz→24…）。`PublishPacer` 因此按 33333µs（4 个刷新周期）而不是
   33ms 排拍 —— 按标称毫秒整数排会让每帧在 vsync 网格上以约 0.8ms/帧的速度漂移。
+- **呈现方式**由 `spec.presentMode` 选择：`pixels`（默认）把帧回读到共享内存交给 dock 绘制；
+  `window` 让辅助进程在自己的背景窗口里直接呈现（D3D11 flip-model swapchain），不回读、也不上传
+  整屏位图。字段可缺省，未知取值按 `pixels` 处理。
+- **铺满窗口**的裁切由 `wallpaper::coverSourceRect()` 计算（等比覆盖 + 居中裁切）：`window`
+  模式下它的结果直接作为视频处理器 `VideoProcessorBlt` 的源矩形，目标矩形是整个窗口。
 - **呈现**由 dock 侧 `ui/launchpad/CompositionTicker` 驱动：独立线程阻塞 `DwmFlush()`，
   每 N 次真实合成（N = 刷新率/帧率）通知 GUI 线程重绘一次，`frameReady` 只更新「最新帧」；
   这样每个画面都能拿到完整的 N 个刷新周期上屏。拿不到合成节拍（远程会话、合成被禁用）时
