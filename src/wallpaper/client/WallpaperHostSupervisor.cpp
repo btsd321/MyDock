@@ -208,11 +208,14 @@ void WallpaperHostSupervisor::onEvent(const QString& method, const QJsonObject& 
             qCWarning(lcHostSupervisor) << "textureHandles event ignored: invalid payload";
             return;
         }
+        // 环代号与句柄是配套的：非法值（小数 / 负数 / 超出范围）不能当成 0 继续用，
+        // 否则 dock 会把句柄记在一个永远对不上的代号上（toInt() 对这类输入返回默认值 0，
+        // 看上去像合法代号，因此不能拿它校验）
         qint32 generation = 0;
-        const QJsonValue rawGeneration = params.value(kParamTextureGeneration);
-        if (rawGeneration.isDouble())
+        if (!wallpaperJsonInt(params.value(kParamTextureGeneration), &generation) || generation < 0)
         {
-            generation = rawGeneration.toInt();
+            qCWarning(lcHostSupervisor) << "textureHandles event ignored: invalid generation";
+            return;
         }
         emit textureHandles(frameSize, handles, generation);
         return;

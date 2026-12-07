@@ -22,8 +22,8 @@ namespace my_dock::wallpaper
  * @brief 播放器看到的辅助进程链路（由监督者实现，用例可替换）。
  *
  * @details 信号语义与 `WallpaperHostSupervisor` 相同：`ready` 每次握手完成都发；
- *          `gaveUp` 表示不会再拉起；`hostError` / `firstFrame` / `frameReady` 是辅助进程事件；
- *          `requestFailed` 是某条请求失败。
+ *          `gaveUp` 表示不会再拉起；`hostError` / `firstFrame` / `frameReady` /
+ *          `textureHandles` / `frameTexture` 是辅助进程事件；`requestFailed` 是某条请求失败。
  */
 class WallpaperHostLink : public QObject
 {

@@ -12,12 +12,12 @@
  * - 其他方法回 `unknown_method`（连接层只会把 dock → 宿主方向的方法交过来）。
  * 未打开来源时收到 `updateSpec` / `pause` / `resume` 回成功（没有可调整的对象，不当作错误）。
  */
-#include <QJsonArray>
 #include <QJsonValue>
 #include <QLoggingCategory>
 #include <QMetaObject>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/WallpaperTypes.hpp"
@@ -354,13 +354,26 @@ void WallpaperHostSession::onTextureRingReady(QSize frameSize, qint32 generation
         qCWarning(lcWallpaperSession) << "OpenProcess(PROCESS_DUP_HANDLE) failed";
         return;
     }
-    // 环内部有互斥锁，可以在本线程直接取句柄副本：不要跨线程阻塞调用出帧线程
+    // 读环（句柄表 / 代号 / 尺寸）必须回到出帧线程做：create() 与 destroy() 都在那个线程执行，
+    // 在本线程直接读会和环重建撞上，可能拿到半新半旧的句柄表。阻塞等待的代价只是复制几张句柄，
+    // 远小于一帧解码，不会拖住 dock。
+    std::vector<void*> handles;
+    if (m_thread.isRunning())
+    {
+        QMetaObject::invokeMethod(
+            m_producer,
+            [producer = m_producer, parent]()
+            {
+                return producer->textureHandles(parent);
+            },
+            Qt::BlockingQueuedConnection, &handles);
+    }
+    CloseHandle(parent);
     QStringList encoded;
-    for (void* handle : m_producer->textureHandles(parent))
+    for (void* handle : handles)
     {
         encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
     }
-    CloseHandle(parent);
     if (encoded.isEmpty())
     {
         return;

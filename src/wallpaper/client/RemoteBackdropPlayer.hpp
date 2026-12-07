@@ -102,8 +102,20 @@ public:
      */
     void setFrameReadyCallback(FrameReadyCallback callback) override;
 
+    /**
+     * @brief 注册「宿主交付共享纹理句柄」回调。
+     * @param callback 回调（GUI 线程）；为空表示取消。
+     * @note 对应辅助进程的 `wallpaper.textureHandles` 事件，只在窗口呈现方式下触发；未注册时
+     *       句柄事件被丢弃。
+     */
     void setTextureHandlesCallback(TextureHandlesCallback callback) override;
 
+    /**
+     * @brief 注册「共享纹理环里写好了一帧」回调。
+     * @param callback 回调（GUI 线程）；为空表示取消。
+     * @note 对应辅助进程的 `wallpaper.frameTexture` 事件，只在窗口呈现方式下触发；未注册时
+     *       事件被丢弃。
+     */
     void setFrameTextureCallback(FrameTextureCallback callback) override;
 
 private:

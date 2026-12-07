@@ -353,10 +353,6 @@ bool belongsToOwnApp(HWND hwnd)
 }
 
 /**
- * @brief 前台窗口是否全屏（用于判断是否需要让出屏幕）。
- * @note 自家进程的窗口（启动台本身就是全屏）不算。
- */
-/**
  * @brief 描述当前前台窗口（标题、类名、进程号），只用于日志。
  * @return 描述字符串；没有前台窗口时返回 "<none>"。
  */
@@ -378,6 +374,10 @@ QString describeForegroundWindow()
         .arg(processId);
 }
 
+/**
+ * @brief 前台窗口是否全屏（用于判断是否需要让出屏幕）。
+ * @return 前台窗口盖住整块显示器时返回 true；自家进程的窗口（启动台本身就是全屏）不算。
+ */
 bool foregroundIsFullscreen()
 {
     const HWND foreground = GetForegroundWindow();

@@ -10,7 +10,7 @@
  *   出处只用于日志与回退决策，不影响解码；
  * - `PlaybackSpec` 描述输出帧：逻辑尺寸、像素比、模糊强度、帧率上限、显示器刷新率
  *   `displayRefreshHz`（性能提示，0 表示未知）、背景帧呈现方式 `presentMode`
- *   （`pixels` 回读给 dock 绘制、`window` 由辅助进程在自己的窗口里直接呈现）、渲染后端偏好、
+ *   （`pixels` 回读给 dock 绘制、`window` 写进共享纹理环交给 dock 合成）、渲染后端偏好、
  *   壁纸音轨的开关与音量。实际帧像素尺寸统一由 `backdropFrameSize()` 推导，dock 分配共享内存
  *   与辅助进程渲染用同一个函数，两边不会各算一份。
  *
@@ -111,7 +111,7 @@ struct WallpaperDescriptor
 enum class BackdropPresentMode : quint8
 {
     Pixels = 0,  ///< 回读到共享内存，由 dock 绘制（默认；不依赖 D3D11 呈现）
-    Window = 1   ///< 辅助进程在自己的背景窗口里直接呈现，不回读
+    Window = 1   ///< 辅助进程写进共享纹理环，由 dock 用 DirectComposition 合成（不回读）
 };
 
 /**

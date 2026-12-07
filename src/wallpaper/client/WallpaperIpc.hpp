@@ -9,7 +9,7 @@
  * 一致）；
  * - dock → 宿主：`wallpaper.open` / `updateSpec` / `pause` / `resume` / `close` 加心跳与关闭；
  * - 宿主 → dock：`host.hello` 与事件 `wallpaper.firstFrame` / `wallpaper.frameReady` /
- * `wallpaper.error`；
+ * `wallpaper.textureHandles` / `wallpaper.frameTexture` / `wallpaper.error`；
  * - 认识的错误码：通用的 `unknown_method` / `invalid_params` / `internal` 加壁纸业务错误码。
  *
  * 请求参数：
@@ -18,6 +18,9 @@
  * - `wallpaper.updateSpec`：`{spec, surface}`；
  * - 事件 `wallpaper.firstFrame`：`{animated, backend}`（视频的 backend 为 `video`）；
  * - 事件 `wallpaper.frameReady`：`{sequence}`（帧序号，与共享内存头一致；只起「叫醒」作用）；
+ * - 事件 `wallpaper.textureHandles`：`{width, height, count, handles, generation}`（句柄已复制
+ * 进 dock 进程，数值以字符串传输）；
+ * - 事件 `wallpaper.frameTexture`：`{index, generation}`（环下标 + 环代号）；
  * - 事件 `wallpaper.error`：`{code, message, fatal}`。
  *
  * @note 只依赖 QtCore 与 `ipc` 的编解码参数类型；方法名与参数键只允许追加，不得改名。
@@ -32,6 +35,8 @@
 #include <QStringList>
 #include <QStringView>
 #include <QtGlobal>
+#include <cmath>
+#include <limits>
 
 #include "ipc/FrameCodec.hpp"
 #include "ipc/IpcMessage.hpp"
@@ -108,7 +113,8 @@ inline QStringList wallpaperDockToHostMethodNames()
 
 /**
  * @brief 宿主允许推给 dock 的事件方法名。
- * @return `wallpaper.firstFrame`、`wallpaper.frameReady` 与 `wallpaper.error`。
+ * @return `wallpaper.firstFrame`、`wallpaper.frameReady`、`wallpaper.textureHandles`、
+ *         `wallpaper.frameTexture` 与 `wallpaper.error`。
  */
 inline QStringList wallpaperHostEventNames()
 {
@@ -117,6 +123,32 @@ inline QStringList wallpaperHostEventNames()
             wallpaperMethodName(WallpaperMethod::TextureHandles),
             wallpaperMethodName(WallpaperMethod::FrameTexture),
             wallpaperMethodName(WallpaperMethod::Error)};
+}
+
+/**
+ * @brief 把线上 JSON 数值严格解析成 `qint32`。
+ * @param value JSON 值。
+ * @param out 成功时写入解析出的整数。
+ * @return 是整数且在 `qint32` 范围内返回 true；小数、超出范围或不是数值都返回 false。
+ * @note 不能用 `QJsonValue::toInt()` 做校验：它对小数与超出范围的输入不报错，而是返回默认值 0，
+ *       于是「非整数」会被当成合法的 0 放过去。
+ */
+inline bool wallpaperJsonInt(const QJsonValue& value, qint32* out)
+{
+    if (out == nullptr || !value.isDouble())
+    {
+        return false;
+    }
+    const double number = value.toDouble();
+    if (!std::isfinite(number) ||
+        number < static_cast<double>(std::numeric_limits<qint32>::min()) ||
+        number > static_cast<double>(std::numeric_limits<qint32>::max()) ||
+        std::floor(number) != number)
+    {
+        return false;
+    }
+    *out = static_cast<qint32>(number);
+    return true;
 }
 
 /**
@@ -146,7 +178,8 @@ inline QJsonObject wallpaperTextureHandlesPayload(const QSize& frameSize,
  * @param params 参数对象。
  * @param frameSize 输出：帧像素尺寸。
  * @param handles 输出：句柄字符串列表。
- * @return 字段齐全且合法返回 true；缺字段、尺寸非正、句柄不是字符串都返回 false。
+ * @return 字段齐全且合法返回 true；缺字段、尺寸不是正整数、句柄不是字符串或列表为空都返回
+ *         false。
  */
 inline bool wallpaperTextureHandlesFromPayload(const QJsonObject& params, QSize* frameSize,
                                                QStringList* handles)
@@ -162,9 +195,9 @@ inline bool wallpaperTextureHandlesFromPayload(const QJsonObject& params, QSize*
     {
         return false;
     }
-    const qint32 w = width.toInt();
-    const qint32 h = height.toInt();
-    if (w <= 0 || h <= 0)
+    qint32 w = 0;
+    qint32 h = 0;
+    if (!wallpaperJsonInt(width, &w) || !wallpaperJsonInt(height, &h) || w <= 0 || h <= 0)
     {
         return false;
     }
@@ -206,7 +239,7 @@ inline QJsonObject wallpaperFrameTexturePayload(qint32 index, qint32 generation)
  * @param params 参数对象。
  * @param index 输出：环下标。
  * @param generation 输出：环代号。
- * @return 两个字段都是非负整数返回 true。
+ * @return 两个字段都是非负整数返回 true；缺字段、小数、超出 `qint32` 范围或负数返回 false。
  */
 inline bool wallpaperFrameTextureFromPayload(const QJsonObject& params, qint32* index,
                                              qint32* generation)
@@ -221,9 +254,11 @@ inline bool wallpaperFrameTextureFromPayload(const QJsonObject& params, qint32* 
     {
         return false;
     }
-    const qint32 parsedIndex = indexValue.toInt();
-    const qint32 parsedGeneration = generationValue.toInt();
-    if (parsedIndex < 0 || parsedGeneration < 0)
+    qint32 parsedIndex = 0;
+    qint32 parsedGeneration = 0;
+    if (!wallpaperJsonInt(indexValue, &parsedIndex) ||
+        !wallpaperJsonInt(generationValue, &parsedGeneration) || parsedIndex < 0 ||
+        parsedGeneration < 0)
     {
         return false;
     }

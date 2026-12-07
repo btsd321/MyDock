@@ -2,7 +2,6 @@
  * @file   BackdropFrameRate.cpp
  * @brief  BackdropFrameRate 的实现：刷新率整数分之一的帧率选择。
  */
-#include <QtMath>
 #include <cmath>
 
 #include "wallpaper/BackdropFrameRate.hpp"

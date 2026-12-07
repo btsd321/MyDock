@@ -280,11 +280,13 @@ void RemoteBackdropPlayer::setFrameReadyCallback(FrameReadyCallback callback)
     m_frameReadyCallback = std::move(callback);
 }
 
+/// @brief 记下共享纹理句柄回调（GUI 线程调用）。
 void RemoteBackdropPlayer::setTextureHandlesCallback(TextureHandlesCallback callback)
 {
     m_textureHandlesCallback = std::move(callback);
 }
 
+/// @brief 记下共享纹理帧回调（GUI 线程调用）。
 void RemoteBackdropPlayer::setFrameTextureCallback(FrameTextureCallback callback)
 {
     m_frameTextureCallback = std::move(callback);

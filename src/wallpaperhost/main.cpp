@@ -26,6 +26,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QtGlobal>
@@ -98,6 +100,8 @@ namespace
  * @param context 日志上下文（含分类名）。
  * @param message 消息正文。
  * @note 宿主是无控制台进程，stderr 抓不到；诊断窗口呈现路径时需要能落盘的全量日志。
+ * @note 日志处理器可能在任意线程被调用（出帧线程也打 qCInfo / qCWarning）：文件句柄与写入用
+ *       一把互斥量串行化，否则两个线程会同时写同一个 QFile、日志互相踩行。
  */
 void hostLogHandler(QtMsgType type, const QMessageLogContext& context, const QString& message)
 {
@@ -118,6 +122,8 @@ void hostLogHandler(QtMsgType type, const QMessageLogContext& context, const QSt
     {
         return;
     }
+    static QMutex mutex;
+    const QMutexLocker locker(&mutex);
     const char* level = "info";
     switch (type)
     {

@@ -351,11 +351,10 @@ add_dependencies(my_dock_widgets my_dock)
 # 必须与 my_dock.exe 同目录：WallpaperHostSupervisor 按同目录找可执行文件。
 qt_add_executable(my_dock_wallpaper
     src/wallpaperhost/main.cpp
-    # 背景窗口：呈现 4K 视频帧并统计呈现节奏（MYDOCK_BACKDROP_WINDOW=1 时才创建）
+    # 共享纹理环：窗口呈现方式下把缩放结果写进共享 NT 句柄纹理
     src/wallpaperhost/BackdropTextureRing.cpp
     src/wallpaperhost/BackdropTextureRing.hpp
-    src/wallpaperhost/BackdropWindow.cpp
-    src/wallpaperhost/BackdropWindow.hpp
+    # 诊断窗口：MYDOCK_BACKDROP_WINDOW=1 时呈现视频帧并统计呈现节奏
     src/wallpaperhost/BackdropWindowProbe.cpp
     src/wallpaperhost/BackdropWindowProbe.hpp
     src/wallpaperhost/AudioChannel.cpp
@@ -386,7 +385,8 @@ target_link_libraries(my_dock_wallpaper PRIVATE
     my_dock_wallpaper_format
     my_dock_core
     my_dock_win_audio
-    # 背景窗口：D3D11 flip-model swapchain（d3d11.lib / dxgi.lib 由 Windows SDK 提供）
+    # 诊断窗口：D3D11 flip-model swapchain 与 DirectComposition（d3d11 / dxgi / dcomp
+    # 由 Windows SDK 提供），共享纹理环另需 d3d11 / dxgi
     d3d11
     dxgi
     dcomp
