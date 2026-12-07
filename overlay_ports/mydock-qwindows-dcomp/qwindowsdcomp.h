@@ -27,34 +27,34 @@ public:
     MyDockDcomp();
     ~MyDockDcomp();
 
-    MyDockDcomp(const MyDockDcomp &) = delete;
-    MyDockDcomp &operator=(const MyDockDcomp &) = delete;
+    MyDockDcomp(const MyDockDcomp&) = delete;
+    MyDockDcomp& operator=(const MyDockDcomp&) = delete;
 
     // 把整窗位图的 dirtyRect 区域送到屏幕上；targetSize 是该位图的像素尺寸。
     // 返回 false 表示这次没送上去（调用方可以让 Qt 走回退路径）。
-    bool present(HWND hwnd, const QImage &image, const QSize &targetSize, const QRect &dirtyRect);
+    bool present(HWND hwnd, const QImage& image, const QSize& targetSize, const QRect& dirtyRect);
 
     // 在 UI visual 之下插一个空 visual 给应用方挂视频（返回 IDCompositionVisual*，
     // 失败返回 nullptr）。调用方用 SetContent 挂自己的 composition swapchain。
-    void *createBackgroundVisual(HWND hwnd);
+    void* createBackgroundVisual(HWND hwnd);
 
     // 这个窗口用的 D3D11 设备（应用方要用同一台设备建 composition swapchain）
-    void *d3dDevice(HWND hwnd);
+    void* d3dDevice(HWND hwnd);
 
     // 这个窗口用的 IDCompositionDevice：应用方改完 visual 需要自己 Commit
-    void *compositionDevice(HWND hwnd);
+    void* compositionDevice(HWND hwnd);
 
     void release();
 
 private:
     bool ensureDevice();
     bool ensureComposition(HWND hwnd);
-    bool ensureSwapChain(const QSize &size);
-    bool ensureStaging(const QSize &size);
+    bool ensureSwapChain(const QSize& size);
+    bool ensureStaging(const QSize& size);
 
-    MyDockDcompPrivate *d = nullptr;
+    MyDockDcompPrivate* d = nullptr;
 };
 
 QT_END_NAMESPACE
 
-#endif // QWINDOWSDCOMP_H
+#endif  // QWINDOWSDCOMP_H

@@ -76,8 +76,7 @@ void LaunchPadWindow::paintContent(QPainter& painter)
     // 只有「窗口内 GPU 层确实有视频纹理」时才不画背景像素：静态壁纸、纯色与系统壁纸
     // 仍由这里绘制（视频还没到、或播放失败时也一样），因此不会出现只有底色的空屏
     // 窗口呈现方式下视频由平台插件的 DComp visual 提供：合成器就绪就不再画自己的背景
-    const bool hasVideoLayer =
-        usesWindowPresentation() && m_backdropPresenter.isCompositorReady();
+    const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.isCompositorReady();
     const bool transparentBackdrop = forcedTransparent || hasVideoLayer;
     const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
     const bool hasStaticBackdrop =
@@ -129,7 +128,6 @@ void LaunchPadWindow::paintContent(QPainter& painter)
         gradient.setColorAt(1.0, m_skin.colors.wallpaperFallbackBottom);
         painter.fillRect(rect(), gradient);
     }
-
 
     // 绘制范围单独裁剪：滚动时上下溢出的格子不能画到范围之外。
     // 外部拖入预览期间裁剪区会向下多一格（见 paintClipRect），让被让位的末行与末尾占位格可见

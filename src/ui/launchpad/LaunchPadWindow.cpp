@@ -62,9 +62,8 @@
 #include <windows.h>
 // clang-format on
 
-#include "ui/launchpad/PlatformNativeBridge.hpp"
-
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/DesktopWallpaper.hpp"
@@ -262,7 +261,8 @@ void LaunchPadWindow::showOnCursorScreen()
 void LaunchPadWindow::refresh()
 {
     // refresh() 是「重新打开 / 换设置」的入口：回到顶部再排版
-    m_scrollOffset = 0;    m_wheelRemainder = 0;
+    m_scrollOffset = 0;
+    m_wheelRemainder = 0;
     // 条目集合会被重建：外部拖入的占位下标按旧列表算的，必须作废，否则会画到错误的格子上
     resetDropPreview();
     // 设置面板改图标大小等只会走 refresh()：版面参数（格子尺寸、网格原点、实际图标边长）

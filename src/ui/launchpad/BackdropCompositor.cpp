@@ -110,12 +110,12 @@ HANDLE parseHandle(const QString& text)
 /// @brief 合成器的实现细节。
 struct BackdropCompositor::Impl
 {
-    ComPtr<ID3D11Device> device;              ///< 平台插件的设备（交换链必须建在它上面）
-    ComPtr<ID3D11DeviceContext> context;      ///< 设备上下文
-    ComPtr<IDCompositionDevice> composition;  ///< 用于提交 visual 变更
-    ComPtr<IDCompositionVisual> visual;       ///< UI visual 之下的背景层
-    ComPtr<IDXGISwapChain1> swapChain;        ///< composition 交换链（尺寸 = 帧尺寸）
-    ComPtr<ID3D11Texture2D> backBuffer;       ///< 交换链缓冲
+    ComPtr<ID3D11Device> device;                  ///< 平台插件的设备（交换链必须建在它上面）
+    ComPtr<ID3D11DeviceContext> context;          ///< 设备上下文
+    ComPtr<IDCompositionDevice> composition;      ///< 用于提交 visual 变更
+    ComPtr<IDCompositionVisual> visual;           ///< UI visual 之下的背景层
+    ComPtr<IDXGISwapChain1> swapChain;            ///< composition 交换链（尺寸 = 帧尺寸）
+    ComPtr<ID3D11Texture2D> backBuffer;           ///< 交换链缓冲
     std::vector<ComPtr<ID3D11Texture2D>> frames;  ///< 打开的共享纹理
     QSize size;                                   ///< 交换链尺寸
     qreal opacity{1.0};                           ///< 视频层不透明度
@@ -194,8 +194,8 @@ bool BackdropCompositor::attachToVisual(void* visual, void* d3dDevice, void* com
 
 bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& handles)
 {
-    if (m_impl->visual == nullptr || m_impl->device == nullptr || frameSize.isEmpty()
-        || handles.isEmpty())
+    if (m_impl->visual == nullptr || m_impl->device == nullptr || frameSize.isEmpty() ||
+        handles.isEmpty())
     {
         return false;
     }
@@ -233,8 +233,8 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         ComPtr<IDXGIDevice> dxgiDevice;
         ComPtr<IDXGIAdapter> adapter;
         ComPtr<IDXGIFactory2> factory;
-        if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter))
-            || FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
+        if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
+            FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
         {
             return false;
         }
@@ -249,9 +249,9 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         desc.Scaling = DXGI_SCALING_STRETCH;
         if (FAILED(factory->CreateSwapChainForComposition(m_impl->device.Get(), &desc, nullptr,
-                                                         &m_impl->swapChain))
-            || FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer)))
-            || FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
+                                                          &m_impl->swapChain)) ||
+            FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))) ||
+            FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
         {
             qCWarning(lcCompositor) << "composition swapchain setup failed";
             m_impl->backBuffer.Reset();
@@ -308,9 +308,9 @@ bool BackdropCompositor::setFrame(qint32 index)
         QDir().mkpath(dir);
         const bool srcOk = dumpTexture(m_impl->device.Get(), m_impl->context.Get(), source,
                                        QDir(dir).filePath(QStringLiteral("dcomp-source.png")));
-        const bool bbOk = dumpTexture(m_impl->device.Get(), m_impl->context.Get(),
-                                      m_impl->backBuffer.Get(),
-                                      QDir(dir).filePath(QStringLiteral("dcomp-backbuffer.png")));
+        const bool bbOk =
+            dumpTexture(m_impl->device.Get(), m_impl->context.Get(), m_impl->backBuffer.Get(),
+                        QDir(dir).filePath(QStringLiteral("dcomp-backbuffer.png")));
         logLine(QStringLiteral("compositor: dump source=%1 backbuffer=%2").arg(srcOk).arg(bbOk));
     }
     ++m_impl->framePresents;

@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QWindow>
+
 #include <qpa/qplatformnativeinterface.h>
 
 #include "ui/launchpad/PlatformNativeBridge.hpp"
@@ -44,8 +45,10 @@ void* platformWindowResource(void* qwindow, const char* name)
     {
         return nullptr;
     }
-    void* result = native->nativeResourceForWindow(QByteArray(name), static_cast<QWindow*>(qwindow));
-    logLine(QStringLiteral("bridge: %1 -> %2").arg(QString::fromLatin1(name)).arg(result != nullptr));
+    void* result =
+        native->nativeResourceForWindow(QByteArray(name), static_cast<QWindow*>(qwindow));
+    logLine(
+        QStringLiteral("bridge: %1 -> %2").arg(QString::fromLatin1(name)).arg(result != nullptr));
     return result;
 }
 }  // namespace my_dock::ui
