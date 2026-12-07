@@ -38,7 +38,7 @@ endif()
 # （契约见 docs/widget-host.md §1、§8）。
 # 因此判据不是「链接了哪个 Qt 模块」，而是「dock 目标链接的源码里不出现
 # QNetworkAccessManager」，由 scripts/offline-check.ps1 按 src/**/*.cpp|hpp 的白名单核对。
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Concurrent Network Test ShaderTools)
 qt_standard_project_setup(REQUIRES 6.5)
 
 # 单实例：KDSingleApplication（MIT，vcpkg 端口），底层为 QLocalServer/QLocalSocket + 锁

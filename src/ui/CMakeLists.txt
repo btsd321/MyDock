@@ -110,6 +110,14 @@ add_library(my_dock_ui STATIC
     common/WindowDragMover.hpp
 )
 
+# 背景 quad 的着色器：qsb 在构建期编译成 .qsb 并作为资源打进 my_dock_ui
+qt_add_shaders(my_dock_ui "backdrop_shaders"
+    PREFIX "/shaders"
+    FILES
+        launchpad/shaders/backdrop.vert
+        launchpad/shaders/backdrop.frag
+)
+
 target_include_directories(my_dock_ui PUBLIC
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_BINARY_DIR}/generated
