@@ -46,42 +46,6 @@ namespace
 Q_STATIC_LOGGING_CATEGORY(lcFrameProducer, "mydock.wallpaper.host")
 }  // namespace
 
-namespace
-{
-/**
- * @brief 把一行诊断信息写进 `%TEMP%\my_dock-perf\host-<pid>.log`（仅 MYDOCK_HOST_LOG=1 时）。
- * @param line 要写的内容。
- */
-void hostLog(const QString& line)
-{
-    static const bool enabled = qEnvironmentVariableIntValue("MYDOCK_HOST_LOG") == 1;
-    if (!enabled)
-    {
-        return;
-    }
-    static QFile* file = []() -> QFile*
-    {
-        const QString dir = QDir::tempPath() + QStringLiteral("/my_dock-perf");
-        QDir().mkpath(dir);
-        auto* opened =
-            new QFile(dir + QStringLiteral("/host-%1.log").arg(QCoreApplication::applicationPid()));
-        if (!opened->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
-        {
-            delete opened;
-            return nullptr;
-        }
-        return opened;
-    }();
-    if (file == nullptr)
-    {
-        return;
-    }
-    QTextStream stream(file);
-    stream << QDateTime::currentDateTime().toString(Qt::ISODateWithMs) << ' ' << line << '\n';
-    file->flush();
-}
-}  // namespace
-
 FrameProducer::FrameProducer(QString cacheDir, QObject* parent)
     : QObject(parent), m_cacheDir(std::move(cacheDir))
 {
@@ -468,11 +432,11 @@ void FrameProducer::syncPresentMode()
     }
     // 背景窗口铺满主屏物理像素；多显示器由 dock 的 presentTarget 指定（见 docs/wallpaper-host.md）
     const QRect rect(0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    hostLog(QStringLiteral("syncPresentMode: window rect=%1,%2 %3x%4")
-                .arg(rect.x())
-                .arg(rect.y())
-                .arg(rect.width())
-                .arg(rect.height()));
+    qCInfo(lcFrameProducer).noquote() << QStringLiteral("syncPresentMode: window rect=%1,%2 %3x%4")
+                                             .arg(rect.x())
+                                             .arg(rect.y())
+                                             .arg(rect.width())
+                                             .arg(rect.height());
     if (rect.isEmpty() || !m_window.create(rect))
     {
         qCWarning(lcFrameProducer) << "backdrop window unavailable, falling back to pixels";
@@ -481,7 +445,7 @@ void FrameProducer::syncPresentMode()
         return;
     }
     m_window.show();
-    hostLog(QStringLiteral("syncPresentMode: window shown"));
+    qCInfo(lcFrameProducer) << "syncPresentMode: window shown";
 }
 
 bool FrameProducer::produceToWindow(bool force, QString* error)
@@ -491,11 +455,12 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     if (!loggedDevice)
     {
         loggedDevice = true;
-        hostLog(
-            QStringLiteral("produceToWindow: device=%1 mode=%2 present=%3")
-                .arg(reinterpret_cast<quintptr>(device), 0, 16)
-                .arg(static_cast<qint32>(m_mode))
-                .arg(QString::fromLatin1(wallpaper::backdropPresentModeName(m_spec.presentMode))));
+        qCInfo(lcFrameProducer).noquote()
+            << QStringLiteral("produceToWindow: device=%1 mode=%2 present=%3")
+                   .arg(reinterpret_cast<quintptr>(device), 0, 16)
+                   .arg(static_cast<qint32>(m_mode))
+                   .arg(
+                       QString::fromLatin1(wallpaper::backdropPresentModeName(m_spec.presentMode)));
     }
     if (device == nullptr)
     {
@@ -504,9 +469,10 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     }
     if (!m_window.ensureSurface(device, m_frameSize))
     {
-        hostLog(QStringLiteral("produceToWindow: ensureSurface failed for %1x%2")
-                    .arg(m_frameSize.width())
-                    .arg(m_frameSize.height()));
+        qCWarning(lcFrameProducer).noquote()
+            << QStringLiteral("produceToWindow: ensureSurface failed for %1x%2")
+                   .arg(m_frameSize.width())
+                   .arg(m_frameSize.height());
         syncPresentMode();
         return false;
     }
@@ -519,10 +485,11 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     if (!loggedSurface)
     {
         loggedSurface = true;
-        hostLog(QStringLiteral("produceToWindow: surface %1x%2 backBuffer=%3")
-                    .arg(m_window.frameSize().width())
-                    .arg(m_window.frameSize().height())
-                    .arg(reinterpret_cast<quintptr>(m_window.backBuffer()), 0, 16));
+        qCInfo(lcFrameProducer).noquote()
+            << QStringLiteral("produceToWindow: surface %1x%2 backBuffer=%3")
+                   .arg(m_window.frameSize().width())
+                   .arg(m_window.frameSize().height())
+                   .arg(reinterpret_cast<quintptr>(m_window.backBuffer()), 0, 16);
     }
     if (!advanceToNextFrame(force, error))
     {
@@ -538,14 +505,15 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     }
     if (!m_window.present())
     {
-        hostLog(QStringLiteral("produceToWindow: present failed"));
+        qCWarning(lcFrameProducer) << "produceToWindow: present failed";
         qCWarning(lcFrameProducer) << "backdrop present failed, falling back to pixels";
         return false;
     }
     static qint32 presented = 0;
     if (++presented == 1 || presented % 120 == 0)
     {
-        hostLog(QStringLiteral("produceToWindow: presented %1 frames").arg(presented));
+        qCInfo(lcFrameProducer).noquote()
+            << QStringLiteral("produceToWindow: presented %1 frames").arg(presented);
     }
     if (!m_firstFrameSent)
     {

@@ -19,12 +19,15 @@
  */
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QStandardPaths>
+#include <QTextStream>
 #include <QtGlobal>
 
 #include "core/AppInfo.hpp"
@@ -86,6 +89,68 @@ QString videoCacheDir()
  * @param argv 命令行参数数组（不使用：输入只来自环境变量与管道）。
  * @return 事件循环退出码；没有令牌时立即返回 0。
  */
+namespace
+{
+/**
+ * @brief 把 Qt 日志同时写进 `%TEMP%\my_dock-perf\host-<pid>.log`（仅 MYDOCK_HOST_LOG=1 时安装）。
+ * @param type 消息级别。
+ * @param context 日志上下文（含分类名）。
+ * @param message 消息正文。
+ * @note 宿主是无控制台进程，stderr 抓不到；诊断窗口呈现路径时需要能落盘的全量日志。
+ */
+void hostLogHandler(QtMsgType type, const QMessageLogContext& context, const QString& message)
+{
+    static QFile* file = []() -> QFile*
+    {
+        const QString dir = QDir::tempPath() + QStringLiteral("/my_dock-perf");
+        QDir().mkpath(dir);
+        auto* opened =
+            new QFile(dir + QStringLiteral("/host-%1.log").arg(QCoreApplication::applicationPid()));
+        if (!opened->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        {
+            delete opened;
+            return nullptr;
+        }
+        return opened;
+    }();
+    if (file == nullptr)
+    {
+        return;
+    }
+    const char* level = "info";
+    switch (type)
+    {
+        case QtDebugMsg:
+            level = "debug";
+            break;
+        case QtInfoMsg:
+            level = "info";
+            break;
+        case QtWarningMsg:
+            level = "warn";
+            break;
+        case QtCriticalMsg:
+        case QtFatalMsg:
+            level = "error";
+            break;
+    }
+    QTextStream stream(file);
+    stream << QDateTime::currentDateTime().toString(Qt::ISODateWithMs) << " [" << level << "] "
+           << (context.category != nullptr ? context.category : "default") << " " << message
+           << '\n';
+    file->flush();
+}
+
+/// @brief 按环境变量决定是否把日志落盘。
+void installHostLog()
+{
+    if (qEnvironmentVariableIntValue("MYDOCK_HOST_LOG") == 1)
+    {
+        qInstallMessageHandler(hostLogHandler);
+    }
+}
+}  // namespace
+
 int main(int argc, char* argv[])
 {
     // 没有令牌就不建 QGuiApplication：用户双击 exe 时不加载平台插件、不留任何痕迹
@@ -119,6 +184,8 @@ int main(int argc, char* argv[])
         qCInfo(lcWallpaperHostMain).noquote() << "cannot start wallpaper host:" << error;
         return 0;
     }
+
+    installHostLog();
 
     // MYDOCK_BACKDROP_WINDOW=1 时起一个独立的 GPU 背景窗口（呈现视频帧并统计呈现节奏）
     my_dock::wallpaperhost::startBackdropWindowProbe();

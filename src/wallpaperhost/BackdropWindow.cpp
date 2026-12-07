@@ -135,9 +135,11 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
     m_impl->surfaceSize = QSize();
     m_impl->broken = false;
 
+    qCInfo(lcWindow) << "ensureSurface: step 1 query IDXGIDevice";
     Microsoft::WRL::ComPtr<IDXGIDevice> dxgiDevice;
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))))
     {
+        qCWarning(lcWindow) << "QueryInterface(IDXGIDevice) failed";
         return false;
     }
     Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
@@ -147,9 +149,11 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
         m_impl->broken = true;
         return false;
     }
+    qCInfo(lcWindow) << "ensureSurface: step 2 get factory";
     Microsoft::WRL::ComPtr<IDXGIFactory2> factory;
     if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
     {
+        qCWarning(lcWindow) << "GetParent(IDXGIFactory2) failed";
         m_impl->broken = true;
         return false;
     }
@@ -164,6 +168,7 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     // 帧比窗口小：由 DWM 线性放大到窗口尺寸（与「降采样出帧 + GUI 平滑放大」等价）
     desc.Scaling = DXGI_SCALING_STRETCH;
+    qCInfo(lcWindow) << "ensureSurface: step 3 CreateSwapChainForHwnd" << frameSize;
     if (FAILED(factory->CreateSwapChainForHwnd(device, m_impl->window, &desc, nullptr, nullptr,
                                                &m_impl->swapChain)))
     {
@@ -171,6 +176,7 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
         m_impl->broken = true;
         return false;
     }
+    qCInfo(lcWindow) << "ensureSurface: step 4 GetBuffer";
     if (FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))))
     {
         qCWarning(lcWindow) << "swapchain GetBuffer failed";
@@ -179,6 +185,7 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
     }
     m_impl->device = device;
     m_impl->surfaceSize = frameSize;
+    qCInfo(lcWindow) << "ensureSurface: ready";
     return true;
 }
 
