@@ -67,6 +67,10 @@ RemoteBackdropPlayer::~RemoteBackdropPlayer()
     QObject::disconnect(m_frameReadyConnection);
     QObject::disconnect(m_errorConnection);
     QObject::disconnect(m_requestConnection);
+    // 共享纹理的两条连接也必须断开：链路对象比播放器活得久，残留的 lambda 会在播放器
+    // 销毁后继续被调用（悬空 this），并且让旧环的句柄事件与新环交替到达
+    QObject::disconnect(m_textureHandlesConnection);
+    QObject::disconnect(m_frameTextureConnection);
     if (m_link != nullptr && m_opened && m_link->isReady())
     {
         // 先让辅助进程停止写入，再在析构末尾释放映射
@@ -152,24 +156,26 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
                                                       << "remote first frame, backend" << backend
                                                       << "animated" << animated;
                                               });
-    QObject::connect(m_link, &WallpaperHostLink::textureHandles, m_link,
-                     [this](QSize frameSize, const QStringList& handles, qint32 generation)
-                     {
-                         const TextureHandlesCallback callback = m_textureHandlesCallback;
-                         if (callback)
+    m_textureHandlesConnection =
+        QObject::connect(m_link, &WallpaperHostLink::textureHandles, m_link,
+                         [this](QSize frameSize, const QStringList& handles, qint32 generation)
                          {
-                             callback(frameSize, handles, generation);
-                         }
-                     });
-    QObject::connect(m_link, &WallpaperHostLink::frameTexture, m_link,
-                     [this](qint32 index, qint32 generation)
-                     {
-                         const FrameTextureCallback callback = m_frameTextureCallback;
-                         if (callback)
-                         {
-                             callback(index, generation);
-                         }
-                     });
+                             const TextureHandlesCallback callback = m_textureHandlesCallback;
+                             if (callback)
+                             {
+                                 callback(frameSize, handles, generation);
+                             }
+                         });
+    m_frameTextureConnection = QObject::connect(m_link, &WallpaperHostLink::frameTexture, m_link,
+                                                [this](qint32 index, qint32 generation)
+                                                {
+                                                    const FrameTextureCallback callback =
+                                                        m_frameTextureCallback;
+                                                    if (callback)
+                                                    {
+                                                        callback(index, generation);
+                                                    }
+                                                });
     m_frameReadyConnection = QObject::connect(m_link, &WallpaperHostLink::frameReady, m_link,
                                               [this](quint64)
                                               {
