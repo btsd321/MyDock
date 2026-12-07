@@ -23,6 +23,7 @@
  */
 #pragma once
 
+struct ID3D11Device;
 struct ID3D11Texture2D;
 
 #include <QImage>
@@ -134,6 +135,13 @@ public:
      *       回到视频开头（与硬解退回软解时一致），调用方无需特殊处理，但要知道会有一次跳回。
      */
     std::optional<DecodedFrame> takePending(QString* error);
+
+    /**
+     * @brief 当前硬解路径使用的 D3D11 设备。
+     * @return 设备指针；软解、未打开或硬解不可用时返回 nullptr。
+     * @note 画面要直接呈现到 swapchain 时必须用同一块设备，否则纹理不能共用。
+     */
+    ID3D11Device* hardwareDevice() const;
 
     /**
      * @brief 取这一帧，并把缩放结果直接写进调用方纹理（不回读）。

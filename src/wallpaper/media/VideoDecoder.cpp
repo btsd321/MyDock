@@ -26,10 +26,15 @@
 #include "wallpaper/media/FrameScaler.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
 
+// D3D11 头必须先在 C++ 链接下引入，FFmpeg 的 C 头再放进 extern "C"：
+// hwcontext_d3d11va.h 会包含 d3d11.h，顺序反过来会让 d3d11.h 落进 C 链接里（运算符无法重载）
+#include <d3d11.h>
+
 extern "C"
 {
 #include <libavutil/dict.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/log.h>
 #include <libavutil/mathematics.h>
 }
@@ -881,6 +886,16 @@ bool VideoDecoder::advance(QString* error)
         return false;
     }
     return m_impl->advanceFrame(error);
+}
+
+ID3D11Device* VideoDecoder::hardwareDevice() const
+{
+    if (!m_impl || !m_impl->hardwareDevice)
+    {
+        return nullptr;
+    }
+    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+    return context != nullptr ? context->device : nullptr;
 }
 
 std::optional<DecodedFrame> VideoDecoder::takePendingInto(ID3D11Texture2D* presentTarget,
