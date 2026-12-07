@@ -29,6 +29,7 @@
 #include "wallpaper/RenderBackend.hpp"
 #include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaperhost/BackdropWindowProbe.hpp"
 #include "wallpaperhost/WallpaperHostSession.hpp"
 
 Q_LOGGING_CATEGORY(lcWallpaperHostMain, "mydock.wallpaper.host")
@@ -116,7 +117,11 @@ int main(int argc, char* argv[])
         return 0;
     }
 
+    // 【穿刺】G5：MYDOCK_BACKDROP_WINDOW=1 时起一个独立的 GPU 背景窗口，验证 z 序与 4K60 present
+    my_dock::wallpaperhost::startBackdropWindowProbe();
+
     const int exitCode = QGuiApplication::exec();
+    my_dock::wallpaperhost::stopBackdropWindowProbe();
     // 兜底：正常情况下 exitRequested 里已经关过来源，shutdown() 是幂等的
     session.shutdown();
     return exitCode;
