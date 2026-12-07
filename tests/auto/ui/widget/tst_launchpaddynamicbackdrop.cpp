@@ -83,6 +83,18 @@ public:
         return true;
     }
 
+    /// @copydoc BackdropPlayer::setTextureHandlesCallback
+    void setTextureHandlesCallback(TextureHandlesCallback callback) override
+    {
+        Q_UNUSED(callback)
+    }
+
+    /// @copydoc BackdropPlayer::setFrameTextureCallback
+    void setFrameTextureCallback(FrameTextureCallback callback) override
+    {
+        Q_UNUSED(callback)
+    }
+
     /// @copydoc BackdropPlayer::updateSpec
     void updateSpec(const my_dock::wallpaper::PlaybackSpec& spec) override
     {

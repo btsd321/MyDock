@@ -152,6 +152,24 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
                                                       << "remote first frame, backend" << backend
                                                       << "animated" << animated;
                                               });
+    QObject::connect(m_link, &WallpaperHostLink::textureHandles, m_link,
+                     [this](QSize frameSize, const QStringList& handles, qint32 generation)
+                     {
+                         const TextureHandlesCallback callback = m_textureHandlesCallback;
+                         if (callback)
+                         {
+                             callback(frameSize, handles, generation);
+                         }
+                     });
+    QObject::connect(m_link, &WallpaperHostLink::frameTexture, m_link,
+                     [this](qint32 index, qint32 generation)
+                     {
+                         const FrameTextureCallback callback = m_frameTextureCallback;
+                         if (callback)
+                         {
+                             callback(index, generation);
+                         }
+                     });
     m_frameReadyConnection = QObject::connect(m_link, &WallpaperHostLink::frameReady, m_link,
                                               [this](quint64)
                                               {
@@ -254,6 +272,16 @@ void RemoteBackdropPlayer::updateSpec(const PlaybackSpec& spec)
 void RemoteBackdropPlayer::setFrameReadyCallback(FrameReadyCallback callback)
 {
     m_frameReadyCallback = std::move(callback);
+}
+
+void RemoteBackdropPlayer::setTextureHandlesCallback(TextureHandlesCallback callback)
+{
+    m_textureHandlesCallback = std::move(callback);
+}
+
+void RemoteBackdropPlayer::setFrameTextureCallback(FrameTextureCallback callback)
+{
+    m_frameTextureCallback = std::move(callback);
 }
 
 void RemoteBackdropPlayer::pause()

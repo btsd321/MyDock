@@ -96,6 +96,12 @@ public:
      */
     void setFrameReadyCallback(FrameReadyCallback callback) override;
 
+    /// @brief 静态图不走共享纹理：空实现。
+    void setTextureHandlesCallback(TextureHandlesCallback callback) override;
+
+    /// @brief 静态图不走共享纹理：空实现。
+    void setFrameTextureCallback(FrameTextureCallback callback) override;
+
 private:
     /**
      * @brief 按帧尺寸排一次解码。
