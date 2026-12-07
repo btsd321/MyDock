@@ -110,6 +110,22 @@ void BackdropPresenter::setCallbacks(Callbacks callbacks)
     m_callbacks = std::move(callbacks);
 }
 
+bool BackdropPresenter::attachCompositor(void* hwnd)
+{
+    return m_compositor.attach(hwnd);
+}
+
+bool BackdropPresenter::isCompositorReady() const
+{
+    return m_compositor.isReady();
+}
+
+void BackdropPresenter::setBackdropOpacity(qreal opacity)
+{
+    m_compositorOpacity = opacity;
+    m_compositor.setOpacity(opacity);
+}
+
 void BackdropPresenter::setPlayerFactory(PlayerFactory factory)
 {
     m_playerFactory = std::move(factory);
@@ -285,6 +301,28 @@ void BackdropPresenter::attachFrameReadyCallback()
     {
         return;
     }
+    // 窗口呈现方式：句柄到了就打开共享纹理，每帧把下标交给合成器
+    m_player->setTextureHandlesCallback(
+        [this](QSize frameSize, const QStringList& handles, qint32 generation)
+        {
+            m_compositorGeneration = generation;
+            if (!m_compositor.setHandles(frameSize, handles))
+            {
+                qCWarning(lcBackdrop) << "shared texture handles rejected, staying on pixels";
+                return;
+            }
+            m_compositor.setOpacity(m_compositorOpacity);
+        });
+    m_player->setFrameTextureCallback(
+        [this](qint32 index, qint32 generation)
+        {
+            if (generation != m_compositorGeneration)
+            {
+                // 环重建过：旧句柄已失效，等新的 textureHandles 事件
+                return;
+            }
+            m_compositor.setFrame(index);
+        });
     m_player->setFrameReadyCallback(
         [this]()
         {

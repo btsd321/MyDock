@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "ui/launchpad/BackdropCompositor.hpp"
 #include "ui/launchpad/CompositionTicker.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
@@ -69,6 +70,20 @@ public:
      * @param callbacks 回调集合。
      */
     void setCallbacks(Callbacks callbacks);
+
+    /**
+     * @brief 把合成器绑到启动台窗口（窗口呈现方式下才需要）。
+     * @param hwnd 启动台窗口句柄。
+     * @return 合成器可用返回 true。
+     * @note 失败时调用方应回退到像素路径。
+     */
+    bool attachCompositor(void* hwnd);
+
+    /// @brief 合成器是否已可用（句柄已交付且交换链建好）。
+    bool isCompositorReady() const;
+
+    /// @brief 设置背景整体不透明度（窗口呈现方式映射到 visual alpha）。
+    void setBackdropOpacity(qreal opacity);
 
     /**
      * @brief 设置播放器创建函数。
@@ -163,6 +178,9 @@ private:
     QColor m_solidBackdrop;                 ///< 纯色背景
     PlayerFactory m_playerFactory;          ///< 播放器创建函数（可空）
     wallpaper::BackdropPlayerPtr m_player;  ///< 动态播放器
+    BackdropCompositor m_compositor;        ///< 窗口呈现方式下的背景合成器
+    qint32 m_compositorGeneration{-1};      ///< 当前句柄对应的环代号
+    qreal m_compositorOpacity{1.0};         ///< 背景整体不透明度
     QString m_playerKey;                    ///< 当前播放器对应来源的身份键
     QString m_failedDynamicKey;             ///< 播放失败过的来源键
     QImage m_backdropFrame;                 ///< 最近一帧动态画面
