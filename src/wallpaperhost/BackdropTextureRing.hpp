@@ -92,6 +92,15 @@ public:
     qint32 currentIndex() const;
 
     /**
+     * @brief 把全部环句柄复制进目标进程。
+     * @param targetProcess 目标进程句柄（需 `PROCESS_DUP_HANDLE`）。
+     * @return 在目标进程里有效的句柄列表；失败返回空。
+     * @note `CreateSharedHandle` 产出的是**本进程**句柄，必须经 `DuplicateHandle` 复制后才能给
+     *       对端 `OpenSharedResource1` 使用。
+     */
+    std::vector<void*> duplicateHandlesInto(void* targetProcess) const;
+
+    /**
      * @brief 某张环纹理的共享 NT 句柄（供对端 `OpenSharedResource1`）。
      * @param index 下标。
      * @return 句柄；下标越界或未创建返回 nullptr。

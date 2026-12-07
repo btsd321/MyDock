@@ -248,6 +248,31 @@ qint32 BackdropTextureRing::currentIndex() const
     return m_impl->index;
 }
 
+std::vector<void*> BackdropTextureRing::duplicateHandlesInto(void* targetProcess) const
+{
+    std::vector<void*> duplicated;
+    if (targetProcess == nullptr || m_impl->handles.empty())
+    {
+        return duplicated;
+    }
+    for (HANDLE handle : m_impl->handles)
+    {
+        HANDLE copy = nullptr;
+        if (DuplicateHandle(GetCurrentProcess(), handle, static_cast<HANDLE>(targetProcess), &copy,
+                            0, FALSE, DUPLICATE_SAME_ACCESS) == 0)
+        {
+            qCWarning(lcRing) << "DuplicateHandle failed" << GetLastError();
+            for (void* done : duplicated)
+            {
+                CloseHandle(static_cast<HANDLE>(done));
+            }
+            return {};
+        }
+        duplicated.push_back(copy);
+    }
+    return duplicated;
+}
+
 void* BackdropTextureRing::sharedHandle(qint32 index) const
 {
     if (index < 0 || index >= static_cast<qint32>(m_impl->handles.size()))
