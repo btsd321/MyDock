@@ -890,7 +890,16 @@ bool VideoDecoder::advance(QString* error)
 
 ID3D11Device* VideoDecoder::hardwareDevice() const
 {
-    if (!m_impl || !m_impl->hardwareDevice)
+    if (!m_impl)
+    {
+        return nullptr;
+    }
+    // 优先用缩放器里那份：它在成功处理过硬解帧后必然有效，且做过类型/`hwctx` 校验
+    if (ID3D11Device* scaled = m_impl->gpuScaler.device(); scaled != nullptr)
+    {
+        return scaled;
+    }
+    if (!m_impl->hardwareDevice)
     {
         return nullptr;
     }

@@ -616,6 +616,11 @@ ScalerStatus D3d11FrameScaler::convert(const ScaleRequest& request, ScaleResult*
     return m_impl->convertFrame(request, result);
 }
 
+ID3D11Device* D3d11FrameScaler::device() const
+{
+    return m_impl != nullptr ? m_impl->device.Get() : nullptr;
+}
+
 void D3d11FrameScaler::reset()
 {
     m_impl->releaseProcessor();
