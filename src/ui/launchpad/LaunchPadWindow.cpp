@@ -468,6 +468,8 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
 
     if (windowPresentationEnabled())
     {
+        // 让宿主的 spec 带上 Window 呈现方式，否则帧仍会写进共享内存
+        m_backdropPresenter.setPreferWindowPresentation(true);
         // WS_EX_NOREDIRECTIONBITMAP：让 DComp visual 与 Qt 绘制内容共存（visual 在下）
         const HWND backdropHwnd = reinterpret_cast<HWND>(winId());
         const LONG_PTR exStyle = GetWindowLongPtrW(backdropHwnd, GWL_EXSTYLE);

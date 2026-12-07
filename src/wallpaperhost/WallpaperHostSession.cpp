@@ -354,17 +354,12 @@ void WallpaperHostSession::onTextureRingReady(QSize frameSize, qint32 generation
         qCWarning(lcWallpaperSession) << "OpenProcess(PROCESS_DUP_HANDLE) failed";
         return;
     }
+    // 环内部有互斥锁，可以在本线程直接取句柄副本：不要跨线程阻塞调用出帧线程
     QStringList encoded;
-    QMetaObject::invokeMethod(
-        m_producer,
-        [producer = m_producer, parent, &encoded]()
-        {
-            for (void* handle : producer->textureHandles(parent))
-            {
-                encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
-            }
-        },
-        Qt::BlockingQueuedConnection);
+    for (void* handle : m_producer->textureHandles(parent))
+    {
+        encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
+    }
     CloseHandle(parent);
     if (encoded.isEmpty())
     {

@@ -90,6 +90,12 @@ public:
      * @param factory 创建函数；为空表示不支持动态背景，只回退静态壁纸。
      * @note 设置后清空失败键：允许重新尝试之前失败过的来源。
      */
+    /**
+     * @brief 指定是否用「窗口内 GPU 合成」交付视频帧。
+     * @param prefer true 表示下发给宿主的 spec 用 `Window` 呈现方式。
+     */
+    void setPreferWindowPresentation(bool prefer);
+
     void setPlayerFactory(PlayerFactory factory);
 
     /**
@@ -173,22 +179,23 @@ private:
     /// @brief 取当前设置副本。
     launcher::LaunchPadSettings currentSettings() const;
 
-    Callbacks m_callbacks;                  ///< 窗口上下文
-    LaunchPadBackdrop m_backdrop;           ///< 静态背景位图与缓存键
-    QColor m_solidBackdrop;                 ///< 纯色背景
-    PlayerFactory m_playerFactory;          ///< 播放器创建函数（可空）
-    wallpaper::BackdropPlayerPtr m_player;  ///< 动态播放器
-    BackdropCompositor m_compositor;        ///< 窗口呈现方式下的背景合成器
-    qint32 m_compositorGeneration{-1};      ///< 当前句柄对应的环代号
-    qreal m_compositorOpacity{1.0};         ///< 背景整体不透明度
-    QString m_playerKey;                    ///< 当前播放器对应来源的身份键
-    QString m_failedDynamicKey;             ///< 播放失败过的来源键
-    QImage m_backdropFrame;                 ///< 最近一帧动态画面
-    QTimer m_framePollTimer;                ///< 兜底轮询（事件丢失时补取）
-    CompositionTicker m_compositionTicker;  ///< 桌面合成节拍（vsync 对齐）
-    qint32 m_refreshPeriods{0};             ///< 每帧占几个刷新周期（0 = 不按 vsync 走）
-    bool m_frameTakePending{false};         ///< 是否已排入一次队列化的取帧
-    wallpaper::BackdropProbes m_probes;     ///< 壁纸探测函数
+    Callbacks m_callbacks;                   ///< 窗口上下文
+    LaunchPadBackdrop m_backdrop;            ///< 静态背景位图与缓存键
+    QColor m_solidBackdrop;                  ///< 纯色背景
+    PlayerFactory m_playerFactory;           ///< 播放器创建函数（可空）
+    wallpaper::BackdropPlayerPtr m_player;   ///< 动态播放器
+    BackdropCompositor m_compositor;         ///< 窗口呈现方式下的背景合成器
+    bool m_preferWindowPresentation{false};  ///< 是否要求宿主按共享纹理环交付
+    qint32 m_compositorGeneration{-1};       ///< 当前句柄对应的环代号
+    qreal m_compositorOpacity{1.0};          ///< 背景整体不透明度
+    QString m_playerKey;                     ///< 当前播放器对应来源的身份键
+    QString m_failedDynamicKey;              ///< 播放失败过的来源键
+    QImage m_backdropFrame;                  ///< 最近一帧动态画面
+    QTimer m_framePollTimer;                 ///< 兜底轮询（事件丢失时补取）
+    CompositionTicker m_compositionTicker;   ///< 桌面合成节拍（vsync 对齐）
+    qint32 m_refreshPeriods{0};              ///< 每帧占几个刷新周期（0 = 不按 vsync 走）
+    bool m_frameTakePending{false};          ///< 是否已排入一次队列化的取帧
+    wallpaper::BackdropProbes m_probes;      ///< 壁纸探测函数
     qint32 m_maxFps{wallpaper::kDefaultBackdropMaxFps};  ///< 帧率上限
     qint32 m_reloadCount{0};                             ///< 位图重新生成次数（测试读）
 };

@@ -482,6 +482,12 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         return false;
     }
     const qint32 ringGenerationBefore = m_ring.generation();
+    static bool loggedCreate = false;
+    if (!loggedCreate)
+    {
+        loggedCreate = true;
+        qCInfo(lcFrameProducer) << "produceToWindow: creating ring for" << m_frameSize;
+    }
     if (!m_ring.create(device, m_frameSize, 3))
     {
         static qint32 ringFailures = 0;
@@ -491,7 +497,15 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         }
         return false;
     }
-    if (!advanceToNextFrame(force, error))
+    const bool advanced = advanceToNextFrame(force, error);
+    static qint32 advanceTicks = 0;
+    if (++advanceTicks <= 3)
+    {
+        qCInfo(lcFrameProducer) << "produceToWindow: advance" << advanced << "ring generation"
+                                << m_ring.generation() << "error"
+                                << (error != nullptr ? *error : QString());
+    }
+    if (!advanced)
     {
         // 本拍还没到下一帧的显示时间：不算失败，也不写环
         return error != nullptr && error->isEmpty();

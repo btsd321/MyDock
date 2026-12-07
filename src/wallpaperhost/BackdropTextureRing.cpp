@@ -19,6 +19,8 @@
 #include <dxgi1_2.h>
 // clang-format on
 
+#include <mutex>
+
 #include <wrl/client.h>
 
 namespace my_dock::wallpaperhost
@@ -37,6 +39,7 @@ struct BackdropTextureRing::Impl
     QSize size;                                                     ///< 帧尺寸
     qint32 index{-1};                                               ///< 最近写入的下标
     qint32 generation{0};                                           ///< 环代号（重建递增）
+    mutable std::mutex mutex;                                       ///< 保护上面全部字段
 
     /// @brief 释放纹理与句柄。
     void release()
@@ -96,6 +99,7 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
 
     for (qint32 i = 0; i < count; ++i)
     {
+        qCInfo(lcRing) << "slot" << i << "creating texture";
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
         if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)))
         {
@@ -117,6 +121,7 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
             m_impl->release();
             return false;
         }
+        qCInfo(lcRing) << "slot" << i << "shared handle ok, releasing initial mutex ownership";
         // 创建后的 keyed mutex 由本进程持有（key 0）：不主动归还，对端永远拿不到锁
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
         if (SUCCEEDED(texture.As(&mutex)))
@@ -137,11 +142,13 @@ bool BackdropTextureRing::create(ID3D11Device* device, const QSize& size, qint32
 
 qint32 BackdropTextureRing::generation() const
 {
+    const std::lock_guard<std::mutex> lock(m_impl->mutex);
     return m_impl->generation;
 }
 
 QSize BackdropTextureRing::frameSize() const
 {
+    const std::lock_guard<std::mutex> lock(m_impl->mutex);
     return m_impl->size;
 }
 
@@ -259,11 +266,21 @@ qint32 BackdropTextureRing::currentIndex() const
 std::vector<void*> BackdropTextureRing::duplicateHandlesInto(void* targetProcess) const
 {
     std::vector<void*> duplicated;
-    if (targetProcess == nullptr || m_impl->handles.empty())
+    if (targetProcess == nullptr)
     {
         return duplicated;
     }
-    for (HANDLE handle : m_impl->handles)
+    // 出帧线程可能正在重建环：先复制一份句柄快照，再在锁外做 DuplicateHandle
+    std::vector<HANDLE> snapshot;
+    {
+        const std::lock_guard<std::mutex> lock(m_impl->mutex);
+        snapshot = m_impl->handles;
+    }
+    if (snapshot.empty())
+    {
+        return duplicated;
+    }
+    for (HANDLE handle : snapshot)
     {
         HANDLE copy = nullptr;
         if (DuplicateHandle(GetCurrentProcess(), handle, static_cast<HANDLE>(targetProcess), &copy,

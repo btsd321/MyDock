@@ -110,6 +110,11 @@ void BackdropPresenter::setCallbacks(Callbacks callbacks)
     m_callbacks = std::move(callbacks);
 }
 
+void BackdropPresenter::setPreferWindowPresentation(bool prefer)
+{
+    m_preferWindowPresentation = prefer;
+}
+
 bool BackdropPresenter::attachCompositor(void* hwnd)
 {
     return m_compositor.attach(hwnd);
@@ -417,6 +422,9 @@ wallpaper::PlaybackSpec BackdropPresenter::playbackSpec(qint32 blur) const
     spec.devicePixelRatio =
         m_callbacks.devicePixelRatio != nullptr ? m_callbacks.devicePixelRatio() : 1.0;
     spec.blur = blur;
+    // 视频由启动台窗口内的 DComp visual 显示：宿主改按共享纹理环交付，不再走共享内存像素
+    spec.presentMode = m_preferWindowPresentation ? wallpaper::BackdropPresentMode::Window
+                                                  : wallpaper::BackdropPresentMode::Pixels;
     // 帧率取「刷新率的整数分之一」：30fps 在 120Hz 上应当是每 4 个刷新周期一帧，
     // 否则屏幕上的帧时长会在 N / N+1 个周期之间来回跳（肉眼可见的微微一顿）
     const qreal refreshHz = m_callbacks.refreshHz != nullptr ? m_callbacks.refreshHz() : 0.0;
