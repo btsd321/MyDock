@@ -102,7 +102,6 @@ inline QStringList wallpaperDockToHostMethodNames()
             wallpaperMethodName(WallpaperMethod::Pause),
             wallpaperMethodName(WallpaperMethod::Resume),
             wallpaperMethodName(WallpaperMethod::Close),
-            wallpaperMethodName(WallpaperMethod::TextureHandles),
             wallpaperPingMethod(),
             wallpaperShutdownMethod()};
 }
@@ -115,6 +114,7 @@ inline QStringList wallpaperHostEventNames()
 {
     return {wallpaperMethodName(WallpaperMethod::FirstFrame),
             wallpaperMethodName(WallpaperMethod::FrameReady),
+            wallpaperMethodName(WallpaperMethod::TextureHandles),
             wallpaperMethodName(WallpaperMethod::FrameTexture),
             wallpaperMethodName(WallpaperMethod::Error)};
 }

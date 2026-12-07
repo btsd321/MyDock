@@ -130,6 +130,8 @@ WallpaperHostSession::WallpaperHostSession(const QString& cacheDir, QObject* par
                 wallpaper::wallpaperFrameTexturePayload(index, generation));
         },
         Qt::QueuedConnection);
+    connect(m_producer, &FrameProducer::textureRingReady, this,
+            &WallpaperHostSession::onTextureRingReady, Qt::QueuedConnection);
     connect(m_producer, &FrameProducer::failed, this, &WallpaperHostSession::onProducerFailed,
             Qt::QueuedConnection);
     m_thread.start();
@@ -180,8 +182,6 @@ ipc::Reply WallpaperHostSession::handleRequest(const QString& method, const QJso
     {
         case wallpaper::WallpaperMethod::Open:
             return handleOpen(params);
-        case wallpaper::WallpaperMethod::TextureHandles:
-            return handleTextureHandles();
         case wallpaper::WallpaperMethod::UpdateSpec:
             return handleUpdateSpec(params);
         case wallpaper::WallpaperMethod::Pause:
@@ -335,38 +335,45 @@ void WallpaperHostSession::onProducerFirstFrame(bool animated, const QString& ba
                             params);
 }
 
-ipc::Reply WallpaperHostSession::handleTextureHandles()
+void WallpaperHostSession::onTextureRingReady(QSize frameSize, qint32 generation)
 {
     if (m_connection == nullptr)
     {
-        return failure(ipc::errorNotReady(), QStringLiteral("还没有连接"));
+        return;
     }
     // 句柄必须复制进 dock 进程：CreateSharedHandle 的原值只在本进程有效
-    // 连接层能取出本进程的父进程 id（dock），句柄必须复制到它里面
     const qint64 parentPid = ipc::parentProcessId();
     if (parentPid <= 0)
     {
-        return failure(ipc::errorInternal(), QStringLiteral("拿不到 dock 进程 id"));
+        qCWarning(lcWallpaperSession) << "texture ring ready but parent pid unknown";
+        return;
     }
     const HANDLE parent = OpenProcess(PROCESS_DUP_HANDLE, FALSE, static_cast<DWORD>(parentPid));
     if (parent == nullptr)
     {
-        return failure(ipc::errorInternal(), QStringLiteral("打开 dock 进程失败"));
-    }
-    const std::vector<void*> handles = m_producer->textureHandles(parent);
-    CloseHandle(parent);
-    if (handles.empty())
-    {
-        return failure(ipc::errorInternal(), QStringLiteral("共享纹理环尚未就绪"));
+        qCWarning(lcWallpaperSession) << "OpenProcess(PROCESS_DUP_HANDLE) failed";
+        return;
     }
     QStringList encoded;
-    encoded.reserve(static_cast<qsizetype>(handles.size()));
-    for (void* handle : handles)
+    QMetaObject::invokeMethod(
+        m_producer,
+        [producer = m_producer, parent, &encoded]()
+        {
+            for (void* handle : producer->textureHandles(parent))
+            {
+                encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
+            }
+        },
+        Qt::BlockingQueuedConnection);
+    CloseHandle(parent);
+    if (encoded.isEmpty())
     {
-        encoded.append(QString::number(reinterpret_cast<quintptr>(handle)));
+        return;
     }
-    return success(
-        wallpaper::wallpaperTextureHandlesPayload(m_producer->textureFrameSize(), encoded));
+    QJsonObject params = wallpaper::wallpaperTextureHandlesPayload(frameSize, encoded);
+    params.insert(wallpaper::kParamTextureGeneration, generation);
+    m_connection->sendEvent(
+        wallpaper::wallpaperMethodName(wallpaper::WallpaperMethod::TextureHandles), params);
 }
 
 void WallpaperHostSession::onProducerFramePublished(quint64 sequence)

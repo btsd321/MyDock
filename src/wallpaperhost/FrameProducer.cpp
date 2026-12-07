@@ -481,6 +481,7 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         // 软解路径没有可共用的设备：回退像素路径
         return false;
     }
+    const qint32 ringGenerationBefore = m_ring.generation();
     if (!m_ring.create(device, m_frameSize, 3))
     {
         static qint32 ringFailures = 0;
@@ -494,6 +495,11 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     {
         // 本拍还没到下一帧的显示时间：不算失败，也不写环
         return error != nullptr && error->isEmpty();
+    }
+    if (m_ring.generation() != ringGenerationBefore)
+    {
+        // 环刚建好或刚重建：把新尺寸与新代号告诉 dock（句柄由会话另行复制发送）
+        emit textureRingReady(m_ring.frameSize(), m_ring.generation());
     }
     // 写进共享纹理环：先按 keyed mutex 拿到可写的那张，写完再释放并推进可读下标
     qint32 slot = -1;
