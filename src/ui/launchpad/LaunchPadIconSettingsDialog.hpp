@@ -28,11 +28,9 @@
 
 #include "launcher/LaunchPadItem.hpp"
 #include "render/Skin.hpp"
-#include "ui/common/WindowDragMover.hpp"
 
 class QLabel;
 class QLineEdit;
-class QMouseEvent;
 class QPushButton;
 class QShowEvent;
 
@@ -84,20 +82,17 @@ protected:
      * @brief 按下左键时记录拖动偏移。
      * @param event 鼠标事件。
      */
-    void mousePressEvent(QMouseEvent* event) override;
 
     /**
      * @brief 按住左键移动时整体平移窗口。
      * @param event 鼠标事件。
      */
-    void mouseMoveEvent(QMouseEvent* event) override;
 
     /**
      * @brief 松开左键时结束拖动。
      * @param event 鼠标事件。
      * @note 不实现它会让拖动标志一直为真，之后任何移动都会拖动窗口。
      */
-    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     /**
@@ -151,6 +146,5 @@ private:
     QLineEdit* m_path{nullptr};      ///< 可编辑的目标路径
     QLabel* m_hint{nullptr};         ///< 校验失败时的红色提示行
     QPushButton* m_save{nullptr};    ///< 「保存」，目标非法时禁用
-    WindowDragMover m_dragMover;     ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui
