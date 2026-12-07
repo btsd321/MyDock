@@ -53,6 +53,7 @@ set(_qwindows_sources
     qwindowsdrag.cpp
     qwindowstabletsupport.cpp
     qwindowssystemtrayicon.cpp
+    qwindowsdcomp.cpp
     qwindowssessionmanager.cpp
     qwindowsglcontext.cpp
 )
