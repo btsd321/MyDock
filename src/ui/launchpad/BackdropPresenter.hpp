@@ -79,6 +79,9 @@ public:
      */
     void setFrameLayer(BackdropFrameLayer* layer);
 
+    /// @brief 窗口内 GPU 背景层当前是否已有可采样的视频纹理。
+    bool windowLayerHasVideo() const;
+
     /**
      * @brief 把合成器绑到启动台窗口（窗口呈现方式下才需要）。
      * @param hwnd 启动台窗口句柄。

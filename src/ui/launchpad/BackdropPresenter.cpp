@@ -122,6 +122,11 @@ void BackdropPresenter::setFrameLayer(BackdropFrameLayer* layer)
     m_frameLayer = layer;
 }
 
+bool BackdropPresenter::windowLayerHasVideo() const
+{
+    return m_frameLayer != nullptr && m_frameLayer->hasVideoTexture();
+}
+
 bool BackdropPresenter::attachCompositor(void* hwnd)
 {
     return m_compositor.attach(hwnd);
@@ -309,6 +314,11 @@ void BackdropPresenter::stopDynamicBackdrop()
     if (m_frameLayer != nullptr)
     {
         m_frameLayer->clearSharedTextures();
+        // GPU 层不再有画面，绘制层要重新铺满整窗（静态壁纸 / 兜底渐变）
+        if (m_callbacks.repaint)
+        {
+            m_callbacks.repaint();
+        }
     }
 }
 
@@ -350,6 +360,12 @@ void BackdropPresenter::attachFrameReadyCallback()
                 if (!m_frameLayer->setSharedTextures(frameSize, handles, generation))
                 {
                     qCWarning(lcBackdrop) << "frame layer rejected shared textures";
+                }
+                // 纹理环建好前窗口画的是自己的背景（静态壁纸 / 兜底渐变），
+                // 现在要改由 GPU 层显示：请求一次重绘让绘制层不再铺满整窗
+                if (m_callbacks.repaint)
+                {
+                    m_callbacks.repaint();
                 }
                 return;
             }

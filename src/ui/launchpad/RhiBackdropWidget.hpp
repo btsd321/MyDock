@@ -54,6 +54,9 @@ public:
     void presentFrame(qint32 index, qint32 generation) override;
     void clearSharedTextures() override;
 
+    /// @copydoc BackdropFrameLayer::hasVideoTexture
+    bool hasVideoTexture() const override;
+
 protected:
     void initialize(QRhiCommandBuffer* cb) override;
     void render(QRhiCommandBuffer* cb) override;

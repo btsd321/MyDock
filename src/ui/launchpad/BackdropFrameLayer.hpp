@@ -45,5 +45,12 @@ public:
 
     /// @brief 丢弃现有纹理（停止播放或更换来源时调用）。
     virtual void clearSharedTextures() = 0;
+
+    /**
+     * @brief 当前是否已有可采样的视频纹理。
+     * @return 有纹理返回 true。
+     * @note 没有纹理时启动台仍要自己画背景（静态壁纸 / 纯色 / 兜底渐变）。
+     */
+    virtual bool hasVideoTexture() const = 0;
 };
 }  // namespace my_dock::ui

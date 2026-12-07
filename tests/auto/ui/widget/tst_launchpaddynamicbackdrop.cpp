@@ -334,6 +334,12 @@ public:
         ++m_state->clearCalls;
     }
 
+    /// @copydoc BackdropFrameLayer::hasVideoTexture
+    bool hasVideoTexture() const override
+    {
+        return m_state->handleCalls > 0 && m_state->clearCalls == 0;
+    }
+
 private:
     FakeFrameLayerState* m_state{nullptr};  ///< 共享状态（不持有）
 };

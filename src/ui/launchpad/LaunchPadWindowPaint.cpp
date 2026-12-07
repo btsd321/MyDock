@@ -75,7 +75,11 @@ void LaunchPadWindow::paintContent(QPainter& painter)
     // 窗口呈现方式（视频由窗口内的 DComp visual 显示）同样不能画背景像素，否则会盖住 visual
     static const bool forcedTransparent =
         qEnvironmentVariableIntValue("MYDOCK_BACKDROP_TRANSPARENT") == 1;
-    const bool transparentBackdrop = forcedTransparent || usesWindowPresentation();
+    // 只有「窗口内 GPU 层确实有视频纹理」时才不画背景像素：静态壁纸、纯色与系统壁纸
+    // 仍由这里绘制（视频还没到、或播放失败时也一样），因此不会出现只有底色的空屏
+    const bool hasVideoLayer =
+        usesWindowPresentation() && m_backdropPresenter.windowLayerHasVideo();
+    const bool transparentBackdrop = forcedTransparent || hasVideoLayer;
     const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
     const bool hasStaticBackdrop =
         !transparentBackdrop && !m_backdropPresenter.staticBackdrop().isNull();
@@ -125,6 +129,20 @@ void LaunchPadWindow::paintContent(QPainter& painter)
         gradient.setColorAt(0.0, m_skin.colors.wallpaperFallbackTop);
         gradient.setColorAt(1.0, m_skin.colors.wallpaperFallbackBottom);
         painter.fillRect(rect(), gradient);
+    }
+    else if (hasVideoLayer)
+    {
+        // 视频由窗口内 GPU 层画，窗口自己不能盖住它；背景不透明度在这里映射成
+        // 盖在画面上的一层黑色调遮罩：100 = 不压暗，0 = 全黑（图标仍按原色绘制）
+        const qint32 opacity =
+            qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
+                           launcher::kMaxBackgroundOpacity);
+        if (opacity < launcher::kMaxBackgroundOpacity)
+        {
+            const qreal darkening =
+                1.0 - static_cast<qreal>(opacity) / launcher::kMaxBackgroundOpacity;
+            painter.fillRect(rect(), QColor(0, 0, 0, qRound(darkening * 255.0)));
+        }
     }
 
     // 绘制范围单独裁剪：滚动时上下溢出的格子不能画到范围之外。

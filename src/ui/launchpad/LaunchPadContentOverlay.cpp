@@ -2,8 +2,8 @@
  * @file   LaunchPadContentOverlay.cpp
  * @brief  LaunchPadContentOverlay 的实现：把绘制转给启动台窗口。
  */
-#include <QPainter>
 #include <QPaintEvent>
+#include <QPainter>
 
 #include "ui/launchpad/LaunchPadContentOverlay.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"

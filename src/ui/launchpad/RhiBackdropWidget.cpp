@@ -253,6 +253,11 @@ void RhiBackdropWidget::clearSharedTextures()
     update();
 }
 
+bool RhiBackdropWidget::hasVideoTexture() const
+{
+    return !m_impl->ring.empty();
+}
+
 void RhiBackdropWidget::initialize(QRhiCommandBuffer* cb)
 {
     ensurePipeline(cb);
