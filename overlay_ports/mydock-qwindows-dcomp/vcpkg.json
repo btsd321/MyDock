@@ -1,0 +1,16 @@
+{
+  "name": "mydock-qwindows-dcomp",
+  "version-string": "6.11.2",
+  "port-version": 1,
+  "description": "Fork of the Qt 6 Windows QPA plugin (windowsdcomp) used by my_dock to host DirectComposition-backed transparency.",
+  "homepage": "https://github.com/btsd321/qtbase/tree/my_dock",
+  "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+  "supports": "windows",
+  "dependencies": [
+    "qtbase",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}

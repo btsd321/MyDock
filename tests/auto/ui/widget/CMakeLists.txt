@@ -212,6 +212,8 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -244,6 +246,9 @@ mydock_add_test(
             Qt6::Concurrent
             Qt6::Widgets
             comctl32
+            dcomp
+            d3d11
+            dxgi
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
         INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
@@ -305,6 +310,8 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -325,6 +332,9 @@ mydock_add_test(
             Qt6::Concurrent
             Qt6::Widgets
             comctl32
+            dcomp
+            d3d11
+            dxgi
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
         INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
@@ -344,6 +354,8 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -362,6 +374,9 @@ mydock_add_test(
             Qt6::Concurrent
             Qt6::Widgets
             comctl32
+            dcomp
+            d3d11
+            dxgi
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
@@ -409,6 +424,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp
     LIBS    my_dock_ui
             dwmapi
+            dcomp
+            d3d11
+            dxgi
             Qt6::Widgets
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
@@ -424,3 +442,14 @@ mydock_add_test(
     LABELS  widget
     TESTLIB OFF
 )
+# LaunchPadWindow 的「绑定 DComp 背景层」路径会调用 platformWindowResource：测试目标也重编
+# LaunchPadWindow.cpp，所以必须一起编 PlatformNativeBridge.cpp（只需要 QPA 私有头，不涉及 D3D）
+foreach (_launchpad_target IN ITEMS tst_launchpadwindow tst_launchpaddynamicbackdrop
+        tst_launchpadcontroller)
+    target_sources(${_launchpad_target} PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/ui/launchpad/PlatformNativeBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadContentOverlay.cpp)
+    get_filename_component(_mydock_qt_prefix "${Qt6Gui_DIR}/../.." ABSOLUTE)
+    target_include_directories(${_launchpad_target} PRIVATE
+        "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
+endforeach()

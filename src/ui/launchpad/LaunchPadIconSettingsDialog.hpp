@@ -16,7 +16,7 @@
  *   保存时通过 `itemAccepted()` 把副本交回调用方，由调用方决定怎么落盘，本类不写配置。
  * - 预览走「自定义图标 → 目标里第 iconIndex 个系统图标 → shell 默认图标 → 内置兜底图标」的
  *   固定回退链，任一步解不出像素就继续往下走，全部失败时画占位方块，不会崩。
- * - 窗口没有系统标题栏，标题行与空白处可拖动；按钮等控件自己消费鼠标事件，不会误触发拖动。
+ * - 窗口没有系统标题栏；位置由启动台（父窗口）决定、由 Qt 居中，不提供拖动，用户不能移动它。
  * - 用例需要 `MYDOCK_GUI_TESTS=1`：对话框要真实创建窗口。
  */
 
@@ -28,11 +28,9 @@
 
 #include "launcher/LaunchPadItem.hpp"
 #include "render/Skin.hpp"
-#include "ui/common/WindowDragMover.hpp"
 
 class QLabel;
 class QLineEdit;
-class QMouseEvent;
 class QPushButton;
 class QShowEvent;
 
@@ -79,25 +77,6 @@ protected:
      * @param event 显示事件。
      */
     void showEvent(QShowEvent* event) override;
-
-    /**
-     * @brief 按下左键时记录拖动偏移。
-     * @param event 鼠标事件。
-     */
-    void mousePressEvent(QMouseEvent* event) override;
-
-    /**
-     * @brief 按住左键移动时整体平移窗口。
-     * @param event 鼠标事件。
-     */
-    void mouseMoveEvent(QMouseEvent* event) override;
-
-    /**
-     * @brief 松开左键时结束拖动。
-     * @param event 鼠标事件。
-     * @note 不实现它会让拖动标志一直为真，之后任何移动都会拖动窗口。
-     */
-    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     /**
@@ -151,6 +130,5 @@ private:
     QLineEdit* m_path{nullptr};      ///< 可编辑的目标路径
     QLabel* m_hint{nullptr};         ///< 校验失败时的红色提示行
     QPushButton* m_save{nullptr};    ///< 「保存」，目标非法时禁用
-    WindowDragMover m_dragMover;     ///< 无边框窗口拖动（ui/common/WindowDragMover）
 };
 }  // namespace my_dock::ui

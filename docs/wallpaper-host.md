@@ -88,6 +88,22 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   重新对齐，不连发补拍。
 - 每次发布成功都会向 dock 发 `wallpaper.frameReady`（见 §3 事件表）：dock 收到就取帧，
   不按固定周期轮询共享内存。
+- 发布间隔优先取**显示器刷新率的整数分之一**：`spec.displayRefreshHz` 由 dock 填（`QScreen`
+  查询），帧率由 `wallpaper::BackdropFrameRate` 选成「不超过上限、且能整除刷新率」的值
+  （120Hz→30、60Hz→30、144Hz→24…）。`PublishPacer` 因此按 33333µs（4 个刷新周期）而不是
+  33ms 排拍 —— 按标称毫秒整数排会让每帧在 vsync 网格上以约 0.8ms/帧的速度漂移。
+- **呈现方式**由 `spec.presentMode` 选择：`pixels`（默认）把帧回读到共享内存交给 dock 绘制；
+  `window` 由辅助进程把帧写进共享纹理环，dock 用 DirectComposition 在启动台窗口内合成，
+  不回读、也不上传整屏位图。字段可缺省，未知字符串按 `pixels` 处理，类型不符算协议错误。
+- 环里的纹理尺寸是**降采样后的帧尺寸**（`backdropFrameSize()`），交换链用
+  `DXGI_SCALING_STRETCH` 拉伸到窗口，因此 GPU 只处理小纹理，模糊观感与「降采样出帧 +
+  GUI 平滑放大」等价。呈现节拍由 dock 侧的 `CompositionTicker` 按目标帧率驱动。
+- **铺满窗口**的裁切由 `wallpaper::coverSourceRect()` 计算（等比覆盖 + 居中裁切）：`window`
+  模式下它的结果直接作为视频处理器 `VideoProcessorBlt` 的源矩形，目标矩形是整个窗口。
+- **呈现**由 dock 侧 `ui/launchpad/CompositionTicker` 驱动：独立线程阻塞 `DwmFlush()`，
+  每 N 次真实合成（N = 刷新率/帧率）通知 GUI 线程重绘一次，`frameReady` 只更新「最新帧」；
+  这样每个画面都能拿到完整的 N 个刷新周期上屏。拿不到合成节拍（远程会话、合成被禁用）时
+  自动退回「收到新帧就重绘 + 250ms 兜底轮询」。
 - **视频**：`VideoDecoder` 循环播放，按墙钟取帧。每拍先用 `advance()` 把解码推进到当前
   播放时间（只解码，4K60 实测约 0.24 ms/帧），**只对跨过墙钟点的那一帧**做缩放与回读，
   因此每拍的回读次数恒为 1；60fps 素材在 30fps 输出下要跨两帧，被跨过的那帧不再付出
@@ -216,3 +232,53 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 - 10-bit / HDR 源不做色调映射：视频处理器与 swscale 都直接转到 8 位 BGRA，HDR 素材看起来
   会比播放器偏灰；BT.2020 素材按 BT.709 系数转换（`YCbCr_Matrix` 只有 601/709 两档），
   高饱和区域颜色会略有偏差，与引入硬解之前的行为一致。
+
+### 窗口呈现的数据流（`presentMode = window`）
+
+1. `VideoDecoder::advance()` 解码出一帧（硬解纹理留在 GPU 上）；
+2. `FrameProducer::produceToWindow()`：`ID3D11VideoProcessor` 把这一帧缩放到
+   `backdropFrameSize()` 并写进 `BackdropTextureRing` 的当前可写纹理 —— **不经过 staging、
+   不经过 CPU**，写完推进可读下标；
+3. 通知 dock 新帧可读（`wallpaper.frameTexture`），dock 侧 `CompositionTicker` 按
+   30/60fps 排拍（`spec.displayRefreshHz` 决定「几个刷新周期一帧」），把该纹理 `Present`
+   进自己的 composition swapchain；
+4. 宿主不再向共享内存发布帧，dock 也不需要为背景帧重绘 Qt 内容 —— 视频由 DWM 在 GPU 合成。
+
+不可用时的回退：软解（没有可共用的 D3D11 设备）、环创建或代理打开失败 → 把
+`spec.presentMode` 改回 `pixels`，本拍继续按像素路径发布，画面不会变黑。
+
+### 共享纹理环（`presentMode = window` 的宿主产出）
+
+独立背景窗口在 Windows 上不可行：窗口被启动台完全遮挡时会被判为 occluded，DWM 停止消费其帧，
+`Present` 最终阻塞（实测 1~2 秒后卡死、无崩溃）。因此视频帧改为**共享纹理**交付，由启动台窗口
+自己合成：
+
+- `wallpaperhost::BackdropTextureRing`：2~3 张 `D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
+  SHARED_KEYEDMUTEX` 的 BGRA 纹理（尺寸为 `backdropFrameSize()` 的降采样尺寸）；
+- 每拍：`VideoDecoder::takePendingInto(环纹理)` → `ID3D11VideoProcessor` 缩放到该纹理 →
+  `advance()` 推进可读下标（全程不经过 CPU）；
+- drop 侧（`wallpaper.textureHandles`）请求一次环的句柄与尺寸，之后靠 `wallpaper.frameTexture`
+  事件里的环下标取最新一帧；
+- 下标轮换由纯函数 `wallpaper::nextRingIndex()` 决定（有单测）。
+
+对端在 `AcquireSync` 失败（宿主正在写）时跳过该帧，绝不阻塞出帧线程。
+
+### dock 侧合成（`presentMode = window` 的消费者）
+
+启动台是**一个透明窗口、两层 visual**：窗口由平台插件 `windowsdcomp`（overlay port
+`overlay_ports/mydock-qwindows-dcomp`，源码是官方 qtbase 6.11.2 加 `patches/windowsdcomp.patch`）
+用 DirectComposition 承载，visual 树为 `root → [背景 visual（视频）, UI visual（Qt 内容）]`。
+
+- 窗口样式：透明 + 无边框的顶层窗口在 `CreateWindowEx` 时就带上 `WS_EX_NOREDIRECTIONBITMAP`，
+  不再用 `WS_EX_LAYERED` / `UpdateLayeredWindow`；Qt 的 backing store 位图按 dirty 区域逐行拷进
+  DYNAMIC 纹理，再经 composition swapchain 以**预乘 alpha** 呈现，所以窗口能做真透明
+- 视频层：`BackdropCompositor` 通过 native resource（`dcompvideovisual` / `dcompdevice` /
+  `dcompcompositiondevice`）拿到插件的背景 visual，用同一台 D3D11 设备把共享纹理环
+  `CopyResource` 进自己的 composition swapchain 后 `Present`；帧下标来自
+  `wallpaper.frameTexture`，句柄换代时整环重建
+- 层序：背景 visual 插在 UI visual 之下，所以图标、搜索框、滚动条永远盖在视频上；两者由 DWM
+  在 GPU 合成，不经过 CPU
+- 不透明度：设置里的背景不透明度映射到 `IDCompositionEffectGroup::SetOpacity`（整层 alpha）——
+  0% 完全透出桌面，100% 是完整视频；像素路径仍由 QPainter 按同一设置绘制
+- 回退：拿不到 DComp 资源（非 Windows / 未以 `-platform windowsdcomp` 启动）时启动台走像素路径，
+  行为与旧版本一致

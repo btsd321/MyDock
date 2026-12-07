@@ -27,6 +27,7 @@
 
 #include <QImage>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -44,6 +45,12 @@ public:
     /// @brief 帧就绪回调（在 GUI 线程调用）。
     using FrameReadyCallback = std::function<void()>;
 
+    /// @brief 共享纹理句柄就绪回调：帧尺寸、已复制进本进程的句柄、环代号。
+    using TextureHandlesCallback = std::function<void(QSize, QStringList, qint32)>;
+
+    /// @brief 共享纹理帧就绪回调：环下标与环代号。
+    using FrameTextureCallback = std::function<void(qint32, qint32)>;
+
     virtual ~BackdropPlayer() = default;
 
     /**
@@ -54,6 +61,20 @@ public:
      *       纯虚能让这种遗漏在编译期暴露；没有持续出帧的播放器显式写一个空函数即可。
      */
     virtual void setFrameReadyCallback(FrameReadyCallback callback) = 0;
+
+    /**
+     * @brief 注册「共享纹理句柄就绪」回调（可选）。
+     * @param callback 回调；为空表示取消。
+     * @note 只在窗口呈现方式下触发；不支持共享纹理的实现写空函数即可。
+     */
+    virtual void setTextureHandlesCallback(TextureHandlesCallback callback) = 0;
+
+    /**
+     * @brief 注册「共享纹理里写好一帧」回调（可选）。
+     * @param callback 回调；为空表示取消。
+     * @note 只在窗口呈现方式下触发；不支持共享纹理的实现写空函数即可。
+     */
+    virtual void setFrameTextureCallback(FrameTextureCallback callback) = 0;
 
     /**
      * @brief 开始播放。

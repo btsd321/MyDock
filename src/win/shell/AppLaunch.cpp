@@ -3,7 +3,6 @@
  * @brief  AppLaunch 的实现：本地目标「先激活已运行窗口、再交给 shell 启动」，非本地目标交回调用方。
  */
 #include <QDesktopServices>
-#include <QFileInfo>
 #include <QString>
 #include <QUrl>
 
@@ -87,12 +86,14 @@ OpenPathResult openPathPreferRunning(const QString& target, QString* error)
         return OpenPathResult::Launched;
     }
 
-    // shell 启动失败（关联缺失 / 被策略拦下）时退回默认关联，别让点击彻底没有反应
+    // shell 启动失败（关联缺失 / 被策略拦下）时退回默认关联，别让点击彻底没有反应。
+    // 回退成功时清空 error：调用方把 error 当作「这次点击有什么异常」记日志，
+    // 而这里的 shell 失败原因已经被更宽松的默认关联路径兜住了，与直接启动成功保持一致
     if (QDesktopServices::openUrl(QUrl::fromLocalFile(classified.text)))
     {
         if (error != nullptr)
         {
-            *error = launchError;
+            error->clear();
         }
         return OpenPathResult::Launched;
     }

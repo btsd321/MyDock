@@ -9,7 +9,9 @@
 
 #include <QJsonObject>
 #include <QObject>
+#include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QtGlobal>
 
 #include "wallpaper/WallpaperProtocol.hpp"
@@ -20,8 +22,8 @@ namespace my_dock::wallpaper
  * @brief 播放器看到的辅助进程链路（由监督者实现，用例可替换）。
  *
  * @details 信号语义与 `WallpaperHostSupervisor` 相同：`ready` 每次握手完成都发；
- *          `gaveUp` 表示不会再拉起；`hostError` / `firstFrame` / `frameReady` 是辅助进程事件；
- *          `requestFailed` 是某条请求失败。
+ *          `gaveUp` 表示不会再拉起；`hostError` / `firstFrame` / `frameReady` /
+ *          `textureHandles` / `frameTexture` 是辅助进程事件；`requestFailed` 是某条请求失败。
  */
 class WallpaperHostLink : public QObject
 {
@@ -80,6 +82,21 @@ signals:
      * @note 播放器收到后立即去共享内存取帧即可，不需要按固定周期轮询。
      */
     void frameReady(quint64 sequence);
+
+    /**
+     * @brief 辅助进程交付了一组共享纹理句柄。
+     * @param frameSize 帧像素尺寸。
+     * @param handles 已复制进本进程的句柄（字符串形式）。
+     * @param generation 环代号；变化说明旧句柄已失效。
+     */
+    void textureHandles(QSize frameSize, QStringList handles, qint32 generation);
+
+    /**
+     * @brief 共享纹理环里写好了一帧。
+     * @param index 当前可读的环下标。
+     * @param generation 环代号。
+     */
+    void frameTexture(qint32 index, qint32 generation);
 
     /**
      * @brief 辅助进程上报错误。

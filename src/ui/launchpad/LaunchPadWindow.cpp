@@ -53,6 +53,7 @@
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/DesktopWallpaper.hpp"
@@ -62,6 +63,25 @@ Q_LOGGING_CATEGORY(lcLaunchpad, "mydock.launcher")
 
 namespace my_dock::ui
 {
+namespace
+{
+/**
+ * @brief 是否走「窗口内 GPU 合成」的呈现方式。
+ * @return 显式设置为 window、或平台插件是 windowsdcomp 时返回 true。
+ * @note 测试目标跑在 minimal/offscreen 平台上，因此这里自然走像素路径。
+ */
+bool windowPresentationEnabled()
+{
+    // 显式设置优先（window / pixels 都可用于 A/B）；没设置时看平台插件：
+    // 自编译的 windowsdcomp 下走窗口内 DComp 合成，真透明只在它之下成立
+    const QString mode = qEnvironmentVariable("MYDOCK_PRESENT_MODE");
+    if (!mode.isEmpty())
+    {
+        return mode.compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
+    }
+    return QGuiApplication::platformName() == QLatin1String("windowsdcomp");
+}
+}  // namespace
 
 LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoader)
 {
@@ -99,6 +119,11 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     {
         const QScreen* current = screen();
         return current == nullptr ? 0 : win::monitorIndexAt(current->geometry().topLeft());
+    };
+    backdropCallbacks.refreshHz = [this]()
+    {
+        const QScreen* current = screen();
+        return current == nullptr ? 0.0 : current->refreshRate();
     };
     backdropCallbacks.isVisible = [this]()
     {
@@ -162,11 +187,22 @@ void LaunchPadWindow::initWindowFlags()
 {
     // Tool 窗口不进任务栏、不进 Alt+Tab；置顶后覆盖整个屏幕（含任务栏区域）
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
+    // 两种呈现方式下窗口都必须是透明的：像素路径由 QPainter 画全部内容；窗口呈现方式下
+    // Qt 的内容层（图标网格、滚动条）由平台插件的 DComp 承载，视频在它下面另一个 visual 里。
+    // 透明属性必须在窗口创建前生效，否则 backing store 会是 RGB32、alpha 被丢弃。
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_NoSystemBackground);
     // 需要键盘焦点（方向键导航与 Esc 关闭），因此不设 WA_ShowWithoutActivating
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
+    // 窗口呈现方式：视频由平台插件（windowsdcomp）的 DComp visual 提供，不在 Qt 的绘制链里；
+    // Qt 只画内容层（图标网格、滚动条）
+    if (windowPresentationEnabled())
+    {
+        m_contentOverlay = new LaunchPadContentOverlay(this);
+        m_contentOverlay->setGeometry(rect());
+        m_contentOverlay->show();
+    }
 }
 
 void LaunchPadWindow::setSource(launcher::LaunchPadSource* source)
@@ -226,6 +262,18 @@ void LaunchPadWindow::refresh()
     // scheduleBackgroundRefresh() 是去抖的，且 reloadBackground() 有 key 缓存，
     // 连续调用不会重复解码同一张壁纸；不透明度不参与解码，只在绘制时叠加。
     scheduleBackgroundRefresh();
+    applyBackdropOpacity();
+}
+
+void LaunchPadWindow::applyBackdropOpacity()
+{
+    // 窗口呈现方式下不透明度映射到视频层（DComp visual）的 alpha：0 = 完全透出桌面。
+    // 像素路径仍由 paintContent 按同一设置画背景，不需要额外处理。
+    const qint32 percent =
+        qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
+                       launcher::kMaxBackgroundOpacity);
+    qreal opacity = qreal(percent) / qreal(launcher::kMaxBackgroundOpacity);
+    m_backdropPresenter.setBackdropOpacity(opacity);
 }
 
 void LaunchPadWindow::setDockEdge(Qt::Edge edge)
@@ -392,6 +440,80 @@ QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
     }
 }
 
+bool LaunchPadWindow::usesWindowPresentation() const
+{
+    // 呈现方式是进程级常量：读一次环境变量即可。paintEvent 每帧都会问，不能在热路径上读环境
+    static const bool enabled = windowPresentationEnabled();
+    return enabled;
+}
+
+void LaunchPadWindow::retryAttachWindowBackdrop()
+{
+    constexpr qint32 kMaxAttachAttempts = 20;
+    if (m_backdropAttachAttempts >= kMaxAttachAttempts)
+    {
+        qCWarning(lcLaunchpad) << "windowsdcomp visual unavailable, backdrop stays on pixels";
+        return;
+    }
+    ++m_backdropAttachAttempts;
+    QTimer::singleShot(50, this,
+                       [this]()
+                       {
+                           attachWindowBackdrop();
+                       });
+}
+
+void LaunchPadWindow::prewarm()
+{
+    // dock 启动时就做掉首次打开要付的初始化成本：建原生窗口、算版面、重建索引并预热图标、
+    // 绑定 DComp 背景层。窗口全程不显示，也不启动出帧（帧留到真正打开时再开始）
+    (void)winId();
+    updateScreenGeometry();
+    updateLayout();
+    refresh();
+    // 只有窗口呈现方式才需要背景层：像素路径与没有 DComp visual 的平台取不到 visual，
+    // 在这里绑定只会白白排一串短延迟重试
+    if (usesWindowPresentation())
+    {
+        attachWindowBackdrop();
+    }
+    qCInfo(lcLaunchpad) << "launchpad prewarmed";
+}
+
+bool LaunchPadWindow::attachWindowBackdrop()
+{
+    // 视频层由平台插件（windowsdcomp）在自己的 visual 树里提供：root → [背景 visual, UI visual]。
+    // 这里取出背景 visual 与它的两台设备，交给合成器挂共享纹理交换链。
+    // 窗口可能还没真正创建（winId 会强制创建），插件的 DComp visual 也要等窗口建好之后才存在：
+    // 取不到就短延迟重试有限次，而不是永久退回像素路径
+    (void)winId();
+    QWindow* handle = windowHandle();
+    if (handle == nullptr)
+    {
+        retryAttachWindowBackdrop();
+        return false;
+    }
+    void* visual = platformWindowResource(handle, "dcompvideovisual");
+    void* device = platformWindowResource(handle, "dcompdevice");
+    void* composition = platformWindowResource(handle, "dcompcompositiondevice");
+    if (visual == nullptr || device == nullptr || composition == nullptr)
+    {
+        retryAttachWindowBackdrop();
+        return false;
+    }
+    m_backdropAttachAttempts = 0;
+    // 每次调用都重新绑定：插件每次 createBackgroundVisual() 都会新建一个 visual 并挂在
+    // UI visual 之下，因此不存在「同一个 visual 重复绑定」，指针每次都不一样。
+    // 重绑时 attachToVisual() 会用最近一次交付的共享纹理句柄重开，画面不会停在旧 visual 上
+    const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
+    // 绑定成功才让宿主按共享纹理环交付（spec 的 Window 呈现方式）：失败时宿主继续交像素帧，
+    // paintContent 仍能把视频画出来，背景不会是空的
+    m_backdropPresenter.setPreferWindowPresentation(ok);
+    qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
+    applyBackdropOpacity();
+    return ok;
+}
+
 void LaunchPadWindow::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -407,6 +529,13 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     // 壁纸是整屏级的读盘 + 缩放：交给去抖定时器（约 120ms），首帧先显示深色渐变，
     // 避免「窗口还没出来就已经在解码 4K 壁纸」
     scheduleBackgroundRefresh();
+
+    if (windowPresentationEnabled())
+    {
+        // 窗口必须先真正创建（有 HWND 与 DComp visual）才能挂背景层；
+        // 只有绑定成功时 attachWindowBackdrop() 才把宿主切到共享纹理环交付
+        attachWindowBackdrop();
+    }
 
     // 动态背景：恢复出帧并开始轮询；上次的最后一帧仍在，入场期间先显示它
     m_backdropPresenter.startPlayback();
@@ -488,6 +617,10 @@ void LaunchPadWindow::closeWithoutSlide()
 void LaunchPadWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    if (m_contentOverlay != nullptr)
+    {
+        m_contentOverlay->setGeometry(rect());
+    }
     // resizeEvent 内只做纯计算：重算几何 + 请求一次去抖刷新。
     // 读盘解码壁纸、解析 shell 图标都可能耗时几十毫秒，放在这里会让缩放卡顿
     updateLayout();

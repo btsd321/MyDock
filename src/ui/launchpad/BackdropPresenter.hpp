@@ -22,6 +22,8 @@
 #include <memory>
 
 #include "launcher/LaunchPadModel.hpp"
+#include "ui/launchpad/BackdropCompositor.hpp"
+#include "ui/launchpad/CompositionTicker.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
 #include "wallpaper/BackdropResolver.hpp"
@@ -52,6 +54,7 @@ public:
         std::function<void()> applyWindowBlur;                  ///< 让窗口刷新系统模糊兜底
         std::function<qint32()> monitorIndex;                   ///< 窗口所在显示器下标
         std::function<bool()> isVisible;                        ///< 窗口是否可见（决定是否轮询）
+        std::function<qreal()> refreshHz;                       ///< 窗口所在显示器的刷新率（Hz）
     };
 
     /**
@@ -69,6 +72,23 @@ public:
     void setCallbacks(Callbacks callbacks);
 
     /**
+     * @brief 把合成器绑到平台插件交出的 DComp visual（窗口呈现方式下才需要）。
+     * @param visual `IDCompositionVisual*`：UI visual 之下的背景层。
+     * @param d3dDevice `ID3D11Device*`：插件用来建交换链的同一台设备。
+     * @param compositionDevice `IDCompositionDevice*`：提交变更要用。
+     * @return 已绑定 visual 与设备、取得设备上下文后返回 true。返回 true 不代表立刻可呈现：
+     *         交换链要等播放器交付共享纹理句柄后才建立，见 `isCompositorReady()`。
+     * @note 失败时调用方应回退到像素路径。
+     */
+    bool attachCompositor(void* visual, void* d3dDevice, void* compositionDevice);
+
+    /// @brief 合成器是否已可用（句柄已交付且交换链建好）。
+    bool isCompositorReady() const;
+
+    /// @brief 设置背景整体不透明度（窗口呈现方式映射到 visual alpha）。
+    void setBackdropOpacity(qreal opacity);
+
+    /**
      * @brief 设置播放器创建函数。
      * @param factory 创建函数；为空表示不支持动态背景，只回退静态壁纸。
      * @note 设置后清空失败键：允许重新尝试之前失败过的来源。
@@ -76,10 +96,19 @@ public:
     void setPlayerFactory(PlayerFactory factory);
 
     /**
-     * @brief 设置动态背景帧率上限（只影响下发给宿主的 spec）。
+     * @brief 指定是否用「窗口内 GPU 合成」交付视频帧。
+     * @param prefer true 表示下发给宿主的 spec 用 `Window` 呈现方式。
+     * @note 由 LaunchPadWindow 在 DComp 背景层绑定成功后才置 true；绑定失败时保持 false，
+     *       宿主继续交付像素帧，绘制路径仍能画出视频。
+     */
+    void setPreferWindowPresentation(bool prefer);
+
+    /**
+     * @brief 设置动态背景帧率上限。
      * @param maxFps 帧率上限；会被夹到 1 以上。
-     * @note dock 不再按帧率轮询共享内存：取帧由宿主的「帧就绪」事件驱动，
-     *       兜底轮询间隔与帧率无关。
+     * @note 帧率随 spec 下发给宿主，同时重算 dock 侧的呈现节拍（每 N 个刷新周期换一帧）。
+     *       取帧有两条路径：合成节拍可用时由节拍驱动（`frameReady` 只更新最新帧），
+     *       不可用时退回「收到 `frameReady` 就重绘 + 250ms 兜底轮询」。
      */
     void setMaxFps(qint32 maxFps);
 
@@ -100,13 +129,25 @@ public:
      */
     void pollFrame();
 
-    /// @brief 把「帧就绪」回调挂到当前播放器上（暂停时摘掉，恢复时重挂）。
+    /**
+     * @brief 把播放器的三个回调挂到当前播放器上：帧就绪、共享纹理句柄（环换代）与每帧纹理下标。
+     * @note 隐藏时 pausePlayback() 只摘「帧就绪」回调；恢复播放时由 startPlayback() 重新挂上。
+     */
     void attachFrameReadyCallback();
 
-    /// @brief 窗口显示：恢复播放器并开始轮询。
+    /// @brief 一次桌面合成完成：按「每 N 个刷新周期换一帧」的节拍重绘。
+    void onCompositionTick();
+
+    /// @brief 合成节拍不可用：改为「收到新帧就重绘 + 250ms 兜底轮询」。
+    void onCompositionUnavailable();
+
+    /// @brief 按当前刷新率与帧率决定是否启用合成节拍（播放器可能晚于窗口创建）。
+    void syncVsyncPacing();
+
+    /// @brief 窗口显示：恢复播放器与帧就绪回调，并按当前刷新率启用合成节拍。
     void startPlayback();
 
-    /// @brief 窗口隐藏：暂停播放器并停止轮询。
+    /// @brief 窗口隐藏：暂停播放器、停掉合成节拍与兜底轮询。
     void pausePlayback();
 
     /// @brief 彻底停止播放并清掉动态帧（保留静态位图）。
@@ -146,17 +187,23 @@ private:
     /// @brief 取当前设置副本。
     launcher::LaunchPadSettings currentSettings() const;
 
-    Callbacks m_callbacks;                               ///< 窗口上下文
-    LaunchPadBackdrop m_backdrop;                        ///< 静态背景位图与缓存键
-    QColor m_solidBackdrop;                              ///< 纯色背景
-    PlayerFactory m_playerFactory;                       ///< 播放器创建函数（可空）
-    wallpaper::BackdropPlayerPtr m_player;               ///< 动态播放器
-    QString m_playerKey;                                 ///< 当前播放器对应来源的身份键
-    QString m_failedDynamicKey;                          ///< 播放失败过的来源键
-    QImage m_backdropFrame;                              ///< 最近一帧动态画面
-    QTimer m_framePollTimer;                             ///< 兜底轮询（事件丢失时补取）
-    bool m_frameTakePending{false};                      ///< 是否已排入一次队列化的取帧
-    wallpaper::BackdropProbes m_probes;                  ///< 壁纸探测函数
+    Callbacks m_callbacks;                   ///< 窗口上下文
+    LaunchPadBackdrop m_backdrop;            ///< 静态背景位图与缓存键
+    QColor m_solidBackdrop;                  ///< 纯色背景
+    PlayerFactory m_playerFactory;           ///< 播放器创建函数（可空）
+    wallpaper::BackdropPlayerPtr m_player;   ///< 动态播放器
+    BackdropCompositor m_compositor;         ///< 窗口呈现方式下的背景合成器
+    bool m_preferWindowPresentation{false};  ///< 是否要求宿主按共享纹理环交付
+    qint32 m_compositorGeneration{-1};       ///< 当前句柄对应的环代号
+    qreal m_compositorOpacity{1.0};          ///< 背景整体不透明度
+    QString m_playerKey;                     ///< 当前播放器对应来源的身份键
+    QString m_failedDynamicKey;              ///< 播放失败过的来源键
+    QImage m_backdropFrame;                  ///< 最近一帧动态画面
+    QTimer m_framePollTimer;                 ///< 兜底轮询（事件丢失时补取）
+    CompositionTicker m_compositionTicker;   ///< 桌面合成节拍（vsync 对齐）
+    qint32 m_refreshPeriods{0};              ///< 每帧占几个刷新周期（0 = 不按 vsync 走）
+    bool m_frameTakePending{false};          ///< 是否已排入一次队列化的取帧
+    wallpaper::BackdropProbes m_probes;      ///< 壁纸探测函数
     qint32 m_maxFps{wallpaper::kDefaultBackdropMaxFps};  ///< 帧率上限
     qint32 m_reloadCount{0};                             ///< 位图重新生成次数（测试读）
 };

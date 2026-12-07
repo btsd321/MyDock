@@ -14,9 +14,11 @@
  * - `setPaused()`：暂停时停掉出帧定时器与播放时钟，恢复时接着播；
  * - `closeSource()`：释放解码器、渲染器与写端。
  *
- * 节拍：标称间隔 = 1000 / maxFps，出帧定时器是单次触发，每拍结束后由 `PublishPacer` 按绝对
- * 截止时刻排下一拍（只等「截止时刻 − 现在」，单拍耗时被下一次等待吸收；越过截止时刻则重新
- * 对齐，不连发补拍）。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
+ * 节拍：间隔由 `PublishPacer` 给出，优先取「整数个显示刷新周期」（120Hz 下 30fps = 33333µs，
+ * 而不是 33ms）。出帧定时器是单次触发，每拍结束后按绝对截止时刻排下一拍（只等
+ * 「截止时刻 − 现在」，微秒精度；单拍耗时被下一次等待吸收；越过截止时刻则重新对齐，
+ * 不连发补拍），arm 给 `QTimer`
+ * 时向上取整到毫秒。视频按「墙钟位置」取帧：每拍把解码推进到当前播放时间，
  * **只把该显示的那一帧**缩放 + 回读，因此每拍至多回读一次（本拍还没到下一帧的显示时间时
  * 一次都不回读）；60fps 素材在 30fps 输出下要跨两帧，被跨过的那帧只花解码的 0.2 ms。
  * 静态场景（`SceneRenderer::isAnimated()` 为 false）只出一帧，之后不再启动定时器。
@@ -32,6 +34,7 @@
 #include <QString>
 #include <QtGlobal>
 #include <optional>
+#include <vector>
 
 #include "ipc/SharedFrameBuffer.hpp"
 #include "wallpaper/WallpaperProtocol.hpp"
@@ -40,6 +43,7 @@
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
+#include "wallpaperhost/BackdropTextureRing.hpp"
 #include "wallpaperhost/PublishPacer.hpp"
 
 class QTimer;
@@ -93,6 +97,13 @@ public:
     /// @brief 关闭当前来源；没有来源时为空操作。
     void closeSource();
 
+    /**
+     * @brief 把共享纹理环的句柄复制进目标进程。
+     * @param targetProcess 目标进程句柄（需 `PROCESS_DUP_HANDLE`）。
+     * @return 目标进程内有效的句柄；环未创建或复制失败返回空。
+     */
+    std::vector<void*> textureHandles(void* targetProcess);
+
 signals:
     /**
      * @brief 第一帧已发布到共享内存。
@@ -109,6 +120,16 @@ signals:
      *       这是「生产端通知、消费端取帧」的跨进程版本（对应 mpv 的 render update callback）。
      */
     void framePublished(quint64 sequence);
+
+    /// @brief 共享纹理环建好/重建好了。
+    /// @param frameSize 帧尺寸。
+    /// @param generation 环代号。
+    void textureRingReady(QSize frameSize, qint32 generation);
+
+    /// @brief 共享纹理环里写好了一帧。
+    /// @param index 当前可读的环下标。
+    /// @param generation 环代号（重建后递增）。
+    void frameTexture(qint32 index, qint32 generation);
 
     /**
      * @brief 出错。
@@ -166,6 +187,25 @@ private:
      */
     bool produce(bool force);
 
+    /// @brief 按当前 spec 决定是否启用窗口呈现；不用共享纹理环时把环释放掉。
+    void syncPresentMode();
+
+    /**
+     * @brief 按墙钟把解码推进到下一帧要显示的时间。
+     * @param force 是否强制推进至少一帧。
+     * @param error 失败原因。
+     * @return 已推进返回 true；本拍还没到下一帧返回 false（`error` 为空）。
+     */
+    bool advanceToNextFrame(bool force, QString* error);
+
+    /**
+     * @brief 窗口呈现：解码 → GPU 缩放到共享纹理环的那一张，然后通知 dock 取用（不回读）。
+     * @param force 是否强制推进到下一帧。
+     * @param error 失败原因。
+     * @return 已写进环（或本拍还没到下一帧）返回 true；不可用返回 false（调用方回退）。
+     */
+    bool produceToWindow(bool force, QString* error);
+
     /**
      * @brief 视频：推进到当前播放时间，并只回读该显示的那一帧。
      * @param force true 时至少解一帧。
@@ -185,15 +225,16 @@ private:
     qint64 playedMs() const;
 
     /// @brief 现在是否可以继续出帧（定时器该不该跑）。
-    /// @return 有来源、会持续出帧、未暂停且写端就绪时返回 true。
+    /// @return 有来源、会持续出帧、未暂停，且「像素路径有写端 / 窗口呈现方式不需要写端」时
+    ///         返回 true。
     bool canTick() const;
 
     /// @brief 按当前状态启动或停止定时器。
     void updateTimer();
 
-    /// @brief 节拍器用的单调毫秒时刻（不受系统时间调整影响）。
-    /// @return 自本对象构造起经过的毫秒数。
-    qint64 pacerNowMs() const;
+    /// @brief 节拍器用的单调微秒时刻（不受系统时间调整影响）。
+    /// @return 自本对象构造起经过的微秒数。
+    qint64 pacerNowUs() const;
 
     /// @brief 一拍结束后按绝对截止时刻排下一拍（已停用或静态场景时为空操作）。
     void armNextTick();
@@ -210,6 +251,8 @@ private:
     PublishPacer m_publishPacer;                 ///< 发帧节拍（绝对截止时刻，误差不累积）
     Mode m_mode{Mode::None};                     ///< 当前出帧方式
     wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
+    BackdropTextureRing m_ring;                  ///< 窗口呈现方式下的共享纹理环
+    bool m_ringProxiesReady{false};              ///< 环的代理纹理是否已在解码器设备上打开
     wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
     wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
     qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数

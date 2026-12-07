@@ -7,12 +7,17 @@
  * - 描述符：`kind`（image / video / scene）、`path`（image / video）、
  *   `projectDir` / `pkgPath` / `weAssetsDir`（scene）、`origin`（custom / wallpaper_engine /
  *   system）、`monitor`；
- * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、`backend`、
+ * - 播放参数：`width` / `height`（逻辑尺寸）、`dpr`、`blur`、`maxFps`、
+ *   `displayRefreshHz`（显示器刷新率，可选性能提示）、`presentMode`（`pixels` / `window`）、
+ *   `backend`、
  *   `audio`（是否播放壁纸音轨）、`volume`（音轨音量 0–100）；
  * - 共享内存：`mapping`、`generation`、`width` / `height`（帧像素尺寸）。
  *
  * 解码规则：
  * - 字段类型不符、必需字段缺失、字符串超长、整数字段带小数，一律返回 false；
+ * - 例外：`displayRefreshHz` 只是性能提示，类型不符 / 非法 / 超范围都按「未知」处理，
+ *   不让整条 updateSpec 失败；
+ * - `presentMode`：缺省按 `pixels`，未知字符串也按 `pixels`（前向兼容），但类型不符算错误；
  * - 播放参数里有明确取值范围的数值（`blur`、`maxFps`、`volume`、`dpr` 上限、逻辑边长上限）
  *   按契约钳制；`audio` 缺失按 false 处理；逻辑尺寸与像素比不是正数时没有可钳制的合理值，
  *   返回 false；
@@ -67,6 +72,9 @@ constexpr QStringView kKeyHeight = u"height";
 constexpr QStringView kKeyDevicePixelRatio = u"dpr";
 constexpr QStringView kKeyBlur = u"blur";
 constexpr QStringView kKeyMaxFps = u"maxFps";
+/// 显示器刷新率（Hz）；0 表示未知。让宿主能把发布节拍排成刷新周期的整数倍。
+constexpr QStringView kKeyDisplayRefreshHz = u"displayRefreshHz";
+constexpr QStringView kKeyPresentMode = u"presentMode";
 constexpr QStringView kKeyBackend = u"backend";
 constexpr QStringView kKeyAudioEnabled = u"audio";
 constexpr QStringView kKeyAudioVolume = u"volume";
@@ -404,6 +412,8 @@ QJsonObject encodePlaybackSpec(const PlaybackSpec& spec)
     object.insert(kKeyDevicePixelRatio, spec.devicePixelRatio);
     object.insert(kKeyBlur, spec.blur);
     object.insert(kKeyMaxFps, spec.maxFps);
+    object.insert(kKeyDisplayRefreshHz, spec.displayRefreshHz);
+    object.insert(kKeyPresentMode, QString::fromLatin1(backdropPresentModeName(spec.presentMode)));
     object.insert(kKeyBackend, renderBackendPreferenceKey(spec.backend));
     object.insert(kKeyAudioEnabled, spec.audioEnabled);
     object.insert(kKeyAudioVolume, spec.audioVolume);
@@ -466,6 +476,18 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
     decoded.maxFps = static_cast<qint32>(maxFps);
     decoded.audioVolume = static_cast<qint32>(audioVolume);
 
+    // 刷新率：可选、可缺省（旧 dock 不发这个字段）。类型不符、非法或超范围一律按「未知」
+    // 处理 —— 它只是性能提示，不值得让整条 updateSpec 失败并把播放打成致命错误
+    const QJsonValue refreshValue = object.value(kKeyDisplayRefreshHz);
+    if (refreshValue.isDouble())
+    {
+        const qreal refreshHz = refreshValue.toDouble();
+        if (std::isfinite(refreshHz) && refreshHz > 1.0 && refreshHz <= kMaxDisplayRefreshHz)
+        {
+            decoded.displayRefreshHz = refreshHz;
+        }
+    }
+
     // 可选布尔：缺失按「关」处理（旧 dock 发来的 spec 里没有这个字段）
     const QJsonValue audioValue = object.value(kKeyAudioEnabled);
     if (!audioValue.isUndefined())
@@ -475,6 +497,18 @@ bool decodePlaybackSpec(const QJsonObject& object, PlaybackSpec* spec, QString* 
             return fail(error, QStringLiteral("字段 %1 不是布尔值").arg(kKeyAudioEnabled));
         }
         decoded.audioEnabled = audioValue.toBool();
+    }
+
+    // 呈现方式：可缺省（旧 dock 不发）；类型不符属于发送端错误，与其他字段一致按失败处理；
+    // 未知字符串按 Pixels，保证前向兼容
+    const QJsonValue presentValue = object.value(kKeyPresentMode);
+    if (!presentValue.isUndefined())
+    {
+        if (!presentValue.isString())
+        {
+            return fail(error, QStringLiteral("字段 %1 不是字符串").arg(kKeyPresentMode));
+        }
+        decoded.presentMode = backdropPresentModeFromName(presentValue.toString());
     }
 
     const QJsonValue backendValue = object.value(kKeyBackend);

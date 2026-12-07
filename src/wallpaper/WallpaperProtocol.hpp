@@ -14,9 +14,13 @@
  * | `host.ping` / `host.shutdown` | dock → 宿主 | — | — |
  * | `wallpaper.firstFrame` | 宿主 → dock（事件） | animated、backend | — |
  * | `wallpaper.frameReady` | 宿主 → dock（事件） | sequence | — |
- * | `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
+ * | `wallpaper.textureHandles` | 宿主 → dock（事件） | width、height、count、handles、generation |
+ * — | | `wallpaper.frameTexture` | 宿主 → dock（事件） | index、generation | — | |
+ * `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
  *
- * 帧数据**不走管道**：每帧经 `ipc::SharedFrameBuffer` 发布，管道只传控制命令。
+ * 帧数据的两种通路都不走管道：像素路径每帧经 `ipc::SharedFrameBuffer` 发布；窗口呈现方式下
+ * 宿主把缩放结果写进共享 NT 句柄纹理环，用 `wallpaper.textureHandles` 交付句柄、用
+ * `wallpaper.frameTexture` 通知「环里又写好一帧」，管道只传控制命令。
  * 共享内存由 dock 创建并拥有，名字随 `surface` 参数下发（只在已握手的管道上出现）。
  *
  * @note
@@ -62,15 +66,17 @@ inline QString wallpaperTokenEnvironmentVariable()
  */
 enum class WallpaperMethod : qint32
 {
-    Open = 0,        ///< dock → 宿主：打开壁纸并开始出帧
-    UpdateSpec = 1,  ///< dock → 宿主：输出参数变化（可能伴随共享内存重建）
-    Pause = 2,       ///< dock → 宿主：暂停出帧
-    Resume = 3,      ///< dock → 宿主：恢复出帧
-    Close = 4,       ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
-    FirstFrame = 5,  ///< 宿主 → dock 事件：第一帧已发布
-    Error = 6,       ///< 宿主 → dock 事件：出错
-    FrameReady = 7,  ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
-    Count = 8        ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
+    Open = 0,            ///< dock → 宿主：打开壁纸并开始出帧
+    UpdateSpec = 1,      ///< dock → 宿主：输出参数变化（可能伴随共享内存重建）
+    Pause = 2,           ///< dock → 宿主：暂停出帧
+    Resume = 3,          ///< dock → 宿主：恢复出帧
+    Close = 4,           ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
+    FirstFrame = 5,      ///< 宿主 → dock 事件：第一帧已发布
+    Error = 6,           ///< 宿主 → dock 事件：出错
+    FrameReady = 7,      ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
+    TextureHandles = 8,  ///< 宿主 → dock 事件：交付共享纹理环（句柄 + 尺寸 + 环代号）
+    FrameTexture = 9,    ///< 宿主 → dock 事件：环里又写好一帧（带环下标与环代号）
+    Count = 10           ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
 };
 
 /**
@@ -90,6 +96,10 @@ inline QString wallpaperMethodName(WallpaperMethod method)
             return QStringLiteral("wallpaper.pause");
         case WallpaperMethod::Resume:
             return QStringLiteral("wallpaper.resume");
+        case WallpaperMethod::TextureHandles:
+            return QStringLiteral("wallpaper.textureHandles");
+        case WallpaperMethod::FrameTexture:
+            return QStringLiteral("wallpaper.frameTexture");
         case WallpaperMethod::Close:
             return QStringLiteral("wallpaper.close");
         case WallpaperMethod::FirstFrame:

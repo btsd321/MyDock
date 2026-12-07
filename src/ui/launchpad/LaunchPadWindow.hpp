@@ -44,8 +44,11 @@
  * 日志类别为 `mydock.launcher`，与数据层共用同一个类别名，一次打开即可看到两侧输出。
  *
  * @note
- * - 窗口无边框、透明背景、置顶、不进任务栏与 Alt+Tab；几何在每次 showEvent 按光标所在屏幕
+ * - 窗口无边框、置顶、不进任务栏与 Alt+Tab；几何在每次 showEvent 按光标所在屏幕
  *   重算，覆盖任务栏所在区域。
+ * - 两种呈现方式下窗口都设置 `WA_TranslucentBackground`（透明顶层窗口）：像素方式下
+ *   QPainter 画全部内容；窗口呈现方式下背景视频由平台插件的 DComp visual 提供，
+ *   Qt 只把内容层（图标网格、滚动条）画在上面，视频透过内容层的透明像素显示。
  * - **显示期间吃掉整个屏幕的鼠标输入**：透明顶层窗口（WA_TranslucentBackground）在 Windows 上
  *   按像素 alpha 做命中测试，alpha 为 0 的像素会把鼠标消息透给下层窗口。因此 paintEvent 每帧
  *   先铺一层 alpha = 1 的底色（见 kInputFloorAlpha），背景不透明度调到 0（视觉全透明）时
@@ -84,8 +87,10 @@
 #include "render/SkinLoader.hpp"
 #include "ui/common/IconWarmCache.hpp"
 #include "ui/common/UrlDropHandler.hpp"
+#include "ui/launchpad/BackdropCompositor.hpp"
 #include "ui/launchpad/BackdropPresenter.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
+#include "ui/launchpad/LaunchPadContentOverlay.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
 #include "wallpaper/BackdropResolver.hpp"
 #include "wallpaper/WallpaperTypes.hpp"
@@ -195,6 +200,9 @@ public:
     friend struct LaunchPadWindowTestApi;
 #endif  // MYDOCK_TESTING
 
+    // 内容层要调用 paintContent() 把内容画在 GPU 背景之上
+    friend class LaunchPadContentOverlay;
+
 public slots:
     /**
      * @brief 按光标所在屏幕铺满显示启动台。
@@ -206,6 +214,13 @@ public slots:
      * @brief 按全量索引重建视图：回到顶部、重新预热图标，并按新设置刷新背景。
      */
     void refresh();
+
+    /**
+     * @brief 预热：建原生窗口、算版面、重建索引与图标缓存，窗口呈现方式下再绑定背景层，
+     *        全程不显示窗口。
+     * @note dock 启动时调用，避免首次打开启动台时再做这些耗时工作；不启动出帧。
+     */
+    void prewarm();
 
 signals:
     /**
@@ -279,6 +294,14 @@ protected:
      *       保证。删掉它或改成 alpha 0 会让背景不透明度为 0 时启动台变成点得穿的透明层。
      */
     void paintEvent(QPaintEvent* event) override;
+
+    /**
+     * @brief 绘制启动台内容（背景、网格、选中高亮、滚动条与空态文案）。
+     * @param painter 目标画笔，坐标系是窗口逻辑坐标。
+     * @note 窗口呈现方式下由 LaunchPadContentOverlay 调用，把内容画在 GPU 背景之上；
+     *       像素路径下由 paintEvent 直接调用。
+     */
+    void paintContent(QPainter& painter);
 
     /**
      * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并让窗口拿到键盘焦点。
@@ -735,9 +758,24 @@ private:
     QHash<QString, QPixmap> m_indexedIcons;
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
+
+    /// @brief 是否走「窗口内 GPU 合成」呈现（视频由背景控件用 QRhi 画，绘制层不画背景像素）。
+    bool usesWindowPresentation() const;
+
+    /// @brief 把平台插件交出的 DComp 背景 visual 接到背景合成器上（窗口呈现方式）。
+    bool attachWindowBackdrop();
+
+    /// @brief 把设置里的背景不透明度应用到视频层（DComp visual 的 alpha）。
+    void applyBackdropOpacity();
+
+    /// @brief 取不到 DComp visual 时短延迟重试（窗口刚创建时插件可能还没建好 visual）。
+    void retryAttachWindowBackdrop();
+
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
     BackdropPresenter m_backdropPresenter;
-    QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
+    qint32 m_backdropAttachAttempts{0};                  ///< 背景层绑定重试次数
+    LaunchPadContentOverlay* m_contentOverlay{nullptr};  ///< 背景之上的内容绘制层
+    QList<launcher::LaunchEntry> m_filtered;             ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
     QHash<qint32, qsizetype> m_slotToIndex;
     /// 已被占用的槽位，升序；拖入落点计算直接用它，不再逐次扫描条目

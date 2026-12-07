@@ -44,6 +44,14 @@ add_library(my_dock_ui STATIC
     dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
     dock/ThumbnailView.hpp
+    launchpad/LaunchPadContentOverlay.cpp
+    launchpad/LaunchPadContentOverlay.hpp
+    launchpad/PlatformNativeBridge.cpp
+    launchpad/PlatformNativeBridge.hpp
+    launchpad/BackdropCompositor.cpp
+    launchpad/BackdropCompositor.hpp
+    launchpad/CompositionTicker.cpp
+    launchpad/CompositionTicker.hpp
     launchpad/LaunchPadBackdrop.cpp
     launchpad/LaunchPadBackdrop.hpp
     launchpad/LaunchPadController.cpp
@@ -104,10 +112,23 @@ add_library(my_dock_ui STATIC
     common/WindowDragMover.hpp
 )
 
+# 背景 quad 的着色器：qsb 在构建期编译成 .qsb 并作为资源打进 my_dock_ui
+qt_add_shaders(my_dock_ui "backdrop_shaders"
+    PREFIX "/shaders"
+    FILES
+        launchpad/shaders/backdrop.vert
+        launchpad/shaders/backdrop.frag
+)
+
 target_include_directories(my_dock_ui PUBLIC
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_BINARY_DIR}/generated
 )
+
+# QRhi 头位于 Qt 的私有包含路径下（QRhiWidget::render() 的签名用到 QRhiCommandBuffer）
+get_filename_component(_mydock_qt_prefix "${Qt6Gui_DIR}/../.." ABSOLUTE)
+target_include_directories(my_dock_ui PRIVATE
+    "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
 
 target_link_libraries(my_dock_ui PUBLIC
     my_dock_core
@@ -121,4 +142,9 @@ target_link_libraries(my_dock_ui PUBLIC
     Qt6::Widgets
     Qt6::Concurrent
     Qt6::Network
+    # CompositionTicker 用 DwmFlush() 等桌面合成（dwmapi.lib）
+    Dwmapi
+    dcomp
+    d3d11
+    dxgi
 )

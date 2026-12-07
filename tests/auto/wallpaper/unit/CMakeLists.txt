@@ -50,11 +50,31 @@ mydock_add_test(
     LABELS  unit
 )
 
+# 帧率选择：chooseBackdropFps / refreshPeriodsFor 属于壁纸客户端库，纯算术。
+mydock_add_test(
+    NAME    backdropframerate
+    SOURCES tst_backdropframerate.cpp
+    LIBS    my_dock_wallpaper_client
+    TESTLIB OFF
+    LABELS  unit
+)
+
+# 铺满窗口的裁切几何：coverSourceRect 属于壁纸客户端库，纯算术。
+mydock_add_test(
+    NAME    backdropgeometry
+    SOURCES tst_backdropgeometry.cpp
+    LIBS    my_dock_wallpaper_client
+    TESTLIB OFF
+    LABELS  unit
+)
+
 # 发帧节拍：PublishPacer 属于辅助进程（不是库目标），纯算术，用 MODULE_SRC 编进用例。
 mydock_add_test(
     NAME    publishpacer
     SOURCES tst_publishpacer.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/PublishPacer.cpp
+    # PublishPacer 用 wallpaper::refreshPeriodsFor() 判「整数个刷新周期」，与 dock 侧同一份逻辑
+    LIBS    my_dock_wallpaper_client
     TESTLIB OFF
     LABELS  unit
 )

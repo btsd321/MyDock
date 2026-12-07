@@ -102,6 +102,22 @@ public:
      */
     void setFrameReadyCallback(FrameReadyCallback callback) override;
 
+    /**
+     * @brief 注册「宿主交付共享纹理句柄」回调。
+     * @param callback 回调（GUI 线程）；为空表示取消。
+     * @note 对应辅助进程的 `wallpaper.textureHandles` 事件，只在窗口呈现方式下触发；未注册时
+     *       句柄事件被丢弃。
+     */
+    void setTextureHandlesCallback(TextureHandlesCallback callback) override;
+
+    /**
+     * @brief 注册「共享纹理环里写好了一帧」回调。
+     * @param callback 回调（GUI 线程）；为空表示取消。
+     * @note 对应辅助进程的 `wallpaper.frameTexture` 事件，只在窗口呈现方式下触发；未注册时
+     *       事件被丢弃。
+     */
+    void setFrameTextureCallback(FrameTextureCallback callback) override;
+
 private:
     /**
      * @brief 按帧尺寸重建共享内存（generation 加一）。
@@ -123,23 +139,27 @@ private:
      */
     void markFailed(const QString& reason);
 
-    WallpaperDescriptor m_descriptor;                ///< 壁纸描述
-    WallpaperHostLink* m_link{nullptr};              ///< 辅助进程链路（不持有）
-    PlaybackSpec m_spec;                             ///< 当前输出参数
-    FrameReadyCallback m_frameReadyCallback;         ///< 宿主发布新帧时的回调（可空）
-    QMetaObject::Connection m_frameReadyConnection;  ///< 宿主 frameReady 事件
-    std::optional<ipc::SharedFrameReader> m_reader;  ///< 共享内存读端
-    quint32 m_generation{0};                         ///< 最近一次映射的代号
-    bool m_started{false};                           ///< 是否已 start
-    bool m_opened{false};                            ///< 当前连接上是否已发过 open
-    bool m_paused{false};                            ///< 是否处于暂停
-    bool m_animated{true};                           ///< 是否持续出帧
-    bool m_failed{false};                            ///< 是否已失败
-    QString m_failure;                               ///< 失败原因
-    QMetaObject::Connection m_readyConnection;       ///< 链路 ready
-    QMetaObject::Connection m_gaveUpConnection;      ///< 链路 gaveUp
-    QMetaObject::Connection m_firstFrameConnection;  ///< 辅助进程 firstFrame
-    QMetaObject::Connection m_errorConnection;       ///< 辅助进程 error
-    QMetaObject::Connection m_requestConnection;     ///< 请求失败
+    WallpaperDescriptor m_descriptor;                    ///< 壁纸描述
+    WallpaperHostLink* m_link{nullptr};                  ///< 辅助进程链路（不持有）
+    PlaybackSpec m_spec;                                 ///< 当前输出参数
+    FrameReadyCallback m_frameReadyCallback;             ///< 宿主发布新帧时的回调（可空）
+    TextureHandlesCallback m_textureHandlesCallback;     ///< 共享纹理句柄就绪（可空）
+    FrameTextureCallback m_frameTextureCallback;         ///< 共享纹理写好像素（可空）
+    QMetaObject::Connection m_frameReadyConnection;      ///< 宿主 frameReady 事件
+    QMetaObject::Connection m_textureHandlesConnection;  ///< 宿主 textureHandles 事件
+    QMetaObject::Connection m_frameTextureConnection;    ///< 宿主 frameTexture 事件
+    std::optional<ipc::SharedFrameReader> m_reader;      ///< 共享内存读端
+    quint32 m_generation{0};                             ///< 最近一次映射的代号
+    bool m_started{false};                               ///< 是否已 start
+    bool m_opened{false};                                ///< 当前连接上是否已发过 open
+    bool m_paused{false};                                ///< 是否处于暂停
+    bool m_animated{true};                               ///< 是否持续出帧
+    bool m_failed{false};                                ///< 是否已失败
+    QString m_failure;                                   ///< 失败原因
+    QMetaObject::Connection m_readyConnection;           ///< 链路 ready
+    QMetaObject::Connection m_gaveUpConnection;          ///< 链路 gaveUp
+    QMetaObject::Connection m_firstFrameConnection;      ///< 辅助进程 firstFrame
+    QMetaObject::Connection m_errorConnection;           ///< 辅助进程 error
+    QMetaObject::Connection m_requestConnection;         ///< 请求失败
 };
 }  // namespace my_dock::wallpaper

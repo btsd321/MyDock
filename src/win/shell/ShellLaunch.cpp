@@ -66,12 +66,20 @@ bool shellLaunchPath(const QString& path, QString* error)
         return false;
     }
 
-    // 只有直接启动 exe 时才把工作目录设成它的目录：.lnk / 文档交给 shell 自己套用
+    // 只有直接启动 exe 时才把工作目录设成它的目录：.lnk / 文档交给 shell 自己套用。
+    // 判定顺序是先按后缀做词法筛选（QFileInfo::suffix() 不碰文件系统），只有 exe 目标才 stat。
+    // UNC（含 \\?\ 长路径）目标完全跳过 stat：对 \\server\share 的一次 stat 可能因网络重连
+    // 阻塞几百毫秒到数秒，而这段代码跑在 GUI 线程；代价是这类 exe 拿不到「工作目录 = 所在
+    // 目录」的便利，交给 ShellExecuteEx 的默认行为，用户可见结果不变。
     QString workingDirectory;
-    const QFileInfo info(path);
-    if (info.isFile() && info.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0)
+    const bool remotePath = path.startsWith(QStringLiteral(R"(\\)"));
+    if (!remotePath)
     {
-        workingDirectory = QDir::toNativeSeparators(info.absolutePath());
+        const QFileInfo info(path);
+        if (info.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0 && info.isFile())
+        {
+            workingDirectory = QDir::toNativeSeparators(info.absolutePath());
+        }
     }
 
     const std::wstring widePath = QDir::toNativeSeparators(path).toStdWString();

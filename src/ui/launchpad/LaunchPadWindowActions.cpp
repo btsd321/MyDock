@@ -413,11 +413,9 @@ void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
     const win::OpenPathResult result = win::openPathPreferRunning(target.text, &openError);
     if (result == win::OpenPathResult::Activated)
     {
+        // 前置成功：openPathPreferRunning() 只在 Launched / Failed 时写 error
+        // （Launched 里带的是「前置被拒但已启动」的原因），这条分支没有错误可记
         qCInfo(lcLaunchpad) << "activate" << entry.name << target.text;
-        if (!openError.isEmpty())
-        {
-            qCInfo(lcLaunchpad).noquote() << "activation skipped:" << openError;
-        }
     }
     else if (result == win::OpenPathResult::Launched)
     {

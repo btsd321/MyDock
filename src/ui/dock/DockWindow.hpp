@@ -209,6 +209,10 @@ public slots:
      */
     void reveal();
 
+    /// 自测用：切换启动台（转发到私有实现 openLaunchPad()，它是打开/收起切换语义）。
+    /// @note 只在 `MYDOCK_AUTOTEST_LAUNCHPAD_MS` 有值时由 main() 调用，不响应用户输入。
+    void openLaunchPadForDiagnostics();
+
 #ifdef MYDOCK_TESTING
     // 用例专用接口全部收在 DockWindowTestApi（tests/support/ui/dock/）：这里只保留友元，
     // 生产构建没有 MYDOCK_TESTING，连这一行也不编译。
@@ -354,8 +358,13 @@ private:
     void openFolderEntry(const core::DockItem& item, qsizetype index);
 
     /**
-     * @brief 把条目的 target 交给 shell 打开（本地路径或 URI）。
+     * @brief 打开条目对应的目标：本地目标优先前置已运行的窗口，否则启动它。
      * @param item 待打开的条目。
+     * @note 本地路径走 `win::openPathPreferRunning()`：命中已运行应用的窗口就前置；否则 shell
+     *       启动，再失败退回系统默认关联。前置被拒但启动成功的原因只记日志。
+     * @note 本地目标的启动与默认关联都失败时用 `showTransientHint()` 弹提示，否则用户看到的
+     *       就是「点了没反应」。
+     * @note URI 类目标（`shell:` / `ms-settings:` / URL）按原样交给系统按协议处理。
      * @note 该函数不判断类型能力，调用方负责先查 ItemClassTraits。
      */
     void openTarget(const core::DockItem& item);
@@ -1156,6 +1165,8 @@ protected:
     QString m_folderMenuId;
     /// 启动台协调者：模型、窗口、后台索引与落盘的唯一所有者
     LaunchPadController m_launchPad;
+    /// 是否已排过一次性启动台预热（每个 DockWindow 实例各自一次）
+    bool m_launchPadPrewarmScheduled{false};
     QHash<QString, QString> m_targetKeys;  ///< target → 进程路径键缓存（.lnk 只解析一次）
     QSet<QString> m_runningTargets;        ///< 当前处于运行中的条目 target
     QString m_systemRootKey;               ///< %SystemRoot% 的路径键，用于系统工具的文件名兜底

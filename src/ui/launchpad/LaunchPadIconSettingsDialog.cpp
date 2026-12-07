@@ -33,7 +33,6 @@
 #include "core/PathText.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
-#include "ui/common/WindowDragMover.hpp"
 #include "ui/dialogs/IconPickerDialog.hpp"
 #include "ui/launchpad/LaunchPadIconSettingsDialog.hpp"
 #include "win/shell/ShellIcons.hpp"
@@ -564,28 +563,4 @@ void LaunchPadIconSettingsDialog::showEvent(QShowEvent* event)
     refreshPreview();
 }
 
-void LaunchPadIconSettingsDialog::mousePressEvent(QMouseEvent* event)
-{
-    // 无边框窗口没有系统标题栏可拖：按在面板空白处即拖动整窗，子控件自己消费的事件不受影响
-    if (m_dragMover.press(this, event))
-    {
-        return;
-    }
-    QDialog::mousePressEvent(event);
-}
-
-void LaunchPadIconSettingsDialog::mouseMoveEvent(QMouseEvent* event)
-{
-    if (m_dragMover.move(this, event))
-    {
-        return;
-    }
-    QDialog::mouseMoveEvent(event);
-}
-
-void LaunchPadIconSettingsDialog::mouseReleaseEvent(QMouseEvent* event)
-{
-    m_dragMover.release(event);
-    QDialog::mouseReleaseEvent(event);
-}
 }  // namespace my_dock::ui

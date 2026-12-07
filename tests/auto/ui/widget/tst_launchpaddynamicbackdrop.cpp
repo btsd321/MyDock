@@ -57,7 +57,10 @@ struct FakePlayerState
     bool failed{false};        ///< hasFailed() 返回值
     QList<QImage> frames;      ///< 待取的帧（takeFrame 从头取）
     my_dock::wallpaper::BackdropPlayer::FrameReadyCallback frameReady;  ///< 帧就绪回调
-    my_dock::wallpaper::PlaybackSpec lastSpec;                          ///< 最近一次下发的参数
+    my_dock::wallpaper::BackdropPlayer::TextureHandlesCallback
+        textureHandles;                                                     ///< 共享纹理句柄回调
+    my_dock::wallpaper::BackdropPlayer::FrameTextureCallback frameTexture;  ///< 帧事件回调
+    my_dock::wallpaper::PlaybackSpec lastSpec;                              ///< 最近一次下发的参数
 };
 
 /**
@@ -81,6 +84,18 @@ public:
         ++m_state->started;
         m_state->lastSpec = spec;
         return true;
+    }
+
+    /// @copydoc BackdropPlayer::setTextureHandlesCallback
+    void setTextureHandlesCallback(TextureHandlesCallback callback) override
+    {
+        m_state->textureHandles = std::move(callback);
+    }
+
+    /// @copydoc BackdropPlayer::setFrameTextureCallback
+    void setFrameTextureCallback(FrameTextureCallback callback) override
+    {
+        m_state->frameTexture = std::move(callback);
     }
 
     /// @copydoc BackdropPlayer::updateSpec
@@ -264,6 +279,7 @@ void publishFrame(FakePlayerState& state, const QImage& image)
         state.frameReady();
     }
 }
+
 }  // namespace
 
 /**
@@ -527,5 +543,4 @@ void LaunchPadDynamicBackdropTest::renderFps_capsBackdropFps()
 }
 
 QTEST_MAIN(LaunchPadDynamicBackdropTest)
-
 #include "tst_launchpaddynamicbackdrop.moc"
