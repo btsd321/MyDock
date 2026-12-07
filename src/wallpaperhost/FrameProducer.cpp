@@ -161,7 +161,8 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
         if (ID3D11Device* sharedDevice = m_decoder.hardwareDevice(); sharedDevice != nullptr)
         {
             const bool proxiesReady = m_ring.attachProxies(sharedDevice);
-            qCInfo(lcFrameProducer) << "ring proxies at open:" << proxiesReady;
+            qCInfo(lcFrameProducer) << "ring proxies at open:" << proxiesReady << "device"
+                                    << reinterpret_cast<quintptr>(sharedDevice);
         }
     }
     syncAudio();

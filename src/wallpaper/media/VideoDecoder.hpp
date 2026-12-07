@@ -141,6 +141,11 @@ public:
      * @return 设备指针；软解、未打开或硬解不可用时返回 nullptr。
      * @note 画面要直接呈现到 swapchain 时必须用同一块设备，否则纹理不能共用。
      */
+    /**
+     * @brief 取硬解设备。
+     * @return 设备指针；软解或没有 hwdevice 时为空。
+     * @note 指针由 hwdevice 上下文持有，只在解码器打开期间有效；不要缓存到打开之外。
+     */
     ID3D11Device* hardwareDevice() const;
 
     /// @brief 取硬解设备锁（与解码器共用同一把，避免与其并发访问互等）。
