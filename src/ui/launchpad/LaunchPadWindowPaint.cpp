@@ -129,20 +129,7 @@ void LaunchPadWindow::paintContent(QPainter& painter)
         gradient.setColorAt(1.0, m_skin.colors.wallpaperFallbackBottom);
         painter.fillRect(rect(), gradient);
     }
-    else if (hasVideoLayer)
-    {
-        // 视频由窗口内 GPU 层画，窗口自己不能盖住它；背景不透明度在这里映射成
-        // 盖在画面上的一层黑色调遮罩：100 = 不压暗，0 = 全黑（图标仍按原色绘制）
-        const qint32 opacity =
-            qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
-                           launcher::kMaxBackgroundOpacity);
-        if (opacity < launcher::kMaxBackgroundOpacity)
-        {
-            const qreal darkening =
-                1.0 - static_cast<qreal>(opacity) / launcher::kMaxBackgroundOpacity;
-            painter.fillRect(rect(), QColor(0, 0, 0, qRound(darkening * 255.0)));
-        }
-    }
+
 
     // 绘制范围单独裁剪：滚动时上下溢出的格子不能画到范围之外。
     // 外部拖入预览期间裁剪区会向下多一格（见 paintClipRect），让被让位的末行与末尾占位格可见

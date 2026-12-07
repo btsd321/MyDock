@@ -262,8 +262,7 @@ void LaunchPadWindow::showOnCursorScreen()
 void LaunchPadWindow::refresh()
 {
     // refresh() 是「重新打开 / 换设置」的入口：回到顶部再排版
-    m_scrollOffset = 0;
-    m_wheelRemainder = 0;
+    m_scrollOffset = 0;    m_wheelRemainder = 0;
     // 条目集合会被重建：外部拖入的占位下标按旧列表算的，必须作废，否则会画到错误的格子上
     resetDropPreview();
     // 设置面板改图标大小等只会走 refresh()：版面参数（格子尺寸、网格原点、实际图标边长）
@@ -275,6 +274,25 @@ void LaunchPadWindow::refresh()
     // scheduleBackgroundRefresh() 是去抖的，且 reloadBackground() 有 key 缓存，
     // 连续调用不会重复解码同一张壁纸；不透明度不参与解码，只在绘制时叠加。
     scheduleBackgroundRefresh();
+    applyBackdropOpacity();
+}
+
+void LaunchPadWindow::applyBackdropOpacity()
+{
+    // 窗口呈现方式下不透明度映射到视频层（DComp visual）的 alpha：0 = 完全透出桌面。
+    // 像素路径仍由 paintContent 按同一设置画背景，不需要额外处理。
+    const qint32 percent =
+        qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
+                       launcher::kMaxBackgroundOpacity);
+    qreal opacity = qreal(percent) / qreal(launcher::kMaxBackgroundOpacity);
+    // 诊断：允许环境变量覆盖，便于截图取证（收口前删除）
+    if (qEnvironmentVariableIsSet("MYDOCK_BACKDROP_OPACITY"))
+    {
+        const qint32 forced =
+            qBound(0, qEnvironmentVariableIntValue("MYDOCK_BACKDROP_OPACITY"), 100);
+        opacity = qreal(forced) / 100.0;
+    }
+    m_backdropPresenter.setBackdropOpacity(opacity);
 }
 
 void LaunchPadWindow::setDockEdge(Qt::Edge edge)
@@ -489,6 +507,7 @@ void LaunchPadWindow::attachWindowBackdrop()
     m_backdropAttachAttempts = 0;
     const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
+    applyBackdropOpacity();
 #endif
 }
 
