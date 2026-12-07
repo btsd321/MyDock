@@ -230,11 +230,16 @@ void* MyDockDcomp::compositionDevice(HWND hwnd)
  */
 bool MyDockDcomp::ensureSwapChain(const QSize& size)
 {
-    if (d->swapChain && d->size == size)
+    // 只增不减：窗口宽度随图标悬停放大在几十像素范围内反复变化（实测一次滑动能变 220 次），
+    // 每次都重建交换链既慢又会出现空帧。这里按 256x64 向上取整申请容量，窗口不超过容量就复用
+    if (d->swapChain && d->backBuffer && d->size.width() >= size.width() &&
+        d->size.height() >= size.height())
         return true;
     if (!d->dcomp)
         return false;
-    // 尺寸变化：重建 composition swapchain（预乘 alpha，两张缓冲）
+    const QSize capacity(qMax(256, ((size.width() + 255) / 256) * 256),
+                         qMax(64, ((size.height() + 63) / 64) * 64));
+    // 尺寸超出容量：重建 composition swapchain（预乘 alpha，两张缓冲）
     d->backBuffer.Reset();
     d->swapChain.Reset();
     ComPtr<IDXGIDevice> dxgiDevice;
@@ -246,8 +251,8 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
         return false;
     }
     DXGI_SWAP_CHAIN_DESC1 desc = {};
-    desc.Width = static_cast<UINT>(size.width());
-    desc.Height = static_cast<UINT>(size.height());
+    desc.Width = static_cast<UINT>(capacity.width());
+    desc.Height = static_cast<UINT>(capacity.height());
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -271,7 +276,7 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
         d->swapChain.Reset();
         return false;
     }
-    d->size = size;
+    d->size = capacity;
     // 新交换链里没有任何内容：下一次必须整帧上传，否则未覆盖区域是透明的
     d->needFullFrame = true;
     return true;
@@ -288,14 +293,17 @@ bool MyDockDcomp::ensureSwapChain(const QSize& size)
  */
 bool MyDockDcomp::ensureStaging(const QSize& size)
 {
-    if (d->staging && d->frameBuffer && d->textureSize == size)
+    // 与交换链同一套容量语义：现有纹理不小于当前窗口就复用（d->size 是交换链申请的容量）
+    if (d->staging && d->frameBuffer && d->textureSize.width() >= size.width() &&
+        d->textureSize.height() >= size.height())
         return true;
+    const QSize capacity = d->size.isValid() ? d->size : size;
     d->staging.Reset();
     d->frameBuffer.Reset();
     d->textureSize = QSize();
     D3D11_TEXTURE2D_DESC desc = {};
-    desc.Width = static_cast<UINT>(size.width());
-    desc.Height = static_cast<UINT>(size.height());
+    desc.Width = static_cast<UINT>(capacity.width());
+    desc.Height = static_cast<UINT>(capacity.height());
     desc.MipLevels = 1;
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -331,15 +339,15 @@ bool MyDockDcomp::ensureStaging(const QSize& size)
         d->frameBuffer.Reset();
         return false;
     }
-    const qsizetype rowBytes = qsizetype(size.width()) * 4;
-    for (qint32 y = 0; y < size.height(); ++y)
+    const qsizetype rowBytes = qsizetype(capacity.width()) * 4;
+    for (qint32 y = 0; y < capacity.height(); ++y)
     {
         memset(static_cast<uchar*>(mapped.pData) + qsizetype(y) * mapped.RowPitch, 0,
                static_cast<size_t>(rowBytes));
     }
     d->context->Unmap(d->staging.Get(), 0);
     d->context->CopyResource(d->frameBuffer.Get(), d->staging.Get());
-    d->textureSize = size;
+    d->textureSize = capacity;
     d->needFullFrame = true;
     return true;
 }
@@ -374,7 +382,9 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
     if (d->swapChain != nullptr && d->size != targetSize && !sourceRect.contains(targetRect))
     {
         if (SUCCEEDED(d->swapChain->Present(0, 0)))
+        {
             return true;
+        }
     }
 
     if (!ensureSwapChain(targetSize) || !ensureStaging(targetSize))
@@ -386,6 +396,7 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
                            .intersected(sourceRect);
     // 纹理/交换链刚重建时累积内容已清零：这次必须整帧上传，否则只有 dirty 区域有内容、
     // 其余区域是透明的，屏幕上就是一闪
+    const bool wasFullFrame = d->needFullFrame;
     const QRect uploadRect = d->needFullFrame ? targetRect.intersected(sourceRect) : area;
     d->needFullFrame = false;
     if (uploadRect.isEmpty())
@@ -413,7 +424,6 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
             source = &converted;
             break;
     }
-
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     if (FAILED(d->context->Map(d->staging.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
         return false;
