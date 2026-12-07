@@ -737,6 +737,9 @@ private:
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
+    /// @brief 是否走「窗口内 GPU 合成」呈现（视频由 DComp visual 显示，绘制层不画背景像素）。
+    bool usesWindowPresentation() const;
+
     /// @brief 探针：用 DComp visual 铺一块纯色，验证与 Qt 绘制内容的层序。
     void showCompositorProbe();
 

@@ -428,6 +428,11 @@ QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
     }
 }
 
+bool LaunchPadWindow::usesWindowPresentation() const
+{
+    return windowPresentationEnabled();
+}
+
 void LaunchPadWindow::showCompositorProbe()
 {
     // 探针：加 WS_EX_NOREDIRECTIONBITMAP（visual 才能与 Qt 绘制内容共存），
