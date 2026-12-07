@@ -94,8 +94,10 @@ void giveBackBlock(const std::shared_ptr<PoolEntry>& entry, void* block)
     ++entry->idle;
     if (entry->idle > entry->maxIdle)
     {
-        // 每块独占一个 chunk：purge 只会释放空闲块，空闲计数与真实占用保持一致
-        entry->pool.purge_memory();
+        // release_memory() 只释放「没有任何块在用」的 chunk；purge_memory() 会把仍在使用的
+        // chunk 一起释放（Boost 文档原话：Releases *all* memory blocks, even if chunks are
+        // still allocated），那会让其他在飞的图像写已释放内存
+        entry->pool.release_memory();
         entry->idle = 0;
     }
 }
