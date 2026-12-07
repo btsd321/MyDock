@@ -766,6 +766,7 @@ private:
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
     BackdropPresenter m_backdropPresenter;
     qint32 m_backdropAttachAttempts{0};                  ///< 背景层绑定重试次数
+    bool m_backdropAttached{false};                      ///< 背景层是否已绑定到插件 visual
     LaunchPadContentOverlay* m_contentOverlay{nullptr};  ///< 背景之上的内容绘制层
     QList<launcher::LaunchEntry> m_filtered;             ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表

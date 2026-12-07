@@ -498,7 +498,14 @@ void LaunchPadWindow::attachWindowBackdrop()
         return;
     }
     m_backdropAttachAttempts = 0;
+    // 只绑一次：attachCompositor 会先 release() 已打开的共享纹理帧，而宿主只在环换代时
+    // 才重发 wallpaper.textureHandles，重复绑定会让画面停在上一次的最后一帧
+    if (m_backdropAttached)
+    {
+        return;
+    }
     const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
+    m_backdropAttached = ok;
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
     applyBackdropOpacity();
 #endif

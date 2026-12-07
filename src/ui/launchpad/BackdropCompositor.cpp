@@ -193,6 +193,8 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
             qCWarning(lcCompositor) << "composition swapchain setup failed";
             m_impl->backBuffer.Reset();
             m_impl->swapChain.Reset();
+            // 交换链没了就不能再声称「可呈现」：否则后续 setFrame 会解引用空的交换链
+            m_impl->ready = false;
             return false;
         }
         m_impl->size = frameSize;

@@ -206,7 +206,10 @@ qint32 BackdropTextureRing::textureCount() const
 
 ID3D11Texture2D* BackdropTextureRing::beginWrite(qint32* index)
 {
-    if (index == nullptr || m_impl->textures.empty())
+    // textures 与 proxies 必须一一对应：环重建（release）后 proxies 是空的，
+    // OpenSharedResource1 失败也会留下「有纹理但没有代理」的状态，此时按纹理数索引会越界
+    if (index == nullptr || m_impl->textures.empty() ||
+        m_impl->proxies.size() != m_impl->textures.size())
     {
         return nullptr;
     }
