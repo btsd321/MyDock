@@ -52,16 +52,6 @@
 #include "launcher/LaunchPadGrid.hpp"
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
-// clang-format off
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-// clang-format on
-
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "win/shell/ShellIcons.hpp"
@@ -198,7 +188,7 @@ void LaunchPadWindow::initWindowFlags()
     // Tool 窗口不进任务栏、不进 Alt+Tab；置顶后覆盖整个屏幕（含任务栏区域）
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
     // 两种呈现方式下窗口都必须是透明的：像素路径由 QPainter 画全部内容；窗口呈现方式下
-    // Qt 的内容层（图标/搜索框）由平台插件的 DComp 承载，视频在它下面另一个 visual 里。
+    // Qt 的内容层（图标网格、滚动条）由平台插件的 DComp 承载，视频在它下面另一个 visual 里。
     // 透明属性必须在窗口创建前生效，否则 backing store 会是 RGB32、alpha 被丢弃。
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_NoSystemBackground);
@@ -206,7 +196,7 @@ void LaunchPadWindow::initWindowFlags()
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     // 窗口呈现方式：视频由平台插件（windowsdcomp）的 DComp visual 提供，不在 Qt 的绘制链里；
-    // Qt 只画内容层（图标网格、搜索框、滚动条）
+    // Qt 只画内容层（图标网格、滚动条）
     if (windowPresentationEnabled())
     {
         m_contentOverlay = new LaunchPadContentOverlay(this);
@@ -481,7 +471,12 @@ void LaunchPadWindow::prewarm()
     updateScreenGeometry();
     updateLayout();
     refresh();
-    attachWindowBackdrop();
+    // 只有窗口呈现方式才需要背景层：像素路径与没有 DComp visual 的平台取不到 visual，
+    // 在这里绑定只会白白排一串短延迟重试
+    if (usesWindowPresentation())
+    {
+        attachWindowBackdrop();
+    }
     qCInfo(lcLaunchpad) << "launchpad prewarmed";
 }
 
@@ -507,17 +502,13 @@ bool LaunchPadWindow::attachWindowBackdrop()
         return false;
     }
     m_backdropAttachAttempts = 0;
-    // 同一个 visual 上不重复绑定：attachCompositor 会先 release() 已打开的共享纹理帧，
-    // 白绑一次会让画面停住。但窗口重新显示时插件会重建 visual（指针会变），那时必须重绑，
-    // 否则帧会被提交到已经不在合成树里的旧 visual 上——表现就是重新打开启动台背景全透明
-    if (m_backdropAttached && m_backdropVisual == visual &&
-        m_backdropPresenter.isCompositorAttached())
-    {
-        return true;
-    }
+    // 每次调用都重新绑定：插件每次 createBackgroundVisual() 都会新建一个 visual 并挂在
+    // UI visual 之下，因此不存在「同一个 visual 重复绑定」，指针每次都不一样。
+    // 重绑时 attachToVisual() 会用最近一次交付的共享纹理句柄重开，画面不会停在旧 visual 上
     const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
-    m_backdropAttached = ok;
-    m_backdropVisual = ok ? visual : nullptr;
+    // 绑定成功才让宿主按共享纹理环交付（spec 的 Window 呈现方式）：失败时宿主继续交像素帧，
+    // paintContent 仍能把视频画出来，背景不会是空的
+    m_backdropPresenter.setPreferWindowPresentation(ok);
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
     applyBackdropOpacity();
     return ok;
@@ -541,9 +532,8 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
 
     if (windowPresentationEnabled())
     {
-        // 让宿主的 spec 带上 Window 呈现方式，否则帧仍会写进共享内存
-        m_backdropPresenter.setPreferWindowPresentation(true);
-        // 窗口必须先真正创建（有 HWND 与 DComp visual）才能挂背景层
+        // 窗口必须先真正创建（有 HWND 与 DComp visual）才能挂背景层；
+        // 只有绑定成功时 attachWindowBackdrop() 才把宿主切到共享纹理环交付
         attachWindowBackdrop();
     }
 

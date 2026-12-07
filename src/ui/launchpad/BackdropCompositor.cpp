@@ -2,10 +2,8 @@
  * @file   BackdropCompositor.cpp
  * @brief  BackdropCompositor 的实现：共享纹理 → composition 交换链 → 插件的 DComp visual。
  */
-#include <QDir>
-#include <QFile>
-#include <QImage>
 #include <QLoggingCategory>
+#include <vector>
 
 #include "ui/launchpad/BackdropCompositor.hpp"
 
@@ -50,20 +48,22 @@ HANDLE parseHandle(const QString& text)
 /// @brief 合成器的实现细节。
 struct BackdropCompositor::Impl
 {
-    ComPtr<ID3D11Device> device;                  ///< 平台插件的设备（交换链必须建在它上面）
-    ComPtr<ID3D11DeviceContext> context;          ///< 设备上下文
-    ComPtr<IDCompositionDevice> composition;      ///< 用于提交 visual 变更
-    ComPtr<IDCompositionVisual> visual;           ///< UI visual 之下的背景层
-    ComPtr<IDXGISwapChain1> swapChain;            ///< composition 交换链（尺寸 = 帧尺寸）
-    ComPtr<ID3D11Texture2D> backBuffer;           ///< 交换链缓冲
-    std::vector<ComPtr<ID3D11Texture2D>> frames;  ///< 打开的共享纹理
+    ComPtr<ID3D11Device> device;              ///< 平台插件的设备（交换链必须建在它上面）
+    ComPtr<ID3D11DeviceContext> context;      ///< 设备上下文
+    ComPtr<IDCompositionDevice> composition;  ///< 用于提交 visual 变更
+    ComPtr<IDCompositionVisual> visual;       ///< UI visual 之下的背景层
+    ComPtr<IDXGISwapChain1> swapChain;        ///< composition 交换链（尺寸 = 帧尺寸）
+    ComPtr<ID3D11Texture2D> backBuffer;       ///< 交换链缓冲
+    /// 打开的共享纹理：下标与宿主环下标一一对应，空指针表示该下标打开失败（不压缩、不重排）
+    std::vector<ComPtr<ID3D11Texture2D>> frames;
     QSize size;
-    QSize lastFrameSize;      ///< 最近一次成功打开的帧尺寸（重绑后据此重开）
-    QStringList lastHandles;  ///< 最近一次成功打开的共享纹理句柄（重绑后据此重开）
+    QSize lastFrameSize;      ///< 最近一次交付的帧尺寸（重绑 / 晚到的 visual 据此重开）
+    QStringList lastHandles;  ///< 最近一次交付的共享纹理句柄（重绑 / 晚到的 visual 据此重开）
     qreal opacity{1.0};       ///< 视频层不透明度
     bool ready{false};        ///< visual 已绑定且交换链可用
 
     /// @brief 释放全部资源。
+    /// @note lastHandles / lastFrameSize 刻意保留：visual 被插件重建或重建失败时要用它们重开。
     void release()
     {
         frames.clear();
@@ -129,33 +129,51 @@ bool BackdropCompositor::attachToVisual(void* visual, void* d3dDevice, void* com
     }
     m_impl->applyOpacity();
     // 重绑（visual 被插件重建）后宿主不会再发 textureHandles：用上次的句柄自己重开一次，
-    // 否则新 visual 没有内容，表现为重新打开启动台背景全透明
+    // 否则新 visual 没有内容，表现为重新打开启动台背景全透明。
+    // lastHandles 只在 setHandles() 成功重开后才更新：重开失败时保留旧句柄，下一次重绑还能重试
     if (!m_impl->lastHandles.isEmpty())
     {
         const QSize frameSize = m_impl->lastFrameSize;
         const QStringList handles = m_impl->lastHandles;
-        m_impl->lastHandles.clear();
-        setHandles(frameSize, handles);
+        if (!setHandles(frameSize, handles))
+        {
+            qCWarning(lcCompositor) << "replaying shared texture handles failed";
+        }
     }
+    // 返回 true 只表示 visual 与设备已绑定、设备上下文已取得；交换链要等 setHandles()
+    // 打开共享纹理后才建立，能否呈现用 isReady() 判断
     return true;
 }
 
 bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& handles)
 {
-    if (m_impl->visual == nullptr || m_impl->device == nullptr || frameSize.isEmpty() ||
-        handles.isEmpty())
+    if (frameSize.isEmpty() || handles.isEmpty())
     {
         return false;
     }
-    m_impl->frames.clear();
+    // 句柄可能先于 visual 到达（窗口还没挂上背景层）：先记下来，等 attachToVisual() 再重开。
+    // 宿主只在共享纹理环换代时发一次 textureHandles，丢掉这一批就再也等不到
+    if (m_impl->visual == nullptr || m_impl->device == nullptr)
+    {
+        m_impl->lastFrameSize = frameSize;
+        m_impl->lastHandles = handles;
+        return false;
+    }
+    // 下标必须与句柄一一对应：setFrame(index) 直接用宿主环下标取纹理，压缩容器会让
+    // 打开失败的句柄之后的所有下标错位；失败位置留空，呈现到该下标时 setFrame() 返回 false
+    m_impl->frames.assign(static_cast<size_t>(handles.size()), ComPtr<ID3D11Texture2D>());
     ComPtr<ID3D11Device1> device1;
     if (FAILED(m_impl->device.As(&device1)))
     {
+        // 设备拿不到 ID3D11Device1：旧纹理已丢弃，不能再声称可呈现
+        m_impl->frames.clear();
+        m_impl->ready = false;
         return false;
     }
-    for (const QString& text : handles)
+    bool anyOpened = false;
+    for (qsizetype i = 0; i < handles.size(); ++i)
     {
-        const HANDLE handle = parseHandle(text);
+        const HANDLE handle = parseHandle(handles.at(i));
         if (handle == nullptr)
         {
             continue;
@@ -163,18 +181,25 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         ComPtr<ID3D11Texture2D> texture;
         if (FAILED(device1->OpenSharedResource1(handle, IID_PPV_ARGS(&texture))))
         {
-            qCWarning(lcCompositor) << "OpenSharedResource1 failed";
+            qCWarning(lcCompositor) << "OpenSharedResource1 failed at index" << i;
             continue;
         }
-        m_impl->frames.push_back(texture);
+        m_impl->frames[static_cast<size_t>(i)] = texture;
+        anyOpened = true;
     }
-    if (m_impl->frames.empty())
+    if (!anyOpened)
     {
+        // 一张都没打开：不能声称可呈现（否则绘制会跳过静态壁纸 / 纯色）
+        m_impl->frames.clear();
+        m_impl->ready = false;
         return false;
     }
 
-    // 交换链按帧尺寸建：帧与窗口同尺寸（窗口呈现方式下宿主出全分辨率帧），DWM 1:1 合成
-    if (m_impl->swapChain == nullptr || m_impl->size != frameSize)
+    // 交换链按帧尺寸建（与像素路径共用一套缩放语义）：帧尺寸是窗口物理尺寸除以模糊降采样倍数
+    // （见 wallpaper::backdropFrameSize），模糊强度 0 时才等于窗口像素尺寸。降采样是刻意的：
+    // DXGI_SCALING_STRETCH 让 DWM 把这帧拉伸铺满窗口，与像素路径的平滑放大观感一致。
+    // 后缓冲为空（上一次 Present 后取缓冲失败）时也要重建交换链，否则会一直不可呈现
+    if (m_impl->swapChain == nullptr || m_impl->backBuffer == nullptr || m_impl->size != frameSize)
     {
         m_impl->backBuffer.Reset();
         m_impl->swapChain.Reset();
@@ -184,6 +209,8 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
             FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
         {
+            // 交换链已重置：不能再声称可呈现，否则 setFrame() 会解引用空的交换链
+            m_impl->ready = false;
             return false;
         }
         DXGI_SWAP_CHAIN_DESC1 desc = {};
@@ -210,6 +237,13 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         }
         m_impl->size = frameSize;
     }
+    // 交换链与后缓冲都有效才算可呈现：flip model 每次 Present 后都要重新取第 0 号缓冲，
+    // 任一步失败都不能让 ready 为真，否则 setFrame() 会拿空的交换链 / 缓冲去呈现
+    if (m_impl->swapChain == nullptr || m_impl->backBuffer == nullptr)
+    {
+        m_impl->ready = false;
+        return false;
+    }
     m_impl->applyOpacity();
     m_impl->composition->Commit();
     m_impl->ready = true;
@@ -226,6 +260,11 @@ bool BackdropCompositor::setFrame(qint32 index)
         return false;
     }
     ID3D11Texture2D* source = m_impl->frames[static_cast<size_t>(index)].Get();
+    if (source == nullptr)
+    {
+        // 该下标的共享纹理在 setHandles() 里打开失败：跳过这一帧，画面保持上一帧
+        return false;
+    }
     ComPtr<IDXGIKeyedMutex> mutex;
     if (FAILED(source->QueryInterface(IID_PPV_ARGS(&mutex))))
     {
@@ -263,11 +302,6 @@ void BackdropCompositor::setOpacity(qreal opacity)
 bool BackdropCompositor::isReady() const
 {
     return m_impl->ready;
-}
-
-bool BackdropCompositor::isAttached() const
-{
-    return m_impl->visual != nullptr;
 }
 
 void BackdropCompositor::detach()

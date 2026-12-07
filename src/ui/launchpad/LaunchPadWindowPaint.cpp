@@ -70,11 +70,14 @@ void LaunchPadWindow::paintContent(QPainter& painter)
     // 背景：动态背景帧是降采样尺寸，按窗口逻辑尺寸平滑放大（SmoothPixmapTransform 已开）；
     // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
     // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
-    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读
-    // 只有「窗口内 GPU 层确实有视频纹理」时才不画背景像素：静态壁纸、纯色与系统壁纸
-    // 仍由这里绘制（视频还没到、或播放失败时也一样），因此不会出现只有底色的空屏
-    // 窗口呈现方式下视频由平台插件的 DComp visual 提供：合成器就绪就不再画自己的背景
-    const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.isCompositorReady();
+    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读。
+    // 窗口呈现方式下视频由平台插件的 DComp visual 提供，合成器就绪时不再画自己的背景像素。
+    // isCompositorReady() 只说明交换链存在，不说明背后仍是视频源（重绑时会用缓存句柄重开），
+    // 因此再要求有动态播放器；来源切到静态图 / 纯色、播放器失败或被替换时
+    // BackdropPresenter::stopDynamicBackdrop() 会摘掉合成器，ready 与播放器同时归零，
+    // 绘制因此回到静态壁纸 / 纯色 / 兜底渐变，不会出现背景全空
+    const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.hasPlayer() &&
+                               m_backdropPresenter.isCompositorReady();
     const bool transparentBackdrop = hasVideoLayer;
     const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
     const bool hasStaticBackdrop =

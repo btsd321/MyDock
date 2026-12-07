@@ -76,7 +76,8 @@ public:
      * @param visual `IDCompositionVisual*`：UI visual 之下的背景层。
      * @param d3dDevice `ID3D11Device*`：插件用来建交换链的同一台设备。
      * @param compositionDevice `IDCompositionDevice*`：提交变更要用。
-     * @return 合成器可用返回 true。
+     * @return 已绑定 visual 与设备、取得设备上下文后返回 true。返回 true 不代表立刻可呈现：
+     *         交换链要等播放器交付共享纹理句柄后才建立，见 `isCompositorReady()`。
      * @note 失败时调用方应回退到像素路径。
      */
     bool attachCompositor(void* visual, void* d3dDevice, void* compositionDevice);
@@ -86,9 +87,6 @@ public:
 
     /// @brief 设置背景整体不透明度（窗口呈现方式映射到 visual alpha）。
     void setBackdropOpacity(qreal opacity);
-
-    /// @brief 合成器是否仍绑定在插件的 DComp visual 上（detach 后为 false）。
-    bool isCompositorAttached() const;
 
     /**
      * @brief 设置播放器创建函数。
@@ -100,6 +98,8 @@ public:
     /**
      * @brief 指定是否用「窗口内 GPU 合成」交付视频帧。
      * @param prefer true 表示下发给宿主的 spec 用 `Window` 呈现方式。
+     * @note 由 LaunchPadWindow 在 DComp 背景层绑定成功后才置 true；绑定失败时保持 false，
+     *       宿主继续交付像素帧，绘制路径仍能画出视频。
      */
     void setPreferWindowPresentation(bool prefer);
 
@@ -129,7 +129,10 @@ public:
      */
     void pollFrame();
 
-    /// @brief 把「帧就绪」回调挂到当前播放器上（暂停时摘掉，恢复时重挂）。
+    /**
+     * @brief 把播放器的三个回调挂到当前播放器上：帧就绪、共享纹理句柄（环换代）与每帧纹理下标。
+     * @note 隐藏时 pausePlayback() 只摘「帧就绪」回调；恢复播放时由 startPlayback() 重新挂上。
+     */
     void attachFrameReadyCallback();
 
     /// @brief 一次桌面合成完成：按「每 N 个刷新周期换一帧」的节拍重绘。

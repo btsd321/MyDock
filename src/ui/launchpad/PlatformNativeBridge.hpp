@@ -9,13 +9,15 @@
  */
 #pragma once
 
+class QWindow;
+
 namespace my_dock::ui
 {
 /**
  * @brief 取窗口的 native resource。
- * @param qwindow `QWindow*`（以 void* 传递，避免在本头里引入 Qt 类型）。
+ * @param qwindow 目标窗口；nullptr 时返回 nullptr。
  * @param name 资源名，例如 `dcompvideovisual`。
- * @return 资源指针；平台不支持或名字无效返回 nullptr。
+ * @return 资源指针；平台不支持、窗口为空或名字无效时返回 nullptr。
  */
-void* platformWindowResource(void* qwindow, const char* name);
+void* platformWindowResource(QWindow* qwindow, const char* name);
 }  // namespace my_dock::ui

@@ -1111,14 +1111,21 @@ void DockWindow::showEvent(QShowEvent* event)
     startHostAndHotkeys();
 
     // 预热启动台：建原生窗口、算版面、重建索引与图标缓存、绑定 DComp 背景层。
-    // 延后一点做，先保证 dock 自己先画出来；之后每次打开都不必再付这些初始化成本
-    static bool prewarmScheduled = false;
-    if (!prewarmScheduled)
+    // 延后一点做，先保证 dock 自己先画出来；之后每次打开都不必再付这些初始化成本。
+    // 是否排过是每个 DockWindow 实例的一次性状态，不能放函数内 static：测试里每个用例
+    // 新建实例，进程级标记会让后续实例静默跳过预热
+    if (!m_launchPadPrewarmScheduled)
     {
-        prewarmScheduled = true;
+        m_launchPadPrewarmScheduled = true;
         QTimer::singleShot(1200, this,
                            [this]()
                            {
+                               // 用户在延时内已经按 Alt+Q 打开了启动台：预热会直接落到可见窗口上，
+                               // 跳过这一次（打开路径已经付过初始化成本）
+                               if (m_launchPad.isActive())
+                               {
+                                   return;
+                               }
                                m_launchPad.prewarm();
                            });
     }
