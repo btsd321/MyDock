@@ -14,7 +14,7 @@ project(qwindowsdcomp LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui OpenGL)
 
 set(CMAKE_AUTOMOC ON)
 
@@ -53,6 +53,8 @@ set(_qwindows_sources
     qwindowsdrag.cpp
     qwindowstabletsupport.cpp
     qwindowssystemtrayicon.cpp
+    qwindowssessionmanager.cpp
+    qwindowsglcontext.cpp
 )
 
 # 绝对路径的源（uiautomation/*）与上面的相对路径混在一起处理
@@ -109,6 +111,8 @@ target_link_libraries(
     qwindowsdcomp
     PRIVATE Qt6::Core
             Qt6::Gui
+            Qt6::OpenGL
+            opengl32
             advapi32
             dwmapi
             gdi32

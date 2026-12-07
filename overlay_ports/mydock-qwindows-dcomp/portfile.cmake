@@ -1,21 +1,26 @@
-# my_dock 的 Windows 平台插件：源码来自 fork 的 my_dock 分支（只含插件源码与许可文本，
-# 由 .agents 之外的 fork 仓库维护），用本目录的 CMakeLists.txt 编成 qwindowsdcomp.dll。
+# my_dock 的 Windows 平台插件：源码来自 fork 的 my_dock 分支（只含插件源码与许可文本），
+# 用本目录的 CMakeLists.txt 编成 qwindowsdcomp.dll。
 #
-# 更新流程：在 fork 上提交 → 用 scripts/bump-platform-plugin.ps1 更新 REF/SHA512。
+# 源码以 zip 归档固定（REF + SHA512）；vcpkg 会优先命中 downloads 缓存，离线也能构建。
+# 更新流程：在 fork 上提交 → 更新下面的 REF/URL/FILENAME/SHA512 → 重新下载并校验。
 
-vcpkg_from_github(
-    OUT_SOURCE_PATH SOURCE_PATH
-    REPO btsd321/qtbase
-    REF df5aeb824b11b4644943d00e02a5a0830ff80843
-    SHA512 2de94df9a0b2cf6fc728249f33614f1e69f696a1499d24fa7a4ad11cffeca379f9e66395db9629dd6ce86a2cb106e2d71f8dfae4bdb37e5ea4c5fa35aea8af1b
-    HEAD_REF my_dock
+vcpkg_download_distfile(
+    ARCHIVE
+    URLS "https://github.com/btsd321/qtbase/archive/df5aeb824b11b4644943d00e02a5a0830ff80843.zip"
+    FILENAME "qtbase-df5aeb824b11b4644943d00e02a5a0830ff80843.zip"
+    SHA512 a00cc04fb141a7d472b2432387e0b45a38f95b809bd311be0685612ca75e65aefeda13316f3ee2aa9cc49e3ee9d820e217976326afb979f2c188aad16062377d
+)
+
+vcpkg_extract_source_archive(
+    SOURCE_PATH
+    ARCHIVE "${ARCHIVE}"
 )
 
 # fork 的源码包不带 CMake 构建描述（上游的 CMakeLists.txt 依赖 Qt 自己的构建系统），
 # 把 port 里的构建脚本放进去
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/CMakeLists.txt" DESTINATION "${SOURCE_PATH}")
 
-vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}" OPTIONS -DCMAKE_PREFIX_PATH="${CURRENT_INSTALLED_DIR}")
+vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}")
 vcpkg_cmake_install()
 
 # 只保留插件 DLL：源码包里的其它文件不属于运行时

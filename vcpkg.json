@@ -37,6 +37,7 @@
     "vulkan-headers",
     "vulkan-memory-allocator",
     "glslang",
-    "boost-pool"
+    "boost-pool",
+    "mydock-qwindows-dcomp"
   ]
 }
