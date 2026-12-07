@@ -24,6 +24,7 @@ private slots:
     void widerFrame_cropsLeftRight();
     void tallerFrame_cropsTopBottom();
     void invalidSizes_returnEmpty();
+    void ringIndex_rotatesAndWraps();
 };
 
 void TestBackdropGeometry::sameAspect_usesWholeFrame()
@@ -56,6 +57,23 @@ void TestBackdropGeometry::invalidSizes_returnEmpty()
 {
     QVERIFY(coverSourceRect(QSizeF(0, 1080), QSizeF(1920, 1080)).isNull());
     QVERIFY(coverSourceRect(QSizeF(1920, 1080), QSizeF(0, 0)).isNull());
+}
+
+void TestBackdropGeometry::ringIndex_rotatesAndWraps()
+{
+    using my_dock::wallpaper::nextRingIndex;
+    // 还没写过：从 0 开始
+    QCOMPARE(nextRingIndex(-1, 3), qint32{0});
+    // 正常轮换
+    QCOMPARE(nextRingIndex(0, 3), qint32{1});
+    QCOMPARE(nextRingIndex(1, 3), qint32{2});
+    // 回绕
+    QCOMPARE(nextRingIndex(2, 3), qint32{0});
+    // 单张环 / 非法数量
+    QCOMPARE(nextRingIndex(0, 1), qint32{0});
+    QCOMPARE(nextRingIndex(0, 0), qint32{-1});
+    // 越界下标当作从头开始
+    QCOMPARE(nextRingIndex(7, 3), qint32{0});
 }
 
 QTEST_GUILESS_MAIN(TestBackdropGeometry)

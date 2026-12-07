@@ -8,6 +8,19 @@
 
 namespace my_dock::wallpaper
 {
+qint32 nextRingIndex(qint32 current, qint32 count)
+{
+    if (count <= 0)
+    {
+        return -1;
+    }
+    if (current < 0 || current >= count)
+    {
+        return 0;
+    }
+    return (current + 1) % count;
+}
+
 QRectF coverSourceRect(const QSizeF& source, const QSizeF& target)
 {
     if (!(source.width() > 0.0) || !(source.height() > 0.0) || !(target.width() > 0.0) ||

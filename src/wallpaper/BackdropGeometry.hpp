@@ -27,4 +27,12 @@ namespace my_dock::wallpaper
  * @note 目标比源更宽时裁掉上下，更高时裁掉左右。
  */
 QRectF coverSourceRect(const QSizeF& source, const QSizeF& target);
+
+/**
+ * @brief 计算共享纹理环的下一个下标。
+ * @param current 当前下标；-1 表示还没写过。
+ * @param count 环内纹理数量。
+ * @return 下一个下标（0..count-1）；`count <= 0` 时返回 -1。
+ */
+qint32 nextRingIndex(qint32 current, qint32 count);
 }  // namespace my_dock::wallpaper

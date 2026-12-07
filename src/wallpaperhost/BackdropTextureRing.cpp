@@ -4,6 +4,7 @@
  */
 #include <QLoggingCategory>
 
+#include "wallpaper/BackdropGeometry.hpp"
 #include "wallpaperhost/BackdropTextureRing.hpp"
 
 // clang-format off
@@ -148,7 +149,12 @@ qint32 BackdropTextureRing::submit(ID3D11DeviceContext* context, ID3D11Texture2D
     {
         return -1;
     }
-    const qint32 next = (m_impl->index + 1) % static_cast<qint32>(m_impl->textures.size());
+    const qint32 next =
+        wallpaper::nextRingIndex(m_impl->index, static_cast<qint32>(m_impl->textures.size()));
+    if (next < 0)
+    {
+        return -1;
+    }
     Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
     if (FAILED(m_impl->textures[next].As(&mutex)))
     {
@@ -180,7 +186,8 @@ qint32 BackdropTextureRing::advance()
     {
         return -1;
     }
-    m_impl->index = (m_impl->index + 1) % static_cast<qint32>(m_impl->textures.size());
+    m_impl->index =
+        wallpaper::nextRingIndex(m_impl->index, static_cast<qint32>(m_impl->textures.size()));
     return m_impl->index;
 }
 

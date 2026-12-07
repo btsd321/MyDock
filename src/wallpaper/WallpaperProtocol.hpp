@@ -62,15 +62,17 @@ inline QString wallpaperTokenEnvironmentVariable()
  */
 enum class WallpaperMethod : qint32
 {
-    Open = 0,        ///< dock → 宿主：打开壁纸并开始出帧
-    UpdateSpec = 1,  ///< dock → 宿主：输出参数变化（可能伴随共享内存重建）
-    Pause = 2,       ///< dock → 宿主：暂停出帧
-    Resume = 3,      ///< dock → 宿主：恢复出帧
-    Close = 4,       ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
-    FirstFrame = 5,  ///< 宿主 → dock 事件：第一帧已发布
-    Error = 6,       ///< 宿主 → dock 事件：出错
-    FrameReady = 7,  ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
-    Count = 8        ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
+    Open = 0,            ///< dock → 宿主：打开壁纸并开始出帧
+    UpdateSpec = 1,      ///< dock → 宿主：输出参数变化（可能伴随共享内存重建）
+    Pause = 2,           ///< dock → 宿主：暂停出帧
+    Resume = 3,          ///< dock → 宿主：恢复出帧
+    Close = 4,           ///< dock → 宿主：关闭当前壁纸，释放解码器 / 渲染器
+    FirstFrame = 5,      ///< 宿主 → dock 事件：第一帧已发布
+    Error = 6,           ///< 宿主 → dock 事件：出错
+    FrameReady = 7,      ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
+    TextureHandles = 8,  ///< dock → 宿主：请求取用共享纹理环（句柄 + 尺寸）
+    FrameTexture = 9,    ///< 宿主 → dock 事件：环里又写好一帧（带环下标）
+    Count = 10           ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
 };
 
 /**
@@ -90,6 +92,10 @@ inline QString wallpaperMethodName(WallpaperMethod method)
             return QStringLiteral("wallpaper.pause");
         case WallpaperMethod::Resume:
             return QStringLiteral("wallpaper.resume");
+        case WallpaperMethod::TextureHandles:
+            return QStringLiteral("wallpaper.textureHandles");
+        case WallpaperMethod::FrameTexture:
+            return QStringLiteral("wallpaper.frameTexture");
         case WallpaperMethod::Close:
             return QStringLiteral("wallpaper.close");
         case WallpaperMethod::FirstFrame:
