@@ -1,16 +1,16 @@
 /**
  * @file   BackdropWindowProbe.hpp
- * @brief  G5 穿刺：独立 GPU 背景窗口（flip-model swapchain）的可行性验证。
+ * @brief  独立 GPU 背景窗口：在辅助进程里用 flip-model swapchain 呈现画面并统计呈现节奏。
  *
  * @details
- * 只用于 `MYDOCK_BACKDROP_WINDOW=1` 的穿刺分支：在辅助进程里建一个**独立顶层窗口**，
- * 用 DXGI flip-model swapchain 逐帧 present 一段动画，验证四件事：
- * 1. 启动台（分层窗口、半透明）之上能看到这个窗口的内容；
- * 2. z 序可以把窗口稳定放在启动台之下、桌面之上；
- * 3. 不抢焦点、不进 Alt-Tab（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`）、鼠标穿透；
- * 4. 4K 下 60fps present 的节奏与 CPU 占用。
+ * 由 `MYDOCK_BACKDROP_WINDOW=1` 开启：在辅助进程里建一个**独立顶层窗口**，用 DXGI
+ * flip-model swapchain 呈现一段随帧号变化的纯色，并把呈现节奏每秒写进
+ * `%TEMP%\my_dock-perf\backdrop-probe.log`。
  *
- * @note 这不是产品代码：窗口位置、z 序、隐藏时机都写死在穿刺路径里，验证完即弃。
+ * 窗口属性：`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`、鼠标穿透、不置顶、压到 z 序底部，
+ * 因此它位于启动台（分层窗口、半透明）之下、桌面之上，且不抢焦点、不进 Alt-Tab。
+ *
+ * @note 这只用于测量呈现节奏：窗口铺满主屏、内容是一个色块，不参与任何壁纸呈现逻辑。
  */
 #pragma once
 
@@ -19,11 +19,11 @@
 namespace my_dock::wallpaperhost
 {
 /**
- * @brief 启动穿刺窗口（幂等）；`MYDOCK_BACKDROP_WINDOW` 未设置时什么也不做。
+ * @brief 启动背景窗口（幂等）；`MYDOCK_BACKDROP_WINDOW` 未设置时什么也不做。
  * @return 真正创建了窗口返回 true。
  */
 bool startBackdropWindowProbe();
 
-/// @brief 停止穿刺窗口并释放资源（未启动时为空操作）。
+/// @brief 停止背景窗口并释放资源（未启动时为空操作）。
 void stopBackdropWindowProbe();
 }  // namespace my_dock::wallpaperhost

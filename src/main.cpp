@@ -149,7 +149,7 @@ int main(int argc, char* argv[])
     // 失败时做两次延迟重试（共 3 次），仍失败只记日志，不打断启动
     applyDesktopIconsPreferenceWithRetry(dock, 2);
 
-    // 【穿刺】免交互打开启动台：MYDOCK_AUTOTEST_LAUNCHPAD_MS=毫秒
+    // MYDOCK_AUTOTEST_LAUNCHPAD_MS=毫秒：到时自动打开启动台并退出（自测用）
     {
         const QString holdMs = qEnvironmentVariable("MYDOCK_AUTOTEST_LAUNCHPAD_MS");
         if (!holdMs.isEmpty() && holdMs.toInt() > 0)

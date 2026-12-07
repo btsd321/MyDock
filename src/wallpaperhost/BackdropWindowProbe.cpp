@@ -1,6 +1,6 @@
 /**
  * @file   BackdropWindowProbe.cpp
- * @brief  G5 穿刺窗口的实现：flip-model swapchain + 动画 + present 节奏统计。
+ * @brief  独立 GPU 背景窗口的实现：flip-model swapchain + 呈现节奏统计。
  */
 #include <QDir>
 #include <QElapsedTimer>
@@ -44,7 +44,7 @@ ComPtr<ID3D11Device> g_device;
 ComPtr<ID3D11DeviceContext> g_context;
 ComPtr<IDXGISwapChain1> g_swapChain;
 ComPtr<IDCompositionDevice> g_dcompDevice;  ///< DComp 设备（仅 composition 模式）
-ComPtr<IDCompositionTarget> g_dcompTarget;  ///< 绑定到穿刺窗口的合成目标
+ComPtr<IDCompositionTarget> g_dcompTarget;  ///< 绑定到该窗口的合成目标
 ComPtr<IDCompositionVisual> g_dcompVisual;  ///< 挂 swapchain 的 visual
 ComPtr<ID3D11Texture2D> g_backBuffer;
 HWND g_window{nullptr};
@@ -52,7 +52,7 @@ QThread* g_thread{nullptr};
 volatile bool g_running{false};
 bool g_useComposition{false};  ///< true = CreateSwapChainForComposition + DComp visual
 
-/// @brief 是否把穿刺日志同时落盘（TEMP\my_dock-perf\backdrop-probe.log）。
+/// @brief 日志文件（TEMP\my_dock-perf\backdrop-probe.log）；首次调用时创建。
 QFile* probeLogFile()
 {
     static QFile* file = []() -> QFile*
@@ -71,7 +71,7 @@ QFile* probeLogFile()
 }
 
 /**
- * @brief 写一行穿刺日志（同时进 qCInfo，便于 VS 输出窗口观察）。
+ * @brief 写一行日志：同时进 qCInfo 与日志文件。
  */
 void probeLog(const QString& line)
 {
@@ -101,7 +101,7 @@ LRESULT CALLBACK probeProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 }
 
 /**
- * @brief 创建穿刺窗口：无边框、不激活、工具窗口（不进 Alt-Tab）、鼠标穿透、**不置顶**。
+ * @brief 创建背景窗口：无边框、不激活、工具窗口（不进 Alt-Tab）、鼠标穿透、不置顶。
  */
 bool createProbeWindow(int width, int height)
 {
@@ -115,8 +115,16 @@ bool createProbeWindow(int width, int height)
         probeLog(QStringLiteral("RegisterClassExW failed %1").arg(GetLastError()));
         return false;
     }
-    // 不置顶：这样它像「壁纸层」一样待在 z 序底部，启动台（在上面）才能覆盖它
-    const DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    // 不置顶：这样它像「壁纸层」一样待在 z 序底部，启动台（在上面）才能覆盖它。
+    // dcomp 模式加 WS_EX_NOREDIRECTIONBITMAP：窗口本身不参与重定向，内容全部由 DComp 合成
+    const bool composition =
+        qEnvironmentVariable("MYDOCK_BACKDROP_WINDOW_MODE", QStringLiteral("dcomp"))
+            .compare(QStringLiteral("hwnd"), Qt::CaseInsensitive) != 0;
+    DWORD exStyle = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    if (composition)
+    {
+        exStyle |= WS_EX_NOREDIRECTIONBITMAP;
+    }
     g_window = CreateWindowExW(exStyle, kProbeClass, kProbeTitle, WS_POPUP, 0, 0, width, height,
                                nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (g_window == nullptr)
@@ -133,11 +141,15 @@ bool createProbeWindow(int width, int height)
 /**
  * @brief 建 D3D11 设备与 flip-model swapchain。
  */
-bool createSwapChain(int width, int height)
+/**
+ * @brief 建 D3D11 设备（dcomp / hwnd 两条路径共用）。
+ * @return 成功返回 true。
+ */
+bool createDevice()
 {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    HRESULT hr =
+    const HRESULT hr =
         D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels,
                           ARRAYSIZE(levels), D3D11_SDK_VERSION, &g_device, nullptr, &g_context);
     if (FAILED(hr))
@@ -145,6 +157,14 @@ bool createSwapChain(int width, int height)
         probeLog(QStringLiteral("D3D11CreateDevice failed %1").arg(static_cast<qint64>(hr)));
         return false;
     }
+    return true;
+}
+
+/**
+ * @brief 建 HWND 直连 swapchain（对照路径）。
+ */
+bool createSwapChain(int width, int height)
+{
     ComPtr<IDXGIDevice> dxgiDevice;
     if (FAILED(g_device.As(&dxgiDevice)))
     {
@@ -166,8 +186,8 @@ bool createSwapChain(int width, int height)
     desc.BufferCount = 2;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-    hr = factory->CreateSwapChainForHwnd(g_device.Get(), g_window, &desc, nullptr, nullptr,
-                                         &g_swapChain);
+    const HRESULT hr = factory->CreateSwapChainForHwnd(g_device.Get(), g_window, &desc, nullptr,
+                                                       nullptr, &g_swapChain);
     if (FAILED(hr))
     {
         probeLog(QStringLiteral("CreateSwapChainForHwnd failed %1").arg(static_cast<qint64>(hr)));
@@ -188,9 +208,12 @@ bool createCompositionSwapChain(int width, int height)
     {
         return false;
     }
-    if (FAILED(DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&g_dcompDevice))))
+    const HRESULT deviceHr =
+        DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&g_dcompDevice));
+    probeLog(
+        QStringLiteral("dcomp DCompositionCreateDevice hr=%1").arg(static_cast<qint64>(deviceHr)));
+    if (FAILED(deviceHr))
     {
-        probeLog(QStringLiteral("DCompositionCreateDevice failed"));
         return false;
     }
     ComPtr<IDXGIAdapter> adapter;
@@ -218,19 +241,44 @@ bool createCompositionSwapChain(int width, int height)
             QStringLiteral("CreateSwapChainForComposition failed %1").arg(static_cast<qint64>(hr)));
         return false;
     }
-    if (FAILED(g_dcompDevice->CreateTargetForHwnd(g_window, TRUE, &g_dcompTarget)) ||
-        FAILED(g_dcompDevice->CreateVisual(&g_dcompVisual)) ||
-        FAILED(g_dcompVisual->SetContent(g_swapChain.Get())) ||
-        FAILED(g_dcompTarget->SetRoot(g_dcompVisual.Get())) || FAILED(g_dcompDevice->Commit()))
+    // 逐步骤打日志：卡在哪一步一目了然（这一步之前只打出 requested mode 就没下文了）
+    HRESULT stepHr = g_dcompDevice->CreateTargetForHwnd(g_window, FALSE, &g_dcompTarget);
+    probeLog(QStringLiteral("dcomp CreateTargetForHwnd hr=%1 target=%2")
+                 .arg(static_cast<qint64>(stepHr))
+                 .arg(g_dcompTarget != nullptr ? 1 : 0));
+    if (FAILED(stepHr))
     {
-        probeLog(QStringLiteral("DirectComposition setup failed %1").arg(static_cast<qint64>(hr)));
+        return false;
+    }
+    stepHr = g_dcompDevice->CreateVisual(&g_dcompVisual);
+    probeLog(QStringLiteral("dcomp CreateVisual hr=%1").arg(static_cast<qint64>(stepHr)));
+    if (FAILED(stepHr))
+    {
+        return false;
+    }
+    stepHr = g_dcompVisual->SetContent(g_swapChain.Get());
+    probeLog(QStringLiteral("dcomp SetContent hr=%1").arg(static_cast<qint64>(stepHr)));
+    if (FAILED(stepHr))
+    {
+        return false;
+    }
+    stepHr = g_dcompTarget->SetRoot(g_dcompVisual.Get());
+    probeLog(QStringLiteral("dcomp SetRoot hr=%1").arg(static_cast<qint64>(stepHr)));
+    if (FAILED(stepHr))
+    {
+        return false;
+    }
+    stepHr = g_dcompDevice->Commit();
+    probeLog(QStringLiteral("dcomp Commit hr=%1").arg(static_cast<qint64>(stepHr)));
+    if (FAILED(stepHr))
+    {
         return false;
     }
     g_useComposition = true;
     return true;
 }
 
-/// @brief 把 backbuffer 清成随帧号变化的纯色（穿刺只验证「能不能稳定上屏」）。
+/// @brief 把 backbuffer 清成随帧号变化的纯色：只用于肉眼确认窗口确实在刷新。
 bool renderFrame(qint32 index)
 {
     if (FAILED(g_swapChain->GetBuffer(0, IID_PPV_ARGS(&g_backBuffer))))
@@ -280,9 +328,27 @@ bool belongsToOwnApp(HWND hwnd)
 }
 
 /**
- * @brief 前台窗口是否全屏（全屏时穿刺窗口应当隐藏，避免干扰游戏/播放器）。
+ * @brief 前台窗口是否全屏（用于判断是否需要让出屏幕）。
  * @note 自家进程的窗口（启动台本身就是全屏）不算。
  */
+QString describeForegroundWindow()
+{
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == nullptr)
+    {
+        return QStringLiteral("<none>");
+    }
+    wchar_t title[256]{};
+    wchar_t klass[128]{};
+    GetWindowTextW(foreground, title, 256);
+    GetClassNameW(foreground, klass, 128);
+    DWORD processId = 0;
+    GetWindowThreadProcessId(foreground, &processId);
+    return QStringLiteral("\"%1\" class=%2 pid=%3")
+        .arg(QString::fromWCharArray(title), QString::fromWCharArray(klass))
+        .arg(processId);
+}
+
 bool foregroundIsFullscreen()
 {
     const HWND foreground = GetForegroundWindow();
@@ -347,11 +413,11 @@ struct PresentStats
 };
 
 /**
- * @brief 穿刺线程：按 vsync present（可选降频），每秒统计一次，前台全屏时隐藏自己。
+ * @brief 背景窗口线程：按目标帧率 present，每秒统计一次呈现节奏。
  */
 void runProbe(int width, int height)
 {
-    if (!createProbeWindow(width, height))
+    if (!createProbeWindow(width, height) || !createDevice())
     {
         return;
     }
@@ -403,19 +469,15 @@ void runProbe(int width, int height)
     PresentStats stats;
     while (g_running)
     {
-        // 前台全屏应用时隐藏自己（游戏、全屏播放器）
+        // 只记录「前台是全屏应用」这一事实，不隐藏窗口：隐藏会让 present 被限流，
+        // 反而测不出节奏
         const bool fullscreen = foregroundIsFullscreen();
         if (fullscreen != hiddenForFullscreen)
         {
             hiddenForFullscreen = fullscreen;
-            ShowWindow(g_window, fullscreen ? SW_HIDE : SW_SHOWNOACTIVATE);
-            probeLog(QStringLiteral("probe %1 for fullscreen app")
-                         .arg(fullscreen ? QStringLiteral("hidden") : QStringLiteral("shown")));
-        }
-        if (fullscreen)
-        {
-            QThread::msleep(50);
-            continue;
+            probeLog(QStringLiteral("probe foreground %1 (fullscreen=%2)")
+                         .arg(describeForegroundWindow())
+                         .arg(fullscreen ? 1 : 0));
         }
         // 降频：到点才 present（Present(1,0) 仍会阻塞到下一个 vsync）
         if (targetMs > 0.0 && presentClock.elapsed() < static_cast<qint64>(targetMs))

@@ -117,7 +117,7 @@ int main(int argc, char* argv[])
         return 0;
     }
 
-    // 【穿刺】G5：MYDOCK_BACKDROP_WINDOW=1 时起一个独立的 GPU 背景窗口，验证 z 序与 4K60 present
+    // MYDOCK_BACKDROP_WINDOW=1 时起一个独立的 GPU 背景窗口（呈现视频帧并统计呈现节奏）
     my_dock::wallpaperhost::startBackdropWindowProbe();
 
     const int exitCode = QGuiApplication::exec();

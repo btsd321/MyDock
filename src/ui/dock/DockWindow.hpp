@@ -209,7 +209,7 @@ public slots:
      */
     void reveal();
 
-    /// 【穿刺】自测用：打开启动台（转发到私有实现 openLaunchPad()）。
+    /// 自测用：打开启动台（转发到私有实现 openLaunchPad()）。
     void openLaunchPadForDiagnostics();
 
 #ifdef MYDOCK_TESTING
