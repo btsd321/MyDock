@@ -148,11 +148,8 @@ struct D3d11FrameScaler::Impl
 
     /**
      * @brief 把一张硬解纹理 Blt 到输出纹理，并试读上一拍提交的拷贝。
-     * @param frame `AV_PIX_FMT_D3D11` 帧。
-     * @param target 输出尺寸。
-     * @param image 输出图像。
-     * @param framesBehind `Frame` 时写入「这张图比当前帧旧几帧」。
-     * @param error 失败原因，可为 nullptr。
+     * @param request 输入：设备、硬解帧、输出尺寸、是否同步取帧、可选的直写目标纹理。
+     * @param result 输出：图像（给了 `presentTarget` 时为空）、它落后当前帧几帧、失败原因。
      * @return 读到图像返回 `Frame`；拷贝还没完成返回 `Pending`；出错返回 `Failed`。
      */
     ScalerStatus convertFrame(const ScaleRequest& request, ScaleResult* result);
@@ -161,8 +158,7 @@ struct D3d11FrameScaler::Impl
      * @brief 把 staging 里的拷贝读成图像。
      * @param staging 要读的回读缓冲（调用方保证它不属于「本拍刚提交」的那一块）。
      * @param wait true 表示阻塞到 GPU 完成（同步取帧、以及连续丢帧兜底时使用）。
-     * @param image 成功时写入图像。
-     * @param error 失败原因，可为 nullptr。
+     * @param result 输出：图像与失败原因。
      * @return 读到返回 `Frame`；`wait == false` 且还没拷完返回 `Pending`；出错返回 `Failed`。
      */
     ScalerStatus readBack(ID3D11Texture2D* staging, bool wait, ScaleResult* result);
@@ -428,11 +424,39 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(const ScaleRequest& request, S
         return ScalerStatus::Failed;
     }
 
-    // 给了 presentTarget：直接把缩放结果拷进调用方的纹理（通常是 swapchain 的 back buffer），
+    // 给了 presentTarget：直接把缩放结果拷进调用方的纹理（共享纹理环里写进环纹理的代理），
     // 不做 staging、也不回读 —— 整条链路不经过 CPU
     if (request.presentTarget != nullptr)
     {
-        context->CopyResource(request.presentTarget, outputTexture.Get());
+        // CopyResource 与 CopySubresourceRegion 在描述不匹配时都不返回错误、只在调试层报错，
+        // 表现是「通知了对端有新帧但画面不动」；因此先核对描述，再决定怎么拷
+        D3D11_TEXTURE2D_DESC presentDesc{};
+        request.presentTarget->GetDesc(&presentDesc);
+        if (presentDesc.Format != kOutputFormat || presentDesc.MipLevels != 1 ||
+            presentDesc.ArraySize != 1 || presentDesc.SampleDesc.Count != 1)
+        {
+            qCWarning(lcD3d11Scaler) << "present target format not compatible"
+                                     << static_cast<qint32>(presentDesc.Format);
+            return ScalerStatus::Pending;
+        }
+        const qint32 presentWidth = static_cast<qint32>(presentDesc.Width);
+        const qint32 presentHeight = static_cast<qint32>(presentDesc.Height);
+        if (presentWidth == target.width() && presentHeight == target.height())
+        {
+            context->CopyResource(request.presentTarget, outputTexture.Get());
+        }
+        else
+        {
+            // 尺寸不同（环刚按新尺寸重建、解码器下一拍才跟上）：只拷交集，避免整帧静默失败
+            const D3D11_BOX box{0,
+                                0,
+                                0,
+                                static_cast<UINT>(qMin(presentWidth, target.width())),
+                                static_cast<UINT>(qMin(presentHeight, target.height())),
+                                1};
+            context->CopySubresourceRegion(request.presentTarget, 0, 0, 0, 0,
+                                           outputTexture.Get(), 0, &box);
+        }
         context->Flush();
         result->image = QImage();
         result->framesBehind = 0;
@@ -494,6 +518,9 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(const ScaleRequest& request, S
     qCWarning(lcD3d11Scaler) << "gpu readback stalled for" << pendingStreak
                              << "frames, waiting once";
     pendingStreak = 0;
+    // 这一张在这里被阻塞读掉了：可读下标必须清空，否则下一拍会把它当成「上一拍的拷贝」
+    // 再读一遍 —— 对端拿到的是一张重复的旧图，而真正在写的那一张一直轮不到被读
+    readIndex = -1;
     const ScalerStatus blocking = readBack(stagingTextures[submitted].Get(), true, result);
     if (blocking == ScalerStatus::Frame)
     {
@@ -614,11 +641,6 @@ ScalerStatus D3d11FrameScaler::convert(const ScaleRequest& request, ScaleResult*
         return ScalerStatus::Failed;
     }
     return m_impl->convertFrame(request, result);
-}
-
-ID3D11Device* D3d11FrameScaler::device() const
-{
-    return m_impl != nullptr ? m_impl->device.Get() : nullptr;
 }
 
 void D3d11FrameScaler::reset()

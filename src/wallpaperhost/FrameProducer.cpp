@@ -11,14 +11,9 @@
  * - 共享内存写端在 `openSource()` / `applySpec()` 时按 `SurfaceInfo` 打开，尺寸与代号
  *   由写端逐项核对，任何一项不符都上报 `surface_invalid`。
  */
-#include <QCoreApplication>
-#include <QDateTime>
-#include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
 #include <QLoggingCategory>
-#include <QTextStream>
 #include <QTimer>
 #include <QtMath>
 #include <type_traits>
@@ -138,6 +133,7 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
     {
         // 解码器还没创建时就把共享纹理环建好（自有设备，不碰解码器设备）
         const bool ringReady = m_ring.create(m_frameSize, 3);
+        m_ringProxiesReady = false;  // 新建/重建都让旧代理失效
         qCInfo(lcFrameProducer) << "ring created before decode:" << ringReady << "generation"
                                 << m_ring.generation();
     }
@@ -161,6 +157,7 @@ bool FrameProducer::openVideo(const QString& path, QString* error)
         if (ID3D11Device* sharedDevice = m_decoder.hardwareDevice(); sharedDevice != nullptr)
         {
             const bool proxiesReady = m_ring.attachProxies(sharedDevice);
+            m_ringProxiesReady = proxiesReady;
             qCInfo(lcFrameProducer) << "ring proxies at open:" << proxiesReady << "device"
                                     << reinterpret_cast<quintptr>(sharedDevice);
             if (proxiesReady)
@@ -318,6 +315,7 @@ void FrameProducer::closeSource()
     m_timer->stop();
     // 环里的共享纹理与 NT 句柄必须随来源一起释放，否则会一直钉住设备与显存
     m_ring.destroy();
+    m_ringProxiesReady = false;
     m_audio.stop();
     m_audioUnavailable = false;
     m_videoPath.clear();
@@ -358,7 +356,7 @@ qint64 FrameProducer::playedMs() const
 
 bool FrameProducer::canTick() const
 {
-    // 窗口呈现自己上屏，不需要共享内存写端；像素路径仍然要有写端才能出帧
+    // 窗口呈现写共享纹理环，不需要共享内存写端；像素路径仍然要有写端才能出帧
     const bool windowMode =
         m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
     return m_mode != Mode::None && m_animated && !m_paused && (windowMode || m_writer.has_value());
@@ -402,13 +400,6 @@ void FrameProducer::armNextTick()
     // 等待时间向上取整到毫秒：宁可晚一点点（绝对截止时刻会把误差吸收掉），也不要提前
     const qint64 waitUs = m_publishPacer.waitAfter(pacerNowUs());
     const qint32 waitMs = static_cast<qint32>(qMax<qint64>(1, (waitUs + 999) / 1000));
-    static qint32 armed = 0;
-    if (++armed <= 3 || armed % 60 == 0)
-    {
-        qCInfo(lcFrameProducer) << "armNextTick: waitUs" << waitUs << "waitMs" << waitMs
-                                << "active before" << m_timer->isActive() << "clock"
-                                << m_pacerClock.isValid();
-    }
     m_timer->start(waitMs);
 }
 
@@ -461,83 +452,53 @@ std::vector<void*> FrameProducer::textureHandles(void* targetProcess)
     return m_ring.duplicateHandlesInto(targetProcess);
 }
 
-QSize FrameProducer::textureFrameSize() const
-{
-    return m_ring.frameSize();
-}
-
 void FrameProducer::syncPresentMode()
 {
-    // 诊断开关：dock 还没下发 presentMode 时用 MYDOCK_FORCE_PRESENT=window 跑共享纹理路径
-    static const bool forcedWindow =
-        qEnvironmentVariable("MYDOCK_FORCE_PRESENT")
-            .compare(QStringLiteral("window"), Qt::CaseInsensitive) == 0;
-    if (forcedWindow && m_mode == Mode::Video)
-    {
-        m_spec.presentMode = wallpaper::BackdropPresentMode::Window;
-    }
+    // 只有视频 + 窗口呈现方式才用共享纹理环；其余情况把环放掉，别让它继续占着显存与 NT 句柄
     if (m_spec.presentMode != wallpaper::BackdropPresentMode::Window || m_mode != Mode::Video)
     {
         m_ring.destroy();
-        return;
+        m_ringProxiesReady = false;
     }
-    qCInfo(lcFrameProducer) << "present mode: shared texture ring";
 }
 
 bool FrameProducer::produceToWindow(bool force, QString* error)
 {
     ID3D11Device* device = m_decoder.hardwareDevice();
-    static bool loggedDevice = false;
-    if (!loggedDevice)
-    {
-        loggedDevice = true;
-        qCInfo(lcFrameProducer).noquote()
-            << QStringLiteral("produceToWindow: device=%1 mode=%2 present=%3")
-                   .arg(reinterpret_cast<quintptr>(device), 0, 16)
-                   .arg(static_cast<qint32>(m_mode))
-                   .arg(
-                       QString::fromLatin1(wallpaper::backdropPresentModeName(m_spec.presentMode)));
-    }
     if (device == nullptr)
     {
         // 软解路径没有可共用的设备：回退像素路径
         return false;
     }
     const qint32 ringGenerationBefore = m_ring.generation();
-    static bool loggedCreate = false;
-    if (!loggedCreate)
+    // 环在开流阶段就建好了；尺寸变化后会在这里按新尺寸重建
+    if (!m_ring.create(m_frameSize, 3))
     {
-        loggedCreate = true;
-        qCInfo(lcFrameProducer) << "produceToWindow: creating ring for" << m_frameSize;
-    }
-    // 环在开流阶段就建好了；这里只补一次（例如窗口模式切换后才需要）
-    const bool ringReady = m_ring.create(m_frameSize, 3);
-    if (!ringReady)
-    {
-        static qint32 ringFailures = 0;
-        if (++ringFailures % 30 == 1)
-        {
-            qCWarning(lcFrameProducer) << "produceToWindow: ring create failed for" << m_frameSize;
-        }
+        qCWarning(lcFrameProducer) << "produceToWindow: ring create failed for" << m_frameSize;
         return false;
     }
-    const bool advanced = advanceToNextFrame(force, error);
-    static qint32 advanceTicks = 0;
-    if (++advanceTicks <= 3)
+    if (m_ring.generation() != ringGenerationBefore)
     {
-        qCInfo(lcFrameProducer) << "produceToWindow: advance" << advanced << "ring generation"
-                                << m_ring.generation() << "error"
-                                << (error != nullptr ? *error : QString());
+        // 刚建好或刚重建：代理纹理随重建一起作废，必须在解码器设备上重新打开，
+        // 否则 beginWrite() 拿不到可写纹理，写入会一直失败
+        m_ringProxiesReady = false;
     }
+    if (!m_ringProxiesReady)
+    {
+        if (!m_ring.attachProxies(device))
+        {
+            qCWarning(lcFrameProducer) << "produceToWindow: ring proxies failed for" << m_frameSize;
+            return false;
+        }
+        m_ringProxiesReady = true;
+        // 代理就绪句柄才可用：把新尺寸与新代号告诉 dock（句柄由会话另行复制发送）
+        emit textureRingReady(m_ring.frameSize(), m_ring.generation());
+    }
+    const bool advanced = advanceToNextFrame(force, error);
     if (!advanced)
     {
         // 本拍还没到下一帧的显示时间：不算失败，也不写环
         return error != nullptr && error->isEmpty();
-    }
-    if (m_ring.generation() != ringGenerationBefore)
-    {
-        // 环刚建好或刚重建：把新尺寸与新代号告诉 dock（句柄由会话另行复制发送）
-        emit textureRingReady(m_ring.frameSize(), m_ring.generation());
     }
     // 写进共享纹理环：先按 keyed mutex 拿到可写的那张，写完再释放并推进可读下标
     qint32 slot = -1;
@@ -552,20 +513,15 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
         m_decoder.takePendingInto(target, error);
     m_decoder.unlockDevice();
     m_ring.endWrite(slot);
-    // 通知 dock 取用这一帧（环下标 + 环代号）；句柄已由 wallpaper.textureHandles 交付
-    emit frameTexture(slot, m_ring.generation());
     if (!frame.has_value())
     {
+        // 这一帧没写进环：不能通知 dock 取用，否则它会把环里的旧画面当成新帧
         qCWarning(lcFrameProducer)
             << "produceToWindow: takePendingInto failed" << (error != nullptr ? *error : QString());
         return error != nullptr && error->isEmpty();
     }
-    static qint32 written = 0;
-    if (++written == 1 || written % 120 == 0)
-    {
-        qCInfo(lcFrameProducer).noquote()
-            << QStringLiteral("produceToWindow: wrote %1 frames into ring").arg(written);
-    }
+    // 通知 dock 取用这一帧（环下标 + 环代号）；句柄已由 wallpaper.textureHandles 交付
+    emit frameTexture(slot, m_ring.generation());
     if (!m_firstFrameSent)
     {
         m_firstFrameSent = true;
@@ -578,33 +534,12 @@ bool FrameProducer::produce(bool force)
 {
     const bool windowMode =
         m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
-    static qint32 snapshots = 0;
-    if (++snapshots % 30 == 1)
-    {
-        qCInfo(lcFrameProducer).noquote()
-            << QStringLiteral(
-                   "produce snapshot #%1: present=%2 windowMode=%3 mode=%4 writer=%5 "
-                   "paused=%6 animated=%7")
-                   .arg(snapshots)
-                   .arg(QString::fromLatin1(wallpaper::backdropPresentModeName(m_spec.presentMode)))
-                   .arg(windowMode)
-                   .arg(static_cast<qint32>(m_mode))
-                   .arg(m_writer.has_value())
-                   .arg(m_paused)
-                   .arg(m_animated);
-    }
     if (m_mode == Mode::None || (!windowMode && !m_writer.has_value()))
     {
-        static qint32 guarded = 0;
-        if (++guarded % 30 == 1)
-        {
-            qCInfo(lcFrameProducer) << "produce skipped: mode" << static_cast<qint32>(m_mode)
-                                    << "writer" << m_writer.has_value() << "window" << windowMode;
-        }
         return false;
     }
-    // 窗口呈现：解码 → 缩放 → 直接写进 swapchain，不回读也不发共享内存
-    if (m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window)
+    // 窗口呈现：解码 → GPU 缩放到环纹理，不回读也不发共享内存
+    if (windowMode)
     {
         QString windowError;
         if (produceToWindow(force, &windowError))

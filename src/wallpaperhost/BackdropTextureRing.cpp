@@ -28,6 +28,28 @@ namespace my_dock::wallpaperhost
 namespace
 {
 Q_LOGGING_CATEGORY(lcRing, "mydock.wallpaper.texturering")
+
+/**
+ * @brief 关掉已经复制进目标进程的那批句柄。
+ * @param targetProcess 目标进程句柄（需 `PROCESS_DUP_HANDLE`）。
+ * @param handles 目标进程里的句柄数值。
+ * @note 这些数值只在目标进程里有效：在本进程直接 `CloseHandle()` 既关不掉它，还可能误关一个
+ *       数值相同的本地句柄。正确做法是带 `DUPLICATE_CLOSE_SOURCE` 再复制一次 —— 源句柄在目标
+ *       进程里被关掉，本进程拿到的那个副本随后由 `CloseHandle()` 释放。
+ */
+void closeRemoteHandles(HANDLE targetProcess, const std::vector<void*>& handles)
+{
+    for (void* handle : handles)
+    {
+        HANDLE local = nullptr;
+        if (DuplicateHandle(targetProcess, static_cast<HANDLE>(handle), GetCurrentProcess(), &local,
+                            0, FALSE, DUPLICATE_CLOSE_SOURCE) == 0)
+        {
+            continue;
+        }
+        CloseHandle(local);
+    }
+}
 }  // namespace
 
 /// @brief 环的实现细节。
@@ -41,7 +63,11 @@ struct BackdropTextureRing::Impl
     QSize size;                                                     ///< 帧尺寸
     qint32 index{-1};                                               ///< 最近写入的下标
     qint32 generation{0};                                           ///< 环代号（重建递增）
-    mutable std::mutex mutex;                                       ///< 保护上面全部字段
+    /// 只保护 `generation` / `size` / `handles` 这三项的读取（加锁点是 `generation()`、
+    /// `frameSize()`、`duplicateHandlesInto()`）；其余字段与 `create()` / `destroy()` /
+    /// `attachProxies()` / `beginWrite()` / `endWrite()` / `submit()` 都约定只由出帧线程调用，
+    /// 不加锁 —— 这些调用里有 D3D 操作，在锁内做会把出帧线程和等锁的一方一起卡住几十毫秒。
+    mutable std::mutex mutex;
 
     /// @brief 释放纹理与句柄。
     void release()
@@ -338,10 +364,11 @@ std::vector<void*> BackdropTextureRing::duplicateHandlesInto(void* targetProcess
         if (DuplicateHandle(GetCurrentProcess(), handle, static_cast<HANDLE>(targetProcess), &copy,
                             0, FALSE, DUPLICATE_SAME_ACCESS) == 0)
         {
-            // 已经复制过去的句柄属于目标进程，本进程 CloseHandle 既关不掉它、还可能误关
-            // 一个数值相同的无关句柄；这一批不会交给目标进程，只能随它退出时一起回收
-            qCWarning(lcRing) << "DuplicateHandle failed" << GetLastError() << "duplicated so far"
+            // 这一批不完整，不会交给目标进程：把已经复制过去的那几个在目标进程里关掉，
+            // 否则它们会一直占着目标进程的句柄表直到对端退出
+            qCWarning(lcRing) << "DuplicateHandle failed" << GetLastError() << "rolling back"
                               << duplicated.size();
+            closeRemoteHandles(static_cast<HANDLE>(targetProcess), duplicated);
             return {};
         }
         duplicated.push_back(copy);

@@ -14,9 +14,13 @@
  * | `host.ping` / `host.shutdown` | dock → 宿主 | — | — |
  * | `wallpaper.firstFrame` | 宿主 → dock（事件） | animated、backend | — |
  * | `wallpaper.frameReady` | 宿主 → dock（事件） | sequence | — |
+ * | `wallpaper.textureHandles` | 宿主 → dock（事件） | width、height、count、handles、generation | — |
+ * | `wallpaper.frameTexture` | 宿主 → dock（事件） | index、generation | — |
  * | `wallpaper.error` | 宿主 → dock（事件） | code、message、fatal | — |
  *
- * 帧数据**不走管道**：每帧经 `ipc::SharedFrameBuffer` 发布，管道只传控制命令。
+ * 帧数据的两种通路都不走管道：像素路径每帧经 `ipc::SharedFrameBuffer` 发布；窗口呈现方式下
+ * 宿主把缩放结果写进共享 NT 句柄纹理环，用 `wallpaper.textureHandles` 交付句柄、用
+ * `wallpaper.frameTexture` 通知「环里又写好一帧」，管道只传控制命令。
  * 共享内存由 dock 创建并拥有，名字随 `surface` 参数下发（只在已握手的管道上出现）。
  *
  * @note
@@ -70,8 +74,8 @@ enum class WallpaperMethod : qint32
     FirstFrame = 5,      ///< 宿主 → dock 事件：第一帧已发布
     Error = 6,           ///< 宿主 → dock 事件：出错
     FrameReady = 7,      ///< 宿主 → dock 事件：又发布了一帧（dock 收到即取帧）
-    TextureHandles = 8,  ///< dock → 宿主：请求取用共享纹理环（句柄 + 尺寸）
-    FrameTexture = 9,    ///< 宿主 → dock 事件：环里又写好一帧（带环下标）
+    TextureHandles = 8,  ///< 宿主 → dock 事件：交付共享纹理环（句柄 + 尺寸 + 环代号）
+    FrameTexture = 9,    ///< 宿主 → dock 事件：环里又写好一帧（带环下标与环代号）
     Count = 10           ///< 哨兵：方法总数，不是线上方法（追加枚举时放在它前面即可）
 };
 

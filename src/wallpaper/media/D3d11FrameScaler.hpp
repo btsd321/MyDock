@@ -22,7 +22,6 @@
  */
 #pragma once
 
-struct ID3D11Device;
 struct ID3D11Texture2D;
 
 #include <QImage>
@@ -68,7 +67,8 @@ public:
         AVFrame* frame{nullptr};  ///< `AV_PIX_FMT_D3D11` 格式的硬解帧
         QSize target;             ///< 输出尺寸，调用方保证已通过尺寸校验
         bool blocking{false};     ///< true：同步等到这一帧的图；false：非阻塞，晚一拍出图
-        ID3D11Texture2D* presentTarget{nullptr};  ///< 非空时把缩放结果直接拷进这块纹理（不回读）
+        ID3D11Texture2D* presentTarget{nullptr};  ///< 非空时把缩放结果直接拷进这块纹理（不回读：
+                                                  ///< 尺寸不同只拷交集，格式不符跳过这一帧）
     };
 
     /**
@@ -95,14 +95,6 @@ public:
 
     /// @brief 释放设备引用与视频处理器缓存，下一帧重新创建。
     void reset();
-
-    /**
-     * @brief 上一次 `convert()` 使用的 D3D11 设备。
-     * @return 设备指针；还没成功处理过硬解帧时返回 nullptr。
-     * @note 呈现到 swapchain 必须用同一块设备。这里返回的是已经验证过类型与 `hwctx` 的
-     *       `AVD3D11VADeviceContext::device`，调用方不必自己拆 `AVHWDeviceContext`。
-     */
-    ID3D11Device* device() const;
 
 private:
     struct Impl;

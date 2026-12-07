@@ -1,6 +1,6 @@
 /**
  * @file   BackdropGeometry.cpp
- * @brief  BackdropGeometry 的实现：等比覆盖 + 居中裁切的源矩形计算。
+ * @brief  BackdropGeometry 的实现：等比覆盖 + 居中裁切的源矩形计算，以及环下标轮换。
  */
 #include <QtGlobal>
 

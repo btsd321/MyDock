@@ -27,6 +27,7 @@
 
 #include <QImage>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 #include <optional>

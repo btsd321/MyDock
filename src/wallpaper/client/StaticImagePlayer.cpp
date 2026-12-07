@@ -185,12 +185,20 @@ void StaticImagePlayer::schedule(const QSize& frameSize)
     m_future = QtConcurrent::run(&renderStaticFrame, m_path, frameSize);
 }
 
+/**
+ * @brief 静态图片没有共享纹理：忽略注册。
+ * @param callback 不使用。
+ */
 void StaticImagePlayer::setTextureHandlesCallback(TextureHandlesCallback callback)
 {
     // 静态图不走共享纹理
     Q_UNUSED(callback)
 }
 
+/**
+ * @brief 静态图片没有共享纹理：忽略注册。
+ * @param callback 不使用。
+ */
 void StaticImagePlayer::setFrameTextureCallback(FrameTextureCallback callback)
 {
     // 静态图不走共享纹理

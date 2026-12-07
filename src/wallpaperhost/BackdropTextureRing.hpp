@@ -32,6 +32,11 @@ namespace my_dock::wallpaperhost
 {
 /**
  * @brief 共享纹理环：固定几张纹理，按顺序轮换写入。
+ *
+ * @details 线程约定：`create()` / `destroy()` / `attachProxies()` / `beginWrite()` / `endWrite()` /
+ *          `submit()` / `texture()` / `advance()` / `currentIndex()` / `sharedHandle()` 只在出帧
+ *          线程调用；`generation()` / `frameSize()` / `duplicateHandlesInto()` 同样由出帧线程调用，
+ *          但只有它们访问的那三个字段（代号、尺寸、句柄表）由内部互斥量保护，句柄复制在锁外做。
  */
 class BackdropTextureRing
 {
@@ -43,11 +48,13 @@ public:
     BackdropTextureRing& operator=(const BackdropTextureRing&) = delete;
 
     /**
-     * @brief 创建（或按新尺寸/新设备重建）纹理环。
-     * @param device D3D11 设备（与解码器同一块）。
+     * @brief 创建（或按新尺寸重建）纹理环。
      * @param size 帧像素尺寸。
      * @param count 环内纹理数（至少 2）。
-     * @return 全部创建成功返回 true。
+     * @return 全部创建成功返回 true；尺寸为空或数量小于 2 返回 false。
+     * @note 共享纹理在本环自己的 D3D11 设备上分配，因此不需要调用方提供设备；要在解码器设备上
+     *       写入，创建之后还必须调 `attachProxies()`。
+     * @note 尺寸与数量都没变时直接复用现有环，`generation()` 不变。
      */
     bool create(const QSize& size, qint32 count = 3);
 
@@ -59,7 +66,7 @@ public:
      */
     bool attachProxies(ID3D11Device* device);
 
-    /// @brief 环代号：每次重建（尺寸/设备变化）递增，用于判断对端手上的句柄是否过期。
+    /// @brief 环代号：每次重建（尺寸变化）递增，用于判断对端手上的句柄是否过期。
     qint32 generation() const;
 
     /// @brief 环的帧尺寸；未创建时为空。
@@ -87,15 +94,18 @@ public:
     qint32 submit(ID3D11DeviceContext* context, ID3D11Texture2D* source);
 
     /**
-     * @brief 某张环纹理（供渲染目标直接写入）。
+     * @brief 取解码器设备上对应下标的代理纹理。
      * @param index 下标。
-     * @return 纹理指针；下标越界或未创建返回 nullptr。
+     * @return 代理纹理指针；未创建、未 `attachProxies()` 或下标越界时返回 nullptr。
+     * @note 环在自有设备上分配，写入由解码器设备上的代理完成：`beginWrite()` 交给视频处理器写的
+     *       也是这同一张代理。
      */
     ID3D11Texture2D* texture(qint32 index) const;
 
     /**
-     * @brief 把「当前可读」下标推进到下一张（调用方已自己写进那张纹理时使用）。
+     * @brief 把可读下标推进到下一张。
      * @return 新的可读下标；未创建返回 -1。
+     * @note 窗口呈现的写入路径由 `endWrite()` 推进下标，本函数不参与该路径。
      */
     qint32 advance();
 

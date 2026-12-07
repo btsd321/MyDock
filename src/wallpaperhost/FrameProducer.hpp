@@ -34,6 +34,7 @@
 #include <QString>
 #include <QtGlobal>
 #include <optional>
+#include <vector>
 
 #include "ipc/SharedFrameBuffer.hpp"
 #include "wallpaper/WallpaperProtocol.hpp"
@@ -43,7 +44,6 @@
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaperhost/AudioChannel.hpp"
 #include "wallpaperhost/BackdropTextureRing.hpp"
-#include "wallpaperhost/BackdropWindow.hpp"
 #include "wallpaperhost/PublishPacer.hpp"
 
 class QTimer;
@@ -103,9 +103,6 @@ public:
      * @return 目标进程内有效的句柄；环未创建或复制失败返回空。
      */
     std::vector<void*> textureHandles(void* targetProcess);
-
-    /// @brief 共享纹理环的帧尺寸；环未创建时为空。
-    QSize textureFrameSize() const;
 
 signals:
     /**
@@ -190,7 +187,7 @@ private:
      */
     bool produce(bool force);
 
-    /// @brief 按当前 spec 决定是否启用窗口呈现；失败时把呈现方式回退到像素路径。
+    /// @brief 按当前 spec 决定是否启用窗口呈现；不用共享纹理环时把环释放掉。
     void syncPresentMode();
 
     /**
@@ -201,10 +198,12 @@ private:
      */
     bool advanceToNextFrame(bool force, QString* error);
 
-    /// @brief 窗口呈现：解码 → 缩放 → 直接写进 swapchain → present。
-    /// @param force 是否强制推进到下一帧。
-    /// @param error 失败原因。
-    /// @return 已呈现返回 true；本拍还没到下一帧返回 true；不可用返回 false（调用方回退）。
+    /**
+     * @brief 窗口呈现：解码 → GPU 缩放到共享纹理环的那一张，然后通知 dock 取用（不回读）。
+     * @param force 是否强制推进到下一帧。
+     * @param error 失败原因。
+     * @return 已写进环（或本拍还没到下一帧）返回 true；不可用返回 false（调用方回退）。
+     */
     bool produceToWindow(bool force, QString* error);
 
     /**
@@ -226,7 +225,8 @@ private:
     qint64 playedMs() const;
 
     /// @brief 现在是否可以继续出帧（定时器该不该跑）。
-    /// @return 有来源、会持续出帧、未暂停且写端就绪时返回 true。
+    /// @return 有来源、会持续出帧、未暂停，且「像素路径有写端 / 窗口呈现方式不需要写端」时
+    ///         返回 true。
     bool canTick() const;
 
     /// @brief 按当前状态启动或停止定时器。
@@ -251,8 +251,8 @@ private:
     PublishPacer m_publishPacer;                 ///< 发帧节拍（绝对截止时刻，误差不累积）
     Mode m_mode{Mode::None};                     ///< 当前出帧方式
     wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
-    BackdropWindow m_window;                     ///< 诊断用的独立背景窗口
     BackdropTextureRing m_ring;                  ///< 窗口呈现方式下的共享纹理环
+    bool m_ringProxiesReady{false};              ///< 环的代理纹理是否已在解码器设备上打开
     wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
     wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
     qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数

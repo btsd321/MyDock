@@ -138,13 +138,10 @@ public:
 
     /**
      * @brief 当前硬解路径使用的 D3D11 设备。
-     * @return 设备指针；软解、未打开或硬解不可用时返回 nullptr。
-     * @note 画面要直接呈现到 swapchain 时必须用同一块设备，否则纹理不能共用。
-     */
-    /**
-     * @brief 取硬解设备。
-     * @return 设备指针；软解或没有 hwdevice 时为空。
-     * @note 指针由 hwdevice 上下文持有，只在解码器打开期间有效；不要缓存到打开之外。
+     * @return 设备指针；软解、未打开或没有 hwdevice 时返回 nullptr。
+     * @note 画面要写进共享纹理时必须用同一块设备，否则纹理不能共用。
+     * @note 指针由 hwdevice 上下文持有，只在解码器打开期间有效；不要缓存到打开之外。这里取的是
+     *       上下文里的那份（不是缩放器缓存的），解码器重开后不会悬空。
      */
     ID3D11Device* hardwareDevice() const;
 
@@ -156,11 +153,12 @@ public:
 
     /**
      * @brief 取这一帧，并把缩放结果直接写进调用方纹理（不回读）。
+     * @param presentTarget 目标纹理（共享纹理环里的一张代理）；为空时等同 `takePending()`。
      * @param error 失败原因，可为 nullptr。
-     * @param presentTarget 目标纹理（通常是 swapchain 的 back buffer）；为空时等同
-     * `takePending()`。
      * @return 取到帧返回结果（`image` 为空，画面已在纹理里）；没有可取的帧返回 `nullopt`。
-     * @note 只在硬解路径可用：软解时返回 `nullopt`，调用方退回 `takePending()`。
+     * @note 只在硬解路径可用：软解时返回 `nullopt` 并写 error，调用方退回像素路径。
+     * @note 目标纹理的格式 / mip / array / sample 与输出不一致时这一帧跳过（返回 `nullopt`、
+     *       `error` 为空）；尺寸不同但格式一致时只拷交集区域。
      */
     std::optional<DecodedFrame> takePendingInto(ID3D11Texture2D* presentTarget, QString* error);
 

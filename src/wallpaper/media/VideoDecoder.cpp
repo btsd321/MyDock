@@ -157,7 +157,8 @@ struct VideoDecoder::Impl
     enum class Take : qint32
     {
         Frame,     ///< 成功，`out` 里有一帧图像
-        NotReady,  ///< 回读还没完成（不阻塞）：解码帧留着，下一拍再试
+        NotReady,  ///< 回读还没完成（不阻塞）：这一帧已提交给 GPU，本拍不出图；它的时间信息先记下，
+                   ///< 下一拍读到图时再配回去
         Retry,     ///< 缩放失败已重开为软解：这一帧丢了，调用方可以再推进一次
         Fail       ///< 出错（或当前没有待取帧），原因已写入 error
     };
@@ -206,6 +207,7 @@ struct VideoDecoder::Impl
      * @param out 成功时写入输出帧（图像 + 时间信息）。
      * @param blocking true：同步等到这一帧的图（同步取帧接口用）；false：非阻塞，晚一拍出图。
      * @param error 失败原因，可为 nullptr。
+     * @param presentTarget 非空时把缩放结果直接写进这块纹理（硬解路径），不回读。
      * @return 取图结果。
      */
     Take takePendingImage(DecodedFrame* out, bool blocking, QString* error,
@@ -718,7 +720,9 @@ bool VideoDecoder::Impl::advanceFrame(QString* error)
 /**
  * @brief 把待取帧缩放并回读成图像；GPU 缩放不可用时重开为软解。
  * @param out 成功时写入输出帧（图像 + 时间信息）。
+ * @param blocking true：同步等到这一帧的图；false：非阻塞，晚一拍出图。
  * @param error 失败原因，可为 nullptr。
+ * @param presentTarget 非空时把缩放结果直接写进这块纹理（硬解路径），不回读。
  * @return 取图结果。
  */
 VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out, bool blocking,
@@ -997,6 +1001,12 @@ std::optional<DecodedFrame> VideoDecoder::takePendingInto(ID3D11Texture2D* prese
     if (presentTarget == nullptr)
     {
         return takePending(error);
+    }
+    if (!m_impl->hardwareActive)
+    {
+        // 软解帧在系统内存里，写不进共享纹理：让调用方回退像素路径
+        setError(error, QStringLiteral("软解路径不能写入共享纹理"));
+        return std::nullopt;
     }
     DecodedFrame out;
     const Impl::Take outcome = m_impl->takePendingImage(&out, true, error, presentTarget);
