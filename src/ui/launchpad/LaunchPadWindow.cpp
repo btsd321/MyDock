@@ -504,14 +504,17 @@ void LaunchPadWindow::attachWindowBackdrop()
         return;
     }
     m_backdropAttachAttempts = 0;
-    // 只绑一次：attachCompositor 会先 release() 已打开的共享纹理帧，而宿主只在环换代时
-    // 才重发 wallpaper.textureHandles，重复绑定会让画面停在上一次的最后一帧
-    if (m_backdropAttached)
+    // 同一个 visual 上不重复绑定：attachCompositor 会先 release() 已打开的共享纹理帧，
+    // 而宿主只在环换代时才重发 wallpaper.textureHandles，白绑一次会让画面停住。
+    // 但窗口重新显示时插件会重建 visual（指针会变），那时必须重绑，否则帧会被提交到
+    // 已经不在合成树里的旧 visual 上——表现就是第二次打开启动台背景全透明
+    if (m_backdropAttached && m_backdropVisual == visual)
     {
         return;
     }
     const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
     m_backdropAttached = ok;
+    m_backdropVisual = ok ? visual : nullptr;
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
     applyBackdropOpacity();
 #endif

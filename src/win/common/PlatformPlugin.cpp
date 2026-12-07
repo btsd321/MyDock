@@ -2,11 +2,11 @@
  * @file   PlatformPlugin.cpp
  * @brief  PlatformPlugin 的实现：Win32 取模块路径 + 设置 / 清除 QT_QPA_PLATFORM。
  */
+#include <windows.h>
+
 #include <QByteArray>
 #include <QFileInfo>
 #include <QString>
-
-#include <windows.h>
 
 #include "win/common/PlatformPlugin.hpp"
 
@@ -43,15 +43,15 @@ bool dcompPlatformPluginAvailable()
         return false;
     }
     const QString exePath = QString::fromWCharArray(buffer, static_cast<int>(length));
-    const QFileInfo plugin(QFileInfo(exePath).absolutePath()
-                           + QStringLiteral("/platforms/qwindowsdcomp.dll"));
+    const QFileInfo plugin(QFileInfo(exePath).absolutePath() +
+                           QStringLiteral("/platforms/qwindowsdcomp.dll"));
     return plugin.isFile();
 }
 
 bool selectDefaultPlatformPlugin(int argc, char* argv[])
 {
-    if (qEnvironmentVariableIsSet("QT_QPA_PLATFORM") || hasPlatformArgument(argc, argv)
-        || !dcompPlatformPluginAvailable())
+    if (qEnvironmentVariableIsSet("QT_QPA_PLATFORM") || hasPlatformArgument(argc, argv) ||
+        !dcompPlatformPluginAvailable())
     {
         return false;
     }
