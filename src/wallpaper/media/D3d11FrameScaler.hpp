@@ -22,6 +22,8 @@
  */
 #pragma once
 
+struct ID3D11Texture2D;
+
 #include <QImage>
 #include <QSize>
 #include <QString>
@@ -65,6 +67,7 @@ public:
         AVFrame* frame{nullptr};  ///< `AV_PIX_FMT_D3D11` 格式的硬解帧
         QSize target;             ///< 输出尺寸，调用方保证已通过尺寸校验
         bool blocking{false};     ///< true：同步等到这一帧的图；false：非阻塞，晚一拍出图
+        ID3D11Texture2D* presentTarget{nullptr};  ///< 非空时把缩放结果直接拷进这块纹理（不回读）
     };
 
     /**
@@ -72,7 +75,7 @@ public:
      */
     struct ScaleResult
     {
-        QImage image;            ///< 输出图像（`QImage::Format_ARGB32_Premultiplied`，视频不透明）
+        QImage image;            ///< 输出图像；给了 `presentTarget` 时为空（画面已在纹理里）
         qint32 framesBehind{0};  ///< 这张图比当前帧旧几帧：0 = 当前帧（冷路径 / 兜底），1 = 上一拍
         QString error;           ///< 失败原因（只记日志与日志文本，不作为控制流）
     };

@@ -428,6 +428,18 @@ ScalerStatus D3d11FrameScaler::Impl::convertFrame(const ScaleRequest& request, S
         return ScalerStatus::Failed;
     }
 
+    // 给了 presentTarget：直接把缩放结果拷进调用方的纹理（通常是 swapchain 的 back buffer），
+    // 不做 staging、也不回读 —— 整条链路不经过 CPU
+    if (request.presentTarget != nullptr)
+    {
+        context->CopyResource(request.presentTarget, outputTexture.Get());
+        context->Flush();
+        result->image = QImage();
+        result->framesBehind = 0;
+        pendingStreak = 0;
+        return ScalerStatus::Frame;
+    }
+
     // 本拍的缩放结果先拷进 staging（异步提交），再去试读上一拍提交的那一份。
     // 试读用 DO_NOT_WAIT：读到时返回上一拍的图（落后一帧），没读到就放弃这一拍
     const qint32 submitted = writeIndex;

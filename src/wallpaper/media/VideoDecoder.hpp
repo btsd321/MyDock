@@ -23,6 +23,8 @@
  */
 #pragma once
 
+struct ID3D11Texture2D;
+
 #include <QImage>
 #include <QSize>
 #include <QString>
@@ -132,6 +134,16 @@ public:
      *       回到视频开头（与硬解退回软解时一致），调用方无需特殊处理，但要知道会有一次跳回。
      */
     std::optional<DecodedFrame> takePending(QString* error);
+
+    /**
+     * @brief 取这一帧，并把缩放结果直接写进调用方纹理（不回读）。
+     * @param error 失败原因，可为 nullptr。
+     * @param presentTarget 目标纹理（通常是 swapchain 的 back buffer）；为空时等同
+     * `takePending()`。
+     * @return 取到帧返回结果（`image` 为空，画面已在纹理里）；没有可取的帧返回 `nullopt`。
+     * @note 只在硬解路径可用：软解时返回 `nullopt`，调用方退回 `takePending()`。
+     */
+    std::optional<DecodedFrame> takePendingInto(ID3D11Texture2D* presentTarget, QString* error);
 
     /// @brief 待取帧的显示时长（毫秒）；没有待取帧时返回 0。
     qint64 pendingDurationMs() const;

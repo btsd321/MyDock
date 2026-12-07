@@ -200,7 +200,8 @@ struct VideoDecoder::Impl
      * @param error 失败原因，可为 nullptr。
      * @return 取图结果。
      */
-    Take takePendingImage(DecodedFrame* out, bool blocking, QString* error);
+    Take takePendingImage(DecodedFrame* out, bool blocking, QString* error,
+                          ID3D11Texture2D* presentTarget = nullptr);
     std::optional<DecodedFrame> pull(QString* error);
 };
 
@@ -665,7 +666,8 @@ bool VideoDecoder::Impl::advanceFrame(QString* error)
  * @return 取图结果。
  */
 VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out, bool blocking,
-                                                              QString* error)
+                                                              QString* error,
+                                                              ID3D11Texture2D* presentTarget)
 {
     if (!pendingFrame)
     {
@@ -688,6 +690,7 @@ VideoDecoder::Impl::Take VideoDecoder::Impl::takePendingImage(DecodedFrame* out,
         request.frame = decoded.get();
         request.target = options.targetSize;
         request.blocking = blocking;
+        request.presentTarget = presentTarget;
         detail::D3d11FrameScaler::ScaleResult scaled;
         const detail::ScalerStatus status = gpuScaler.convert(request, &scaled);
         scaleError = scaled.error;
@@ -878,6 +881,27 @@ bool VideoDecoder::advance(QString* error)
         return false;
     }
     return m_impl->advanceFrame(error);
+}
+
+std::optional<DecodedFrame> VideoDecoder::takePendingInto(ID3D11Texture2D* presentTarget,
+                                                          QString* error)
+{
+    if (!m_impl)
+    {
+        setError(error, QStringLiteral("视频未打开"));
+        return std::nullopt;
+    }
+    if (presentTarget == nullptr)
+    {
+        return takePending(error);
+    }
+    DecodedFrame out;
+    const Impl::Take outcome = m_impl->takePendingImage(&out, true, error, presentTarget);
+    if (outcome == Impl::Take::Frame)
+    {
+        return out;
+    }
+    return std::nullopt;
 }
 
 std::optional<DecodedFrame> VideoDecoder::takePending(QString* error)
