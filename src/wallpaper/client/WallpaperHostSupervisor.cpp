@@ -199,6 +199,35 @@ void WallpaperHostSupervisor::onEvent(const QString& method, const QJsonObject& 
         emit frameReady(sequence);
         return;
     }
+    if (parsed == WallpaperMethod::TextureHandles)
+    {
+        QSize frameSize;
+        QStringList handles;
+        if (!wallpaperTextureHandlesFromPayload(params, &frameSize, &handles))
+        {
+            qCWarning(lcHostSupervisor) << "textureHandles event ignored: invalid payload";
+            return;
+        }
+        qint32 generation = 0;
+        const QJsonValue rawGeneration = params.value(kParamTextureGeneration);
+        if (rawGeneration.isDouble())
+        {
+            generation = rawGeneration.toInt();
+        }
+        emit textureHandles(frameSize, handles, generation);
+        return;
+    }
+    if (parsed == WallpaperMethod::FrameTexture)
+    {
+        qint32 index = -1;
+        qint32 generation = 0;
+        if (!wallpaperFrameTextureFromPayload(params, &index, &generation))
+        {
+            return;
+        }
+        emit frameTexture(index, generation);
+        return;
+    }
     if (parsed == WallpaperMethod::Error)
     {
         const QJsonValue code = params.value(kParamCode);
