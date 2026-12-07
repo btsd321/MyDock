@@ -385,6 +385,8 @@ target_link_libraries(my_dock_wallpaper PRIVATE
     # 穿刺窗口：D3D11 flip-model swapchain（d3d11.lib / dxgi.lib 由 Windows SDK 提供）
     d3d11
     dxgi
+    dcomp
+    dwmapi
     Qt6::Core
     Qt6::Gui
     Qt6::Network

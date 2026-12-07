@@ -22,6 +22,8 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
+#include <dcomp.h>
+#include <dwmapi.h>
 #include <dxgi1_2.h>
 // clang-format on
 
@@ -41,10 +43,14 @@ constexpr wchar_t kProbeTitle[] = L"my_dock backdrop probe";
 ComPtr<ID3D11Device> g_device;
 ComPtr<ID3D11DeviceContext> g_context;
 ComPtr<IDXGISwapChain1> g_swapChain;
+ComPtr<IDCompositionDevice> g_dcompDevice;  ///< DComp 设备（仅 composition 模式）
+ComPtr<IDCompositionTarget> g_dcompTarget;  ///< 绑定到穿刺窗口的合成目标
+ComPtr<IDCompositionVisual> g_dcompVisual;  ///< 挂 swapchain 的 visual
 ComPtr<ID3D11Texture2D> g_backBuffer;
 HWND g_window{nullptr};
 QThread* g_thread{nullptr};
 volatile bool g_running{false};
+bool g_useComposition{false};  ///< true = CreateSwapChainForComposition + DComp visual
 
 /// @brief 是否把穿刺日志同时落盘（TEMP\my_dock-perf\backdrop-probe.log）。
 QFile* probeLogFile()
@@ -170,6 +176,60 @@ bool createSwapChain(int width, int height)
     return true;
 }
 
+/**
+ * @brief 用 DirectComposition 承载 swapchain：由 DWM 合成，不受「窗口被遮挡限流」影响。
+ * @return 全部成功返回 true。
+ */
+bool createCompositionSwapChain(int width, int height)
+{
+    // DComp 设备必须绑定到同一个 DXGI 设备，否则后面 SetContent 一定失败
+    ComPtr<IDXGIDevice> dxgiDevice;
+    if (FAILED(g_device.As(&dxgiDevice)))
+    {
+        return false;
+    }
+    if (FAILED(DCompositionCreateDevice(dxgiDevice.Get(), IID_PPV_ARGS(&g_dcompDevice))))
+    {
+        probeLog(QStringLiteral("DCompositionCreateDevice failed"));
+        return false;
+    }
+    ComPtr<IDXGIAdapter> adapter;
+    dxgiDevice->GetAdapter(&adapter);
+    ComPtr<IDXGIFactory2> factory;
+    if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
+    {
+        return false;
+    }
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width = static_cast<UINT>(width);
+    desc.Height = static_cast<UINT>(height);
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    // 合成 swapchain 走 premultiplied alpha：窗口整体不透明即可
+    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    HRESULT hr =
+        factory->CreateSwapChainForComposition(g_device.Get(), &desc, nullptr, &g_swapChain);
+    if (FAILED(hr))
+    {
+        probeLog(
+            QStringLiteral("CreateSwapChainForComposition failed %1").arg(static_cast<qint64>(hr)));
+        return false;
+    }
+    if (FAILED(g_dcompDevice->CreateTargetForHwnd(g_window, TRUE, &g_dcompTarget)) ||
+        FAILED(g_dcompDevice->CreateVisual(&g_dcompVisual)) ||
+        FAILED(g_dcompVisual->SetContent(g_swapChain.Get())) ||
+        FAILED(g_dcompTarget->SetRoot(g_dcompVisual.Get())) || FAILED(g_dcompDevice->Commit()))
+    {
+        probeLog(QStringLiteral("DirectComposition setup failed %1").arg(static_cast<qint64>(hr)));
+        return false;
+    }
+    g_useComposition = true;
+    return true;
+}
+
 /// @brief 把 backbuffer 清成随帧号变化的纯色（穿刺只验证「能不能稳定上屏」）。
 bool renderFrame(qint32 index)
 {
@@ -291,12 +351,36 @@ struct PresentStats
  */
 void runProbe(int width, int height)
 {
-    if (!createProbeWindow(width, height) || !createSwapChain(width, height))
+    if (!createProbeWindow(width, height))
+    {
+        return;
+    }
+    // 模式：dcomp（默认，DWM 合成、不受遮挡限流）/ hwnd（Present(1,0) 直连窗口）
+    const QString mode =
+        qEnvironmentVariable("MYDOCK_BACKDROP_WINDOW_MODE", QStringLiteral("dcomp"));
+    const bool compositionFirst = mode.compare(QStringLiteral("hwnd"), Qt::CaseInsensitive) != 0;
+    probeLog(QStringLiteral("probe requested mode=%1").arg(mode));
+    bool created = false;
+    if (compositionFirst)
+    {
+        created = createCompositionSwapChain(width, height);
+        if (!created)
+        {
+            probeLog(QStringLiteral("falling back to HWND swapchain"));
+        }
+    }
+    if (!created)
+    {
+        created = createSwapChain(width, height);
+    }
+    if (!created)
     {
         return;
     }
     // Alt-Tab 检查：带 WS_EX_TOOLWINDOW 且没有 WS_EX_APPWINDOW 的窗口不会出现在任务列表
     const LONG_PTR exStyle = GetWindowLongPtrW(g_window, GWL_EXSTYLE);
+    probeLog(QStringLiteral("probe mode=%1")
+                 .arg(g_useComposition ? QStringLiteral("dcomp") : QStringLiteral("hwnd")));
     probeLog(QStringLiteral("probe window created %1x%2 toolwindow=%3 appwindow=%4 topmost=%5")
                  .arg(width)
                  .arg(height)
@@ -344,11 +428,18 @@ void runProbe(int width, int height)
         {
             break;
         }
-        const HRESULT hr = g_swapChain->Present(1, 0);
+        // DComp 模式：Present(0,0) 交给 DWM 合成，不等 vsync、也不会被判「被遮挡」；
+        // 节奏由下面的降频逻辑或 DwmFlush 决定
+        const HRESULT hr = g_swapChain->Present(0, 0);
         if (FAILED(hr))
         {
             probeLog(QStringLiteral("Present failed %1").arg(static_cast<qint64>(hr)));
             break;
+        }
+        if (g_useComposition && targetMs <= 0.0)
+        {
+            // 没有 vsync 等待时用 DwmFlush 把节奏钉在合成节拍上
+            DwmFlush();
         }
         stats.add(index > 1 ? intervalMs : (targetMs > 0.0 ? targetMs : 0.0));
         const qint64 elapsed = clock.elapsed();
@@ -360,6 +451,9 @@ void runProbe(int width, int height)
     }
     probeLog(QStringLiteral("probe window destroyed"));
     g_backBuffer.Reset();
+    g_dcompVisual.Reset();
+    g_dcompTarget.Reset();
+    g_dcompDevice.Reset();
     g_swapChain.Reset();
     g_context.Reset();
     g_device.Reset();
