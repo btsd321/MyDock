@@ -937,21 +937,18 @@ bool VideoDecoder::advance(QString* error)
 
 ID3D11Device* VideoDecoder::hardwareDevice() const
 {
-    if (!m_impl)
+    // 必须用 hwdevice 上下文里的设备：从解码纹理反查出来的设备在跨线程 QueryInterface /
+    // OpenSharedResource1 时会阻塞（Stack Overflow 上同一场景的答复也要求用 hwdevice 的设备）
+    if (m_impl->hardwareDevice)
     {
-        return nullptr;
+        auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
+        if (context != nullptr && context->device != nullptr)
+        {
+            return context->device;
+        }
     }
-    // 优先用缩放器里那份：它在成功处理过硬解帧后必然有效，且做过类型/`hwctx` 校验
-    if (ID3D11Device* scaled = m_impl->gpuScaler.device(); scaled != nullptr)
-    {
-        return scaled;
-    }
-    if (!m_impl->hardwareDevice)
-    {
-        return nullptr;
-    }
-    auto* context = reinterpret_cast<AVD3D11VADeviceContext*>(m_impl->hardwareDevice->data);
-    return context != nullptr ? context->device : nullptr;
+    // 没有 hwdevice 时退回缩放器里那份（软解路径没有它）
+    return m_impl->gpuScaler.device();
 }
 
 void VideoDecoder::lockDevice()

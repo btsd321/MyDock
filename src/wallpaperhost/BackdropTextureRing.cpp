@@ -91,6 +91,7 @@ bool BackdropTextureRing::create(const QSize& size, qint32 count)
     // 共享纹理在**本环自己的设备**上分配：在解码器设备上分配会阻塞（实测）；解码器设备
     // 只用来打开代理纹理，这是社区通行做法（自有共享纹理 + OpenSharedResource + 拷贝）
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    qCInfo(lcRing) << "step: D3D11CreateDevice";
     Microsoft::WRL::ComPtr<ID3D11Device> ownDevice;
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
                                  D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
@@ -112,6 +113,7 @@ bool BackdropTextureRing::create(const QSize& size, qint32 count)
 
     for (qint32 i = 0; i < count; ++i)
     {
+        qCInfo(lcRing) << "step: slot" << i << "CreateTexture2D";
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
         if (FAILED(ownDevice->CreateTexture2D(&desc, nullptr, &texture)))
         {
@@ -119,6 +121,7 @@ bool BackdropTextureRing::create(const QSize& size, qint32 count)
             m_impl->release();
             return false;
         }
+        qCInfo(lcRing) << "step: slot" << i << "CreateSharedHandle";
         Microsoft::WRL::ComPtr<IDXGIResource1> resource;
         if (FAILED(texture.As(&resource)))
         {
@@ -159,7 +162,7 @@ bool BackdropTextureRing::attachProxies(ID3D11Device* device)
         return false;
     }
     Microsoft::WRL::ComPtr<ID3D11Device1> device1;
-    qCInfo(lcRing) << "attachProxies: querying ID3D11Device1";
+    qCInfo(lcRing) << "attachProxies: step QueryInterface(ID3D11Device1)";
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device1))))
     {
         qCWarning(lcRing) << "decoder device has no ID3D11Device1";
