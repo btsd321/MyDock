@@ -166,9 +166,9 @@ inline bool isStaticImageSource(const WallpaperSource& source)
  * @param spec 播放参数。
  * @return 物理像素尺寸除以模糊降采样倍数（至少 1×1）；参数无效或超过
  *         `kMaxBackdropFramePixels` 时返回空尺寸。
- * @note dock 分配共享内存与辅助进程出帧都必须调用本函数，不得各自换算。
- * @note 窗口呈现方式（帧以共享纹理交给 dock 的 GPU 层按 1:1 铺满屏幕）不降采样：
- *       降采样是为像素路径准备的（模糊本身会掩盖放大损失），用到 1:1 显示上就只是糊。
+ * @note dock 分配共享内存、辅助进程出帧与窗口呈现的共享纹理都必须调用本函数，不得各自换算。
+ * @note 模糊强度就是靠这条降采样实现的：强度 0 输出原生分辨率，强度 100 降到 1/16 再由
+ *       显示侧放大。像素路径与窗口呈现方式共用同一语义，滑杆在两边的观感才一致。
  */
 inline QSize backdropFrameSize(const PlaybackSpec& spec)
 {
@@ -180,9 +180,7 @@ inline QSize backdropFrameSize(const PlaybackSpec& spec)
         static_cast<qreal>(spec.logicalSize.width()) * spec.devicePixelRatio;
     const qreal physicalHeight =
         static_cast<qreal>(spec.logicalSize.height()) * spec.devicePixelRatio;
-    const qint32 blur = spec.presentMode == BackdropPresentMode::Window
-                            ? 0
-                            : qBound<qint32>(0, spec.blur, kMaxBackdropBlur);
+    const qint32 blur = qBound<qint32>(0, spec.blur, kMaxBackdropBlur);
     // 与 win::renderWallpaper 相同的线性插值：强度 0 不降采样，强度 100 降到 1/16
     const qreal factor = 1.0 + (static_cast<qreal>(blur) / static_cast<qreal>(kMaxBackdropBlur)) *
                                    (kMaxBackdropBlurFactor - 1.0);

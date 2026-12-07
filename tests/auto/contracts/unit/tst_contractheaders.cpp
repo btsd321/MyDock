@@ -82,13 +82,14 @@ void ContractHeadersTest::frameSize_scalesWithBlurAndRejectsInvalid()
     spec.blur = 500;
     QCOMPARE(my_dock::wallpaper::backdropFrameSize(spec), QSize(240, 135));
 
-    // 窗口呈现方式：帧按 1:1 铺满屏幕，不因模糊强度降采样
+    // 窗口呈现方式与像素路径共用同一帧尺寸语义：模糊强度就是靠降采样实现的
     spec.presentMode = my_dock::wallpaper::BackdropPresentMode::Window;
     spec.blur = 100;
-    QCOMPARE(my_dock::wallpaper::backdropFrameSize(spec), QSize(3840, 2160));
+    QCOMPARE(my_dock::wallpaper::backdropFrameSize(spec), QSize(240, 135));
+    spec.presentMode = my_dock::wallpaper::BackdropPresentMode::Pixels;
+    QCOMPARE(my_dock::wallpaper::backdropFrameSize(spec), QSize(240, 135));
     spec.blur = 0;
     QCOMPARE(my_dock::wallpaper::backdropFrameSize(spec), QSize(3840, 2160));
-    spec.presentMode = my_dock::wallpaper::BackdropPresentMode::Pixels;
 
     spec.devicePixelRatio = 0.0;
     QVERIFY(my_dock::wallpaper::backdropFrameSize(spec).isEmpty());
