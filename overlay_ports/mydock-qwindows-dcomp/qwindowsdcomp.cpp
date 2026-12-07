@@ -30,6 +30,7 @@ struct MyDockDcompPrivate
     ComPtr<IDXGISwapChain1> swapChain;
     ComPtr<ID3D11Texture2D> backBuffer;
     ComPtr<ID3D11Texture2D> staging;
+    ComPtr<ID3D11Texture2D> frameBuffer;  ///< 全帧累积：flip 交换链的后缓冲轮换，必须整帧拷入
     HWND hwnd = nullptr;
     QSize size;
     QSize textureSize;
@@ -229,6 +230,31 @@ bool MyDockDcomp::ensureStaging(const QSize& size)
         qCWarning(lcQpaDcomp) << "staging texture failed" << Qt::hex << hr;
         return false;
     }
+    // 全帧累积纹理：flip 模型的后缓冲每帧轮换，只拷 dirty 区域会让未覆盖部分保留旧内容
+    D3D11_TEXTURE2D_DESC frameDesc = desc;
+    frameDesc.Usage = D3D11_USAGE_DEFAULT;
+    frameDesc.BindFlags = 0;
+    frameDesc.CPUAccessFlags = 0;
+    if (FAILED(d->device->CreateTexture2D(&frameDesc, nullptr, &d->frameBuffer)))
+    {
+        qCWarning(lcQpaDcomp) << "frame accumulation texture failed";
+        d->staging.Reset();
+        return false;
+    }
+    // 新纹理内容未定义：整帧清零（预乘 alpha 下 0 就是全透明），
+    // 之后每次只把 dirty 区域叠加进去
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (SUCCEEDED(d->context->Map(d->staging.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+    {
+        const qsizetype rowBytes = qsizetype(size.width()) * 4;
+        for (qint32 y = 0; y < size.height(); ++y)
+        {
+            memset(static_cast<uchar*>(mapped.pData) + qsizetype(y) * mapped.RowPitch, 0,
+                   static_cast<size_t>(rowBytes));
+        }
+        d->context->Unmap(d->staging.Get(), 0);
+        d->context->CopyResource(d->frameBuffer.Get(), d->staging.Get());
+    }
     d->textureSize = size;
     return true;
 }
@@ -272,8 +298,11 @@ bool MyDockDcomp::present(HWND hwnd, const QImage& image, const QSize& targetSiz
     box.bottom = UINT(area.bottom() + 1);
     box.front = 0;
     box.back = 1;
-    d->context->CopySubresourceRegion(d->backBuffer.Get(), 0, area.left(), area.top(), 0,
+    // 先把 dirty 区域叠进全帧累积纹理，再把整帧拷进后缓冲：
+    // flip 交换链的每个后缓冲都要有完整内容，否则未覆盖区域会显示上一帧的残影
+    d->context->CopySubresourceRegion(d->frameBuffer.Get(), 0, area.left(), area.top(), 0,
                                       d->staging.Get(), 0, &box);
+    d->context->CopyResource(d->backBuffer.Get(), d->frameBuffer.Get());
 
     if (FAILED(d->swapChain->Present(0, 0)))
     {
