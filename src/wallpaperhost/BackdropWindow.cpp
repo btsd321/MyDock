@@ -16,7 +16,7 @@
 #endif
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 // clang-format on
 
 #include <memory>
@@ -65,6 +65,8 @@ struct BackdropWindow::Impl
     Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain;   ///< flip-model swapchain
     Microsoft::WRL::ComPtr<ID3D11Texture2D> backBuffer;  ///< 第 0 号缓冲
     bool broken{false};                                  ///< 呈现失败 / 设备丢失
+    bool occludedLogged{false};  ///< 是否已经记录过「被遮挡」                                  ///<
+                                 ///< 呈现失败 / 设备丢失
 };
 
 /**
@@ -176,6 +178,12 @@ bool BackdropWindow::ensureSurface(ID3D11Device* device, const QSize& frameSize)
         m_impl->broken = true;
         return false;
     }
+    // 不等 vsync 时要限制在途帧数，否则 Present 会因为队列满而阻塞
+    Microsoft::WRL::ComPtr<IDXGISwapChain2> swapChain2;
+    if (SUCCEEDED(m_impl->swapChain.As(&swapChain2)))
+    {
+        swapChain2->SetMaximumFrameLatency(1);
+    }
     qCInfo(lcWindow) << "ensureSurface: step 4 GetBuffer";
     if (FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))))
     {
@@ -211,8 +219,20 @@ bool BackdropWindow::present()
     {
         return false;
     }
-    // sync interval 1：阻塞到下一个 vsync，节奏由调用方按目标帧率排拍
-    const HRESULT hr = m_impl->swapChain->Present(1, 0);
+    // sync interval 0：不等待 vsync。背景窗口被启动台完全遮挡时，Present(1,0) 会一直阻塞
+    // 不返回（实测 1 秒处彻底停住、无崩溃），因此节奏完全交给调用方按目标帧率排拍；
+    // flip model 仍由 DWM 合成，不等 vsync 不代表会撕裂。
+    const HRESULT hr = m_impl->swapChain->Present(0, 0);
+    if (hr == DXGI_STATUS_OCCLUDED)
+    {
+        // 被遮挡：DXGI 允许继续提交，只是不会被显示。不算失败，也不重建 surface
+        if (!m_impl->occludedLogged)
+        {
+            m_impl->occludedLogged = true;
+            qCInfo(lcWindow) << "backdrop window occluded, continuing without vsync wait";
+        }
+        return true;
+    }
     if (FAILED(hr))
     {
         qCWarning(lcWindow) << "Present failed" << static_cast<qint64>(hr);
