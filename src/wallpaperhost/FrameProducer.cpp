@@ -494,6 +494,12 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     if (!advanceToNextFrame(force, error))
     {
         // 本拍还没到下一帧的显示时间：不算失败，也不 present
+        static qint32 idleTicks = 0;
+        if (++idleTicks % 30 == 1)
+        {
+            qCInfo(lcFrameProducer) << "produceToWindow: no frame due, idle ticks" << idleTicks
+                                    << "error" << (error != nullptr ? *error : QString());
+        }
         return error != nullptr && error->isEmpty();
     }
     const std::optional<wallpaper::media::DecodedFrame> frame =
@@ -501,6 +507,8 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     if (!frame.has_value())
     {
         // 空错误 = 本拍还没到下一帧；有错误 = 解码/缩放失败
+        qCWarning(lcFrameProducer)
+            << "produceToWindow: takePendingInto failed" << (error != nullptr ? *error : QString());
         return error != nullptr && error->isEmpty();
     }
     if (!m_window.present())
