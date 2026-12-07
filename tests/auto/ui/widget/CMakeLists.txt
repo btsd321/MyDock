@@ -212,6 +212,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
             ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
@@ -245,6 +246,9 @@ mydock_add_test(
             Qt6::Concurrent
             Qt6::Widgets
             comctl32
+            dcomp
+            d3d11
+            dxgi
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
         INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
@@ -306,6 +310,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
             ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
@@ -327,6 +332,9 @@ mydock_add_test(
             Qt6::Concurrent
             Qt6::Widgets
             comctl32
+            dcomp
+            d3d11
+            dxgi
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
         INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
@@ -346,6 +354,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
             ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
@@ -365,6 +374,9 @@ mydock_add_test(
             Qt6::Concurrent
             Qt6::Widgets
             comctl32
+            dcomp
+            d3d11
+            dxgi
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"
     INCLUDES ${CMAKE_SOURCE_DIR}/tests/support
@@ -412,6 +424,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/MagnifyAnimator.cpp
     LIBS    my_dock_ui
             dwmapi
+            dcomp
+            d3d11
+            dxgi
             Qt6::Widgets
     LABELS  widget
     ENVIRONMENT "MYDOCK_GUI_TESTS=1"

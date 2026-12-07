@@ -52,6 +52,16 @@
 #include "launcher/LaunchPadGrid.hpp"
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
+// clang-format off
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// clang-format on
+
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -397,6 +407,23 @@ QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
     }
 }
 
+void LaunchPadWindow::showCompositorProbe()
+{
+    // 探针：加 WS_EX_NOREDIRECTIONBITMAP（visual 才能与 Qt 绘制内容共存），
+    // 然后叠一块红色纯色验证层序
+    const HWND hwnd = reinterpret_cast<HWND>(winId());
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOREDIRECTIONBITMAP);
+    if (!m_compositorProbe.attach(hwnd))
+    {
+        qCWarning(lcLaunchpad) << "compositor probe: attach failed";
+        return;
+    }
+    const bool ok =
+        m_compositorProbe.showSolid(QSize(width(), height()) * devicePixelRatioF(), 220, 40, 40);
+    qCInfo(lcLaunchpad) << "compositor probe showSolid" << ok;
+}
+
 void LaunchPadWindow::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -412,6 +439,11 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     // 壁纸是整屏级的读盘 + 缩放：交给去抖定时器（约 120ms），首帧先显示深色渐变，
     // 避免「窗口还没出来就已经在解码 4K 壁纸」
     scheduleBackgroundRefresh();
+
+    if (qEnvironmentVariableIntValue("MYDOCK_DCOMP_PROBE") == 1)
+    {
+        showCompositorProbe();
+    }
 
     // 动态背景：恢复出帧并开始轮询；上次的最后一帧仍在，入场期间先显示它
     m_backdropPresenter.startPlayback();

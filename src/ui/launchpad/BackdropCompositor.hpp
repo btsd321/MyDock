@@ -57,6 +57,14 @@ public:
     bool setFrame(qint32 index);
 
     /**
+     * @brief 用纯色填满 visual（用于验证 visual 与 Qt 绘制内容的层序）。
+     * @param size 交换链尺寸。
+     * @param red/green/blue 颜色分量 0~255。
+     * @return 成功返回 true。
+     */
+    bool showSolid(const QSize& size, qint32 red, qint32 green, qint32 blue);
+
+    /**
      * @brief 设置整体不透明度。
      * @param opacity 0.0~1.0。
      */

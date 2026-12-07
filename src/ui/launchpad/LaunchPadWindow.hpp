@@ -84,6 +84,7 @@
 #include "render/SkinLoader.hpp"
 #include "ui/common/IconWarmCache.hpp"
 #include "ui/common/UrlDropHandler.hpp"
+#include "ui/launchpad/BackdropCompositor.hpp"
 #include "ui/launchpad/BackdropPresenter.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "wallpaper/BackdropPlayer.hpp"
@@ -736,7 +737,11 @@ private:
     /// 背景 / 图标刷新去抖定时器：连续请求只解码最后一次
     QTimer m_backgroundRefreshTimer;
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
+    /// @brief 探针：用 DComp visual 铺一块纯色，验证与 Qt 绘制内容的层序。
+    void showCompositorProbe();
+
     BackdropPresenter m_backdropPresenter;
+    BackdropCompositor m_compositorProbe;     ///< 探针用的合成器
     QList<launcher::LaunchEntry> m_filtered;  ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表
     QHash<qint32, qsizetype> m_slotToIndex;

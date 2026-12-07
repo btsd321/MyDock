@@ -2,9 +2,9 @@
  * @file   BackdropCompositor.cpp
  * @brief  BackdropCompositor 的实现：D3D11 + DirectComposition 承载共享纹理。
  */
-#include "ui/launchpad/BackdropCompositor.hpp"
-
 #include <QLoggingCategory>
+
+#include "ui/launchpad/BackdropCompositor.hpp"
 
 // clang-format off
 #ifndef NOMINMAX
@@ -47,16 +47,16 @@ HANDLE parseHandle(const QString& text)
 /// @brief 合成器的实现细节。
 struct BackdropCompositor::Impl
 {
-    ComPtr<ID3D11Device> device;                     ///< 本地设备（只用于呈现）
-    ComPtr<ID3D11DeviceContext> context;             ///< 设备上下文
-    ComPtr<IDCompositionDevice> composition;         ///< DComp 设备
-    ComPtr<IDCompositionTarget> target;              ///< 绑定到窗口的合成目标
-    ComPtr<IDCompositionVisual> visual;              ///< 承载交换链的 visual
-    ComPtr<IDXGISwapChain1> swapChain;               ///< composition 交换链
-    ComPtr<ID3D11Texture2D> backBuffer;              ///< 交换链缓冲
-    QSize size;                                      ///< 帧尺寸
-    std::vector<ComPtr<ID3D11Texture2D>> frames;     ///< 打开的共享纹理
-    bool ready{false};                               ///< attach + setHandles 都成功
+    ComPtr<ID3D11Device> device;                  ///< 本地设备（只用于呈现）
+    ComPtr<ID3D11DeviceContext> context;          ///< 设备上下文
+    ComPtr<IDCompositionDevice> composition;      ///< DComp 设备
+    ComPtr<IDCompositionTarget> target;           ///< 绑定到窗口的合成目标
+    ComPtr<IDCompositionVisual> visual;           ///< 承载交换链的 visual
+    ComPtr<IDXGISwapChain1> swapChain;            ///< composition 交换链
+    ComPtr<ID3D11Texture2D> backBuffer;           ///< 交换链缓冲
+    QSize size;                                   ///< 帧尺寸
+    std::vector<ComPtr<ID3D11Texture2D>> frames;  ///< 打开的共享纹理
+    bool ready{false};                            ///< attach + setHandles 都成功
 
     /// @brief 释放全部资源。
     void release()
@@ -75,7 +75,9 @@ struct BackdropCompositor::Impl
 };
 
 /// @brief 构造：不创建任何设备。
-BackdropCompositor::BackdropCompositor() : m_impl(new Impl) {}
+BackdropCompositor::BackdropCompositor() : m_impl(new Impl)
+{
+}
 
 /// @brief 析构：释放 D3D11 与 DComp 资源。
 BackdropCompositor::~BackdropCompositor()
@@ -118,8 +120,7 @@ bool BackdropCompositor::attach(void* hwnd)
         return false;
     }
     // topmost=FALSE：visual 在窗口内容之下，图标层由 Qt 绘制在上面
-    hr = m_impl->composition->CreateTargetForHwnd(static_cast<HWND>(hwnd), FALSE,
-                                                  &m_impl->target);
+    hr = m_impl->composition->CreateTargetForHwnd(static_cast<HWND>(hwnd), FALSE, &m_impl->target);
     if (FAILED(hr))
     {
         qCWarning(lcCompositor) << "CreateTargetForHwnd failed" << static_cast<qint64>(hr);
@@ -171,8 +172,7 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
     ComPtr<IDXGIDevice> dxgiDevice;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory2> factory;
-    if (FAILED(m_impl->device.As(&dxgiDevice)) ||
-        FAILED(dxgiDevice->GetAdapter(&adapter)) ||
+    if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
         FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
     {
         return false;
@@ -188,7 +188,7 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
     desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
     desc.Scaling = DXGI_SCALING_STRETCH;
     if (FAILED(factory->CreateSwapChainForComposition(m_impl->device.Get(), &desc, nullptr,
-                                                     &m_impl->swapChain)) ||
+                                                      &m_impl->swapChain)) ||
         FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))) ||
         FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
     {
@@ -196,6 +196,54 @@ bool BackdropCompositor::setHandles(const QSize& frameSize, const QStringList& h
         return false;
     }
     m_impl->size = frameSize;
+    m_impl->ready = SUCCEEDED(m_impl->composition->Commit());
+    return m_impl->ready;
+}
+
+bool BackdropCompositor::showSolid(const QSize& size, qint32 red, qint32 green, qint32 blue)
+{
+    if (m_impl->target == nullptr || size.isEmpty())
+    {
+        return false;
+    }
+    m_impl->backBuffer.Reset();
+    m_impl->swapChain.Reset();
+    ComPtr<IDXGIDevice> dxgiDevice;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIFactory2> factory;
+    if (FAILED(m_impl->device.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(&adapter)) ||
+        FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
+    {
+        return false;
+    }
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width = static_cast<UINT>(size.width());
+    desc.Height = static_cast<UINT>(size.height());
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    desc.Scaling = DXGI_SCALING_STRETCH;
+    if (FAILED(factory->CreateSwapChainForComposition(m_impl->device.Get(), &desc, nullptr,
+                                                      &m_impl->swapChain)) ||
+        FAILED(m_impl->swapChain->GetBuffer(0, IID_PPV_ARGS(&m_impl->backBuffer))))
+    {
+        return false;
+    }
+    ComPtr<ID3D11RenderTargetView> view;
+    if (FAILED(m_impl->device->CreateRenderTargetView(m_impl->backBuffer.Get(), nullptr, &view)))
+    {
+        return false;
+    }
+    const FLOAT color[4] = {red / 255.0F, green / 255.0F, blue / 255.0F, 1.0F};
+    m_impl->context->ClearRenderTargetView(view.Get(), color);
+    m_impl->swapChain->Present(0, 0);
+    if (FAILED(m_impl->visual->SetContent(m_impl->swapChain.Get())))
+    {
+        return false;
+    }
     m_impl->ready = SUCCEEDED(m_impl->composition->Commit());
     return m_impl->ready;
 }

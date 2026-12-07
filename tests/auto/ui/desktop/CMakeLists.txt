@@ -53,6 +53,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
+            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
             ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
@@ -89,7 +90,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/win/shell/Shortcut.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/WindowBackdrop.cpp
                ${CMAKE_SOURCE_DIR}/src/core/RunningMatch.cpp
-    LIBS       my_dock_testlib_ui
+    LIBS       my_dock_testlib_ui dcomp d3d11 dxgi
                my_dock_docklayer
                my_dock_launcher
                my_dock_widgets_proto
