@@ -93,8 +93,13 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   （120Hz→30、60Hz→30、144Hz→24…）。`PublishPacer` 因此按 33333µs（4 个刷新周期）而不是
   33ms 排拍 —— 按标称毫秒整数排会让每帧在 vsync 网格上以约 0.8ms/帧的速度漂移。
 - **呈现方式**由 `spec.presentMode` 选择：`pixels`（默认）把帧回读到共享内存交给 dock 绘制；
-  `window` 让辅助进程在自己的背景窗口里直接呈现（D3D11 flip-model swapchain），不回读、也不上传
-  整屏位图。字段可缺省，未知取值按 `pixels` 处理。
+  `window` 让辅助进程在自己的背景窗口里直接呈现（`BackdropWindow`：D3D11 flip-model swapchain），
+  不回读、也不上传整屏位图。字段可缺省，未知字符串按 `pixels` 处理，类型不符算协议错误。
+- `BackdropWindow` 的窗口是「壁纸层」：铺满显示器物理像素、`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+  | WS_EX_TRANSPARENT`、压到 z 序底部（不置顶），启动台（半透明分层窗口）叠在它上面。
+  swapchain 尺寸是**降采样后的帧尺寸**（`backdropFrameSize()`），由 DWM 放大到窗口，
+  因此 GPU 只处理小纹理，模糊观感与「降采样出帧 + GUI 平滑放大」等价。
+  呈现用 `Present(1, 0)` 阻塞到 vsync，调用方按目标帧率排拍。
 - **铺满窗口**的裁切由 `wallpaper::coverSourceRect()` 计算（等比覆盖 + 居中裁切）：`window`
   模式下它的结果直接作为视频处理器 `VideoProcessorBlt` 的源矩形，目标矩形是整个窗口。
 - **呈现**由 dock 侧 `ui/launchpad/CompositionTicker` 驱动：独立线程阻塞 `DwmFlush()`，

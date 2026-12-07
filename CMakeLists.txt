@@ -352,6 +352,8 @@ add_dependencies(my_dock_widgets my_dock)
 qt_add_executable(my_dock_wallpaper
     src/wallpaperhost/main.cpp
     # 背景窗口：呈现 4K 视频帧并统计呈现节奏（MYDOCK_BACKDROP_WINDOW=1 时才创建）
+    src/wallpaperhost/BackdropWindow.cpp
+    src/wallpaperhost/BackdropWindow.hpp
     src/wallpaperhost/BackdropWindowProbe.cpp
     src/wallpaperhost/BackdropWindowProbe.hpp
     src/wallpaperhost/AudioChannel.cpp
