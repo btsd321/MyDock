@@ -127,11 +127,6 @@ bool BackdropPresenter::isCompositorReady() const
     return m_compositor.isReady();
 }
 
-bool BackdropPresenter::isCompositorAttached() const
-{
-    return m_compositor.isAttached();
-}
-
 void BackdropPresenter::setBackdropOpacity(qreal opacity)
 {
     m_compositorOpacity = opacity;
@@ -432,7 +427,9 @@ wallpaper::PlaybackSpec BackdropPresenter::playbackSpec(qint32 blur) const
     spec.devicePixelRatio =
         m_callbacks.devicePixelRatio != nullptr ? m_callbacks.devicePixelRatio() : 1.0;
     spec.blur = blur;
-    // 视频由启动台窗口内的 GPU 控件采样共享纹理显示：宿主改按共享纹理环交付，不再走共享内存像素
+    // 窗口呈现方式下宿主改按共享纹理环交付，不再走共享内存像素。
+    // m_preferWindowPresentation 由 LaunchPadWindow 在背景层绑定成功后才置位：绑定失败时
+    // 宿主继续交像素帧，paintContent 仍能把视频画出来，背景不会是空的
     spec.presentMode = m_preferWindowPresentation ? wallpaper::BackdropPresentMode::Window
                                                   : wallpaper::BackdropPresentMode::Pixels;
     // 帧率取「刷新率的整数分之一」：30fps 在 120Hz 上应当是每 4 个刷新周期一帧，

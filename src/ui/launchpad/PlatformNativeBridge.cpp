@@ -11,7 +11,7 @@
 
 namespace my_dock::ui
 {
-void* platformWindowResource(void* qwindow, const char* name)
+void* platformWindowResource(QWindow* qwindow, const char* name)
 {
     if (qwindow == nullptr || name == nullptr)
     {
@@ -22,8 +22,6 @@ void* platformWindowResource(void* qwindow, const char* name)
     {
         return nullptr;
     }
-    void* result =
-        native->nativeResourceForWindow(QByteArray(name), static_cast<QWindow*>(qwindow));
-    return result;
+    return native->nativeResourceForWindow(QByteArray(name), qwindow);
 }
 }  // namespace my_dock::ui

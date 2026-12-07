@@ -41,7 +41,6 @@
 #include <QCursor>
 #include <QDesktopServices>
 #include <QEvent>
-#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeyEvent>

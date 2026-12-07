@@ -15,7 +15,9 @@
  * `wallpaper.textureHandles`）→ 每帧 `setFrame(index)`；不透明度用 `setOpacity()`；
  * 关闭时 `detach()`。
  *
- * @note 任一步失败都返回 false，调用方应回退到 QPainter + 分层窗口的像素路径。
+ * @note `setHandles()` / `setFrame()` 失败时返回 false；`attachToVisual()` 返回 true 只表示
+ *       visual 与设备已绑定，可呈现性以 `isReady()` 为准。调用方在不可呈现时应回退到
+ *       QPainter + 分层窗口的像素路径。
  */
 #pragma once
 
@@ -42,7 +44,10 @@ public:
      * @param visual `IDCompositionVisual*`：UI visual 之下的背景层。
      * @param d3dDevice `ID3D11Device*`：插件用来建交换链的同一台设备。
      * @param compositionDevice `IDCompositionDevice*`：提交变更要用。
-     * @return 三个指针都有效返回 true。
+     * @return 三个指针有效、设备上下文取得后返回 true。返回 true **不代表可呈现**：
+     *         交换链要等 `setHandles()` 打开共享纹理后才建立，能否呈现见 `isReady()`。
+     * @note 重绑时会用最近一次交付的句柄重开共享纹理；重开失败不影响绑定本身，
+     *       句柄保留到下一次重绑再试。
      */
     bool attachToVisual(void* visual, void* d3dDevice, void* compositionDevice);
 
@@ -51,6 +56,8 @@ public:
      * @param frameSize 帧像素尺寸。
      * @param handles 目标进程内有效的句柄（字符串形式，十进制或 0x 前缀）。
      * @return 至少打开一张并建好交换链返回 true。
+     * @note 句柄下标与后续 `setFrame()` 的 index 一一对应：打开失败的句柄留空位，
+     *       不压缩容器。visual 尚未绑定时只记录句柄，等 `attachToVisual()` 再重开。
      */
     bool setHandles(const QSize& frameSize, const QStringList& handles);
 
@@ -69,9 +76,6 @@ public:
 
     /// @brief 是否已可用（visual 已绑定且交换链建好）。
     bool isReady() const;
-
-    /// @brief 是否已绑定到插件的 DComp visual（detach 后为 false）。
-    bool isAttached() const;
 
     /// @brief 释放交换链、纹理引用与 visual/设备引用。
     void detach();

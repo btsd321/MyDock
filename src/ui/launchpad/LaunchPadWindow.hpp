@@ -46,8 +46,9 @@
  * @note
  * - 窗口无边框、置顶、不进任务栏与 Alt+Tab；几何在每次 showEvent 按光标所在屏幕
  *   重算，覆盖任务栏所在区域。
- * - 像素呈现方式下窗口是透明顶层窗口（WA_TranslucentBackground）；窗口呈现方式下背景由
- *   窗口内的 GPU 控件铺满整窗，窗口没有透明区域，因此不设该属性。
+ * - 两种呈现方式下窗口都设置 `WA_TranslucentBackground`（透明顶层窗口）：像素方式下
+ *   QPainter 画全部内容；窗口呈现方式下背景视频由平台插件的 DComp visual 提供，
+ *   Qt 只把内容层（图标网格、滚动条）画在上面，视频透过内容层的透明像素显示。
  * - **显示期间吃掉整个屏幕的鼠标输入**：透明顶层窗口（WA_TranslucentBackground）在 Windows 上
  *   按像素 alpha 做命中测试，alpha 为 0 的像素会把鼠标消息透给下层窗口。因此 paintEvent 每帧
  *   先铺一层 alpha = 1 的底色（见 kInputFloorAlpha），背景不透明度调到 0（视觉全透明）时
@@ -215,7 +216,8 @@ public slots:
     void refresh();
 
     /**
-     * @brief 预热：建原生窗口、算版面、重建索引与图标缓存并绑定背景层，但不显示窗口。
+     * @brief 预热：建原生窗口、算版面、重建索引与图标缓存，窗口呈现方式下再绑定背景层，
+     *        全程不显示窗口。
      * @note dock 启动时调用，避免首次打开启动台时再做这些耗时工作；不启动出帧。
      */
     void prewarm();
@@ -772,8 +774,6 @@ private:
     /// 背景取景协作者：静态位图、动态播放器与帧轮询都由它持有
     BackdropPresenter m_backdropPresenter;
     qint32 m_backdropAttachAttempts{0};                  ///< 背景层绑定重试次数
-    bool m_backdropAttached{false};                      ///< 背景层是否已绑定到插件 visual
-    void* m_backdropVisual{nullptr};                     ///< 已绑定的插件 visual（重建后会变）
     LaunchPadContentOverlay* m_contentOverlay{nullptr};  ///< 背景之上的内容绘制层
     QList<launcher::LaunchEntry> m_filtered;             ///< 当前过滤结果（数据源返回的副本）
     /// 槽位（网格格子序号）→ 条目下标；条目槽位可以不连续，命中测试按它 O(1) 查表

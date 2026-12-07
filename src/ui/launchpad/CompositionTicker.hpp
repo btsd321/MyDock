@@ -62,6 +62,14 @@ signals:
 
 private:
     class Worker;
-    Worker* m_worker{nullptr};  ///< 节拍线程（首次 start() 时创建）
+    /// 节拍线程（首次 start() 时创建）。线程自行结束时由 Worker::run() 在退出前摘掉指针，
+    /// 对象随后经 finished→deleteLater 回收，宿主不会持有已结束线程的悬空指针
+    std::atomic<Worker*> m_worker{nullptr};
+
+    /**
+     * @brief 摘掉已结束线程的指针（由 Worker::run() 在退出前调用）。
+     * @param worker 退出的线程对象；与当前指针不符时不做改动。
+     */
+    void clearWorker(Worker* worker);
 };
 }  // namespace my_dock::ui

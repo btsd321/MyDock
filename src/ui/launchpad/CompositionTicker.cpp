@@ -51,7 +51,8 @@ public:
         m_running.store(false);
     }
 
-    /// @brief 关闭信号发送（放弃线程或宿主析构时调用，避免向宿主投递）。
+    /// @brief 关闭宿主回调（放弃线程或宿主析构时调用）：不再发 tick / failed，
+    ///        退出时也不再回写宿主的线程指针。
     void disableEmit()
     {
         m_emitEnabled.store(false);
@@ -69,6 +70,8 @@ protected:
      * @note 运行标志由 `requestStart()` 在 `QThread::start()` 之前置位，这里不再重复置位 ——
      *       否则「start 之后立刻 stop」会被 run() 覆盖成继续运行。
      * @note `DwmFlush()` 在合成未真正驱动时可能立即返回：连续多次「快得离谱」就判定节拍不可用。
+     * @note 退出前把宿主的线程指针摘掉：自行结束（失败）与正常停止都走这里，宿主不会继续
+     *       持有一个已结束、正等待 deleteLater 的对象。
      */
     void run() override
     {
@@ -114,13 +117,20 @@ protected:
                 emit m_owner->tick();
             }
         }
+        // 宿主已经放弃本线程（stop() 超时）时不能再回调它：对象可能已被销毁。
+        // 放弃路径在 stop() 里已经把指针摘成 nullptr，这里不补也不会留下悬空指针
+        if (m_emitEnabled.load())
+        {
+            m_owner->clearWorker(this);
+        }
     }
 
 private:
-    CompositionTicker* m_owner{nullptr};    ///< 信号宿主（生命周期由宿主保证）
-    std::atomic<bool> m_running{false};     ///< 是否继续循环
-    std::atomic<qint32> m_periods{1};       ///< 每几个合成发一次 tick
-    std::atomic<bool> m_emitEnabled{true};  ///< 是否还允许往宿主投递 tick
+    CompositionTicker* m_owner{nullptr};  ///< 信号宿主（正常停止期间有效；放弃后不再回调）
+    std::atomic<bool> m_running{false};   ///< 是否继续循环
+    std::atomic<qint32> m_periods{1};     ///< 每几个合成发一次 tick
+    /// 是否还允许回调宿主（tick / failed 与退出时清理线程指针）；放弃线程后关闭
+    std::atomic<bool> m_emitEnabled{true};
 };
 
 /**
@@ -143,19 +153,22 @@ CompositionTicker::~CompositionTicker()
  */
 void CompositionTicker::start(qint32 periodsPerTick)
 {
-    if (m_worker == nullptr)
+    Worker* worker = m_worker.load();
+    if (worker == nullptr)
     {
-        m_worker = new Worker(this);
+        worker = new Worker(this);
+        m_worker.store(worker);
+        // 线程结束时自删：正常停止与「超时摘除后放弃」两条路径都不会留下泄漏的 QThread。
+        // 线程指针由 Worker::run() 在退出前摘掉，因此 deleteLater 不会留下悬空指针
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     }
-    m_worker->setPeriodsPerTick(periodsPerTick);
-    if (m_worker->isRunning())
+    worker->setPeriodsPerTick(periodsPerTick);
+    if (worker->isRunning())
     {
         return;
     }
-    m_worker->requestStart();
-    // 线程结束时自删：正常停止与「超时摘除后放弃」两条路径都不会留下泄漏的 QThread
-    connect(m_worker, &QThread::finished, m_worker, &QObject::deleteLater);
-    m_worker->start();
+    worker->requestStart();
+    worker->start();
 }
 
 /**
@@ -163,29 +176,41 @@ void CompositionTicker::start(qint32 periodsPerTick)
  */
 void CompositionTicker::stop()
 {
-    if (m_worker == nullptr)
+    Worker* const worker = m_worker.exchange(nullptr);
+    if (worker == nullptr)
     {
+        // 线程已经自行结束（DwmFlush 失败 / 合成未被驱动）：指针由 run() 摘掉，
+        // 对象正等待 finished→deleteLater 回收，这里不需要（也不能）再操作它
         return;
     }
-    m_worker->requestStop();
+    worker->requestStop();
     // 不能 terminate（可能在持有 CRT / Qt 锁时被杀），也不能无限等待（DwmFlush 卡在显示模式
     // 切换里会让 GUI 线程一起挂住）。正常情况最多等一次合成；超时就先掐掉信号管道、
     // 再把线程对象从本对象上摘下来放弃：运行中的 QThread 不能被析构。
-    if (m_worker->wait(3000))
+    if (worker->wait(3000))
     {
-        m_worker->deleteLater();
-        m_worker = nullptr;
+        worker->deleteLater();
         return;
     }
     qCWarning(lcTicker) << "vsync thread did not stop in 3s, abandoning it";
-    m_worker->disableEmit();
-    m_worker->setParent(nullptr);
-    m_worker = nullptr;
+    worker->disableEmit();
+    worker->setParent(nullptr);
 }
 
 /// @brief 节拍线程是否在运行。
 bool CompositionTicker::isRunning() const
 {
-    return m_worker != nullptr && m_worker->isRunning();
+    Worker* const worker = m_worker.load();
+    return worker != nullptr && worker->isRunning();
+}
+
+/**
+ * @brief 摘掉已结束线程的指针（由 Worker::run() 在退出前调用）。
+ * @param worker 退出的线程对象。
+ */
+void CompositionTicker::clearWorker(Worker* worker)
+{
+    Worker* expected = worker;
+    (void)m_worker.compare_exchange_strong(expected, nullptr);
 }
 }  // namespace my_dock::ui
