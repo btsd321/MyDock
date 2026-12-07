@@ -276,6 +276,7 @@ void FrameProducer::setPaused(bool paused)
     {
         return;
     }
+    qCInfo(lcFrameProducer) << "setPaused" << paused << "mode" << static_cast<qint32>(m_mode);
     m_paused = paused;
     m_audio.setPaused(paused);
     if (paused)
@@ -350,6 +351,11 @@ void FrameProducer::updateTimer()
 {
     if (!canTick())
     {
+        qCInfo(lcFrameProducer) << "updateTimer: cannot tick, mode" << static_cast<qint32>(m_mode)
+                                << "animated" << m_animated << "paused" << m_paused << "writer"
+                                << m_writer.has_value() << "present"
+                                << QString::fromLatin1(
+                                       wallpaper::backdropPresentModeName(m_spec.presentMode));
         m_timer->stop();
         return;
     }
@@ -371,7 +377,15 @@ void FrameProducer::armNextTick()
     }
     // 等待时间向上取整到毫秒：宁可晚一点点（绝对截止时刻会把误差吸收掉），也不要提前
     const qint64 waitUs = m_publishPacer.waitAfter(pacerNowUs());
-    m_timer->start(static_cast<qint32>(qMax<qint64>(1, (waitUs + 999) / 1000)));
+    const qint32 waitMs = static_cast<qint32>(qMax<qint64>(1, (waitUs + 999) / 1000));
+    static qint32 armed = 0;
+    if (++armed <= 3 || armed % 60 == 0)
+    {
+        qCInfo(lcFrameProducer) << "armNextTick: waitUs" << waitUs << "waitMs" << waitMs
+                                << "active before" << m_timer->isActive() << "clock"
+                                << m_pacerClock.isValid();
+    }
+    m_timer->start(waitMs);
 }
 
 bool FrameProducer::advanceToNextFrame(bool force, QString* error)
