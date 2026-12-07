@@ -300,9 +300,10 @@ void BackdropPresenter::stopDynamicBackdrop()
     m_player.reset();
     m_playerKey.clear();
     m_backdropFrame = QImage();
-    // 播放器没了，共享纹理环随之失效：合成器必须一起摘掉，否则 isCompositorReady() 仍为 true，
-    // 绘制会继续跳过静态壁纸/纯色，背景变成空的
-    m_compositor.detach();
+    // 播放器没了，共享纹理环随之失效：把视频层整层隐藏（alpha 0），否则它会继续显示最后一帧。
+    // 这里不 detach：合成器是窗口级状态，一旦摘掉就没有人再把它挂回去（attach 只在显示时做）。
+    // 绘制侧另有 hasPlayer() 判定：没有播放器时走像素路径，静态壁纸/纯色都能正常画出来。
+    m_compositor.setOpacity(0.0);
 }
 
 void BackdropPresenter::attachFrameReadyCallback()
