@@ -932,6 +932,9 @@ void SceneRendererTest::realSample_renders()
     source.weAssetsDir = qEnvironmentVariable("MYDOCK_WE_ASSETS");
 
     SceneRenderer renderer;
+    // 生产路径（FrameProducer）会给纹理设解码上限；样本用例同样设限，覆盖
+    // 「大图按上限缩小后解码」这条路径
+    renderer.setTextureSizeLimit(QSize(2560, 1440));
     QString error;
     QElapsedTimer timer;
     timer.start();

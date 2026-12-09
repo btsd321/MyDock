@@ -27,6 +27,7 @@ using my_dock::wallpaper::format::SceneObject;
 using my_dock::wallpaper::format::SceneObjectKind;
 using my_dock::wallpaper::format::TexFrame;
 using my_dock::wallpaper::rhi::BlendMode;
+using my_dock::wallpaper::rhi::kMaxTextureEdge;
 using my_dock::wallpaper::scene::AssetReader;
 using my_dock::wallpaper::scene::SceneGraph;
 
@@ -182,6 +183,9 @@ private slots:
 
     /// @brief 等比铺满投影：宽场景投到方形目标时左右对称裁掉，y 轴翻转为向下。
     void coverProjection_cropsCentered();
+
+    /// @brief 纹理解码上限按 cover 缩放换算到场景坐标：宽高比不同时两轴都不小于输出帧。
+    void coverTextureLimit_scalesWithCover();
 
     /// @brief GIF 帧按时长首尾循环，过短的帧时长按下限计。
     void animationFrame_loops();
@@ -399,6 +403,24 @@ void SceneGraphTest::coverProjection_cropsCentered()
 
     QVERIFY(scene::coverProjection(QSizeF(), QSize(10, 10)).isIdentity());
     QVERIFY(scene::coverProjection(QSizeF(10.0, 10.0), QSize()).isIdentity());
+}
+
+void SceneGraphTest::coverTextureLimit_scalesWithCover()
+{
+    // 宽高比一致：上限不变
+    QCOMPARE(scene::coverTextureLimit(QSizeF(16.0, 9.0), QSize(2560, 1440)), QSize(2560, 1440));
+    // 4:3 的场景铺满 16:9 的输出：按宽度放大 1.6 倍，全屏图层的四边形是 2560×1920
+    QCOMPARE(scene::coverTextureLimit(QSizeF(1600.0, 1200.0), QSize(2560, 1440)),
+             QSize(2560, 1920));
+    // 窄场景铺到宽输出：按高度放大，宽度方向超出输出帧
+    QCOMPARE(scene::coverTextureLimit(QSizeF(200.0, 400.0), QSize(200, 100)), QSize(200, 400));
+    // 场景比输出还小（cover 仍会放大到铺满）：上限跟着换算，横向超出一倍
+    QCOMPARE(scene::coverTextureLimit(QSizeF(4.0, 2.0), QSize(100, 100)), QSize(200, 100));
+    QCOMPARE(scene::coverTextureLimit(QSizeF(1.0, 1.0), QSize(16384, 16384)),
+             QSize(kMaxTextureEdge, kMaxTextureEdge));
+    // 没有构图尺寸时无法换算，原样返回上限；上限为空时保持「不限制」
+    QCOMPARE(scene::coverTextureLimit(QSizeF(), QSize(10, 10)), QSize(10, 10));
+    QVERIFY(scene::coverTextureLimit(QSizeF(4.0, 4.0), QSize()).isEmpty());
 }
 
 void SceneGraphTest::animationFrame_loops()

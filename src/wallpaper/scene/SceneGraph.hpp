@@ -114,6 +114,19 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
 QMatrix4x4 coverProjection(const QSizeF& sceneSize, const QSize& targetSize);
 
 /**
+ * @brief 把输出尺寸的纹理上限换算成场景坐标下的上限。
+ * @param sceneSize 场景构图尺寸（像素）。
+ * @param limit 输出帧尺寸（像素）；空表示不限制。
+ * @return 铺满同一输出帧时，场景里全屏图层的四边形实际按 `limit * coverScale` 光栅化，
+ *         返回按该比例换算到场景坐标的尺寸（每边至少 1、至多 `rhi::kMaxTextureEdge`）；
+ *         宽高比一致时等于 `limit`，否则两轴都不小于 `limit`；`sceneSize` 或 `limit` 为空时
+ *         原样返回 `limit`。
+ * @note `coverProjection()` 等比放大后居中裁切，宽高比不同时裁切方向上的四边形比输出帧大，
+ *       纹理若只按输出帧尺寸准备，该方向上的采样密度会低于 1:1。
+ */
+QSize coverTextureLimit(const QSizeF& sceneSize, const QSize& limit);
+
+/**
  * @brief 按场景时间选 GIF 帧。
  * @param frames 帧表（`TexFile::frames`）。
  * @param timeMs 场景时间（毫秒）；负数按 0 处理。
