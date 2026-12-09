@@ -43,6 +43,15 @@ struct TextureObject
 };
 
 /**
+ * @brief 一个顶点 / 索引缓冲（主机可见、持久映射，创建时上传一次）。
+ */
+struct BufferObject
+{
+    AllocatedBuffer buffer;                         ///< 缓冲与内存
+    rhi::BufferKind kind{rhi::BufferKind::Vertex};  ///< 用途（顶点或 16 位索引）
+};
+
+/**
  * @brief 外部导入的图像与内存（不属于 VMA，随本结构析构销毁）。
  */
 struct ImportedImage

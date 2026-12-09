@@ -218,6 +218,16 @@ struct PreparedEffect
 };
 
 /**
+ * @brief 一个 puppet 模型的共享网格缓冲（同一模型的克隆图层共用同一份显存）。
+ */
+struct MeshBuffers
+{
+    rhi::ScopedHandle<rhi::BufferHandle> vertices;  ///< 顶点缓冲（位置为像素坐标、y 向上）
+    rhi::ScopedHandle<rhi::BufferHandle> indices;   ///< 16 位索引缓冲
+    qint32 indexCount{0};                           ///< 索引个数
+};
+
+/**
  * @brief 准备好的一个绘制图层。
  */
 struct PreparedLayer
@@ -225,6 +235,8 @@ struct PreparedLayer
     SceneLayer layer;                    ///< 场景图层
     const TextureAsset* asset{nullptr};  ///< 纹理资源（属于 `Impl::textures`）
     QList<PreparedEffect> effects;       ///< 可执行的 effect 链（按场景顺序）
+    /// 骨骼动画网格的共享缓冲（属于 `Impl::meshes`）；为空表示按四边形绘制
+    const MeshBuffers* mesh{nullptr};
 };
 
 /**
@@ -367,9 +379,14 @@ struct SceneRenderer::Impl
     rhi::RenderDevicePtr device;      ///< 渲染设备（最后析构）
     detail::SceneAssetSource assets;  ///< 资源读取（scene.pkg / 项目目录 / WE assets）
     SceneGraph graph;                 ///< 场景图
-    QHash<QString, std::shared_ptr<TextureAsset>> textures;  ///< 纹理路径 → 资源
-    QList<PreparedLayer> layers;                             ///< 绘制图层
-    QHash<qint32, rhi::ShaderProgram> programs;              ///< 混合模式 → 着色器程序
+    QHash<const format::MdlFile*, std::shared_ptr<MeshBuffers>> meshes;  ///< 模型 → 共享网格缓冲
+    QHash<QString, std::shared_ptr<TextureAsset>> textures;              ///< 纹理路径 → 资源
+    // 元素含只能移动的缓冲句柄，QList 的隐式共享要求可拷贝，这里用 std::vector
+    std::vector<PreparedLayer> layers;               ///< 绘制图层
+    QHash<qint32, rhi::ShaderProgram> programs;      ///< 混合模式 → 着色器程序
+    QHash<qint32, rhi::ShaderProgram> meshPrograms;  ///< 混合模式 → 网格着色器程序
+    std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
+        meshPipelines;  ///< 网格管线（键同 pipelines：blend * 8 + format）
     std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
         pipelines;  ///< 混合模式 + 目标格式 → 管线（键为 blend * 8 + format，句柄只能移动）
     rhi::ScopedHandle<TargetHandle> target;    ///< 输出目标
@@ -705,6 +722,72 @@ struct SceneRenderer::Impl
     }
 
     /**
+     * @brief 取（必要时上传）一个 puppet 模型的共享网格缓冲。
+     * @param model 解析好的 puppet 模型。
+     * @param error 失败原因，可为 nullptr。
+     * @return 共享缓冲；没有顶点 / 三角形或上传失败返回空指针（调用方退回四边形绘制）。
+     * @note 顶点位置保持文件里的像素坐标（图片中心为原点、y 向上），绘制时由图层的世界变换
+     *       负责缩放；因此同一模型被多个克隆图层引用时只上传一次。
+     */
+    const MeshBuffers* meshFor(const format::MdlFile& model, QString* error)
+    {
+        const auto found = meshes.constFind(&model);
+        if (found != meshes.constEnd())
+        {
+            return found.value().get();
+        }
+        if (model.vertices.isEmpty() || model.triangles.isEmpty())
+        {
+            setError(error, QStringLiteral("puppet 模型没有顶点或三角形"));
+            return nullptr;
+        }
+        QByteArray vertices;
+        vertices.reserve(static_cast<qsizetype>(model.vertices.size()) * rhi::kSkinnedVertexBytes);
+        for (const format::MdlVertex& vertex : model.vertices)
+        {
+            const float position[2] = {static_cast<float>(vertex.position.x()),
+                                       static_cast<float>(vertex.position.y())};
+            const float uv[2] = {static_cast<float>(vertex.uv.x()),
+                                 static_cast<float>(vertex.uv.y())};
+            vertices.append(reinterpret_cast<const char*>(position), sizeof(position));
+            vertices.append(reinterpret_cast<const char*>(uv), sizeof(uv));
+            const quint32 bones[4] = {
+                static_cast<quint32>(vertex.bones.at(0)), static_cast<quint32>(vertex.bones.at(1)),
+                static_cast<quint32>(vertex.bones.at(2)), static_cast<quint32>(vertex.bones.at(3))};
+            vertices.append(reinterpret_cast<const char*>(bones), sizeof(bones));
+            const float weights[4] = {
+                static_cast<float>(vertex.weights.at(0)), static_cast<float>(vertex.weights.at(1)),
+                static_cast<float>(vertex.weights.at(2)), static_cast<float>(vertex.weights.at(3))};
+            vertices.append(reinterpret_cast<const char*>(weights), sizeof(weights));
+        }
+        QByteArray indices;
+        indices.reserve(static_cast<qsizetype>(model.triangles.size()) * 6);
+        for (const std::array<quint16, 3>& triangle : model.triangles)
+        {
+            indices.append(reinterpret_cast<const char*>(triangle.data()),
+                           static_cast<qsizetype>(sizeof(quint16) * triangle.size()));
+        }
+        auto buffers = std::make_shared<MeshBuffers>();
+        buffers->vertices = rhi::ScopedHandle<rhi::BufferHandle>(
+            device.get(), device->createBuffer(rhi::BufferKind::Vertex, vertices, error));
+        buffers->indices = rhi::ScopedHandle<rhi::BufferHandle>(
+            device.get(), device->createBuffer(rhi::BufferKind::Index, indices, error));
+        if (!buffers->vertices.isValid() || !buffers->indices.isValid())
+        {
+            // 任意一个缓冲失败就整体放弃：只留顶点缓冲会让绘制走网格路径却缺少索引
+            if (error != nullptr && error->isEmpty())
+            {
+                *error = QStringLiteral("puppet 网格缓冲创建失败");
+            }
+            return nullptr;
+        }
+        buffers->indexCount = static_cast<qint32>(model.triangles.size() * 3);
+        const MeshBuffers* result = buffers.get();
+        meshes.insert(&model, std::move(buffers));
+        return result;
+    }
+
+    /**
      * @brief 取（必要时创建）某混合模式与目标格式的管线。
      * @param blend 混合模式。
      * @param format 目标像素格式（内部目标 Rgba8、共享纹理目标 Bgra8）。
@@ -736,6 +819,39 @@ struct SceneRenderer::Impl
         }
         programs.insert(programKey, program);
         pipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
+        return handle;
+    }
+
+    /**
+     * @brief 取（必要时创建）网格绘制用的管线（顶点缓冲输入）。
+     * @param blend 混合模式。
+     * @param format 目标像素格式。
+     * @param error 失败原因，可为 nullptr。
+     * @return 管线句柄；创建失败返回无效句柄。
+     */
+    PipelineHandle pipelineForMesh(rhi::BlendMode blend, rhi::PixelFormat format, QString* error)
+    {
+        const qint32 programKey = static_cast<qint32>(blend);
+        const qint32 key = programKey * 8 + static_cast<qint32>(format);
+        const auto found = meshPipelines.find(key);
+        if (found != meshPipelines.end())
+        {
+            return found->second.get();
+        }
+        const bool premultiplied =
+            blend == rhi::BlendMode::Opaque || blend == rhi::BlendMode::Normal;
+        rhi::ShaderProgram program = meshProgram(premultiplied);
+        rhi::PipelineDesc desc;
+        desc.blend = blend;
+        desc.targetFormat = format;
+        desc.meshInput = true;
+        const PipelineHandle handle = device->createPipeline(desc, program, error);
+        if (!handle.isValid())
+        {
+            return {};
+        }
+        meshPrograms.insert(programKey, program);
+        meshPipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
         return handle;
     }
 
@@ -1269,15 +1385,34 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
             prepared.layer.size = QSizeF(asset->images.front().declaredSize);
         }
         impl->animated = impl->animated || !asset->frames.isEmpty();
+        if (prepared.layer.puppet != nullptr)
+        {
+            if (prepared.layer.hasEffects)
+            {
+                // effect 链按整张纹理工作，网格图层不参与 effect：这类图层按静态贴图绘制
+                qCWarning(lcSceneRenderer).noquote() << "puppet 图层" << prepared.layer.objectId
+                                                     << "同时挂了 effect，按静态贴图绘制";
+            }
+            else
+            {
+                prepared.mesh = impl->meshFor(*prepared.layer.puppet, &textureError);
+                if (prepared.mesh == nullptr)
+                {
+                    qCWarning(lcSceneRenderer).noquote()
+                        << "puppet 网格上传失败，按静态贴图绘制：" << prepared.layer.objectId
+                        << "：" << textureError;
+                }
+            }
+        }
         if (!impl->prepareEffects(prepared, &textureError))
         {
             setError(error, QStringLiteral("图层 effect 准备失败：%1").arg(textureError));
             return false;
         }
-        impl->layers.append(prepared);
+        impl->layers.push_back(std::move(prepared));
     }
     impl->animated = impl->animated || impl->effectsAnimated;
-    if (impl->layers.isEmpty())
+    if (impl->layers.empty())
     {
         setError(error, QStringLiteral("场景的图层纹理全部无法加载"));
         return false;
@@ -1286,7 +1421,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
     impl->sceneSize = impl->graph.sceneSize;
     if (impl->sceneSize.isEmpty())
     {
-        impl->sceneSize = impl->layers.constFirst().layer.size.toSize();
+        impl->sceneSize = impl->layers.front().layer.size.toSize();
     }
     if (impl->sceneSize.isEmpty())
     {
@@ -1296,6 +1431,25 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
     qCInfo(lcSceneRenderer).noquote()
         << "场景已打开：" << impl->layers.size() << "个图层，跳过" << impl->graph.skipped.size()
         << "个对象，构图" << impl->sceneSize << "，后端" << impl->device->description();
+    // puppet 统计：有多少图层走了网格绘制、多少个退回静态贴图（退回原因已在上面逐条记过）
+    qsizetype puppetLayers = 0;
+    qsizetype meshLayers = 0;
+    for (const PreparedLayer& prepared : impl->layers)
+    {
+        if (prepared.layer.puppet != nullptr)
+        {
+            ++puppetLayers;
+        }
+        if (prepared.mesh != nullptr)
+        {
+            ++meshLayers;
+        }
+    }
+    if (puppetLayers > 0)
+    {
+        qCInfo(lcSceneRenderer).noquote()
+            << "puppet 图层" << puppetLayers << "个，其中网格绘制" << meshLayers << "个";
+    }
     m_impl = std::move(impl);
     return true;
 }
@@ -1451,9 +1605,9 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
     impl.lastFrameTimeMs = timeMs;
     // effect 链要各自开 pass，必须在主目标 pass 之外先跑完，结果留到主 pass 里贴图
     QHash<qsizetype, LayerDrawInput> effectInputs;
-    for (qsizetype layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
+    for (size_t layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
     {
-        const PreparedLayer& prepared = impl.layers.at(layerIndex);
+        const PreparedLayer& prepared = impl.layers.at(static_cast<size_t>(layerIndex));
         if (prepared.effects.isEmpty())
         {
             continue;
@@ -1477,15 +1631,19 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
         return false;
     }
     const QMatrix4x4 projection = coverProjection(QSizeF(impl.sceneSize), outputSize);
-    for (qsizetype layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
+    for (size_t layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
     {
-        const PreparedLayer& prepared = impl.layers.at(layerIndex);
+        const PreparedLayer& prepared = impl.layers.at(static_cast<size_t>(layerIndex));
         const SceneLayer& layer = prepared.layer;
         const TextureAsset& asset = *prepared.asset;
         const qint32 key = static_cast<qint32>(layer.blend);
-        const rhi::ShaderProgram& program = impl.programs[key];
+        // puppet 图层走网格绘制（顶点缓冲），其余按顶点着色器生成的四边形绘制
+        const bool mesh = prepared.mesh != nullptr;
+        const rhi::ShaderProgram& program = mesh ? impl.meshPrograms[key] : impl.programs[key];
         // 主 pass 的管线随输出格式变化：共享纹理（Bgra8）与内部目标（Rgba8）各一套
-        const rhi::PipelineHandle pipeline = impl.pipelineFor(layer.blend, outputFormat, error);
+        const rhi::PipelineHandle pipeline =
+            mesh ? impl.pipelineForMesh(layer.blend, outputFormat, error)
+                 : impl.pipelineFor(layer.blend, outputFormat, error);
         if (!pipeline.isValid())
         {
             device.endPass();
@@ -1519,8 +1677,12 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
         const QRectF& uv = input.uv;
 
         QMatrix4x4 mvp = projection * layer.transform;
-        mvp.scale(static_cast<float>(layer.size.width()), static_cast<float>(layer.size.height()),
-                  1.0F);
+        if (!mesh)
+        {
+            // 四边形顶点在 [-0.5,0.5] 的单位空间，按图层尺寸放大；网格顶点本身就是模型像素坐标
+            mvp.scale(static_cast<float>(layer.size.width()),
+                      static_cast<float>(layer.size.height()), 1.0F);
+        }
         const std::array<float, 4> color{
             static_cast<float>(layer.color.redF()), static_cast<float>(layer.color.greenF()),
             static_cast<float>(layer.color.blueF()), static_cast<float>(layer.alpha)};
@@ -1537,6 +1699,12 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
                      &call.uniformData);
         writeUniform(program, QStringLiteral("g_Color"), color.data(), 4, &call.uniformData);
         writeUniform(program, QStringLiteral("g_UvRect"), uvRect.data(), 4, &call.uniformData);
+        if (mesh)
+        {
+            call.vertexBuffer = prepared.mesh->vertices.get();
+            call.indexBuffer = prepared.mesh->indices.get();
+            call.indexCount = prepared.mesh->indexCount;
+        }
         device.draw(call);
     }
     device.endPass();

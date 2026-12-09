@@ -30,6 +30,7 @@
 #include <wrl/client.h>
 
 #include "FormatTestBytes.hpp"
+#include "MdlTestBytes.hpp"
 #include "wallpaper/common/render/rhi/RenderDeviceFactory.hpp"
 #include "wallpaper/common/types/RenderBackend.hpp"
 #include "wallpaper/common/types/WallpaperTypes.hpp"
@@ -39,8 +40,10 @@ using my_dock::wallpaper::RenderBackendKind;
 using my_dock::wallpaper::RenderBackendPreference;
 using my_dock::wallpaper::SceneSource;
 using my_dock::wallpaper::format::testing::ByteWriter;
+using my_dock::wallpaper::format::testing::makeMdlBytes;
 using my_dock::wallpaper::format::testing::makePkg;
 using my_dock::wallpaper::format::testing::makeTex;
+using my_dock::wallpaper::format::testing::MdlSpec;
 using my_dock::wallpaper::format::testing::MipSpec;
 using my_dock::wallpaper::format::testing::PkgFile;
 using my_dock::wallpaper::format::testing::TexSpec;
@@ -137,6 +140,38 @@ QByteArray rgbaTex(const QByteArray& pixels, QSize size, QSize imageSize)
 QByteArray modelJson(const QString& name)
 {
     return QStringLiteral(R"({"material":"materials/%1.json"})").arg(name).toUtf8();
+}
+
+/**
+ * @brief 带 puppet 引用的模型 json。
+ * @param name 资源名。
+ * @param puppetPath puppet 模型的包内路径。
+ * @return 字节。
+ */
+QByteArray modelJsonWithPuppet(const QString& name, const QString& puppetPath)
+{
+    return QStringLiteral(R"({"material":"materials/%1.json","puppet":"%2"})")
+        .arg(name, puppetPath)
+        .toUtf8();
+}
+
+/**
+ * @brief 2×2 四色棋盘像素（左上红、右上黄、左下蓝、右下绿）。
+ * @return RGBA 字节；四个角颜色不同，用来暴露 uv 或 y 方向翻转。
+ */
+QByteArray checkerRgba()
+{
+    const std::array<QColor, 4> colors{QColor(255, 0, 0), QColor(255, 255, 0), QColor(0, 0, 255),
+                                       QColor(0, 255, 0)};
+    QByteArray bytes;
+    for (const QColor& color : colors)
+    {
+        bytes.append(static_cast<char>(color.red()));
+        bytes.append(static_cast<char>(color.green()));
+        bytes.append(static_cast<char>(color.blue()));
+        bytes.append(static_cast<char>(color.alpha()));
+    }
+    return bytes;
 }
 
 /**
@@ -519,6 +554,9 @@ private slots:
 
     /// @brief 共享纹理直出：Vulkan 渲染进 D3D11 NT 共享纹理，D3D11 读回内容与内部渲染一致。
     void externalTarget_receivesFrame();
+
+    /// @brief puppet 网格：网格正好覆盖图层矩形时，渲染结果与普通四边形路径逐像素一致。
+    void puppetMesh_matchesQuadPath();
 
     /// @brief 真实样本：渲染本机 scene.pkg 到 2560×1440，结果写到临时目录。
     void realSample_renders();
@@ -1136,6 +1174,48 @@ void SceneRendererTest::externalTarget_receivesFrame()
                                 .arg(qAlpha(expected))));
     }
     renderer.close();
+}
+
+void SceneRendererTest::puppetMesh_matchesQuadPath()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 同一张 2×2 四色纹理：一次按普通四边形画，一次按 puppet 网格画（网格正好是同一矩形）
+    const QByteArray texture = rgbaTex(checkerRgba(), {2, 2}, {2, 2});
+    const QStringList objects{imageObject(1, QStringLiteral("pup"), "4 2 0", "8 4")};
+    QString error;
+
+    SceneRenderer quadRenderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/pup.json", modelJson(QStringLiteral("pup"))},
+         {"materials/pup.json", materialJson(QStringLiteral("pup"), QStringLiteral("normal"))},
+         {"materials/pup.tex", texture}},
+        &quadRenderer));
+    const std::optional<QImage> quad = quadRenderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(quad.has_value(), qPrintable(error));
+
+    MdlSpec spec;
+    spec.quadMesh = true;
+    spec.meshWidth = 8.0F;
+    spec.meshHeight = 4.0F;
+    SceneRenderer meshRenderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/pup.json",
+          modelJsonWithPuppet(QStringLiteral("pup"), QStringLiteral("models/pup_puppet.mdl"))},
+         {"models/pup_puppet.mdl", makeMdlBytes(spec)},
+         {"materials/pup.json", materialJson(QStringLiteral("pup"), QStringLiteral("normal"))},
+         {"materials/pup.tex", texture}},
+        &meshRenderer));
+    const std::optional<QImage> mesh = meshRenderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(mesh.has_value(), qPrintable(error));
+    // 网格路径必须与四边形路径完全一致：位置映射、uv 方向、混合结果都不能有偏差
+    QCOMPARE(mesh->convertToFormat(QImage::Format_ARGB32),
+             quad->convertToFormat(QImage::Format_ARGB32));
+    QVERIFY(!isUniform(*mesh));
 }
 
 void SceneRendererTest::realSample_renders()

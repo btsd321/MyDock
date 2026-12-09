@@ -194,7 +194,7 @@ bool expandInto(const QByteArray& source, const IncludeResolver& resolver, qint3
     return true;
 }
 
-/// 内置图层着色器的 uniform 块声明（顶点与片元共用）。
+/// 内置图层 / 网格着色器共用的 uniform 块声明（顶点与片元共用）。
 constexpr const char* kLayerBlock = R"glsl(
 layout(std140, binding = 0) uniform LayerParams
 {
@@ -234,6 +234,22 @@ void main()
 #else
     outColor = vec4(rgb, alpha);
 #endif
+}
+)glsl";
+
+/// 网格（puppet）顶点着色器：位置与贴图坐标来自顶点缓冲；骨骼下标与权重只作为顶点输入声明，
+/// 当前不参与顶点变换。
+constexpr const char* kMeshVertexBody = R"glsl(
+layout(location = 0) in vec2 a_Position;
+layout(location = 1) in vec2 a_TexCoord;
+layout(location = 2) in uvec4 a_Bones;
+layout(location = 3) in vec4 a_Weights;
+layout(location = 0) out vec2 v_TexCoord;
+
+void main()
+{
+    v_TexCoord = g_UvRect.xy + a_TexCoord * g_UvRect.zw;
+    gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 0.0, 1.0);
 }
 )glsl";
 
@@ -367,6 +383,17 @@ rhi::ShaderProgram layerProgram(bool premultipliedOutput)
         program.uniformBlockBytes = layout->totalBytes;
     }
     program.textureSlotCount = 1;
+    return program;
+}
+
+rhi::ShaderProgram meshProgram(bool premultipliedOutput)
+{
+    const QByteArray header = QByteArrayLiteral("#version 450\n");
+    const QByteArray block = QByteArray(kLayerBlock);
+    rhi::ShaderProgram program = layerProgram(premultipliedOutput);
+    program.cacheKey = premultipliedOutput ? QStringLiteral("builtin/mesh|premultiplied")
+                                           : QStringLiteral("builtin/mesh");
+    program.vertexGlsl = header + block + QByteArray(kMeshVertexBody);
     return program;
 }
 }  // namespace my_dock::wallpaper::scene

@@ -27,22 +27,25 @@ inline constexpr quint32 kMdlVertexFlags = 0x0180000FU;
  */
 struct MdlSpec
 {
-    qint32 mdlvVersion{23};                       ///< MDLV 版本
-    qint32 mdlsVersion{4};                        ///< MDLS 版本
-    qint32 mdlaVersion{6};                        ///< MDLA 版本
-    qint32 boneCount{1};                          ///< 骨骼数
-    qint32 frames{2};                             ///< 动画帧数
-    QByteArray mode{"loop"};                      ///< 播放模式字符串
-    float fps{30.0F};                             ///< 帧率
-    bool includeAnimation{true};                  ///< 是否写 MDLA 段
-    qint32 animationCount{1};                     ///< MDLA 头部声明的动画数
-    qint32 trackKeyCount{-1};                     ///< 每轨关键帧数；<0 表示 frames + 1
-    quint32 boneMatrixBytes{64};                  ///< 骨骼矩阵字节数（用于注入非法值）
-    bool badParent{false};                        ///< 第一根骨骼的父级指向自己（乱序）
-    quint16 badIndex{0};                          ///< 非 0 时第一个三角形的第三个下标改成它
-    quint32 vertexFlags{kMdlVertexFlags};         ///< 顶点标志位（用于注入非法组合）
-    qint32 badBoneIndex{-1};                      ///< >= 0 时第一个顶点的四根骨骼下标都改成它
-    bool badEndOffset{false};                     ///< 结束偏移少指 4 字节（不落在 MDLA 上）
+    qint32 mdlvVersion{23};                ///< MDLV 版本
+    qint32 mdlsVersion{4};                 ///< MDLS 版本
+    qint32 mdlaVersion{6};                 ///< MDLA 版本
+    qint32 boneCount{1};                   ///< 骨骼数
+    qint32 frames{2};                      ///< 动画帧数
+    QByteArray mode{"loop"};               ///< 播放模式字符串
+    float fps{30.0F};                      ///< 帧率
+    bool includeAnimation{true};           ///< 是否写 MDLA 段
+    qint32 animationCount{1};              ///< MDLA 头部声明的动画数
+    qint32 trackKeyCount{-1};              ///< 每轨关键帧数；<0 表示 frames + 1
+    quint32 boneMatrixBytes{64};           ///< 骨骼矩阵字节数（用于注入非法值）
+    bool badParent{false};                 ///< 第一根骨骼的父级指向自己（乱序）
+    quint16 badIndex{0};                   ///< 非 0 时第一个三角形的第三个下标改成它
+    quint32 vertexFlags{kMdlVertexFlags};  ///< 顶点标志位（用于注入非法组合）
+    qint32 badBoneIndex{-1};               ///< >= 0 时第一个顶点的四根骨骼下标都改成它
+    bool badEndOffset{false};              ///< 结束偏移少指 4 字节（不落在 MDLA 上）
+    bool quadMesh{false};                  ///< true 时生成覆盖图层尺寸的矩形网格（4 顶点 2 三角形）
+    float meshWidth{8.0F};                 ///< 矩形网格宽（像素）
+    float meshHeight{4.0F};                ///< 矩形网格高（像素）
 };
 
 /**
@@ -99,14 +102,33 @@ inline QByteArray makeMdlBytes(const MdlSpec& spec)
     mesh.cString(QByteArrayLiteral("materials/x.json"));
     mesh.raw(QByteArray(28, '\0'));
     mesh.u32(spec.vertexFlags);
-    mesh.u32(2U * 80U);
-    mesh.raw(makeMdlVertex(0.0F, 0.0F, 0.0F, 1.0F, spec.badBoneIndex >= 0 ? spec.badBoneIndex : 0));
-    mesh.raw(makeMdlVertex(10.0F, 20.0F, 1.0F, 0.0F));
-    mesh.u32(6U);
-    mesh.u16(0).u16(1).u16(spec.badIndex != 0 ? spec.badIndex : 0);
+    const qint32 bone = spec.badBoneIndex >= 0 ? spec.badBoneIndex : 0;
+    if (spec.quadMesh)
+    {
+        // 矩形网格：位置以图片中心为原点、y 向上，uv 左上角为 0,0，正好覆盖整个图层
+        const float halfWidth = spec.meshWidth / 2.0F;
+        const float halfHeight = spec.meshHeight / 2.0F;
+        mesh.u32(4U * 80U);
+        mesh.raw(makeMdlVertex(-halfWidth, halfHeight, 0.0F, 0.0F, bone));
+        mesh.raw(makeMdlVertex(halfWidth, halfHeight, 1.0F, 0.0F, bone));
+        mesh.raw(makeMdlVertex(-halfWidth, -halfHeight, 0.0F, 1.0F, bone));
+        mesh.raw(makeMdlVertex(halfWidth, -halfHeight, 1.0F, 1.0F, bone));
+        mesh.u32(12U);
+        mesh.u16(0).u16(1).u16(2);
+        mesh.u16(1).u16(3).u16(2);
+    }
+    else
+    {
+        mesh.u32(2U * 80U);
+        mesh.raw(makeMdlVertex(0.0F, 0.0F, 0.0F, 1.0F, bone));
+        mesh.raw(makeMdlVertex(10.0F, 20.0F, 1.0F, 0.0F));
+        mesh.u32(6U);
+        mesh.u16(0).u16(1).u16(spec.badIndex != 0 ? spec.badIndex : 0);
+    }
     mesh.raw(QByteArrayLiteral("\x00\x01\x10\x00"));
     mesh.raw(QByteArray(14, '\0'));
-    mesh.u32(3U);  // 索引个数（与上面的三角形一致）
+    // 未知尾部里记录索引个数（与上面的三角形一致）
+    mesh.u32(spec.quadMesh ? 6U : 3U);
     mesh.raw(QByteArray(4, '\0'));
 
     // MDLS：结束偏移（稍后回填）、骨骼数、骨骼记录、未知尾部
@@ -165,7 +187,7 @@ inline QByteArray makeMdlBytes(const MdlSpec& spec)
     animation.u32(0);
     animation.u32(static_cast<quint32>(spec.boneCount));
     const qint32 keyCount = spec.trackKeyCount >= 0 ? spec.trackKeyCount : spec.frames + 1;
-    for (qint32 bone = 0; bone < spec.boneCount; ++bone)
+    for (qint32 trackBone = 0; trackBone < spec.boneCount; ++trackBone)
     {
         animation.u32(0);
         animation.u32(static_cast<quint32>(keyCount) * 36U);

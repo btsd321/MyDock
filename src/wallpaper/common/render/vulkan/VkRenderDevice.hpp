@@ -86,6 +86,16 @@ public:
                                      QString* error) override;
 
     /**
+     * @brief 创建顶点 / 索引缓冲并上传数据。
+     * @param kind 缓冲用途。
+     * @param data 缓冲内容。
+     * @param error 失败原因，可为 nullptr。
+     * @return 句柄；数据为空或分配失败返回无效句柄。
+     */
+    rhi::BufferHandle createBuffer(rhi::BufferKind kind, const QByteArray& data,
+                                   QString* error) override;
+
+    /**
      * @brief 创建离屏渲染目标（初始内容全零）。
      * @param size 像素尺寸。
      * @param format 像素格式（只支持 Rgba8）。
@@ -131,6 +141,9 @@ public:
 
     /// @brief 释放管线句柄；底层管线在最后一个句柄释放后销毁。
     void destroy(rhi::PipelineHandle handle) override;
+
+    /// @brief 释放顶点 / 索引缓冲；本帧已引用过的缓冲要等提交完成后再释放。
+    void destroy(rhi::BufferHandle handle) override;
 
     /**
      * @brief 开始向目标绘制。
@@ -261,6 +274,7 @@ private:
     QHash<quint32, QSharedPointer<TargetObject>> m_targets;    ///< 渲染目标表
     QHash<quint32, QSharedPointer<PipelineObject>> m_pipelines;    ///< 管线句柄表
     QHash<QString, QWeakPointer<PipelineObject>> m_pipelineCache;  ///< 管线缓存
+    QHash<quint32, QSharedPointer<BufferObject>> m_buffers;        ///< 顶点 / 索引缓冲表
     quint32 m_lastId{0};                                           ///< 上一个分配的资源 id
 
     VkCommandBuffer m_frameCmd{VK_NULL_HANDLE};  ///< 本帧命令缓冲（常驻）
@@ -274,5 +288,6 @@ private:
     QList<QSharedPointer<TextureObject>> m_frameTextures;           ///< 本帧引用的纹理
     QList<QSharedPointer<TargetObject>> m_frameTargets;             ///< 本帧引用的目标
     QList<QSharedPointer<PipelineObject>> m_framePipelines;         ///< 本帧引用的管线
+    QList<QSharedPointer<BufferObject>> m_frameBuffers;             ///< 本帧引用的缓冲
 };
 }  // namespace my_dock::wallpaper::vulkan

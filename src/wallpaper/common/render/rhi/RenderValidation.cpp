@@ -11,8 +11,11 @@ namespace
 /// 块压缩格式的块边长（像素）。
 constexpr qint32 kBlockEdge = 4;
 
-/// 一次绘制允许的最多顶点数（一个四边形）。
+/// 四边形绘制允许的最多顶点数（一个四边形）。
 constexpr qint32 kMaxDrawVertices = 6;
+
+/// 网格绘制允许的最多索引数（2^20 个三角形）。
+constexpr qint32 kMaxDrawIndices = 3 * (1 << 20);
 
 /**
  * @brief 写入失败原因。
@@ -195,6 +198,21 @@ bool validateDrawCall(const DrawCall& call, qint32 uniformBlockBytes, QString* e
                             .arg(call.uniformData.size())
                             .arg(uniformBlockBytes));
         return false;
+    }
+    if (call.vertexBuffer.isValid())
+    {
+        // 网格绘制：按索引数校验，顶点数由顶点缓冲自己决定
+        if (!call.indexBuffer.isValid())
+        {
+            setError(error, QStringLiteral("网格绘制缺少索引缓冲"));
+            return false;
+        }
+        if (call.indexCount < 3 || call.indexCount % 3 != 0 || call.indexCount > kMaxDrawIndices)
+        {
+            setError(error, QStringLiteral("索引数非法：%1").arg(call.indexCount));
+            return false;
+        }
+        return true;
     }
     if (call.vertexCount < 1 || call.vertexCount > kMaxDrawVertices)
     {
