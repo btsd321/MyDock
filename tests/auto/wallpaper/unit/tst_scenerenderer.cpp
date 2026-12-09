@@ -564,6 +564,12 @@ private slots:
     /// @brief puppet 骨骼动画：不同场景时间渲染出不同画面，位移量符合蒙皮矩阵。
     void puppetMesh_animatesWithBones();
 
+    /// @brief 两块骨骼各占一半权重：位移是两骨蒙皮矩阵的加权平均。
+    void puppetMesh_weightsTwoBones();
+
+    /// @brief 骨骼数超过着色器容量时退回静态贴图（画面不随时间变化）。
+    void puppetMesh_tooManyBonesFallsBackToStatic();
+
     /// @brief 真实样本：渲染本机 scene.pkg 到 2560×1440，结果写到临时目录。
     void realSample_renders();
 
@@ -1333,6 +1339,92 @@ void SceneRendererTest::puppetMesh_animatesWithBones()
     {
         QCOMPARE(later->pixel(x + 2, 6), first->pixel(x, 6));
     }
+}
+
+void SceneRendererTest::puppetMesh_weightsTwoBones()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 两块骨骼：bone0 不动、bone1 每帧右移 1 个单位；顶点两骨各占 50% → 位移是两者平均（0.5 单位 =
+    // 1 像素）
+    MdlSpec spec;
+    spec.quadMesh = true;
+    spec.meshWidth = 8.0F;
+    spec.meshHeight = 4.0F;
+    spec.boneX = 0.0F;
+    spec.boneY = 0.0F;
+    spec.boneCount = 2;
+    spec.keyY = 0.0F;
+    spec.keyAngleStep = 0.0F;
+    spec.keyScaleY = 1.0F;
+    spec.fps = 1.0F;
+    spec.keyXStepByBone = {0.0F, 1.0F, 0.0F, 0.0F};
+    spec.vertexBones = {0U, 1U, 0U, 0U};
+    spec.vertexWeights = {0.5F, 0.5F, 0.0F, 0.0F};
+    const QByteArray texture = rgbaTex(solidRgba(2, 2, Qt::red), {2, 2}, {2, 2});
+    const QStringList objects{
+        imageObject(1, QStringLiteral("pup"), "4 2 0", "8 4",
+                    QStringLiteral(R"(,"animationlayers":[{"animation":7}])"))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/pup.json",
+          modelJsonWithPuppet(QStringLiteral("pup"), QStringLiteral("models/pup_puppet.mdl"))},
+         {"models/pup_puppet.mdl", makeMdlBytes(spec)},
+         {"materials/pup.json", materialJson(QStringLiteral("pup"), QStringLiteral("normal"))},
+         {"materials/pup.tex", texture}},
+        &renderer));
+
+    QString error;
+    const std::optional<QImage> first = renderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(first.has_value(), qPrintable(error));
+    const std::optional<QImage> later = renderer.render(QSize(16, 8), 1000, &error);
+    QVERIFY2(later.has_value(), qPrintable(error));
+    // 每帧位移 0.5 个场景单位 = 输出上的 1 像素：逐像素比对左移 1 像素
+    QCOMPARE(first->pixel(0, 4), QColor(Qt::red).rgb());
+    for (qint32 x = 0; x < 15; ++x)
+    {
+        QCOMPARE(later->pixel(x + 1, 6), first->pixel(x, 6));
+    }
+    QVERIFY(later->pixel(0, 4) != QColor(Qt::red).rgb());
+}
+
+void SceneRendererTest::puppetMesh_tooManyBonesFallsBackToStatic()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 65 根骨骼超过 kMaxMeshBones（64）：不建网格，按静态贴图绘制，画面不随时间变化
+    MdlSpec spec;
+    spec.quadMesh = true;
+    spec.meshWidth = 8.0F;
+    spec.meshHeight = 4.0F;
+    spec.boneCount = 65;
+    spec.vertexBones = {0U, 0U, 0U, 0U};
+    spec.vertexWeights = {1.0F, 0.0F, 0.0F, 0.0F};
+    const QByteArray texture = rgbaTex(checkerRgba(), {2, 2}, {2, 2});
+    const QStringList objects{
+        imageObject(1, QStringLiteral("pup"), "4 2 0", "8 4",
+                    QStringLiteral(R"(,"animationlayers":[{"animation":7}])"))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/pup.json",
+          modelJsonWithPuppet(QStringLiteral("pup"), QStringLiteral("models/pup_puppet.mdl"))},
+         {"models/pup_puppet.mdl", makeMdlBytes(spec)},
+         {"materials/pup.json", materialJson(QStringLiteral("pup"), QStringLiteral("normal"))},
+         {"materials/pup.tex", texture}},
+        &renderer));
+    QString error;
+    const std::optional<QImage> first = renderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(first.has_value(), qPrintable(error));
+    const std::optional<QImage> later = renderer.render(QSize(16, 8), 1000, &error);
+    QVERIFY2(later.has_value(), qPrintable(error));
+    QCOMPARE(later->convertToFormat(QImage::Format_ARGB32),
+             first->convertToFormat(QImage::Format_ARGB32));
 }
 
 void SceneRendererTest::realSample_renders()

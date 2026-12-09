@@ -11,6 +11,7 @@
 
 #include <QByteArray>
 #include <QtGlobal>
+#include <array>
 
 #include "ByteWriter.hpp"
 
@@ -52,6 +53,9 @@ struct MdlSpec
     float keyY{1.0F};                      ///< 关键帧的 y
     float keyAngleStep{0.5F};              ///< 第 n 个关键帧的旋转 = n * keyAngleStep（弧度）
     float keyScaleY{2.0F};                 ///< 关键帧的 y 缩放
+    std::array<float, 4> keyXStepByBone{1.0F, 1.0F, 1.0F, 1.0F};  ///< 每根骨骼的关键帧 x 步长
+    std::array<quint32, 4> vertexBones{0U, 0U, 0U, 0U};           ///< 顶点的四根骨骼下标
+    std::array<float, 4> vertexWeights{1.0F, 0.0F, 0.0F, 0.0F};   ///< 顶点的四骨权重
 };
 
 /**
@@ -63,16 +67,26 @@ struct MdlSpec
  * @param boneId 四根骨骼下标的取值（默认 0）。
  * @return 顶点字节。
  */
-inline QByteArray makeMdlVertex(float x, float y, float u, float v, qint32 boneId = 0)
+inline QByteArray makeMdlVertex(float x, float y, float u, float v, qint32 boneId = 0,
+                                const std::array<quint32, 4>& bones = {0U, 0U, 0U, 0U},
+                                const std::array<float, 4>& weights = {1.0F, 0.0F, 0.0F, 0.0F})
 {
     ByteWriter writer;
     writer.f32(x).f32(y).f32(0.0F);                  // 位置
     writer.f32(0.0F).f32(0.0F).f32(1.0F);            // 法线
     writer.f32(1.0F).f32(0.0F).f32(0.0F).f32(1.0F);  // 切线
-    const quint32 bone = static_cast<quint32>(boneId);
-    writer.u32(bone).u32(bone).u32(bone).u32(bone);  // 骨骼下标
-    writer.f32(1.0F).f32(0.0F).f32(0.0F).f32(0.0F);  // 权重
-    writer.f32(u).f32(v);                            // 贴图坐标
+    // boneId 非 0 时四根骨骼都用它（旧用例的简写），否则按 bones 逐个写
+    for (qint32 slot = 0; slot < 4; ++slot)
+    {
+        const quint32 value =
+            boneId != 0 ? static_cast<quint32>(boneId) : bones[static_cast<size_t>(slot)];
+        writer.u32(value);
+    }
+    for (const float weight : weights)
+    {
+        writer.f32(weight);
+    }
+    writer.f32(u).f32(v);  // 贴图坐标
     return writer.bytes();
 }
 
@@ -115,10 +129,14 @@ inline QByteArray makeMdlBytes(const MdlSpec& spec)
         const float halfWidth = spec.meshWidth / 2.0F;
         const float halfHeight = spec.meshHeight / 2.0F;
         mesh.u32(4U * 80U);
-        mesh.raw(makeMdlVertex(-halfWidth, halfHeight, 0.0F, 0.0F, bone));
-        mesh.raw(makeMdlVertex(halfWidth, halfHeight, 1.0F, 0.0F, bone));
-        mesh.raw(makeMdlVertex(-halfWidth, -halfHeight, 0.0F, 1.0F, bone));
-        mesh.raw(makeMdlVertex(halfWidth, -halfHeight, 1.0F, 1.0F, bone));
+        mesh.raw(makeMdlVertex(-halfWidth, halfHeight, 0.0F, 0.0F, bone, spec.vertexBones,
+                               spec.vertexWeights));
+        mesh.raw(makeMdlVertex(halfWidth, halfHeight, 1.0F, 0.0F, bone, spec.vertexBones,
+                               spec.vertexWeights));
+        mesh.raw(makeMdlVertex(-halfWidth, -halfHeight, 0.0F, 1.0F, bone, spec.vertexBones,
+                               spec.vertexWeights));
+        mesh.raw(makeMdlVertex(halfWidth, -halfHeight, 1.0F, 1.0F, bone, spec.vertexBones,
+                               spec.vertexWeights));
         mesh.u32(12U);
         mesh.u16(0).u16(1).u16(2);
         mesh.u16(1).u16(3).u16(2);
@@ -199,7 +217,9 @@ inline QByteArray makeMdlBytes(const MdlSpec& spec)
         animation.u32(static_cast<quint32>(keyCount) * 36U);
         for (qint32 key = 0; key < keyCount; ++key)
         {
-            animation.raw(makeMdlKeyframe(static_cast<float>(key) * spec.keyXStep, spec.keyY,
+            const float step =
+                spec.keyXStepByBone[static_cast<size_t>(trackBone % 4)] * spec.keyXStep;
+            animation.raw(makeMdlKeyframe(static_cast<float>(key) * step, spec.keyY,
                                           static_cast<float>(key) * spec.keyAngleStep, 1.0F,
                                           spec.keyScaleY));
         }
