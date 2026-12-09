@@ -111,8 +111,15 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   这套节奏决策在 `media/VideoPacing`（纯逻辑，带单测）。
 - **场景**：先找作者内嵌的 MP4（项目里最大的 `.tex`，`TexFile::isVideoMp4`），写到
   `<CacheLocation>/wallpaper-video/`（内容哈希命名，最多保留 4 个），按视频播放；
-  没有内嵌视频才用 `SceneRenderer`。`isAnimated()` 为 false（没有 GIF 图层）时只渲染
-  一帧。渲染失败（设备丢失）时重建渲染器，最多 3 次，之后报 `backend_unavailable`。
+  没有内嵌视频才用 `SceneRenderer`。`isAnimated()` 为 false（GIF 图层、随 `g_Time` 变化的
+  effect、puppet 骨骼动画都没有）时只渲染一帧。渲染失败（设备丢失）时重建渲染器，最多 3 次，
+  之后报 `backend_unavailable`。
+- **puppet 骨骼动画**：模型 json 里的 `puppet` 指向 `models/*_puppet.mdl`（MDLV / MDLS / MDLA），
+  解析成顶点、索引、骨骼与动画后按网格绘制，顶点在着色器里按四骨加权蒙皮；
+  `animationlayers` 逐层叠加（`blend` 覆盖、`additive` 叠加相对 rest 的变化），
+  每帧的骨骼矩阵由 `scene/PuppetAnimator` 在 CPU 侧算出（rest 逆缓存、按模型复用）再上传。
+  不支持的模型版本、骨骼数超过着色器容量（64）、网格上传失败、或图层同时挂了 effect 时，
+  退回静态贴图并各记一条带对象 id 的告警。
 - 暂停时停定时器与播放时钟；`updateSpec` 后补出一帧，暂停中或静态场景也能拿到新尺寸。
 
 ### 5.1 解码与缩放（硬解优先）
