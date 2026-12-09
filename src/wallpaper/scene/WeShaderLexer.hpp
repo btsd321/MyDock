@@ -37,6 +37,17 @@ QByteArray replaceIdentifier(const QByteArray& source, const QByteArray& from,
                              const QByteArray& to);
 
 /**
+ * @brief 把与 GLSL 450 关键字 / 保留字同名的标识符改名为 `mydock_<原名>`。
+ * @param source 源码（`#include` 已展开）。
+ * @return 改名后的源码；注释与字符串内容原样保留，没有冲突时返回原字节。
+ * @note WE 的着色器是旧式 GLSL，允许把 `sample`、`filter` 这类后来成为关键字的词当
+ *       变量名（内置的 pulse 效果就写了 `vec4 sample = ...`）。生成 GLSL 450 后
+ *       glslang 会把它们当关键字，必须在保留字与标识符冲突处统一改名；
+ *       新名字若与源码里已有的标识符重名，追加下划线直到不冲突。
+ */
+QByteArray renameReservedIdentifiers(const QByteArray& source);
+
+/**
  * @brief 解析 `/*[COMBO] {...} *\/` 形式的注解。
  * @param comment 注释内容（不含 `/*` 与 `*\/`）。
  * @return 解析出的 JSON 对象；不是注解或 JSON 无效时返回空对象。

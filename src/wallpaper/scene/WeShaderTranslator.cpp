@@ -8,7 +8,9 @@
  * - 兼容宏按 WE 的 GLSL 语义定义：`mul(a, b)` 是行向量乘矩阵，即 `b * a`；
  * - 顶点阶段的原 `main` 经宏改名，包装入口按 `gl_VertexIndex` 生成覆盖整个目标的四边形：
  *   `a_Position` 是裁剪空间坐标（x、y ∈ [-1, 1]，y 向下与 rhi 约定一致），`a_TexCoord`
- *   的 (0, 0) 对应目标第 0 行第 0 列，因此 pass 之间纹理方向保持一致。
+ *   的 (0, 0) 对应目标第 0 行第 0 列，因此 pass 之间纹理方向保持一致；
+ * - 与 GLSL 450 关键字 / 保留字同名的标识符先改名为 `mydock_<原名>`（`sample`、`filter` 等
+ *   在旧式 GLSL 里是合法变量名，到 450 里就成了关键字）。
  */
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -180,8 +182,12 @@ std::optional<WeProgram> translateWeShader(const QString& name, const QByteArray
 
     StageScan vertexScan;
     StageScan fragmentScan;
-    if (!detail::scanStage(*vertexActive, name + QStringLiteral(".vert"), &vertexScan, error) ||
-        !detail::scanStage(*fragmentActive, name + QStringLiteral(".frag"), &fragmentScan, error))
+    // WE 的旧式 GLSL 允许把 `sample`、`filter` 这类后来成为关键字的词当标识符；
+    // 生成 GLSL 450 之前统一改名，否则 glslang 会把它们当关键字拒收
+    const QByteArray vertexRenamed = detail::renameReservedIdentifiers(*vertexActive);
+    const QByteArray fragmentRenamed = detail::renameReservedIdentifiers(*fragmentActive);
+    if (!detail::scanStage(vertexRenamed, name + QStringLiteral(".vert"), &vertexScan, error) ||
+        !detail::scanStage(fragmentRenamed, name + QStringLiteral(".frag"), &fragmentScan, error))
     {
         return std::nullopt;
     }
