@@ -12,7 +12,7 @@
 #include <variant>
 
 #include "ui/launchpad/BackdropPresenter.hpp"
-#include "wallpaper/BackdropFrameRate.hpp"
+#include "wallpaper/common/geometry/BackdropFrameRate.hpp"
 #include "win/system/DesktopWallpaper.hpp"
 #include "win/system/WallpaperEngineProbe.hpp"
 

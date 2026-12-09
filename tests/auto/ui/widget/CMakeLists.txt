@@ -453,3 +453,7 @@ foreach (_launchpad_target IN ITEMS tst_launchpadwindow tst_launchpaddynamicback
     target_include_directories(${_launchpad_target} PRIVATE
         "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
 endforeach()
+# 启动台控制器 / 背景播放器会用到壁纸 client 的宿主监督与播放器实现（这些目标不链 my_dock_ui）
+foreach (_wallpaper_ui_target IN ITEMS tst_launchpadcontroller tst_launchpadwindow tst_launchpaddynamicbackdrop)
+    target_link_libraries(${_wallpaper_ui_target} PRIVATE my_dock_wallpaper_client)
+endforeach()

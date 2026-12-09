@@ -32,11 +32,11 @@
 #include <array>
 #include <optional>
 
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
+#include "wallpaper/common/shader/WeShaderTranslator.hpp"
 #include "wallpaper/format/MaterialDocument.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
-#include "wallpaper/scene/WeShaderTranslator.hpp"
-#include "wallpaper/scene/rhi/RenderTypes.hpp"
 
 namespace my_dock::wallpaper::scene
 {

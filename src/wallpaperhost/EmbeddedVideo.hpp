@@ -20,7 +20,7 @@
 #include <QtGlobal>
 #include <optional>
 
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 namespace my_dock::wallpaperhost
 {

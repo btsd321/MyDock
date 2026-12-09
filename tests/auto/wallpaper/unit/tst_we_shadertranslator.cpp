@@ -21,8 +21,8 @@
 #include <cstring>
 #include <optional>
 
-#include "wallpaper/scene/ShaderSource.hpp"
-#include "wallpaper/scene/WeShaderTranslator.hpp"
+#include "wallpaper/common/shader/ShaderSource.hpp"
+#include "wallpaper/common/shader/WeShaderTranslator.hpp"
 
 using my_dock::wallpaper::scene::expandIncludes;
 using my_dock::wallpaper::scene::IncludeResolver;

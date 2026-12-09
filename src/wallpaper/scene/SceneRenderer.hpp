@@ -25,8 +25,8 @@
 #include <memory>
 #include <optional>
 
-#include "wallpaper/RenderBackend.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/types/RenderBackend.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 namespace my_dock::wallpaper::scene
 {

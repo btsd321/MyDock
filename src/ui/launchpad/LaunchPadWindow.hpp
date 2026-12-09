@@ -91,9 +91,9 @@
 #include "ui/launchpad/BackdropPresenter.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
 #include "ui/launchpad/LaunchPadContentOverlay.hpp"
-#include "wallpaper/BackdropPlayer.hpp"
-#include "wallpaper/BackdropResolver.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/source/BackdropResolver.hpp"
+#include "wallpaper/common/types/BackdropPlayer.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 #include "win/shell/IconLoader.hpp"
 
 class QCloseEvent;

@@ -113,3 +113,5 @@ target_sources(tst_dockwindow PRIVATE
     ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadContentOverlay.cpp)
 target_include_directories(tst_dockwindow PRIVATE
     "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
+# 启动台控制器会用到壁纸 client 的宿主监督与播放器实现（本目标不链 my_dock_ui）
+target_link_libraries(tst_dockwindow PRIVATE my_dock_wallpaper_client)

@@ -11,8 +11,8 @@
 #include <QTest>
 #include <variant>
 
-#include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
 
 using namespace my_dock::wallpaper;
 

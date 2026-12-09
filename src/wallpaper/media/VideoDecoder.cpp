@@ -19,11 +19,11 @@
 #include <QThread>
 #include <algorithm>
 
-#include "wallpaper/WallpaperTypes.hpp"
-#include "wallpaper/media/D3d11FrameScaler.hpp"
-#include "wallpaper/media/FfmpegHandles.hpp"
-#include "wallpaper/media/FfmpegUtils.hpp"
-#include "wallpaper/media/FrameScaler.hpp"
+#include "wallpaper/common/media/D3d11FrameScaler.hpp"
+#include "wallpaper/common/media/FfmpegHandles.hpp"
+#include "wallpaper/common/media/FfmpegUtils.hpp"
+#include "wallpaper/common/media/FrameScaler.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
 
 // D3D11 头必须先在 C++ 链接下引入，FFmpeg 的 C 头再放进 extern "C"：

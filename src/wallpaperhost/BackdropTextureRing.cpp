@@ -4,7 +4,7 @@
  */
 #include <QLoggingCategory>
 
-#include "wallpaper/BackdropGeometry.hpp"
+#include "wallpaper/common/geometry/BackdropGeometry.hpp"
 #include "wallpaperhost/BackdropTextureRing.hpp"
 
 // clang-format off

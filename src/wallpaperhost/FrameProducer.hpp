@@ -37,8 +37,8 @@
 #include <vector>
 
 #include "ipc/SharedFrameBuffer.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"

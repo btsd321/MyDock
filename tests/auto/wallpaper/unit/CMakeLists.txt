@@ -7,7 +7,7 @@ foreach(_wallpaper_test IN ITEMS backdropresolver wallpaperengineconfig wallpape
     mydock_add_test(
         NAME    ${_wallpaper_test}
         SOURCES tst_${_wallpaper_test}.cpp
-        LIBS    my_dock_wallpaper_client my_dock_wallpaper_source
+        LIBS    my_dock_wallpaper_common
         LABELS  unit
     )
 endforeach()
@@ -50,20 +50,20 @@ mydock_add_test(
     LABELS  unit
 )
 
-# 帧率选择：chooseBackdropFps / refreshPeriodsFor 属于壁纸客户端库，纯算术。
+# 帧率选择：chooseBackdropFps / refreshPeriodsFor 属于壁纸通用层，纯算术。
 mydock_add_test(
     NAME    backdropframerate
     SOURCES tst_backdropframerate.cpp
-    LIBS    my_dock_wallpaper_client
+    LIBS    my_dock_wallpaper_common
     TESTLIB OFF
     LABELS  unit
 )
 
-# 铺满窗口的裁切几何：coverSourceRect 属于壁纸客户端库，纯算术。
+# 铺满窗口的裁切几何：coverSourceRect 属于壁纸通用层，纯算术。
 mydock_add_test(
     NAME    backdropgeometry
     SOURCES tst_backdropgeometry.cpp
-    LIBS    my_dock_wallpaper_client
+    LIBS    my_dock_wallpaper_common
     TESTLIB OFF
     LABELS  unit
 )
@@ -74,7 +74,7 @@ mydock_add_test(
     SOURCES tst_publishpacer.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/PublishPacer.cpp
     # PublishPacer 用 wallpaper::refreshPeriodsFor() 判「整数个刷新周期」，与 dock 侧同一份逻辑
-    LIBS    my_dock_wallpaper_client
+    LIBS    my_dock_wallpaper_common
     TESTLIB OFF
     LABELS  unit
 )
@@ -95,7 +95,7 @@ endforeach()
 mydock_add_test(
     NAME    renderdevice
     SOURCES tst_renderdevice.cpp
-    LIBS    my_dock_wallpaper_scene
+    LIBS    my_dock_wallpaper_render_vulkan my_dock_wallpaper_common
     LABELS  unit
     TESTLIB OFF
 )
@@ -120,7 +120,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    shaderpreprocessor
     SOURCES tst_shaderpreprocessor.cpp
-    LIBS    my_dock_wallpaper_scene
+    LIBS    my_dock_wallpaper_common
     LABELS  unit
     TESTLIB OFF
 )
@@ -128,7 +128,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    we_shadertranslator
     SOURCES tst_we_shadertranslator.cpp
-    LIBS    my_dock_wallpaper_scene
+    LIBS    my_dock_wallpaper_common
     LABELS  unit
     TESTLIB OFF
 )

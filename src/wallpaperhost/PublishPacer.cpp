@@ -4,7 +4,7 @@
  */
 #include <QtMath>
 
-#include "wallpaper/BackdropFrameRate.hpp"
+#include "wallpaper/common/geometry/BackdropFrameRate.hpp"
 #include "wallpaperhost/PublishPacer.hpp"
 
 namespace my_dock::wallpaperhost

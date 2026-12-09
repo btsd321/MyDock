@@ -19,9 +19,9 @@
 #include <cstring>
 #include <optional>
 
+#include "wallpaper/common/shader/ShaderSource.hpp"
 #include "wallpaper/scene/EffectChain.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
-#include "wallpaper/scene/ShaderSource.hpp"
 
 using my_dock::wallpaper::format::SceneEffect;
 using my_dock::wallpaper::rhi::kMaxTextureSlots;
