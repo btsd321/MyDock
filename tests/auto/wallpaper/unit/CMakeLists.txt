@@ -111,7 +111,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    scenerenderer
     SOURCES tst_scenerenderer.cpp FormatTestBytes.hpp
-    LIBS    my_dock_wallpaper_scene lz4::lz4
+    LIBS    my_dock_wallpaper_scene lz4::lz4 d3d11 dxgi
     LABELS  unit
     TESTLIB OFF
 )

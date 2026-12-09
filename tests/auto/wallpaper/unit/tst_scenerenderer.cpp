@@ -22,7 +22,12 @@
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
+#include <array>
 #include <optional>
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
 
 #include "FormatTestBytes.hpp"
 #include "wallpaper/common/render/rhi/RenderDeviceFactory.hpp"
@@ -307,6 +312,159 @@ bool isUniform(const QImage& image)
     }
     return true;
 }
+
+/**
+ * @brief 一条 D3D11 BGRA8 NT 共享纹理及其读回通道。
+ * @note 直出路径的消费端（dock）就是这样拿纹理的：共享 NT 句柄交给 Vulkan 导入渲染，
+ *       D3D11 侧再拷进 staging 读回。NT 句柄共享的纹理必须同时带 keyed mutex（D3D11 的
+ *       要求），创建后先 `ReleaseSync(0)` 把槽空出来，读回时再取所有权 —— 与
+ *       `BackdropTextureRing` 的用法一致。
+ */
+struct SharedBgraTexture
+{
+    Microsoft::WRL::ComPtr<ID3D11Device> device;          ///< D3D11 设备
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;  ///< 设备上下文
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;      ///< 共享纹理
+    Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;        ///< 纹理的 keyed mutex
+    HANDLE handle{nullptr};                               ///< NT 共享句柄
+
+    /// @brief 句柄随对象释放。
+    ~SharedBgraTexture()
+    {
+        if (handle != nullptr)
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    /**
+     * @brief 建 D3D11 设备与共享纹理并导出 NT 句柄。
+     * @param size 纹理尺寸。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；没有 D3D11 设备或导出句柄失败返回 false。
+     */
+    bool create(QSize size, QString* error)
+    {
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+        const HRESULT created = D3D11CreateDevice(
+            nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
+            ARRAYSIZE(levels), D3D11_SDK_VERSION, &device, nullptr, &context);
+        if (FAILED(created))
+        {
+            if (error != nullptr)
+            {
+                *error =
+                    QStringLiteral("D3D11CreateDevice 失败：%1").arg(static_cast<quint32>(created));
+            }
+            return false;
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = static_cast<UINT>(size.width());
+        desc.Height = static_cast<UINT>(size.height());
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        desc.MiscFlags =
+            D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        const HRESULT textureResult = device->CreateTexture2D(&desc, nullptr, &texture);
+        if (FAILED(textureResult))
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("CreateTexture2D 失败：%1")
+                             .arg(static_cast<quint32>(textureResult));
+            }
+            return false;
+        }
+        Microsoft::WRL::ComPtr<IDXGIResource1> resource;
+        if (FAILED(texture.As(&resource)))
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("ID3D11Texture2D 不能转 IDXGIResource1");
+            }
+            return false;
+        }
+        const HRESULT shared = resource->CreateSharedHandle(
+            nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &handle);
+        if (FAILED(shared))
+        {
+            if (error != nullptr)
+            {
+                *error =
+                    QStringLiteral("CreateSharedHandle 失败：%1").arg(static_cast<quint32>(shared));
+            }
+            return false;
+        }
+        if (FAILED(texture.As(&mutex)) || mutex == nullptr)
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("ID3D11Texture2D 不能转 IDXGIKeyedMutex");
+            }
+            return false;
+        }
+        // 创建者默认持有 key 0：先释放，写入方（Vulkan）与读回方才有机会取到所有权
+        mutex->ReleaseSync(0);
+        return true;
+    }
+
+    /**
+     * @brief 把纹理拷进 staging 并读回某一像素。
+     * @param x 像素 x 坐标。
+     * @param y 像素 y 坐标。
+     * @param error 失败原因，可为 nullptr。
+     * @return BGRA 四通道；读取失败返回全 0。
+     */
+    std::array<quint8, 4> readPixel(qint32 x, qint32 y, QString* error) const
+    {
+        D3D11_TEXTURE2D_DESC stagingDesc{};
+        texture->GetDesc(&stagingDesc);
+        stagingDesc.Usage = D3D11_USAGE_STAGING;
+        stagingDesc.BindFlags = 0;
+        stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        stagingDesc.MiscFlags = 0;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
+        if (FAILED(device->CreateTexture2D(&stagingDesc, nullptr, &staging)))
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("staging 纹理创建失败");
+            }
+            return {};
+        }
+        // WAIT_TIMEOUT 是成功码，只能用「是否 S_OK / WAIT_ABANDONED」判断拿没拿到锁
+        const HRESULT acquired = mutex->AcquireSync(0, 2000);
+        if (acquired != S_OK && acquired != WAIT_ABANDONED)
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("AcquireSync 失败：%1").arg(static_cast<quint32>(acquired));
+            }
+            return {};
+        }
+        context->CopyResource(staging.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+        {
+            if (error != nullptr)
+            {
+                *error = QStringLiteral("staging 读回失败");
+            }
+            return {};
+        }
+        const auto* row =
+            static_cast<const quint8*>(mapped.pData) + static_cast<qsizetype>(mapped.RowPitch) * y;
+        const quint8* pixel = row + static_cast<qsizetype>(x) * 4;
+        const std::array<quint8, 4> bgra{pixel[0], pixel[1], pixel[2], pixel[3]};
+        context->Unmap(staging.Get(), 0);
+        mutex->ReleaseSync(0);
+        return bgra;
+    }
+};
 }  // namespace
 
 /**
@@ -358,6 +516,9 @@ private slots:
 
     /// @brief 渲染非法尺寸返回空；改变输出尺寸后照常渲染。
     void render_sizeHandling();
+
+    /// @brief 共享纹理直出：Vulkan 渲染进 D3D11 NT 共享纹理，D3D11 读回内容与内部渲染一致。
+    void externalTarget_receivesFrame();
 
     /// @brief 真实样本：渲染本机 scene.pkg 到 2560×1440，结果写到临时目录。
     void realSample_renders();
@@ -913,6 +1074,68 @@ void SceneRendererTest::render_sizeHandling()
     SceneRenderer moved(std::move(renderer));
     QVERIFY(moved.isOpen());
     QVERIFY(moved.render(QSize(4, 4), 0, &error).has_value());
+}
+
+void SceneRendererTest::externalTarget_receivesFrame()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 场景 8×4：底层红色铺满、上层绿色覆盖左半边，输出 16×8（与场景同宽高比，不裁切）
+    const QStringList objects{
+        imageObject(1, QStringLiteral("red"), "4 2 0", "8 4"),
+        imageObject(2, QStringLiteral("green"), "2 2 0", "4 4", QStringLiteral(R"(,"alpha":0.5)"))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/red.json", modelJson(QStringLiteral("red"))},
+         {"materials/red.json", materialJson(QStringLiteral("red"), QStringLiteral("normal"))},
+         {"materials/red.tex", rgbaTex(solidRgba(4, 4, Qt::red), {4, 4}, {4, 4})},
+         {"models/green.json", modelJson(QStringLiteral("green"))},
+         {"materials/green.json",
+          materialJson(QStringLiteral("green"), QStringLiteral("translucent"))},
+         {"materials/green.tex", rgbaTex(solidRgba(4, 4, QColor(0, 255, 0)), {4, 4}, {4, 4})}},
+        &renderer));
+
+    const QSize target(16, 8);
+    QString error;
+    SharedBgraTexture shared;
+    QVERIFY2(shared.create(target, &error), qPrintable(error));
+    if (!renderer.prepareExternalTargets({shared.handle}, target, &error))
+    {
+        QSKIP(qPrintable(QStringLiteral("共享纹理不能导入 Vulkan：") + error));
+    }
+    QVERIFY(renderer.hasExternalTargets());
+    QVERIFY2(renderer.renderToExternal(0, 0, &error), qPrintable(error));
+
+    // 与内部目标渲染的同一帧逐点比对：直出路径不能翻转 y、不能丢混合结果
+    const std::optional<QImage> internal = renderer.render(target, 0, &error);
+    QVERIFY2(internal.has_value(), qPrintable(error));
+    const std::array<QPoint, 3> points{QPoint(3, 4), QPoint(12, 4), QPoint(0, 0)};
+    for (const QPoint& point : points)
+    {
+        const std::array<quint8, 4> bgra = shared.readPixel(point.x(), point.y(), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        // 内部帧是 ARGB32 预乘；不透明像素的预乘值等于原值
+        const QRgb expected = internal->pixel(point.x(), point.y());
+        QVERIFY2(qAbs(static_cast<qint32>(bgra[0]) - qBlue(expected)) <= kTolerance &&
+                     qAbs(static_cast<qint32>(bgra[1]) - qGreen(expected)) <= kTolerance &&
+                     qAbs(static_cast<qint32>(bgra[2]) - qRed(expected)) <= kTolerance &&
+                     qAbs(static_cast<qint32>(bgra[3]) - qAlpha(expected)) <= kTolerance,
+                 qPrintable(QStringLiteral("(%1,%2) 直出 %3,%4,%5,%6 与内部 %7,%8,%9,%10 不符")
+                                .arg(point.x())
+                                .arg(point.y())
+                                .arg(bgra[0])
+                                .arg(bgra[1])
+                                .arg(bgra[2])
+                                .arg(bgra[3])
+                                .arg(qRed(expected))
+                                .arg(qGreen(expected))
+                                .arg(qBlue(expected))
+                                .arg(qAlpha(expected))));
+    }
+    renderer.close();
 }
 
 void SceneRendererTest::realSample_renders()
