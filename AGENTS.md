@@ -40,6 +40,9 @@ src/
 │                 天气与定位 WeatherClient / IpLocator）
 │          items/（8 个内置小部件）
 ├─ widgethost/ 宿主进程入口 main.cpp（产物 my_dock_widgets.exe）
+├─ wallpaper/  启动台背景：common/（通用层：值类型、协议、几何、来源判定、渲染抽象、着色器工具、
+│              FFmpeg 封装）、format/（PKG/TEX/JSON 解析）、source/（WE 配置发现）、
+│              media/（视频/音频解码）、scene/（场景图与渲染器）、client/（dock 侧 IPC 与播放器）
 ├─ ui/     界面层，按子域分四个目录：
 │          dock/（DockWindow 家族与动作表、可见性状态机、拖放 / 帧节奏 / 菜单外壳等协作对象、
 │                 小部件宿主缓存、ThumbnailView）
