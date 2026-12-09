@@ -52,6 +52,20 @@ public:
     }
 
     /**
+     * @brief 写 uint16。
+     * @param value 值。
+     * @return 自身。
+     */
+    ByteWriter& u16(quint16 value)
+    {
+        for (qint32 shift = 0; shift < 16; shift += 8)
+        {
+            m_bytes.append(static_cast<char>((value >> shift) & 0xFFU));
+        }
+        return *this;
+    }
+
+    /**
      * @brief 写 uint64。
      * @param value 值。
      * @return 自身。
