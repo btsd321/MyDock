@@ -3,6 +3,7 @@ name: release
 # 只在推送 v* 标签时触发：构建 Windows 发行包并创建 / 更新 GitHub Release。
 # 没有 workflow_dispatch —— 手动触发的入口不存在，避免误发或发出「标签与版本号不一致」的包；
 # 需要重跑某次发布时用该次运行的 "Re-run jobs"（或重新推送同名标签）。
+# 依赖由 deps-cache.yml 在 main 上预热：缓存按 ref 隔离，标签 run 命中不到别的标签的缓存。
 # 发布流程与产物契约见 docs/packaging.md。
 
 on:
@@ -69,14 +70,53 @@ jobs:
         with:
           path: vcpkg_installed
           # 键里必须带上 overlay port 与 vcpkg 配置：自编译的平台插件 windowsdcomp 由
-          # overlay_ports/ 构建，只哈希 vcpkg.json 会让插件改动复用旧缓存
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'overlay_ports/**') }}
+          # overlay_ports/ 构建，只哈希 vcpkg.json 会让插件改动复用旧缓存。
+          # 缓存按 ref 隔离，标签 run 只能命中「本标签」或「默认分支」的缓存，因此真正生效的
+          # 是 deps-cache.yml 在 main 上预热的那一份：键（含 v1 版本段）必须与它逐字一致。
+          key: vcpkg-${{ runner.os }}-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'overlay_ports/**') }}
           restore-keys: |
+            vcpkg-${{ runner.os }}-v1-
             vcpkg-${{ runner.os }}-
+
+      - name: Report runner disk
+        shell: pwsh
+        run: |
+          # 冷构建曾在「磁盘写满」上失败过（runner 自己的诊断日志都写不下去），
+          # 把可用空间与缓存体积记进日志，便于一眼区分「缓存没命中」与「真的编译失败」
+          foreach ($drive in 'C', 'D')
+          {
+            $d = Get-PSDrive -Name $drive -PSProvider FileSystem -ErrorAction SilentlyContinue
+            if ($d)
+            {
+              '{0}: free {1:N1} GB / total {2:N1} GB' -f $drive, ($d.Free / 1GB), (($d.Used + $d.Free) / 1GB)
+            }
+          }
+          if (Test-Path vcpkg_installed)
+          {
+            $size = (Get-ChildItem vcpkg_installed -Recurse -File | Measure-Object -Property Length -Sum).Sum
+            'vcpkg_installed: {0:N0} MB' -f ($size / 1MB)
+          }
 
       - name: Build release
         shell: pwsh
-        run: .\scripts\build.ps1 -Preset release
+        # -CleanVcpkgAfterBuild：CI 上 vcpkg 每建完一个端口就清它的 buildtrees/packages。
+        # 冷构建的峰值是全部端口的结果（本机实测 buildtrees 22 GB、packages 5.8 GB），
+        # 不清就会把 runner 的系统盘写满；本机不走这个开关，增量重建照旧。
+        run: .\scripts\build.ps1 -Preset release -CleanVcpkgAfterBuild
+
+      - name: Report runner disk after build
+        # always()：构建失败（例如系统盘写满）时，这组数字是判断原因的第一手证据
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($drive in 'C', 'D')
+          {
+            $d = Get-PSDrive -Name $drive -PSProvider FileSystem -ErrorAction SilentlyContinue
+            if ($d)
+            {
+              '{0}: free {1:N1} GB' -f $drive, ($d.Free / 1GB)
+            }
+          }
 
       - name: Deploy VC runtime
         shell: pwsh
