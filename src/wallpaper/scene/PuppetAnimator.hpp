@@ -84,11 +84,24 @@ QList<PuppetPose> puppetAnimationPoses(const format::MdlAnimation& animation, qr
                                        qreal rate);
 
 /**
+ * @brief rest 姿势下各骨的世界矩阵（与场景时间无关，可按模型缓存后复用）。
+ * @param model 模型（骨骼树与 rest 矩阵）。
+ * @return 每根骨骼的世界矩阵；模型没有骨骼时返回空列表。
+ */
+QList<QMatrix4x4> puppetRestWorldMatrices(const format::MdlFile& model);
+
+/**
+ * @brief rest 姿势下各骨世界矩阵的逆（蒙皮用，与场景时间无关，可按模型缓存后复用）。
+ * @param model 模型（骨骼树与 rest 矩阵）。
+ * @return 每根骨骼的逆矩阵；退化矩阵按单位阵处理，模型没有骨骼时返回空列表。
+ */
+QList<QMatrix4x4> puppetRestInverseWorldMatrices(const format::MdlFile& model);
+
+/**
  * @brief 按动画层叠加出各骨的世界矩阵。
  * @param model 模型（骨骼树与 rest 矩阵）。
  * @param layers 动画层（按文档顺序）。
  * @param timeMs 场景时间（毫秒）。
- * @return 每根骨骼的世界矩阵；模型没有骨骼时返回空列表。
  * @note 没有可用动画层的骨骼保持 rest 姿势。
  */
 QList<QMatrix4x4> puppetWorldMatrices(const format::MdlFile& model,
@@ -100,11 +113,14 @@ QList<QMatrix4x4> puppetWorldMatrices(const format::MdlFile& model,
  * @param model 模型（骨骼树与 rest 矩阵）。
  * @param layers 动画层。
  * @param timeMs 场景时间（毫秒）。
- * @return 每根骨骼的蒙皮矩阵；没有骨骼时返回空列表。
+ * @param restInverse rest 世界矩阵的逆（`puppetRestInverseWorldMatrices()` 的结果，可按模型缓存）。
+ * @return 每根骨骼的蒙皮矩阵；模型没有骨骼、或 `restInverse` 的元素个数与骨骼数不一致时返回
+ *         空列表。
+ * @note `restInverse` 必须来自同一个模型：元素个数不一致按编程错误断言。
  */
 QList<QMatrix4x4> puppetSkinMatrices(const format::MdlFile& model,
-                                     const QList<format::SceneAnimationLayer>& layers,
-                                     qreal timeMs);
+                                     const QList<format::SceneAnimationLayer>& layers, qreal timeMs,
+                                     const QList<QMatrix4x4>& restInverse);
 
 /**
  * @brief 动画层是否会产生可见变化（用于判断场景是否需要逐帧重绘）。
