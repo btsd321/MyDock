@@ -327,6 +327,8 @@ VkFormat toVkFormat(rhi::PixelFormat format)
             return VK_FORMAT_R8_UNORM;
         case rhi::PixelFormat::Rg8:
             return VK_FORMAT_R8G8_UNORM;
+        case rhi::PixelFormat::Bgra8:
+            return VK_FORMAT_B8G8R8A8_UNORM;
         case rhi::PixelFormat::Rgba8:
         default:
             return VK_FORMAT_R8G8B8A8_UNORM;
@@ -387,10 +389,11 @@ std::optional<AllocatedBuffer> createHostBuffer(VkContext& context, VkDeviceSize
     return AllocatedBuffer(context.allocator(), buffer, allocation, result.pMappedData, size);
 }
 
-DeviceObject<VkRenderPass> createRenderPass(VkContext& context, bool clear, QString* error)
+DeviceObject<VkRenderPass> createRenderPass(VkContext& context, bool clear, QString* error,
+                                            VkFormat format)
 {
     VkAttachmentDescription attachment{};
-    attachment.format = kTargetFormat;
+    attachment.format = format;
     attachment.samples = VK_SAMPLE_COUNT_1_BIT;
     attachment.loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;

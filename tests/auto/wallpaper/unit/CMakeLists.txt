@@ -150,3 +150,15 @@ mydock_add_test(
     LABELS  unit
     TESTLIB OFF
 )
+
+# 阶段 0 实验：D3D11 共享纹理导入 Vulkan（Vulkan 场景直出方案的前提）。
+# 没有 Vulkan loader、D3D11 设备或驱动不支持导入时 QSKIP，不影响常规测试。
+find_package(VulkanHeaders CONFIG REQUIRED)
+find_package(volk CONFIG REQUIRED)
+mydock_add_test(
+    NAME    gpuinterop
+    SOURCES tst_gpuinterop.cpp
+    LIBS    volk::volk Vulkan::Headers d3d11 dxgi
+    LABELS  unit
+    TESTLIB OFF
+)

@@ -63,11 +63,26 @@ public:
     /**
      * @brief 创建可采样的离屏渲染目标。
      * @param size 像素尺寸。
-     * @param format 像素格式（目前只支持 Rgba8）。
+     * @param format 像素格式（只支持 Rgba8；Bgra8 只用于 `createImportedTarget()`）。
      * @param error 失败原因，可为 nullptr。
      * @return 目标句柄；失败返回无效句柄。
      */
     virtual TargetHandle createRenderTarget(QSize size, PixelFormat format, QString* error) = 0;
+
+    /**
+     * @brief 用外部共享纹理创建可渲染目标（D3D11 共享纹理 → 导入为后端图像）。
+     * @param size 像素尺寸。
+     * @param format 像素格式（与共享纹理一致，例如 `Bgra8`）。
+     * @param sharedHandle 共享纹理的原生句柄（Windows 上是 NT 句柄）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 目标句柄；后端不支持外部目标、驱动不支持导入或尺寸/格式不符时返回无效句柄。
+     * @note 句柄归调用方所有：目标销毁只释放后端自己的 image/view，不关闭句柄。
+     * @note 导入目标只保证「可渲染」：`targetTexture()` 返回的是导入图像自身的视图，
+     *       `readback()` 会被拒绝（回读应由共享纹理的消费方用原生 API 完成）。
+     * @note 写入方只负责把内容渲染进该目标；跨进程/跨 API 的同步由调用方处理。
+     */
+    virtual TargetHandle createImportedTarget(QSize size, PixelFormat format, void* sharedHandle,
+                                              QString* error) = 0;
 
     /**
      * @brief 取渲染目标对应的可采样纹理（effect 的下一个 pass 读上一个 pass 的输出）。
@@ -137,8 +152,19 @@ public:
      *       调用方应先看 `error`。参数错误（`out` 为空、还有未结束的 pass、目标无效）不改录制
      *       状态，调用方修正后可以重试；回读缓冲分配失败或提交失败时实现丢弃本帧未提交的
      *       录制，下一次 `beginPass()` 从干净的命令缓冲开始。
+     * @note 导入的共享纹理目标不可回读（回读由共享纹理的消费方用原生 API 完成），
+     *       `target` 指向导入目标时直接返回 false。
      */
     virtual bool readback(TargetHandle target, QImage* out, QString* error) = 0;
+
+    /**
+     * @brief 提交本帧已录制的全部 pass 并等待 GPU 完成，不回读。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；没有待提交内容时也是 true。
+     * @note 直接把结果渲染进共享/导入目标（`createImportedTarget()`）时用它收尾：
+     *       `readback()` 会多一次 GPU→CPU 拷贝，`flush()` 只等待 GPU 写完。
+     */
+    virtual bool flush(QString* error) = 0;
 };
 
 /**

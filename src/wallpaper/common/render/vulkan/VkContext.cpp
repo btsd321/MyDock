@@ -8,7 +8,13 @@
 #include <QList>
 #include <QLoggingCategory>
 #include <QRecursiveMutex>
+#include <cstring>
 #include <utility>
+
+// 只在本 TU 定义：外部内存扩展名与导入结构属于 Win32 平台，VMA 的另一 TU 不能看到它
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
 
 #include "wallpaper/common/render/vulkan/VkContext.hpp"
 
@@ -88,6 +94,35 @@ QList<VkFormat> queriedFormats()
 {
     return {VK_FORMAT_R8G8B8A8_UNORM,       VK_FORMAT_R8_UNORM,        VK_FORMAT_R8G8_UNORM,
             VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC3_UNORM_BLOCK};
+}
+
+/**
+ * @brief 判断物理设备是否提供某个设备扩展。
+ * @param device 物理设备。
+ * @param name 扩展名。
+ * @return 提供返回 true。
+ */
+bool hasDeviceExtension(VkPhysicalDevice device, const char* name)
+{
+    quint32 count = 0;
+    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr) != VK_SUCCESS)
+    {
+        return false;
+    }
+    QList<VkExtensionProperties> properties(static_cast<qsizetype>(count));
+    if (vkEnumerateDeviceExtensionProperties(device, nullptr, &count, properties.data()) !=
+        VK_SUCCESS)
+    {
+        return false;
+    }
+    for (const VkExtensionProperties& property : std::as_const(properties))
+    {
+        if (std::strcmp(property.extensionName, name) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 }  // namespace
 
@@ -278,6 +313,15 @@ bool VkContext::createDevice(QString* error)
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queueInfo;
     info.pEnabledFeatures = &enabled;
+    // 导入 D3D11 共享纹理需要 Win32 外部内存；驱动没有该扩展时照常工作，只是不能直出
+    QList<const char*> deviceExtensions;
+    if (hasDeviceExtension(m_physical, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME))
+    {
+        deviceExtensions.append(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+        m_externalMemory = true;
+    }
+    info.enabledExtensionCount = static_cast<quint32>(deviceExtensions.size());
+    info.ppEnabledExtensionNames = deviceExtensions.constData();
     if (!checkResult(vkCreateDevice(m_physical, &info, nullptr, &m_device), "vkCreateDevice",
                      error))
     {

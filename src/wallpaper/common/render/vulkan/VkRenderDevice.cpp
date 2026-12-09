@@ -1,16 +1,24 @@
 /**
  * @file   VkRenderDevice.cpp
- * @brief  VkRenderDevice 实现：资源表、管线缓存、帧命令录制、uniform / 描述符分配与回读。
+ * @brief  VkRenderDevice 实现：资源表、管线缓存、帧命令录制、uniform / 描述符分配、回读与
+ *         无回读提交（直出共享纹理）。
  *
  * @note 资源创建（纹理上传、目标初始化）各自同步提交；一帧的 pass 录进常驻命令缓冲，
- *       在 `readback()` 时一次提交并等待。没有跨帧在途的 GPU 工作，因此帧外的 `destroy()`
- *       可以立即释放对象。
+ *       在 `readback()`（回读）或 `flush()`（直出）时一次提交并等待。没有跨帧在途的 GPU 工作，
+ *       因此帧外的 `destroy()` 可以立即释放对象。
  */
 #include <QLoggingCategory>
 #include <array>
 #include <cstring>
 #include <iterator>
 #include <utility>
+
+// Win32 平台的 Vulkan 外部内存结构（VkImportMemoryWin32HandleInfoKHR 等）只在定义该宏时可见。
+// 只在本 TU 定义：VMA 的头看到该宏会引用 volk 设备表里没有的 Win32 入口（VmaUsage.cpp
+// 会编译失败）。
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
 
 #include "wallpaper/common/render/rhi/RenderValidation.hpp"
 #include "wallpaper/common/render/vulkan/VkRenderDevice.hpp"
@@ -109,7 +117,11 @@ bool VkRenderDevice::initialize(QString* error)
 {
     m_clearPass = createRenderPass(*m_context, true, error);
     m_loadPass = createRenderPass(*m_context, false, error);
-    if (m_clearPass.get() == VK_NULL_HANDLE || m_loadPass.get() == VK_NULL_HANDLE)
+    // 外部导入目标（D3D11 共享纹理）是 BGRA8：帧缓冲附件格式必须与 render pass 完全一致
+    m_clearPassBgra = createRenderPass(*m_context, true, error, VK_FORMAT_B8G8R8A8_UNORM);
+    m_loadPassBgra = createRenderPass(*m_context, false, error, VK_FORMAT_B8G8R8A8_UNORM);
+    if (m_clearPass.get() == VK_NULL_HANDLE || m_loadPass.get() == VK_NULL_HANDLE ||
+        m_clearPassBgra.get() == VK_NULL_HANDLE || m_loadPassBgra.get() == VK_NULL_HANDLE)
     {
         return false;
     }
@@ -200,6 +212,12 @@ rhi::TargetHandle VkRenderDevice::createRenderTarget(QSize size, rhi::PixelForma
     {
         return {};
     }
+    if (format != rhi::PixelFormat::Rgba8)
+    {
+        // 自有目标固定 RGBA8；BGRA8 只用于导入的共享纹理（由 createImportedTarget 处理）
+        setError(error, QStringLiteral("自有渲染目标只支持 Rgba8"));
+        return {};
+    }
     const VkSampler sampler = samplerFor(rhi::AddressMode::Clamp, true, error);
     if (sampler == VK_NULL_HANDLE)
     {
@@ -241,9 +259,10 @@ rhi::PipelineHandle VkRenderDevice::createPipeline(const rhi::PipelineDesc& desc
     {
         return {};
     }
-    if (desc.targetFormat != rhi::PixelFormat::Rgba8)
+    if (desc.targetFormat != rhi::PixelFormat::Rgba8 &&
+        desc.targetFormat != rhi::PixelFormat::Bgra8)
     {
-        setError(error, QStringLiteral("管线目标格式只支持 Rgba8"));
+        setError(error, QStringLiteral("管线目标格式只支持 Rgba8 / Bgra8"));
         return {};
     }
     // 源码哈希与目标格式一并进键：同名程序换了源码或目标格式不会误用旧管线
@@ -258,7 +277,11 @@ rhi::PipelineHandle VkRenderDevice::createPipeline(const rhi::PipelineDesc& desc
     QSharedPointer<PipelineObject> object = m_pipelineCache.value(key).toStrongRef();
     if (object.isNull())
     {
-        object = buildPipeline(*m_context, desc, program, m_clearPass.get(), error);
+        // 管线绑定 render pass：目标格式不同必须用对应的 pass，否则帧缓冲与管线不兼容
+        const VkRenderPass renderPass = desc.targetFormat == rhi::PixelFormat::Bgra8
+                                            ? m_clearPassBgra.get()
+                                            : m_clearPass.get();
+        object = buildPipeline(*m_context, desc, program, renderPass, error);
         if (object.isNull())
         {
             return {};
@@ -334,7 +357,9 @@ bool VkRenderDevice::beginPass(rhi::TargetHandle target, std::optional<QColor> c
     const quint32 height = static_cast<quint32>(object->size.height());
     VkRenderPassBeginInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    info.renderPass = clear.has_value() ? m_clearPass.get() : m_loadPass.get();
+    const bool bgra = object->format == rhi::PixelFormat::Bgra8;
+    info.renderPass = clear.has_value() ? (bgra ? m_clearPassBgra.get() : m_clearPass.get())
+                                        : (bgra ? m_loadPassBgra.get() : m_loadPass.get());
     info.framebuffer = object->framebuffer.get();
     info.renderArea = {{0, 0}, {width, height}};
     info.clearValueCount = clear.has_value() ? 1U : 0U;
@@ -482,6 +507,12 @@ bool VkRenderDevice::readback(rhi::TargetHandle target, QImage* out, QString* er
     if (object.isNull())
     {
         setError(error, QStringLiteral("readback 的渲染目标无效"));
+        return false;
+    }
+    if (object->image.image() == VK_NULL_HANDLE)
+    {
+        // 导入目标由 D3D11 侧读回（keyed mutex + CopyResource），Vulkan 端不做回读
+        setError(error, QStringLiteral("导入的共享纹理目标不支持回读"));
         return false;
     }
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(object->size.width()) *
@@ -771,6 +802,216 @@ void VkRenderDevice::resetFrame()
     m_frameTargets.clear();
     m_framePipelines.clear();
     m_recording = false;
+}
+
+/**
+ * @brief 用 D3D11 共享纹理（NT 句柄）创建可渲染目标。
+ * @param size 像素尺寸。
+ * @param format 像素格式；只支持 Bgra8（与 D3D11/DComp 共享纹理一致）。
+ * @param sharedHandle 共享纹理 NT 句柄；句柄归调用方所有，本目标不关闭它。
+ * @param error 失败原因，可为 nullptr。
+ * @return 句柄；设备未启用外部内存、导入失败或尺寸/格式非法时返回无效句柄。
+ * @note 导入图像会被转换为 SHADER_READ_ONLY_OPTIMAL（render pass 的初始布局），
+ *       只用于渲染；`readback()` 对它返回 false。
+ */
+rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFormat format,
+                                                       void* sharedHandle, QString* error)
+{
+    if (!rhi::validateRenderTarget(size, format, error))
+    {
+        return {};
+    }
+    if (format != rhi::PixelFormat::Bgra8)
+    {
+        setError(error, QStringLiteral("导入目标只支持 Bgra8"));
+        return {};
+    }
+    if (sharedHandle == nullptr)
+    {
+        setError(error, QStringLiteral("导入目标的共享句柄为空"));
+        return {};
+    }
+    if (!m_context->externalMemoryEnabled())
+    {
+        setError(error, QStringLiteral("Vulkan 设备未启用 Win32 外部内存扩展"));
+        return {};
+    }
+    const VolkDeviceTable& vk = m_context->vk();
+    const VkDevice device = m_context->device();
+    const VkFormat vkFormat = toVkFormat(format);
+
+    VkExternalMemoryImageCreateInfo externalInfo{};
+    externalInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+    externalInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.pNext = &externalInfo;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = vkFormat;
+    imageInfo.extent = {static_cast<quint32>(size.width()), static_cast<quint32>(size.height()), 1};
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage image = VK_NULL_HANDLE;
+    if (!checkResult(vk.vkCreateImage(device, &imageInfo, nullptr, &image), "vkCreateImage", error))
+    {
+        return {};
+    }
+
+    VkMemoryRequirements requirements{};
+    vk.vkGetImageMemoryRequirements(device, image, &requirements);
+    VkPhysicalDeviceMemoryProperties memoryProperties{};
+    vkGetPhysicalDeviceMemoryProperties(m_context->physicalDevice(), &memoryProperties);
+    // 导入的 D3D11 纹理必须落在设备本地内存：优先 DEVICE_LOCAL，没有匹配才退回第一个可用类型
+    quint32 memoryType = 0;
+    bool foundType = false;
+    for (quint32 index = 0; index < memoryProperties.memoryTypeCount; ++index)
+    {
+        if ((requirements.memoryTypeBits & (1U << index)) == 0U)
+        {
+            continue;
+        }
+        if (!foundType)
+        {
+            memoryType = index;
+            foundType = true;
+        }
+        if ((memoryProperties.memoryTypes[index].propertyFlags &
+             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0U)
+        {
+            memoryType = index;
+            break;
+        }
+    }
+    VkImportMemoryWin32HandleInfoKHR importInfo{};
+    importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR;
+    importInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
+    importInfo.handle = static_cast<HANDLE>(sharedHandle);
+    VkMemoryDedicatedAllocateInfo dedicated{};
+    dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+    dedicated.pNext = &importInfo;
+    dedicated.image = image;
+    VkMemoryAllocateInfo allocateInfo{};
+    allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocateInfo.pNext = &dedicated;
+    allocateInfo.allocationSize = requirements.size;
+    allocateInfo.memoryTypeIndex = memoryType;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (!checkResult(vk.vkAllocateMemory(device, &allocateInfo, nullptr, &memory),
+                     "vkAllocateMemory（导入共享纹理）", error))
+    {
+        vk.vkDestroyImage(device, image, nullptr);
+        return {};
+    }
+    if (!checkResult(vk.vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory", error))
+    {
+        vk.vkFreeMemory(device, memory, nullptr);
+        vk.vkDestroyImage(device, image, nullptr);
+        return {};
+    }
+
+    // 导入的图像初始布局是 UNDEFINED：先转成「可被 render pass 以 SHADER_READ_ONLY_OPTIMAL
+    // 作为 initialLayout 加载」的布局，否则 clear=nullopt 的 load pass 会在未定义布局上开始
+    {
+        const VkCommandBuffer cmd = m_context->beginOneShot(error);
+        if (cmd == VK_NULL_HANDLE)
+        {
+            vk.vkFreeMemory(device, memory, nullptr);
+            vk.vkDestroyImage(device, image, nullptr);
+            return {};
+        }
+        LayoutTransition transition;
+        transition.image = image;
+        transition.from = VK_IMAGE_LAYOUT_UNDEFINED;
+        transition.to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        transition.srcAccess = 0;
+        transition.dstAccess = VK_ACCESS_MEMORY_READ_BIT;
+        transition.srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        transition.dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        recordTransition(vk, cmd, transition);
+        if (!m_context->endOneShot(cmd, error))
+        {
+            vk.vkFreeMemory(device, memory, nullptr);
+            vk.vkDestroyImage(device, image, nullptr);
+            return {};
+        }
+    }
+
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = vkFormat;
+    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageView view = VK_NULL_HANDLE;
+    if (!checkResult(vk.vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView",
+                     error))
+    {
+        vk.vkFreeMemory(device, memory, nullptr);
+        vk.vkDestroyImage(device, image, nullptr);
+        return {};
+    }
+    VkFramebufferCreateInfo framebufferInfo{};
+    framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    framebufferInfo.renderPass = m_clearPassBgra.get();
+    framebufferInfo.attachmentCount = 1;
+    framebufferInfo.pAttachments = &view;
+    framebufferInfo.width = static_cast<quint32>(size.width());
+    framebufferInfo.height = static_cast<quint32>(size.height());
+    framebufferInfo.layers = 1;
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    if (!checkResult(vk.vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffer),
+                     "vkCreateFramebuffer", error))
+    {
+        vk.vkDestroyImageView(device, view, nullptr);
+        vk.vkFreeMemory(device, memory, nullptr);
+        vk.vkDestroyImage(device, image, nullptr);
+        return {};
+    }
+
+    auto object = QSharedPointer<TargetObject>::create();
+    object->imported.device = device;
+    object->imported.image = image;
+    object->imported.memory = memory;
+    object->imported.destroyImage = vk.vkDestroyImage;
+    object->imported.freeMemory = vk.vkFreeMemory;
+    object->view = DeviceObject<VkImageView>(device, vk.vkDestroyImageView, view);
+    object->framebuffer = DeviceObject<VkFramebuffer>(device, vk.vkDestroyFramebuffer, framebuffer);
+    object->size = size;
+    object->format = format;
+    const quint32 id = nextId();
+    m_targets.insert(id, object);
+    return rhi::TargetHandle{id};
+}
+
+/**
+ * @brief 提交本帧已录制的全部 pass 并等待 GPU 完成，不回读。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true；没有待提交内容时也是 true。
+ */
+bool VkRenderDevice::flush(QString* error)
+{
+    if (!m_recording)
+    {
+        resetFrame();
+        return true;
+    }
+    if (!m_passTarget.isNull())
+    {
+        setError(error, QStringLiteral("flush 前必须先 endPass"));
+        return false;
+    }
+    const VolkDeviceTable& vk = m_context->vk();
+    m_recording = false;
+    const bool ended = checkResult(vk.vkEndCommandBuffer(m_frameCmd), "vkEndCommandBuffer", error);
+    const bool submitted = ended && m_context->submitAndWait(m_frameCmd, error);
+    resetFrame();
+    return submitted;
 }
 
 void VkRenderDevice::discardFrame()

@@ -65,7 +65,9 @@ bool validateTexture(const TextureDesc& desc, const TextureData& data, QString* 
  * @param size 像素尺寸。
  * @param format 像素格式。
  * @param error 失败原因，可为 nullptr。
- * @return 尺寸在 1..kMaxTextureEdge 且格式为 Rgba8 时返回 true。
+ * @return 尺寸在 1..kMaxTextureEdge 且格式为 Rgba8 / Bgra8 时返回 true。
+ * @note Bgra8 只用于导入的共享纹理目标；`RenderDevice::createRenderTarget()`
+ *       自己分配的目标只支持 Rgba8。
  */
 bool validateRenderTarget(QSize size, PixelFormat format, QString* error);
 
