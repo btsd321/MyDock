@@ -570,6 +570,9 @@ private slots:
     /// @brief 真实样本：挂着时间相关 effect 的场景要判为动态，且 t=0 与 t=2000ms 两帧不同。
     void realSample_animatesWithEffects();
 
+    /// @brief 真实样本：扫多个场景时间，最大帧差应出现在动画图层上（记录每个时刻的差异比例）。
+    void realSample_animationAcrossTime();
+
 private:
     /**
      * @brief 把文件拼成 pkg 写进临时目录并打开渲染器。
@@ -1445,6 +1448,64 @@ void SceneRendererTest::realSample_animatesWithEffects()
     QVERIFY2(first->save(firstOutput, "PNG"), qPrintable(firstOutput));
     qInfo().noquote() << "输出 PNG：" << QDir::toNativeSeparators(output);
 }
+void SceneRendererTest::realSample_animationAcrossTime()
+{
+    const QString pkgPath = qEnvironmentVariable("MYDOCK_WE_SAMPLE_PKG");
+    if (pkgPath.isEmpty())
+    {
+        QSKIP("未设置 MYDOCK_WE_SAMPLE_PKG");
+    }
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    SceneSource source;
+    source.pkgPath = pkgPath;
+    source.projectDir = QFileInfo(pkgPath).absolutePath();
+    source.weAssetsDir = qEnvironmentVariable("MYDOCK_WE_ASSETS");
+
+    SceneRenderer renderer;
+    QString error;
+    QVERIFY2(renderer.open(source, RenderBackendPreference::Auto, &error), qPrintable(error));
+
+    const QSize target(640, 360);
+    const std::array<qint64, 6> times{0, 1000, 2000, 3000, 4000, 5000};
+    QList<QImage> frames;
+    for (const qint64 timeMs : times)
+    {
+        const std::optional<QImage> frame = renderer.render(target, timeMs, &error);
+        QVERIFY2(frame.has_value(), qPrintable(error));
+        frames.append(frame->convertToFormat(QImage::Format_ARGB32));
+    }
+    // 与首帧比较：记录每个时刻的差异像素比例，最大者应达到「动画图层真的在动」的量级
+    qreal maxRatio = 0.0;
+    for (qsizetype index = 1; index < frames.size(); ++index)
+    {
+        qint64 differing = 0;
+        for (qint32 y = 0; y < target.height(); ++y)
+        {
+            const QRgb* rowA = reinterpret_cast<const QRgb*>(frames.at(0).constScanLine(y));
+            const QRgb* rowB = reinterpret_cast<const QRgb*>(frames.at(index).constScanLine(y));
+            for (qint32 x = 0; x < target.width(); ++x)
+            {
+                differing += rowA[x] != rowB[x] ? 1 : 0;
+            }
+        }
+        const qreal ratio =
+            static_cast<qreal>(differing) / (static_cast<qreal>(target.width()) * target.height());
+        qInfo().noquote()
+            << QStringLiteral("t=%1ms 与 t=0 的差异像素比例").arg(times[static_cast<size_t>(index)])
+            << ratio;
+        maxRatio = qMax(maxRatio, ratio);
+    }
+    qInfo().noquote() << "最大差异像素比例" << maxRatio;
+    // 动画图层（Zzz 气泡等）覆盖面积有限：要求至少千分之一，并低于整幅的 5%（防止把整幅变化当动画）
+    QVERIFY2(maxRatio > 0.001,
+             qPrintable(QStringLiteral("扫了 5 个时刻都没有可见变化：%1").arg(maxRatio)));
+    QVERIFY2(maxRatio < 0.05,
+             qPrintable(QStringLiteral("变化过大，可能是渲染不稳定：%1").arg(maxRatio)));
+}
+
 QTEST_GUILESS_MAIN(SceneRendererTest)
 
 #include "tst_scenerenderer.moc"
