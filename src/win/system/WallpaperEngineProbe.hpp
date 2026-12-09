@@ -21,7 +21,7 @@
 #include <QString>
 #include <QtGlobal>
 
-#include "wallpaper/BackdropResolver.hpp"
+#include "wallpaper/common/source/BackdropResolver.hpp"
 
 namespace my_dock::win
 {

@@ -27,18 +27,18 @@
 
 #include <QMatrix4x4>
 
+#include "wallpaper/common/io/SceneAssetSource.hpp"
+#include "wallpaper/common/render/rhi/RenderDevice.hpp"
+#include "wallpaper/common/render/rhi/RenderDeviceFactory.hpp"
+#include "wallpaper/common/render/rhi/RenderValidation.hpp"
+#include "wallpaper/common/shader/ShaderSource.hpp"
+#include "wallpaper/common/shader/WeShaderTranslator.hpp"
 #include "wallpaper/format/FormatLimits.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/EffectChain.hpp"
-#include "wallpaper/scene/SceneAssetSource.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
-#include "wallpaper/scene/ShaderSource.hpp"
-#include "wallpaper/scene/WeShaderTranslator.hpp"
-#include "wallpaper/scene/rhi/RenderDevice.hpp"
-#include "wallpaper/scene/rhi/RenderDeviceFactory.hpp"
-#include "wallpaper/scene/rhi/RenderValidation.hpp"
 #include "wallpaper/source/WallpaperProject.hpp"
 
 namespace my_dock::wallpaper::scene

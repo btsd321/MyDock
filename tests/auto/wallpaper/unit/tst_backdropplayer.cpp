@@ -21,13 +21,13 @@
 #include <utility>
 
 #include "ipc/SharedFrameBuffer.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/client/BackdropPlayerFactory.hpp"
 #include "wallpaper/client/RemoteBackdropPlayer.hpp"
 #include "wallpaper/client/StaticImagePlayer.hpp"
 #include "wallpaper/client/WallpaperHostLink.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 using namespace my_dock::wallpaper;
 

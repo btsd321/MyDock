@@ -14,7 +14,7 @@
 #include <QTest>
 #include <optional>
 
-#include "wallpaper/scene/ShaderPreprocessor.hpp"
+#include "wallpaper/common/shader/ShaderPreprocessor.hpp"
 
 using my_dock::wallpaper::scene::kMaxConditionalDepth;
 using my_dock::wallpaper::scene::preprocessConditionals;

@@ -17,10 +17,10 @@
 #include <QVector3D>
 #include <QVector4D>
 
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
-#include "wallpaper/scene/rhi/RenderTypes.hpp"
 
 using my_dock::wallpaper::format::SceneDocument;
 using my_dock::wallpaper::format::SceneObject;

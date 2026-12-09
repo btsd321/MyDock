@@ -116,8 +116,8 @@ target_link_libraries(my_dock_win PUBLIC
     my_dock_win_audio
     my_dock_core
     my_dock_render
-    # WallpaperEngineProbe 组装 wallpaper::BackdropProbes（client 只依赖 QtCore / QtGui，无环）
-    my_dock_wallpaper_client
+    # WallpaperEngineProbe 组装 wallpaper::BackdropProbes（common 只依赖 QtCore / QtGui，无环）
+    my_dock_wallpaper_common
     Qt6::Gui
     Qt6::Widgets
     # DesktopIcons 用 COM（IShellWindows / IFolderView）切换桌面图标显隐

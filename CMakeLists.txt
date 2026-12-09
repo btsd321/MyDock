@@ -379,6 +379,7 @@ target_include_directories(my_dock_wallpaper PRIVATE
 target_link_libraries(my_dock_wallpaper PRIVATE
     my_dock_ipc
     my_dock_wallpaper_client
+    my_dock_wallpaper_common
     my_dock_wallpaper_source
     my_dock_wallpaper_media
     my_dock_wallpaper_scene

@@ -21,11 +21,11 @@
 
 #include <QMatrix4x4>
 
-#include "wallpaper/RenderBackend.hpp"
-#include "wallpaper/scene/ShaderSource.hpp"
-#include "wallpaper/scene/rhi/RenderDevice.hpp"
-#include "wallpaper/scene/rhi/RenderDeviceFactory.hpp"
-#include "wallpaper/scene/rhi/RenderTypes.hpp"
+#include "wallpaper/common/render/rhi/RenderDevice.hpp"
+#include "wallpaper/common/render/rhi/RenderDeviceFactory.hpp"
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
+#include "wallpaper/common/shader/ShaderSource.hpp"
+#include "wallpaper/common/types/RenderBackend.hpp"
 
 using my_dock::wallpaper::RenderBackendKind;
 using my_dock::wallpaper::RenderBackendPreference;

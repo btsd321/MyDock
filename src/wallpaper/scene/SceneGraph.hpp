@@ -31,9 +31,9 @@
 
 #include <QMatrix4x4>
 
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
-#include "wallpaper/scene/rhi/RenderTypes.hpp"
 
 namespace my_dock::wallpaper::scene
 {

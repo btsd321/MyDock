@@ -34,9 +34,9 @@
 
 #include "core/AppInfo.hpp"
 #include "ipc/ChildConnection.hpp"
-#include "wallpaper/RenderBackend.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
+#include "wallpaper/common/types/RenderBackend.hpp"
 #include "wallpaperhost/BackdropWindowProbe.hpp"
 #include "wallpaperhost/WallpaperHostSession.hpp"
 #include "win/common/PlatformPlugin.hpp"

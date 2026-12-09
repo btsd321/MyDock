@@ -25,10 +25,10 @@
 #include <optional>
 
 #include "FormatTestBytes.hpp"
-#include "wallpaper/RenderBackend.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/render/rhi/RenderDeviceFactory.hpp"
+#include "wallpaper/common/types/RenderBackend.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
-#include "wallpaper/scene/rhi/RenderDeviceFactory.hpp"
 
 using my_dock::wallpaper::RenderBackendKind;
 using my_dock::wallpaper::RenderBackendPreference;

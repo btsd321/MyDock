@@ -26,9 +26,9 @@
 #include "launcher/LaunchPadModel.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "ui/launchpad/LaunchPadWindowTestApi.hpp"
-#include "wallpaper/BackdropPlayer.hpp"
-#include "wallpaper/BackdropResolver.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/source/BackdropResolver.hpp"
+#include "wallpaper/common/types/BackdropPlayer.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 using my_dock::ui::LaunchPadWindowTestApi;
 
