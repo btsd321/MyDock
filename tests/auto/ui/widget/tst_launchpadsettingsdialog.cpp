@@ -8,13 +8,15 @@
  *          - 切到「指定图片」路径行可用，切回「跟随系统壁纸」把 `backgroundPath` 清空并禁用；
  *          - 「恢复默认」把所有字段回到默认值，且只发一次信号；
  *          - 右上角 ✕ 与底部「关闭」都让对话框 reject；
- *          - 数字框的上下按钮都点得动（样式表只给 padding 时上调按钮会失效）。
+ *          - 数字框的上下按钮都点得动（样式表只给 padding 时上调按钮会失效）；
+ *          - 按住标题或空白处拖动不会移动窗口：位置由启动台决定，只支持滑入滑出。
  *          文件选择框依赖用户输入，不在用例里触发。默认跳过，需要 `MYDOCK_GUI_TESTS=1`。
  */
 #include <QCheckBox>
 #include <QDir>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
@@ -149,6 +151,51 @@ QRect spinSubControlRect(QSpinBox* spin, QStyle::SubControl control)
     option.frame = spin->hasFrame();
     return spin->style()->subControlRect(QStyle::CC_SpinBox, &option, control, spin);
 }
+
+/**
+ * @brief 给控件投递一次非自发鼠标事件。
+ * @param widget 接收事件的目标控件。
+ * @param type 事件类型。
+ * @param localPos 控件内坐标。
+ * @param globalPos 屏幕坐标。
+ * @param button 本次事件对应的按键。
+ * @param buttons 事件发生时仍按住的按键集合。
+ * @note 用 `sendEvent` 而不是真实光标：无头平台下也能复现拖动路径。
+ */
+void sendMouse(QWidget* widget, QEvent::Type type, const QPoint& localPos, const QPoint& globalPos,
+               Qt::MouseButton button, Qt::MouseButtons buttons)
+{
+    const QPointF local(localPos);
+    QMouseEvent event(type, local, local, QPointF(globalPos), button, buttons, Qt::NoModifier);
+    QCoreApplication::sendEvent(widget, &event);
+}
+
+/**
+ * @brief 统计落到对话框自身的鼠标按下次数。
+ * @note 用来证明「按在标题上的事件确实冒泡到了对话框」——否则「窗口没动」只是因为
+ *       按压压根没到对话框，用例就成了空断言。
+ */
+class MousePressCounter final : public QObject
+{
+public:
+    qint32 presses{0};  ///< 收到的事件数
+
+protected:
+    /**
+     * @brief 计数后按默认路径继续派发（不吞事件）。
+     * @param watched 被观察对象。
+     * @param event 事件。
+     * @return 固定 false，事件继续按默认路径处理。
+     */
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseButtonPress)
+        {
+            ++presses;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
 }  // namespace
 
 /**
@@ -203,6 +250,11 @@ private slots:
      * @brief 数字框的上下按钮必须真的能点：点上调数值增加，点下调数值减少。
      */
     void spinButtons_stepValueOnClick();
+
+    /**
+     * @brief 按住标题 / 空白处拖动不会移动窗口：位置由启动台决定。
+     */
+    void mouseDrag_doesNotMoveWindow();
 };
 
 void LaunchPadSettingsDialogTest::initialControls_matchInput()
@@ -546,6 +598,41 @@ void LaunchPadSettingsDialogTest::spinButtons_stepValueOnClick()
     QTest::mouseClick(spin, Qt::LeftButton, Qt::NoModifier, downRect.center());
     QCOMPARE(spin->value(), afterUp - step);
     QCOMPARE(dialog.editedSettings().iconSize, afterUp - step);
+}
+
+void LaunchPadSettingsDialogTest::mouseDrag_doesNotMoveWindow()
+{
+    if (qEnvironmentVariableIsEmpty("MYDOCK_GUI_TESTS"))
+    {
+        QSKIP("GUI 用例需要 MYDOCK_GUI_TESTS=1");
+    }
+
+    my_dock::ui::LaunchPadSettingsDialog dialog(makeCustomSettings(), defaultSkin(), nullptr);
+    dialog.move(160, 120);
+    const QPoint start = dialog.pos();
+
+    // 真实拖动路径：按在标题 QLabel 上，它不接收鼠标事件 → 冒泡到面板 → 冒泡到对话框。
+    // 位置由启动台的滑入滑出接管，这条冒泡路径上的按压与移动都不该让窗口移位。
+    QLabel* title = findByName<QLabel>(&dialog, "title");
+    QVERIFY2(title != nullptr, "面板没有标题 QLabel");
+    MousePressCounter counter;
+    dialog.installEventFilter(&counter);
+    sendMouse(title, QEvent::MouseButtonPress, QPoint(10, 8), start + QPoint(10, 8), Qt::LeftButton,
+              Qt::LeftButton);
+    // 按压必须真的冒泡到对话框，否则下面的「位置不变」证明不了任何事
+    QCOMPARE(counter.presses, 1);
+    sendMouse(&dialog, QEvent::MouseMove, QPoint(10, 58), start + QPoint(10, 58), Qt::NoButton,
+              Qt::LeftButton);
+    QCOMPARE(dialog.pos(), start);
+
+    // 面板本体的空白处（底部弹簧区）同样不提供拖动
+    sendMouse(&dialog, QEvent::MouseMove, QPoint(60, 200), start + QPoint(60, 200), Qt::NoButton,
+              Qt::LeftButton);
+    QCOMPARE(dialog.pos(), start);
+    sendMouse(&dialog, QEvent::MouseButtonRelease, QPoint(60, 200), start + QPoint(60, 200),
+              Qt::LeftButton, Qt::NoButton);
+    QCOMPARE(dialog.pos(), start);
+    dialog.removeEventFilter(&counter);
 }
 
 QTEST_MAIN(LaunchPadSettingsDialogTest)

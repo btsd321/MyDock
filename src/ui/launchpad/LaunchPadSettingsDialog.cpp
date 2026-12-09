@@ -3,7 +3,8 @@
  * @brief  启动台设置面板实现（字段、交互约定见头文件说明）。
  *
  * @details 布局自上而下：标题行（标题 + ✕）、一句居中说明、三段行卡片（网格 / 图标 / 背景）、
- *          底部按钮行（恢复默认 / 关闭）。窗口无系统标题栏，靠标题行与空白区拖动。
+ *          底部按钮行（恢复默认 / 关闭）。窗口无系统标题栏，位置由启动台决定：贴它的左边缘
+ *          滑入滑出，不提供拖动。
  *
  * @note 所有控件只挂一个出口 `onControlEdited()`：先读全部控件，再刷新派生文字与可用性，
  *       最后发一次 `settingsEdited()`。这样「改背景来源」也会顺带刷新百分比读数。
@@ -16,7 +17,6 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMetaType>
-#include <QMouseEvent>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
@@ -27,7 +27,6 @@
 #include "render/Skin.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/common/PanelDialog.hpp"
-#include "ui/common/WindowDragMover.hpp"
 #include "ui/launchpad/BackgroundSettingsSection.hpp"
 #include "ui/launchpad/LaunchPadSettingsDialog.hpp"
 #include "ui/launchpad/LaunchPadSettingsWidgets.hpp"
@@ -441,30 +440,5 @@ void LaunchPadSettingsDialog::showEvent(QShowEvent* event)
     }
     m_placed = true;
     centerOverParent();
-}
-
-void LaunchPadSettingsDialog::mousePressEvent(QMouseEvent* event)
-{
-    // 无边框窗口没有系统标题栏可拖：按在面板空白处即拖动整窗，子控件自己消费的事件不受影响
-    if (m_dragMover.press(this, event))
-    {
-        return;
-    }
-    QDialog::mousePressEvent(event);
-}
-
-void LaunchPadSettingsDialog::mouseMoveEvent(QMouseEvent* event)
-{
-    if (m_dragMover.move(this, event))
-    {
-        return;
-    }
-    QDialog::mouseMoveEvent(event);
-}
-
-void LaunchPadSettingsDialog::mouseReleaseEvent(QMouseEvent* event)
-{
-    m_dragMover.release(event);
-    QDialog::mouseReleaseEvent(event);
 }
 }  // namespace my_dock::ui
