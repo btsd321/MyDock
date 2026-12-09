@@ -42,7 +42,8 @@ void MaterialDocumentTest::parseModel_readsFields()
     QString error;
     const auto model = parseModelDocument(
         R"({"material": "materials/1.json", "fullscreen": true, "passthrough": "true",
-            "width": 1920, "height": "1080", "autosize": true})",
+            "width": 1920, "height": "1080", "autosize": true,
+            "puppet": "models/1_puppet.mdl"})",
         &error);
     QVERIFY2(model.has_value(), qPrintable(error));
     QCOMPARE(model->material, QStringLiteral("materials/1.json"));
@@ -50,10 +51,13 @@ void MaterialDocumentTest::parseModel_readsFields()
     QVERIFY(model->passthrough);
     QCOMPARE(model->width, 1920);
     QCOMPARE(model->height, 1080);
+    QCOMPARE(model->puppet, QStringLiteral("models/1_puppet.mdl"));
 
-    const auto defaults = parseModelDocument(R"({"width": -5, "material": 3})", nullptr);
+    const auto defaults =
+        parseModelDocument(R"({"width": -5, "material": 3, "puppet": false})", nullptr);
     QVERIFY(defaults.has_value());
     QVERIFY(defaults->material.isEmpty());
+    QVERIFY(defaults->puppet.isEmpty());
     QVERIFY(!defaults->fullscreen);
     QCOMPARE(defaults->width, 0);
 

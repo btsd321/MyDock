@@ -10,6 +10,8 @@
  * - 可见性按 parent 级联：父对象不可见时子对象也不绘制；
  * - 混合模式取材质第一个 pass 的 `blending`；
  * - 场景坐标以像素为单位、y 轴朝上（原点在构图左下角），与 WE 编辑器一致。
+ * 模型 json 的 `puppet` 字段引用骨骼动画模型（models/*_puppet.mdl），解析成功后挂在
+ * `SceneLayer::puppet` 上供渲染器做蒙皮；缺失或解析失败按普通图片图层绘制并记日志。
  * 粒子、文字、光源、音频与未识别对象跳过并记日志；全屏 / 直通模型（后处理层）与引用
  * `_rt_` 渲染目标纹理的材质跳过；对象上启用的 effect 原样带到 `SceneLayer::effects`，
  * 由渲染器规划执行。
@@ -27,11 +29,13 @@
 #include <QStringList>
 #include <QtGlobal>
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include <QMatrix4x4>
 
 #include "wallpaper/common/render/rhi/RenderTypes.hpp"
+#include "wallpaper/format/MdlFile.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 
@@ -40,7 +44,7 @@ namespace my_dock::wallpaper::scene
 /// GIF 帧的最短显示时长（毫秒）：时长为 0 或更短的帧按此时长播放。
 inline constexpr qreal kMinAnimationFrameMs = 20.0;
 
-/// 按包内相对路径读资源（模型 / 材质 / 纹理）的回调；找不到返回 nullopt。
+/// 按包内相对路径读资源（模型 / 材质 / 纹理 / puppet 模型）的回调；找不到返回 nullopt。
 using AssetReader = std::function<std::optional<QByteArray>(const QString& path)>;
 
 /**
@@ -56,7 +60,9 @@ struct SceneLayer
     QColor color{Qt::white};  ///< 颜色乘子（rgb）
     qreal alpha{1.0};         ///< 透明度 0..1
     rhi::BlendMode blend{rhi::BlendMode::Translucent};  ///< 混合模式
-    bool hasEffects{false};                             ///< 对象上是否挂了启用的 effect
+    /// 骨骼动画模型（`models/*_puppet.mdl`）；为空时按普通图片图层绘制
+    std::shared_ptr<const format::MdlFile> puppet;
+    bool hasEffects{false};              ///< 对象上是否挂了启用的 effect
     QList<format::SceneEffect> effects;  ///< 对象上启用的 effect（按文档顺序），供渲染器规划执行
 };
 
@@ -98,8 +104,9 @@ QMatrix4x4 localTransform(const format::SceneObject& object);
 /**
  * @brief 组装场景图。
  * @param document 已解析的 scene.json。
- * @param reader 读模型 / 材质 json 的回调。
- * @return 场景图；单个对象的模型或材质缺失、解析失败只跳过该对象并记入 `skipped`。
+ * @param reader 读模型 / 材质 json 与 puppet 模型的回调。
+ * @return 场景图；单个对象的模型或材质缺失、解析失败只跳过该对象并记入 `skipped`；
+ *         模型声明的 puppet 缺失或解析失败时该图层仍保留（按静态贴图绘制），只记日志。
  */
 SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetReader& reader);
 
