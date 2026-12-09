@@ -226,6 +226,8 @@ struct MeshBuffers
     rhi::ScopedHandle<rhi::BufferHandle> vertices;  ///< 顶点缓冲（位置为像素坐标、y 向上）
     rhi::ScopedHandle<rhi::BufferHandle> indices;   ///< 16 位索引缓冲
     qint32 indexCount{0};                           ///< 索引个数
+    /// rest 世界矩阵的逆（与时间无关，打开时算一次；每帧蒙皮只做「当前姿势 × 逆」）
+    QList<QMatrix4x4> restInverse;
 };
 
 /**
@@ -783,6 +785,7 @@ struct SceneRenderer::Impl
             return nullptr;
         }
         buffers->indexCount = static_cast<qint32>(model.triangles.size() * 3);
+        buffers->restInverse = puppetRestInverseWorldMatrices(model);
         const MeshBuffers* result = buffers.get();
         meshes.insert(&model, std::move(buffers));
         return result;
@@ -1724,7 +1727,7 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
             {
                 const QList<QMatrix4x4> skins =
                     puppetSkinMatrices(*prepared.layer.puppet, prepared.layer.animationLayers,
-                                       static_cast<qreal>(timeMs));
+                                       static_cast<qreal>(timeMs), prepared.mesh->restInverse);
                 const qint32 boneCount = static_cast<qint32>(
                     qMin<qsizetype>(skins.size(), static_cast<qsizetype>(kMaxMeshBones)));
                 QByteArray bones(static_cast<qsizetype>(boneCount) * 64, '\0');

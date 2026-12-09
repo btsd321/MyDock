@@ -5,6 +5,7 @@
  * @details
  * 全部是纯 CPU 逻辑：用合成骨骼 / 动画验证换算口径，不创建渲染设备。
  */
+#include <QElapsedTimer>
 #include <QObject>
 #include <QTest>
 #include <cmath>
@@ -28,6 +29,8 @@ using my_dock::wallpaper::scene::puppetLayersAnimate;
 using my_dock::wallpaper::scene::PuppetPose;
 using my_dock::wallpaper::scene::puppetPoseFromMatrix;
 using my_dock::wallpaper::scene::puppetPoseMatrix;
+using my_dock::wallpaper::scene::puppetRestInverseWorldMatrices;
+using my_dock::wallpaper::scene::puppetRestWorldMatrices;
 using my_dock::wallpaper::scene::puppetSkinMatrices;
 using my_dock::wallpaper::scene::puppetWorldMatrices;
 
@@ -140,6 +143,9 @@ private slots:
 
     /// @brief rate 或 blend 为 0 的层不算「会动」。
     void layersAnimate_ignoresZeroRateOrBlend();
+
+    /// @brief CPU 侧的骨骼矩阵求值成本：64 骨模型每帧耗时应远小于一帧预算。
+    void skinMatrices_staysCheapFor64Bones();
 };
 
 void PuppetAnimatorTest::poseFromMatrix_readsLocalTransform()
@@ -204,7 +210,7 @@ void PuppetAnimatorTest::poseCombine_mixesAndAdds()
 void PuppetAnimatorTest::worldMatrices_cascadeParents()
 {
     const MdlFile model = twoBoneModel();
-    const QList<QMatrix4x4> rest = puppetWorldMatrices(model, {}, 0.0);
+    const QList<QMatrix4x4> rest = puppetRestWorldMatrices(model);
     QCOMPARE(rest.size(), qsizetype{2});
     QVERIFY(nearMatrix(rest.at(0), QMatrix4x4()));
     // 子骨骼 rest 相对父级平移 10，父级在原点
@@ -225,7 +231,8 @@ void PuppetAnimatorTest::worldMatrices_cascadeParents()
 void PuppetAnimatorTest::skinMatrices_followAnimation()
 {
     MdlFile model = twoBoneModel();
-    const QList<QMatrix4x4> restSkins = puppetSkinMatrices(model, {}, 0.0);
+    const QList<QMatrix4x4> restInverse = puppetRestInverseWorldMatrices(model);
+    const QList<QMatrix4x4> restSkins = puppetSkinMatrices(model, {}, 0.0, restInverse);
     QCOMPARE(restSkins.size(), qsizetype{2});
     QVERIFY(nearMatrix(restSkins.at(0), QMatrix4x4()));
     QVERIFY(nearMatrix(restSkins.at(1), QMatrix4x4()));
@@ -236,7 +243,7 @@ void PuppetAnimatorTest::skinMatrices_followAnimation()
                      QList<MdlKeyframe>{keyOf(30.0, 0.0), keyOf(30.0, 0.0), keyOf(30.0, 0.0)}}));
     SceneAnimationLayer layer;
     layer.animation = 3;
-    const QList<QMatrix4x4> skins = puppetSkinMatrices(model, {layer}, 0.0);
+    const QList<QMatrix4x4> skins = puppetSkinMatrices(model, {layer}, 0.0, restInverse);
     // 根骨骼平移 10：蒙皮矩阵把顶点整体右移 10
     QVERIFY(std::abs(static_cast<qreal>(skins.at(0)(0, 3)) - 10.0) <= kEpsilon);
     // 子骨骼轨道把局部位置从 10 变到 30（父级已经右移 10）：世界矩阵是 40，绑定时是 10，
@@ -328,6 +335,44 @@ void PuppetAnimatorTest::layersAnimate_ignoresZeroRateOrBlend()
     layer.rate = 1.0;
     layer.blend = 0.0;
     QVERIFY(!puppetLayersAnimate(model, {layer}));
+}
+
+void PuppetAnimatorTest::skinMatrices_staysCheapFor64Bones()
+{
+    // 64 根骨骼的链：每骨一条两键轨道，覆盖解析器允许的最大规模（着色器容量也是 64）
+    MdlFile model;
+    for (qint32 bone = 0; bone < 64; ++bone)
+    {
+        model.bones.append(boneOf(bone - 1, bone == 0 ? 0.0 : 1.0, 0.0));
+    }
+    QList<QList<MdlKeyframe>> tracks;
+    for (qint32 bone = 0; bone < 64; ++bone)
+    {
+        tracks.append({keyOf(static_cast<qreal>(bone % 3), 0.0, 0.01 * bone),
+                       keyOf(static_cast<qreal>(bone % 3) + 1.0, 0.0, 0.01 * bone + 0.1),
+                       keyOf(static_cast<qreal>(bone % 3), 0.0, 0.01 * bone)});
+    }
+    model.animations.append(animationOf(1, 30.0, 2, MdlAnimationMode::Loop, tracks));
+    SceneAnimationLayer layer;
+    layer.animation = 1;
+    const QList<QMatrix4x4> restInverse = puppetRestInverseWorldMatrices(model);
+
+    constexpr qint32 kIterations = 1000;
+    QElapsedTimer timer;
+    timer.start();
+    qint64 sink = 0;
+    for (qint32 iteration = 0; iteration < kIterations; ++iteration)
+    {
+        const QList<QMatrix4x4> skins =
+            puppetSkinMatrices(model, {layer}, static_cast<qreal>(iteration), restInverse);
+        sink += skins.size();
+    }
+    const qreal perCallMs = static_cast<qreal>(timer.nsecsElapsed()) / 1000.0 / kIterations;
+    qInfo().noquote()
+        << QStringLiteral("64 骨蒙皮矩阵求值：平均 %1 µs/次").arg(perCallMs, 0, 'f', 2);
+    QCOMPARE(sink, static_cast<qint64>(kIterations) * 64);
+    // 宽松上界：64 骨一次求值应在 1 ms 内（实测远小于它），超了说明算法退化了
+    QVERIFY2(perCallMs < 1000.0, qPrintable(QStringLiteral("每次求值 %1 µs").arg(perCallMs)));
 }
 
 QTEST_GUILESS_MAIN(PuppetAnimatorTest)

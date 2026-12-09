@@ -228,23 +228,45 @@ QList<QMatrix4x4> puppetWorldMatrices(const format::MdlFile& model,
     return worlds;
 }
 
+QList<QMatrix4x4> puppetRestWorldMatrices(const format::MdlFile& model)
+{
+    return puppetWorldMatrices(model, {}, 0.0);
+}
+
+QList<QMatrix4x4> puppetRestInverseWorldMatrices(const format::MdlFile& model)
+{
+    const QList<QMatrix4x4> rest = puppetRestWorldMatrices(model);
+    QList<QMatrix4x4> inverses;
+    inverses.reserve(rest.size());
+    for (const QMatrix4x4& matrix : rest)
+    {
+        bool invertible = false;
+        const QMatrix4x4 inverse = matrix.inverted(&invertible);
+        inverses.append(invertible ? inverse : QMatrix4x4());
+    }
+    return inverses;
+}
+
 QList<QMatrix4x4> puppetSkinMatrices(const format::MdlFile& model,
-                                     const QList<format::SceneAnimationLayer>& layers, qreal timeMs)
+                                     const QList<format::SceneAnimationLayer>& layers, qreal timeMs,
+                                     const QList<QMatrix4x4>& restInverse)
 {
     if (model.bones.isEmpty())
     {
         return {};
     }
     const QList<QMatrix4x4> posed = puppetWorldMatrices(model, layers, timeMs);
-    // rest 姿势就是「没有动画层」时的世界矩阵
-    const QList<QMatrix4x4> rest = puppetWorldMatrices(model, {}, timeMs);
+    // rest 世界矩阵的逆与场景时间无关：调用方按模型缓存后传进来，每帧只做「当前姿势 × 逆」
+    Q_ASSERT(restInverse.size() == posed.size());
+    if (restInverse.size() != posed.size())
+    {
+        return {};
+    }
     QList<QMatrix4x4> skins;
     skins.reserve(posed.size());
     for (qsizetype bone = 0; bone < posed.size(); ++bone)
     {
-        bool invertible = false;
-        const QMatrix4x4 inverse = rest.at(bone).inverted(&invertible);
-        skins.append(invertible ? posed.at(bone) * inverse : posed.at(bone));
+        skins.append(posed.at(bone) * restInverse.at(bone));
     }
     return skins;
 }
