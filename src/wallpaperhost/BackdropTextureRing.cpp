@@ -341,6 +341,15 @@ qint32 BackdropTextureRing::currentIndex() const
     return m_impl->index;
 }
 
+void BackdropTextureRing::publish(qint32 index)
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    {
+        return;
+    }
+    m_impl->index = index;
+}
+
 std::vector<void*> BackdropTextureRing::duplicateHandlesInto(void* targetProcess) const
 {
     std::vector<void*> duplicated;

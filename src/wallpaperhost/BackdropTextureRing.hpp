@@ -109,6 +109,14 @@ public:
      */
     qint32 advance();
 
+    /**
+     * @brief 发布一张由外部（Vulkan）直接写入的环纹理。
+     * @param index 已写好的环下标。
+     * @note 只推进可读下标，不碰 keyed mutex：Vulkan 侧不参与 keyed mutex，
+     *       消费端读取时的 `AcquireSync` 在初始状态就能拿到。
+     */
+    void publish(qint32 index);
+
     /// @brief 最近一次 `submit()` / `advance()` 后的可读下标；还没写过返回 -1。
     qint32 currentIndex() const;
 

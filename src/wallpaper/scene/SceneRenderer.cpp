@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <QMatrix4x4>
@@ -369,11 +370,13 @@ struct SceneRenderer::Impl
     QList<PreparedLayer> layers;                             ///< 绘制图层
     QHash<qint32, rhi::ShaderProgram> programs;              ///< 混合模式 → 着色器程序
     std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
-        pipelines;                           ///< 混合模式 → 管线（句柄只能移动）
-    rhi::ScopedHandle<TargetHandle> target;  ///< 输出目标
-    QSize targetSize;                        ///< 输出目标尺寸
-    QSize sceneSize;                         ///< 构图尺寸
-    bool animated{false};                    ///< 是否含 GIF 动画纹理
+        pipelines;                             ///< 混合模式 → 管线（句柄只能移动）
+    rhi::ScopedHandle<TargetHandle> target;    ///< 输出目标
+    QSize targetSize;                          ///< 输出目标尺寸
+    QList<rhi::TargetHandle> externalTargets;  ///< 外部共享纹理目标（直出路径）
+    QSize externalSize;                        ///< 外部目标的帧尺寸
+    QSize sceneSize;                           ///< 构图尺寸
+    bool animated{false};                      ///< 是否含 GIF 动画纹理
     bool effectsAnimated{false};  ///< 是否有可执行的 effect 引用 `g_Time` / `g_Frametime`
     qint64 lastFrameTimeMs{-1};   ///< 上一帧的场景时间，用于算 g_Frametime
     WeProgramCache programCache;  ///< effect 着色器改写缓存（按 combo 取值区分）
@@ -673,14 +676,18 @@ struct SceneRenderer::Impl
     }
 
     /**
-     * @brief 取（必要时创建）某混合模式的管线。
+     * @brief 取（必要时创建）某混合模式与目标格式的管线。
      * @param blend 混合模式。
+     * @param format 目标像素格式（内部目标 Rgba8、共享纹理目标 Bgra8）。
      * @param error 失败原因，可为 nullptr。
      * @return 管线句柄；创建失败返回无效句柄。
      */
-    PipelineHandle pipelineFor(rhi::BlendMode blend, QString* error)
+    PipelineHandle pipelineFor(rhi::BlendMode blend, rhi::PixelFormat format, QString* error)
     {
-        const qint32 key = static_cast<qint32>(blend);
+        // 管线键要同时区分混合模式与目标格式：同一混合模式的 Rgba8 / Bgra8 管线不能互用；
+        // 着色器程序只与混合模式有关，主 pass 用 programs[blend] 取，键不要跟着格式变
+        const qint32 programKey = static_cast<qint32>(blend);
+        const qint32 key = programKey * 8 + static_cast<qint32>(format);
         const auto found = pipelines.find(key);
         if (found != pipelines.end())
         {
@@ -692,12 +699,13 @@ struct SceneRenderer::Impl
         rhi::ShaderProgram program = layerProgram(premultiplied);
         rhi::PipelineDesc desc;
         desc.blend = blend;
+        desc.targetFormat = format;
         const PipelineHandle handle = device->createPipeline(desc, program, error);
         if (!handle.isValid())
         {
             return {};
         }
-        programs.insert(key, program);
+        programs.insert(programKey, program);
         pipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
         return handle;
     }
@@ -1213,7 +1221,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
                 << "跳过图层" << layer.objectId << layer.name << "：" << textureError;
             continue;
         }
-        if (!impl->pipelineFor(layer.blend, &textureError).isValid())
+        if (!impl->pipelineFor(layer.blend, rhi::PixelFormat::Rgba8, &textureError).isValid())
         {
             setError(error, QStringLiteral("图层管线创建失败：%1").arg(textureError));
             return false;
@@ -1255,6 +1263,69 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
         << "个对象，构图" << impl->sceneSize << "，后端" << impl->device->description();
     m_impl = std::move(impl);
     return true;
+}
+
+bool SceneRenderer::prepareExternalTargets(const QList<void*>& sharedHandles, QSize frameSize,
+                                           QString* error)
+{
+    if (!m_impl)
+    {
+        setError(error, QStringLiteral("场景未打开"));
+        return false;
+    }
+    if (sharedHandles.isEmpty() || frameSize.isEmpty())
+    {
+        setError(error, QStringLiteral("外部目标参数为空"));
+        return false;
+    }
+    Impl& impl = *m_impl;
+    // 重建前先释放上一批目标：句柄随环重建失效，旧目标不再有用
+    for (const rhi::TargetHandle target : std::as_const(impl.externalTargets))
+    {
+        impl.device->destroy(target);
+    }
+    impl.externalTargets.clear();
+    impl.externalSize = frameSize;
+    for (void* handle : sharedHandles)
+    {
+        QString importError;
+        const rhi::TargetHandle target = impl.device->createImportedTarget(
+            frameSize, rhi::PixelFormat::Bgra8, handle, &importError);
+        if (!target.isValid())
+        {
+            for (const rhi::TargetHandle created : std::as_const(impl.externalTargets))
+            {
+                impl.device->destroy(created);
+            }
+            impl.externalTargets.clear();
+            setError(error, QStringLiteral("共享纹理导入失败：%1").arg(importError));
+            return false;
+        }
+        impl.externalTargets.append(target);
+    }
+    return true;
+}
+
+bool SceneRenderer::hasExternalTargets() const
+{
+    return m_impl != nullptr && !m_impl->externalTargets.isEmpty();
+}
+
+bool SceneRenderer::renderToExternal(qint32 index, qint64 timeMs, QString* error)
+{
+    if (!m_impl)
+    {
+        setError(error, QStringLiteral("场景未打开"));
+        return false;
+    }
+    Impl& impl = *m_impl;
+    if (index < 0 || index >= static_cast<qint32>(impl.externalTargets.size()))
+    {
+        setError(error, QStringLiteral("外部目标下标越界：%1").arg(index));
+        return false;
+    }
+    return renderFrame(impl.externalTargets.at(index), impl.externalSize, rhi::PixelFormat::Bgra8,
+                       timeMs, nullptr, error);
 }
 
 void SceneRenderer::close()
@@ -1315,7 +1386,20 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
         }
         impl.targetSize = targetSize;
     }
+    QImage frame;
+    if (!renderFrame(impl.target.get(), targetSize, rhi::PixelFormat::Rgba8, timeMs, &frame, error))
+    {
+        return std::nullopt;
+    }
+    return frame;
+}
 
+bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
+                                rhi::PixelFormat outputFormat, qint64 timeMs, QImage* out,
+                                QString* error)
+{
+    Impl& impl = *m_impl;
+    rhi::RenderDevice& device = *impl.device;
     // clearEnabled 为 false 时不清屏（`beginPass` 收到空 optional 即跳过清屏）
     const std::optional<QColor> clear =
         impl.graph.clearEnabled ? std::optional<QColor>(impl.graph.clearColor) : std::nullopt;
@@ -1347,12 +1431,12 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
         }
         effectInputs.insert(layerIndex, input);
     }
-    if (!device.beginPass(impl.target.get(), clear))
+    if (!device.beginPass(output, clear))
     {
         setError(error, QStringLiteral("开始渲染 pass 失败"));
-        return std::nullopt;
+        return false;
     }
-    const QMatrix4x4 projection = coverProjection(QSizeF(impl.sceneSize), targetSize);
+    const QMatrix4x4 projection = coverProjection(QSizeF(impl.sceneSize), outputSize);
     for (qsizetype layerIndex = 0; layerIndex < impl.layers.size(); ++layerIndex)
     {
         const PreparedLayer& prepared = impl.layers.at(layerIndex);
@@ -1360,6 +1444,13 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
         const TextureAsset& asset = *prepared.asset;
         const qint32 key = static_cast<qint32>(layer.blend);
         const rhi::ShaderProgram& program = impl.programs[key];
+        // 主 pass 的管线随输出格式变化：共享纹理（Bgra8）与内部目标（Rgba8）各一套
+        const rhi::PipelineHandle pipeline = impl.pipelineFor(layer.blend, outputFormat, error);
+        if (!pipeline.isValid())
+        {
+            device.endPass();
+            return false;
+        }
 
         // 有 effect 的图层用预先算好的链输出贴图；其余直接贴基础纹理
         LayerDrawInput input;
@@ -1398,7 +1489,7 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
                                           static_cast<float>(uv.height())};
 
         rhi::DrawCall call;
-        call.pipeline = impl.pipelines.at(key).get();
+        call.pipeline = pipeline;
         call.textures[0] = input.texture;
         call.uniformData = QByteArray(program.uniformBlockBytes, '\0');
         // QMatrix4x4 按列主序存放，与 GLSL std140 的 mat4 默认布局一致
@@ -1410,11 +1501,17 @@ std::optional<QImage> SceneRenderer::render(const QSize& targetSize, qint64 time
     }
     device.endPass();
 
-    QImage frame;
-    if (!device.readback(impl.target.get(), &frame, error))
+    if (out == nullptr)
     {
-        return std::nullopt;
+        // 直出路径：提交并等待 GPU 写完，由消费端读取共享纹理
+        return device.flush(error);
     }
-    return frame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QImage image;
+    if (!device.readback(output, &image, error))
+    {
+        return false;
+    }
+    *out = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return true;
 }
 }  // namespace my_dock::wallpaper::scene

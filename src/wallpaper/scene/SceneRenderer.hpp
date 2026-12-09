@@ -19,12 +19,14 @@
 #pragma once
 
 #include <QImage>
+#include <QList>
 #include <QSize>
 #include <QString>
 #include <QtGlobal>
 #include <memory>
 #include <optional>
 
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/common/types/RenderBackend.hpp"
 #include "wallpaper/common/types/WallpaperTypes.hpp"
 
@@ -100,7 +102,43 @@ public:
      */
     std::optional<QImage> render(const QSize& targetSize, qint64 timeMs, QString* error);
 
+    /**
+     * @brief 为外部共享纹理准备输出目标（Vulkan 直接渲染进 D3D11 共享纹理，不回读）。
+     * @param sharedHandles 每张纹理的 NT 句柄（调用方持有，渲染器不关闭）。
+     * @param frameSize 帧像素尺寸。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；后端不支持外部目标、导入失败或尺寸非法时返回 false。
+     * @note 必须在 `open()` 之后调用；成功后 `renderToExternal()` 可用，`render()` 不受影响。
+     */
+    bool prepareExternalTargets(const QList<void*>& sharedHandles, QSize frameSize, QString* error);
+
+    /// @brief 是否已准备好外部输出目标。
+    bool hasExternalTargets() const;
+
+    /**
+     * @brief 渲染一帧到外部目标并等待 GPU 完成（不回读）。
+     * @param index 外部目标下标（与 `prepareExternalTargets()` 的句柄顺序一致）。
+     * @param timeMs 场景时间（毫秒）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；未准备外部目标、下标越界或渲染失败返回 false。
+     * @note 返回 true 表示这一帧已经写完，调用方可以通知消费端读取该张共享纹理。
+     */
+    bool renderToExternal(qint32 index, qint64 timeMs, QString* error);
+
 private:
+    /**
+     * @brief 渲染一帧到指定目标。
+     * @param output 输出目标（内部目标或外部导入目标）。
+     * @param outputSize 输出像素尺寸。
+     * @param outputFormat 输出目标的像素格式（决定主 pass 管线）。
+     * @param timeMs 场景时间（毫秒）。
+     * @param out 非空时回读成图像；为空时只提交并等待 GPU 完成（直出路径）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
+    bool renderFrame(rhi::TargetHandle output, QSize outputSize, rhi::PixelFormat outputFormat,
+                     qint64 timeMs, QImage* out, QString* error);
+
     struct Impl;
     std::unique_ptr<Impl> m_impl;  ///< 场景模型、渲染设备与资源
 };

@@ -157,17 +157,17 @@ private slots:
     void d3d11SharedTexture_importsIntoVulkan();
 
 private:
-    ComPtr<ID3D11Device> m_d3dDevice;           ///< D3D11 设备
-    ComPtr<ID3D11DeviceContext> m_d3dContext;   ///< D3D11 上下文
-    ComPtr<IDXGIAdapter1> m_adapter;            ///< 选中的适配器
-    VkInstance m_instance{VK_NULL_HANDLE};      ///< Vulkan 实例
+    ComPtr<ID3D11Device> m_d3dDevice;             ///< D3D11 设备
+    ComPtr<ID3D11DeviceContext> m_d3dContext;     ///< D3D11 上下文
+    ComPtr<IDXGIAdapter1> m_adapter;              ///< 选中的适配器
+    VkInstance m_instance{VK_NULL_HANDLE};        ///< Vulkan 实例
     VkPhysicalDevice m_physical{VK_NULL_HANDLE};  ///< 匹配同一个 GPU 的物理设备
-    VkDevice m_device{VK_NULL_HANDLE};          ///< Vulkan 逻辑设备
-    quint64 m_adapterLuid{0};                   ///< 适配器 LUID
-    quint32 m_queueFamilyIndex{0};              ///< 选中的队列族
-    bool m_hasExternalMemoryWin32{false};       ///< 设备是否支持外部内存（Win32）
-    bool m_hasKeyedMutex{false};                ///< 设备是否支持 keyed mutex 扩展
-    bool m_canImportD3D11{false};               ///< D3D11_TEXTURE_BIT 是否可导入
+    VkDevice m_device{VK_NULL_HANDLE};            ///< Vulkan 逻辑设备
+    quint64 m_adapterLuid{0};                     ///< 适配器 LUID
+    quint32 m_queueFamilyIndex{0};                ///< 选中的队列族
+    bool m_hasExternalMemoryWin32{false};         ///< 设备是否支持外部内存（Win32）
+    bool m_hasKeyedMutex{false};                  ///< 设备是否支持 keyed mutex 扩展
+    bool m_canImportD3D11{false};                 ///< D3D11_TEXTURE_BIT 是否可导入
 };
 
 void GpuInteropTest::initTestCase()
@@ -184,12 +184,13 @@ void GpuInteropTest::initTestCase()
 
     // 先建 D3D11 设备：后面要用它的适配器 LUID 选同一个 GPU 的物理设备
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-    const HRESULT createResult =
-        D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                          D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
-                          D3D11_SDK_VERSION, &m_d3dDevice, nullptr, &m_d3dContext);
-    QVERIFY2(SUCCEEDED(createResult), qPrintable(QStringLiteral("D3D11CreateDevice 失败：%1")
-                                                     .arg(static_cast<quint32>(createResult))));
+    const HRESULT createResult = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels,
+        ARRAYSIZE(levels), D3D11_SDK_VERSION, &m_d3dDevice, nullptr, &m_d3dContext);
+    QVERIFY2(
+        SUCCEEDED(createResult),
+        qPrintable(
+            QStringLiteral("D3D11CreateDevice 失败：%1").arg(static_cast<quint32>(createResult))));
     ComPtr<IDXGIDevice> dxgiDevice;
     QVERIFY2(SUCCEEDED(m_d3dDevice.As(&dxgiDevice)), "ID3D11Device 不能转 IDXGIDevice");
     ComPtr<IDXGIAdapter> adapter;
@@ -212,8 +213,9 @@ void GpuInteropTest::initTestCase()
     instanceInfo.enabledExtensionCount = 1;
     instanceInfo.ppEnabledExtensionNames = instanceExtensions;
     const VkResult instanceResult = vkCreateInstance(&instanceInfo, nullptr, &m_instance);
-    QVERIFY2(instanceResult == VK_SUCCESS,
-             qPrintable(QStringLiteral("vkCreateInstance 失败：%1").arg(vkResultText(instanceResult))));
+    QVERIFY2(
+        instanceResult == VK_SUCCESS,
+        qPrintable(QStringLiteral("vkCreateInstance 失败：%1").arg(vkResultText(instanceResult))));
     volkLoadInstance(m_instance);
 
     // 选与 D3D11 同一个 GPU 的物理设备（LUID 匹配），否则跨设备导入必然失败
@@ -248,7 +250,8 @@ void GpuInteropTest::initTestCase()
         QSKIP("Vulkan 物理设备里没有与 D3D11 适配器 LUID 匹配的项");
     }
 
-    m_hasExternalMemoryWin32 = hasDeviceExtension(m_physical, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+    m_hasExternalMemoryWin32 =
+        hasDeviceExtension(m_physical, VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
     m_hasKeyedMutex = hasDeviceExtension(m_physical, VK_KHR_WIN32_KEYED_MUTEX_EXTENSION_NAME);
     qInfo() << "设备扩展：external_memory_win32 =" << m_hasExternalMemoryWin32
             << "win32_keyed_mutex =" << m_hasKeyedMutex;
@@ -269,19 +272,20 @@ void GpuInteropTest::initTestCase()
     VkImageFormatProperties2 imageFormatProperties{};
     imageFormatProperties.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
     imageFormatProperties.pNext = &externalProperties;
-    const VkResult formatResult = vkGetPhysicalDeviceImageFormatProperties2(
-        m_physical, &formatInfo, &imageFormatProperties);
+    const VkResult formatResult =
+        vkGetPhysicalDeviceImageFormatProperties2(m_physical, &formatInfo, &imageFormatProperties);
     if (formatResult == VK_SUCCESS)
     {
-        m_canImportD3D11 =
-            (externalProperties.externalMemoryProperties.compatibleHandleTypes &
-             VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT) != 0U &&
-            (externalProperties.externalMemoryProperties.externalMemoryFeatures &
-             VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0U;
+        m_canImportD3D11 = (externalProperties.externalMemoryProperties.compatibleHandleTypes &
+                            VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT) != 0U &&
+                           (externalProperties.externalMemoryProperties.externalMemoryFeatures &
+                            VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0U;
         qInfo() << "D3D11_TEXTURE_BIT 导入：compatibleHandleTypes ="
-                << QString::number(externalProperties.externalMemoryProperties.compatibleHandleTypes, 16)
+                << QString::number(
+                       externalProperties.externalMemoryProperties.compatibleHandleTypes, 16)
                 << "features ="
-                << QString::number(externalProperties.externalMemoryProperties.externalMemoryFeatures, 16)
+                << QString::number(
+                       externalProperties.externalMemoryProperties.externalMemoryFeatures, 16)
                 << "可导入 =" << m_canImportD3D11;
     }
     else
@@ -421,8 +425,9 @@ void GpuInteropTest::d3d11SharedTexture_importsIntoVulkan()
     }
     VkDeviceMemory memory = VK_NULL_HANDLE;
     const VkResult allocResult = vkAllocateMemory(m_device, &allocateInfo, nullptr, &memory);
-    QVERIFY2(allocResult == VK_SUCCESS,
-             qPrintable(QStringLiteral("vkAllocateMemory 导入失败：%1").arg(vkResultText(allocResult))));
+    QVERIFY2(
+        allocResult == VK_SUCCESS,
+        qPrintable(QStringLiteral("vkAllocateMemory 导入失败：%1").arg(vkResultText(allocResult))));
     QVERIFY(vkBindImageMemory(m_device, image, memory, 0) == VK_SUCCESS);
     qInfo() << "导入与分配耗时" << timer.elapsed() << "ms，内存大小" << requirements.size;
 
@@ -484,8 +489,8 @@ void GpuInteropTest::d3d11SharedTexture_importsIntoVulkan()
 
     // 4) D3D11 侧用 keyed mutex 取得所有权后拷进 staging 读回
     const HRESULT acquire = d3dMutex->AcquireSync(0, 2000);
-    QVERIFY2(SUCCEEDED(acquire), qPrintable(QStringLiteral("AcquireSync 失败：%1")
-                                                .arg(static_cast<quint32>(acquire))));
+    QVERIFY2(SUCCEEDED(acquire),
+             qPrintable(QStringLiteral("AcquireSync 失败：%1").arg(static_cast<quint32>(acquire))));
     D3D11_TEXTURE2D_DESC stagingDesc = desc;
     stagingDesc.Usage = D3D11_USAGE_STAGING;
     stagingDesc.BindFlags = 0;
