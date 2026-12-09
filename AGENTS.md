@@ -107,8 +107,11 @@ assets/    图标与内置皮肤（skins/<id>/skin.json + 背景 PNG，PNG 由 s
   `package.ps1` 会自动签三个 exe 与 MSI（package 先签 exe 再压 ZIP，MSI 单独签）；
   `-NoSign` 可跳过。`scripts/sign.ps1` 可单独签；私钥/PFX 密码不入库，`.env` 只放指纹。
 - CI：`.github/workflows/release.yml` **只在推送 `v*` 标签时**触发（没有 `workflow_dispatch`，重跑用该次运行的 “Re-run jobs”）：
-  校验标签与 `project(VERSION)` 一致 → 构建并创建 / 更新 GitHub Release；首次构建 Qt 较慢，
-  缓存仓库根 `vcpkg_installed` 后是分钟级。
+  校验标签与 `project(VERSION)` 一致 → 构建并创建 / 更新 GitHub Release；缓存命中后是分钟级。
+  依赖由 `.github/workflows/deps-cache.yml` 在 main 上预热——Actions 缓存按 ref 隔离，标签 run
+  命中不到别的标签的缓存。CI 的构建步骤带 `-CleanVcpkgAfterBuild`：vcpkg 每建完一个端口就清
+  buildtrees/packages，否则冷构建的 20+ GB 中间产物会把 runner 的系统盘写满（本机不带这个开关）。
+  只预热依赖、不编译：`build.ps1 -Preset release -ConfigureOnly`。
 
 ## 测试
 

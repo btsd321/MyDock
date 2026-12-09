@@ -244,11 +244,38 @@ MSI 的产品图标复用同一份 ICO。构建需要 PowerShell 7（`pwsh`）�
 
 ## 6 CI
 
+两个工作流分工：`deps-cache.yml` 预热依赖，`release.yml` 只在推 `v*` 标签时发布。
+
 `.github/workflows/release.yml` **只在推送 `v*` 标签时**触发（没有 `workflow_dispatch`：
 需要重跑某次发布时用该次运行的 "Re-run jobs"），流程为：
 检出 → 写 `\.env`（vswhere 找 VS、`VCPKG_INSTALLATION_ROOT` 作为 `VCPKG_ROOT`）→
-缓存仓库根 `vcpkg_installed` 加速后续 Qt 构建 → 校验标签与 `project(VERSION)` 一致 →
-`build.ps1 -Preset release` → `pack-runtime.ps1` → 装 WiX →
+校验标签与 `project(VERSION)` 一致 → 缓存仓库根 `vcpkg_installed` → 记录 C:/D: 可用空间
+与缓存体积 → `build.ps1 -Preset release -CleanVcpkgAfterBuild` → `pack-runtime.ps1` → 装 WiX →
 `package.ps1 -SkipBuild -SkipRuntime` → 上传 `dist/*` 并创建 / 更新 GitHub Release。
-首次在 CI 上构建 Qt 需要较长时间；缓存命中后是分钟级。发布前先在本机跑一遍
-`scripts/package.ps1` 并验证 ZIP 可运行、MSI 可安装/卸载，CI 只负责复现同一流程。
+
+`.github/workflows/deps-cache.yml` 在 **push 到 main**（改到 `vcpkg.json` /
+`vcpkg-configuration.json` / `CMakePresets.json` / `overlay_ports/**` 时）、**每周一**以及手动
+`workflow_dispatch` 时，只跑 `build.ps1 -Preset release -ConfigureOnly -CleanVcpkgAfterBuild`：
+configure 就是 vcpkg 安装 manifest 依赖的那一步，预热完把 `vcpkg_installed` 存进缓存，不编译
+项目、不发布。每周那次是防 GitHub 的 7 天未访问淘汰——缓存条目被清掉时它会退化成一次冷构建。
+
+缓存键里带一个手工递增的 `v1` 版本段：`actions/cache` 对同一个键从不覆盖旧条目，所以凡是会
+改变预热结果、又没被 `hashFiles` 覆盖的输入（`.env` 里的 triplet、`build.ps1` 传给 vcpkg 的
+参数）都要把 `v1` 加一，两个工作流必须同步改。
+
+两条缓存约束决定了这个分工，改动前先看清楚：
+
+- **缓存按 ref 隔离**：一次 run 只能恢复「自己所在分支/标签」或「默认分支」的缓存，
+  **不同标签之间互相不可见**（GitHub 文档 "Caching dependencies to speed up workflows"
+  → Restrictions for accessing a cache）。标签 run 命中不了别的标签存的树，所以必须由 main
+  上的 `deps-cache.yml` 预热；两个工作流的 `key` 必须逐字一致，否则标签 run 拿不到。
+- **冷构建会撑满 runner 的系统盘**：vcpkg 的中间产物在 `VCPKG_INSTALLATION_ROOT`
+  （runner 上是 `C:\vcpkg`），本机同版本实测 `buildtrees/` 22.2 GB（其中 qtbase 12.0 GB）、
+  `downloads/` 4.4 GB、`packages/` 5.8 GB。一次冷构建曾在 1h31m 时因 C: 写满失败
+  （runner 连自己的诊断日志都写不下去）。`-CleanVcpkgAfterBuild` 让 vcpkg 每建完一个端口
+  就清它的 buildtrees 与 packages（对应官方 `--clean-buildtrees-after-build` /
+  `--clean-packages-after-build`），峰值降到最大单端口；本机不带这个开关，增量重建照旧。
+
+首次在 CI 上构建 Qt 需要较长时间（缓存未命中时约 1.5–2.5 小时）；缓存命中后是分钟级。
+发布前先在本机跑一遍 `scripts/package.ps1` 并验证 ZIP 可运行、MSI 可安装/卸载，
+CI 只负责复现同一流程。

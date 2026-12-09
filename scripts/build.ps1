@@ -29,6 +29,17 @@
     Skip automatic code signing after a successful release build.
     Release builds sign the three executables when .env sets MYDOCK_SIGN_THUMBPRINT.
 
+.PARAMETER ConfigureOnly
+    Stop after cmake configure. The configure step is what makes vcpkg install the
+    manifest dependencies, so this is the way to warm (or verify) the dependency tree
+    without compiling the project.
+
+.PARAMETER CleanVcpkgAfterBuild
+    Let vcpkg delete the buildtrees and packages of each port right after it is built.
+    CI uses this: a cold Qt build leaves ~22 GB of buildtrees plus ~6 GB of packages on
+    the runner's system disk, which is what overflows it. Locally the default (keep
+    them) stays, so incremental vcpkg rebuilds keep working.
+
 .EXAMPLE
     .\scripts\build.ps1
     .\scripts\build.ps1 -Preset release -Test
@@ -42,7 +53,9 @@ param(
     [switch]$Run,
     [switch]$Clean,
     [switch]$StopRunning,
-    [switch]$NoSign
+    [switch]$NoSign,
+    [switch]$ConfigureOnly,
+    [switch]$CleanVcpkgAfterBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,25 +67,29 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $repoRoot "build/$Preset"
 
 # 正在运行的 my_dock 会锁住 build/<preset>/my_dock.exe：链接阶段报 LNK1168。
-# 这里先给出明确提示，避免只看到一条「无法打开 exe 进行写入」的链接错误
-$running = @(Get-Process -Name my_dock, my_dock_widgets -ErrorAction SilentlyContinue)
-if ($running.Count -gt 0)
+# 这里先给出明确提示，避免只看到一条「无法打开 exe 进行写入」的链接错误。
+# -ConfigureOnly 不链接产物，运行中的实例不影响它，因此不需要先退出。
+if (-not $ConfigureOnly)
 {
-    $names = ($running | ForEach-Object { "$($_.ProcessName)(pid $($_.Id))" }) -join '、'
-    if (-not $StopRunning)
+    $running = @(Get-Process -Name my_dock, my_dock_widgets -ErrorAction SilentlyContinue)
+    if ($running.Count -gt 0)
     {
-        throw "my_dock 正在运行（$names），构建会在链接阶段失败（LNK1168）。请先退出它，或用 -StopRunning 让脚本结束它。"
-    }
-    Write-Host "[build] stopping $names"
-    $running | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
-    # 进程句柄释放有延迟：轮询到进程真的消失再进链接，避免偶发 LNK1168
-    for ($attempt = 0; $attempt -lt 30; ++$attempt)
-    {
-        if (-not (Get-Process -Name my_dock, my_dock_widgets -ErrorAction SilentlyContinue))
+        $names = ($running | ForEach-Object { "$($_.ProcessName)(pid $($_.Id))" }) -join '、'
+        if (-not $StopRunning)
         {
-            break
+            throw "my_dock 正在运行（$names），构建会在链接阶段失败（LNK1168）。请先退出它，或用 -StopRunning 让脚本结束它。"
         }
-        Start-Sleep -Milliseconds 100
+        Write-Host "[build] stopping $names"
+        $running | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+        # 进程句柄释放有延迟：轮询到进程真的消失再进链接，避免偶发 LNK1168
+        for ($attempt = 0; $attempt -lt 30; ++$attempt)
+        {
+            if (-not (Get-Process -Name my_dock, my_dock_widgets -ErrorAction SilentlyContinue))
+            {
+                break
+            }
+            Start-Sleep -Milliseconds 100
+        }
     }
 }
 
@@ -89,8 +106,24 @@ if (-not (Get-Command $cmake -ErrorAction SilentlyContinue))
 }
 
 Write-Host "[build] configure preset: $Preset"
-& $cmake --preset $Preset
+# vcpkg 的中间产物本机留着（增量重建要用），CI 上必须建完就清，否则冷构建的
+# 22 GB buildtrees + 5.8 GB packages 会把 runner 的系统盘写满。
+# 显式传空值而不只是「不传」：避免沿用上一次配置里残留的旧选项。
+$vcpkgInstallOptions = if ($CleanVcpkgAfterBuild) {
+    '--clean-buildtrees-after-build;--clean-packages-after-build'
+} else {
+    ''
+}
+Write-Host "[build] vcpkg install options: '$vcpkgInstallOptions'"
+& $cmake --preset $Preset "-DVCPKG_INSTALL_OPTIONS=$vcpkgInstallOptions"
 if ($LASTEXITCODE -ne 0) { throw "configure failed with exit code $LASTEXITCODE" }
+
+if ($ConfigureOnly)
+{
+    # 只跑到 configure：vcpkg 的 manifest 依赖在这一步装好，CI 的依赖预热任务只需要这些
+    Write-Host '[build] configure only: dependencies installed, skipping build'
+    return
+}
 
 Write-Host "[build] build preset: $Preset"
 # 中文版 VS 的 /showIncludes 依赖行无法被 CMake 按本地化前缀过滤，会在日志里刷屏；
