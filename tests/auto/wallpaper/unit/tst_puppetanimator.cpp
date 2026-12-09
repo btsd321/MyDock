@@ -5,11 +5,12 @@
  * @details
  * 全部是纯 CPU 逻辑：用合成骨骼 / 动画验证换算口径，不创建渲染设备。
  */
-#include <QMatrix4x4>
 #include <QObject>
 #include <QTest>
 #include <cmath>
 #include <optional>
+
+#include <QMatrix4x4>
 
 #include "wallpaper/format/MdlFile.hpp"
 #include "wallpaper/scene/PuppetAnimator.hpp"
@@ -24,11 +25,11 @@ using my_dock::wallpaper::scene::addPuppetPose;
 using my_dock::wallpaper::scene::blendPuppetPose;
 using my_dock::wallpaper::scene::puppetAnimationPoses;
 using my_dock::wallpaper::scene::puppetLayersAnimate;
+using my_dock::wallpaper::scene::PuppetPose;
 using my_dock::wallpaper::scene::puppetPoseFromMatrix;
 using my_dock::wallpaper::scene::puppetPoseMatrix;
 using my_dock::wallpaper::scene::puppetSkinMatrices;
 using my_dock::wallpaper::scene::puppetWorldMatrices;
-using my_dock::wallpaper::scene::PuppetPose;
 
 namespace
 {
@@ -130,6 +131,15 @@ private slots:
 
     /// @brief 只有引用了存在动画的可见层才算会动。
     void layersAnimate_requiresKnownAnimation();
+
+    /// @brief 多层叠加：非 additive 层按 blend 覆盖下层，additive 层把变化叠加上去。
+    void layers_overrideAndAdd();
+
+    /// @brief rate 按倍率缩放时间：0.5 倍速在同样时刻只走到一半。
+    void animationPoses_rateScalesTime();
+
+    /// @brief rate 或 blend 为 0 的层不算「会动」。
+    void layersAnimate_ignoresZeroRateOrBlend();
 };
 
 void PuppetAnimatorTest::poseFromMatrix_readsLocalTransform()
@@ -168,8 +178,9 @@ void PuppetAnimatorTest::animationPoses_selectsFrame()
     const QList<PuppetPose> poses =
         puppetAnimationPoses(animation, static_cast<qreal>(timeMs), 1.0);
     QCOMPARE(poses.size(), qsizetype{1});
-    QVERIFY2(std::abs(poses.at(0).position.x() - expectedX) <= kEpsilon,
-             qPrintable(QStringLiteral("x=%1，期望 %2").arg(poses.at(0).position.x()).arg(expectedX)));
+    QVERIFY2(
+        std::abs(poses.at(0).position.x() - expectedX) <= kEpsilon,
+        qPrintable(QStringLiteral("x=%1，期望 %2").arg(poses.at(0).position.x()).arg(expectedX)));
 }
 
 void PuppetAnimatorTest::poseCombine_mixesAndAdds()
@@ -201,11 +212,10 @@ void PuppetAnimatorTest::worldMatrices_cascadeParents()
 
     // 根骨骼动画把整体平移到 x=100：子骨骼跟着走
     MdlFile animated = model;
-    animated.animations.append(animationOf(1, 10.0, 2, MdlAnimationMode::Loop,
-                                           {QList<MdlKeyframe>{keyOf(100.0, 0.0), keyOf(100.0, 0.0),
-                                                               keyOf(100.0, 0.0)},
-                                            QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0),
-                                                               keyOf(10.0, 0.0)}}));
+    animated.animations.append(
+        animationOf(1, 10.0, 2, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(100.0, 0.0), keyOf(100.0, 0.0), keyOf(100.0, 0.0)},
+                     QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0), keyOf(10.0, 0.0)}}));
     SceneAnimationLayer layer;
     layer.animation = 1;
     const QList<QMatrix4x4> worlds = puppetWorldMatrices(animated, {layer}, 0.0);
@@ -220,11 +230,10 @@ void PuppetAnimatorTest::skinMatrices_followAnimation()
     QVERIFY(nearMatrix(restSkins.at(0), QMatrix4x4()));
     QVERIFY(nearMatrix(restSkins.at(1), QMatrix4x4()));
 
-    model.animations.append(animationOf(3, 10.0, 2, MdlAnimationMode::Loop,
-                                        {QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0),
-                                                            keyOf(10.0, 0.0)},
-                                         QList<MdlKeyframe>{keyOf(30.0, 0.0), keyOf(30.0, 0.0),
-                                                            keyOf(30.0, 0.0)}}));
+    model.animations.append(
+        animationOf(3, 10.0, 2, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0), keyOf(10.0, 0.0)},
+                     QList<MdlKeyframe>{keyOf(30.0, 0.0), keyOf(30.0, 0.0), keyOf(30.0, 0.0)}}));
     SceneAnimationLayer layer;
     layer.animation = 3;
     const QList<QMatrix4x4> skins = puppetSkinMatrices(model, {layer}, 0.0);
@@ -238,9 +247,9 @@ void PuppetAnimatorTest::skinMatrices_followAnimation()
 void PuppetAnimatorTest::layersAnimate_requiresKnownAnimation()
 {
     MdlFile model = twoBoneModel();
-    model.animations.append(animationOf(5, 10.0, 2, MdlAnimationMode::Loop,
-                                        {QList<MdlKeyframe>{keyOf(0.0, 0.0)},
-                                         QList<MdlKeyframe>{keyOf(0.0, 0.0)}}));
+    model.animations.append(
+        animationOf(5, 10.0, 2, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(0.0, 0.0)}, QList<MdlKeyframe>{keyOf(0.0, 0.0)}}));
     SceneAnimationLayer layer;
     layer.animation = 5;
     QVERIFY(puppetLayersAnimate(model, {layer}));
@@ -250,6 +259,75 @@ void PuppetAnimatorTest::layersAnimate_requiresKnownAnimation()
     layer.animation = 99;
     QVERIFY(!puppetLayersAnimate(model, {layer}));
     QVERIFY(!puppetLayersAnimate(model, {}));
+}
+
+void PuppetAnimatorTest::layers_overrideAndAdd()
+{
+    // 单骨模型：rest 在 x=0；动画 A 把局部位置移到 10，动画 B 移到 10 且相对 rest 的变化是 10
+    MdlFile model = twoBoneModel();
+    model.animations.append(
+        animationOf(1, 10.0, 2, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0), keyOf(10.0, 0.0)},
+                     QList<MdlKeyframe>{keyOf(0.0, 0.0), keyOf(0.0, 0.0), keyOf(0.0, 0.0)}}));
+    model.animations.append(
+        animationOf(2, 10.0, 2, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0), keyOf(10.0, 0.0)},
+                     QList<MdlKeyframe>{keyOf(10.0, 0.0), keyOf(10.0, 0.0), keyOf(10.0, 0.0)}}));
+
+    // 只有 A（blend 1）：根骨骼局部位置 10
+    SceneAnimationLayer layerA;
+    layerA.animation = 1;
+    QList<QMatrix4x4> worlds = puppetWorldMatrices(model, {layerA}, 0.0);
+    QVERIFY(std::abs(static_cast<qreal>(worlds.at(0)(0, 3)) - 10.0) <= kEpsilon);
+
+    // B 以 blend 0.5 覆盖 A：姿势从 10 插值到关键帧 10，仍是 10（两段动画的目标一致）
+    SceneAnimationLayer layerB;
+    layerB.animation = 2;
+    layerB.blend = 0.5;
+    worlds = puppetWorldMatrices(model, {layerA, layerB}, 0.0);
+    QVERIFY(std::abs(static_cast<qreal>(worlds.at(0)(0, 3)) - 10.0) <= kEpsilon);
+
+    // 把 A 的位移改小到 4：A=4，B 以 blend 0.5 覆盖到 10 → 7
+    model.animations[0].tracks[0] = {keyOf(4.0, 0.0), keyOf(4.0, 0.0), keyOf(4.0, 0.0)};
+    worlds = puppetWorldMatrices(model, {layerA, layerB}, 0.0);
+    QVERIFY(std::abs(static_cast<qreal>(worlds.at(0)(0, 3)) - 7.0) <= kEpsilon);
+
+    // B 改为 additive、blend 0.5：在 A=4 之上叠加「相对 rest 的变化 10」的一半 → 9
+    layerB.additive = true;
+    worlds = puppetWorldMatrices(model, {layerA, layerB}, 0.0);
+    QVERIFY(std::abs(static_cast<qreal>(worlds.at(0)(0, 3)) - 9.0) <= kEpsilon);
+}
+
+void PuppetAnimatorTest::animationPoses_rateScalesTime()
+{
+    const MdlAnimation animation =
+        animationOf(1, 10.0, 4, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(0.0, 0.0), keyOf(10.0, 0.0), keyOf(20.0, 0.0),
+                                        keyOf(30.0, 0.0), keyOf(40.0, 0.0)}});
+    // 100ms 走 1 帧：1 倍速到 x=10，0.5 倍速到 x=5
+    QVERIFY(std::abs(puppetAnimationPoses(animation, 100.0, 1.0).at(0).position.x() - 10.0) <=
+            kEpsilon);
+    QVERIFY(std::abs(puppetAnimationPoses(animation, 100.0, 0.5).at(0).position.x() - 5.0) <=
+            kEpsilon);
+    // rate 0 停在首帧
+    QVERIFY(std::abs(puppetAnimationPoses(animation, 500.0, 0.0).at(0).position.x() - 0.0) <=
+            kEpsilon);
+}
+
+void PuppetAnimatorTest::layersAnimate_ignoresZeroRateOrBlend()
+{
+    MdlFile model = twoBoneModel();
+    model.animations.append(
+        animationOf(5, 10.0, 2, MdlAnimationMode::Loop,
+                    {QList<MdlKeyframe>{keyOf(0.0, 0.0)}, QList<MdlKeyframe>{keyOf(0.0, 0.0)}}));
+    SceneAnimationLayer layer;
+    layer.animation = 5;
+    QVERIFY(puppetLayersAnimate(model, {layer}));
+    layer.rate = 0.0;
+    QVERIFY(!puppetLayersAnimate(model, {layer}));
+    layer.rate = 1.0;
+    layer.blend = 0.0;
+    QVERIFY(!puppetLayersAnimate(model, {layer}));
 }
 
 QTEST_GUILESS_MAIN(PuppetAnimatorTest)

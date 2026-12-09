@@ -2,9 +2,9 @@
  * @file   PuppetAnimator.cpp
  * @brief  puppet 骨骼动画求值实现（口径见头文件）。
  */
-#include "wallpaper/scene/PuppetAnimator.hpp"
-
 #include <cmath>
+
+#include "wallpaper/scene/PuppetAnimator.hpp"
 
 namespace my_dock::wallpaper::scene
 {
@@ -102,12 +102,11 @@ PuppetPose blendPuppetPose(const PuppetPose& from, const PuppetPose& to, qreal a
         return a + (b - a) * along;
     };
     PuppetPose pose;
-    pose.position = QPointF(lerp(from.position.x(), to.position.x()),
-                            lerp(from.position.y(), to.position.y()));
+    pose.position =
+        QPointF(lerp(from.position.x(), to.position.x()), lerp(from.position.y(), to.position.y()));
     // 角度按最短弧插值：rest 与关键帧可能差整圈，直接线性插值会让骨骼整圈旋转
     pose.angle = from.angle + shortestAngle(to.angle - from.angle) * along;
-    pose.scale = QPointF(lerp(from.scale.x(), to.scale.x()),
-                         lerp(from.scale.y(), to.scale.y()));
+    pose.scale = QPointF(lerp(from.scale.x(), to.scale.x()), lerp(from.scale.y(), to.scale.y()));
     return pose;
 }
 
@@ -230,8 +229,7 @@ QList<QMatrix4x4> puppetWorldMatrices(const format::MdlFile& model,
 }
 
 QList<QMatrix4x4> puppetSkinMatrices(const format::MdlFile& model,
-                                     const QList<format::SceneAnimationLayer>& layers,
-                                     qreal timeMs)
+                                     const QList<format::SceneAnimationLayer>& layers, qreal timeMs)
 {
     if (model.bones.isEmpty())
     {

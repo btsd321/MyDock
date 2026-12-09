@@ -555,6 +555,9 @@ private slots:
     /// @brief 共享纹理直出：Vulkan 渲染进 D3D11 NT 共享纹理，D3D11 读回内容与内部渲染一致。
     void externalTarget_receivesFrame();
 
+    /// @brief 直出 + 骨骼动画：同一块共享纹理在不同场景时间读到不同内容（不回读）。
+    void externalTarget_animatesPuppet();
+
     /// @brief puppet 网格：网格正好覆盖图层矩形时，渲染结果与普通四边形路径逐像素一致。
     void puppetMesh_matchesQuadPath();
 
@@ -1177,6 +1180,63 @@ void SceneRendererTest::externalTarget_receivesFrame()
                                 .arg(qAlpha(expected))));
     }
     renderer.close();
+}
+
+void SceneRendererTest::externalTarget_animatesPuppet()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 矩形网格 + 单骨动画：t=0 时贴图铺满图层，t=1000ms 时整体右移 1 个场景单位（2 像素）
+    MdlSpec spec;
+    spec.quadMesh = true;
+    spec.meshWidth = 8.0F;
+    spec.meshHeight = 4.0F;
+    spec.boneX = 0.0F;
+    spec.boneY = 0.0F;
+    spec.keyXStep = 1.0F;
+    spec.keyY = 0.0F;
+    spec.keyAngleStep = 0.0F;
+    spec.keyScaleY = 1.0F;
+    spec.fps = 1.0F;
+    const QByteArray texture = rgbaTex(solidRgba(2, 2, Qt::red), {2, 2}, {2, 2});
+    const QStringList objects{
+        imageObject(1, QStringLiteral("pup"), "4 2 0", "8 4",
+                    QStringLiteral(R"(,"animationlayers":[{"animation":7}])"))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/pup.json",
+          modelJsonWithPuppet(QStringLiteral("pup"), QStringLiteral("models/pup_puppet.mdl"))},
+         {"models/pup_puppet.mdl", makeMdlBytes(spec)},
+         {"materials/pup.json", materialJson(QStringLiteral("pup"), QStringLiteral("normal"))},
+         {"materials/pup.tex", texture}},
+        &renderer));
+
+    const QSize target(16, 8);
+    QString error;
+    SharedBgraTexture shared;
+    QVERIFY2(shared.create(target, &error), qPrintable(error));
+    if (!renderer.prepareExternalTargets({shared.handle}, target, &error))
+    {
+        QSKIP(qPrintable(QStringLiteral("共享纹理不能导入 Vulkan：") + error));
+    }
+    QVERIFY2(renderer.renderToExternal(0, 0, &error), qPrintable(error));
+    const std::array<quint8, 4> first = shared.readPixel(8, 4, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY2(renderer.renderToExternal(0, 1000, &error), qPrintable(error));
+    const std::array<quint8, 4> later = shared.readPixel(8, 4, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const std::array<quint8, 4> background = shared.readPixel(0, 4, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    // t=0 中心是图层颜色；t=1000ms 图层右移后中心仍是图层颜色（宽度足够），但左边缘回到清屏色，
+    // 且两帧中心像素对应的图层位置不同：直接比较左边缘与中心，确认画面真的随时间变化
+    QCOMPARE(first[2], static_cast<quint8>(255));  // BGRA：红通道
+    QCOMPARE(later[2], static_cast<quint8>(255));
+    // 用左边缘对比更直接：t=0 左边缘被图层盖住，t=1000ms 左边缘露出清屏色
+    QVERIFY2(background[2] != static_cast<quint8>(255), "左边缘在动画后应露出清屏色");
 }
 
 void SceneRendererTest::puppetMesh_matchesQuadPath()
