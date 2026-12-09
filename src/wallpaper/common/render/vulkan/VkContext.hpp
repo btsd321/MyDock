@@ -110,12 +110,6 @@ public:
         return m_externalMemory;
     }
 
-    /// @brief 本设备对应的 LUID（用于和 D3D11 适配器匹配；同一 GPU 才能共享纹理）。
-    quint64 luid() const
-    {
-        return m_luid;
-    }
-
     /**
      * @brief 查询某格式在最优排布下的特性。
      * @param format 格式。
@@ -201,7 +195,6 @@ private:
     QString m_description;                                 ///< 描述
     bool m_bcEnabled{false};                               ///< 是否启用 BC 纹理
     bool m_externalMemory{false};                          ///< 是否启用 Win32 外部内存扩展
-    quint64 m_luid{0};                                     ///< 物理设备 LUID
     bool m_lost{false};                                    ///< 是否已丢失
     QHash<qint32, VkFormatFeatureFlags> m_formatFeatures;  ///< 格式 → 最优排布特性
 };

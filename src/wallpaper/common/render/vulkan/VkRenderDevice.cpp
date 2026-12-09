@@ -1,10 +1,11 @@
 /**
  * @file   VkRenderDevice.cpp
- * @brief  VkRenderDevice 实现：资源表、管线缓存、帧命令录制、uniform / 描述符分配与回读。
+ * @brief  VkRenderDevice 实现：资源表、管线缓存、帧命令录制、uniform / 描述符分配、回读与
+ *         无回读提交（直出共享纹理）。
  *
  * @note 资源创建（纹理上传、目标初始化）各自同步提交；一帧的 pass 录进常驻命令缓冲，
- *       在 `readback()` 时一次提交并等待。没有跨帧在途的 GPU 工作，因此帧外的 `destroy()`
- *       可以立即释放对象。
+ *       在 `readback()`（回读）或 `flush()`（直出）时一次提交并等待。没有跨帧在途的 GPU 工作，
+ *       因此帧外的 `destroy()` 可以立即释放对象。
  */
 #include <QLoggingCategory>
 #include <array>
@@ -209,6 +210,12 @@ rhi::TargetHandle VkRenderDevice::createRenderTarget(QSize size, rhi::PixelForma
 {
     if (!rhi::validateRenderTarget(size, format, error))
     {
+        return {};
+    }
+    if (format != rhi::PixelFormat::Rgba8)
+    {
+        // 自有目标固定 RGBA8；BGRA8 只用于导入的共享纹理（由 createImportedTarget 处理）
+        setError(error, QStringLiteral("自有渲染目标只支持 Rgba8"));
         return {};
     }
     const VkSampler sampler = samplerFor(rhi::AddressMode::Clamp, true, error);
@@ -502,6 +509,12 @@ bool VkRenderDevice::readback(rhi::TargetHandle target, QImage* out, QString* er
         setError(error, QStringLiteral("readback 的渲染目标无效"));
         return false;
     }
+    if (object->image.image() == VK_NULL_HANDLE)
+    {
+        // 导入目标由 D3D11 侧读回（keyed mutex + CopyResource），Vulkan 端不做回读
+        setError(error, QStringLiteral("导入的共享纹理目标不支持回读"));
+        return false;
+    }
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(object->size.width()) *
                                static_cast<VkDeviceSize>(object->size.height()) * 4U;
     if (object->readback.buffer() == VK_NULL_HANDLE)
@@ -791,6 +804,16 @@ void VkRenderDevice::resetFrame()
     m_recording = false;
 }
 
+/**
+ * @brief 用 D3D11 共享纹理（NT 句柄）创建可渲染目标。
+ * @param size 像素尺寸。
+ * @param format 像素格式；只支持 Bgra8（与 D3D11/DComp 共享纹理一致）。
+ * @param sharedHandle 共享纹理 NT 句柄；句柄归调用方所有，本目标不关闭它。
+ * @param error 失败原因，可为 nullptr。
+ * @return 句柄；设备未启用外部内存、导入失败或尺寸/格式非法时返回无效句柄。
+ * @note 导入图像会被转换为 SHADER_READ_ONLY_OPTIMAL（render pass 的初始布局），
+ *       只用于渲染；`readback()` 对它返回 false。
+ */
 rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFormat format,
                                                        void* sharedHandle, QString* error)
 {
@@ -844,10 +867,22 @@ rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFor
     vk.vkGetImageMemoryRequirements(device, image, &requirements);
     VkPhysicalDeviceMemoryProperties memoryProperties{};
     vkGetPhysicalDeviceMemoryProperties(m_context->physicalDevice(), &memoryProperties);
+    // 导入的 D3D11 纹理必须落在设备本地内存：优先 DEVICE_LOCAL，没有匹配才退回第一个可用类型
     quint32 memoryType = 0;
+    bool foundType = false;
     for (quint32 index = 0; index < memoryProperties.memoryTypeCount; ++index)
     {
-        if ((requirements.memoryTypeBits & (1U << index)) != 0U)
+        if ((requirements.memoryTypeBits & (1U << index)) == 0U)
+        {
+            continue;
+        }
+        if (!foundType)
+        {
+            memoryType = index;
+            foundType = true;
+        }
+        if ((memoryProperties.memoryTypes[index].propertyFlags &
+             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0U)
         {
             memoryType = index;
             break;
@@ -878,6 +913,33 @@ rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFor
         vk.vkFreeMemory(device, memory, nullptr);
         vk.vkDestroyImage(device, image, nullptr);
         return {};
+    }
+
+    // 导入的图像初始布局是 UNDEFINED：先转成「可被 render pass 以 SHADER_READ_ONLY_OPTIMAL
+    // 作为 initialLayout 加载」的布局，否则 clear=nullopt 的 load pass 会在未定义布局上开始
+    {
+        const VkCommandBuffer cmd = m_context->beginOneShot(error);
+        if (cmd == VK_NULL_HANDLE)
+        {
+            vk.vkFreeMemory(device, memory, nullptr);
+            vk.vkDestroyImage(device, image, nullptr);
+            return {};
+        }
+        LayoutTransition transition;
+        transition.image = image;
+        transition.from = VK_IMAGE_LAYOUT_UNDEFINED;
+        transition.to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        transition.srcAccess = 0;
+        transition.dstAccess = VK_ACCESS_MEMORY_READ_BIT;
+        transition.srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        transition.dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+        recordTransition(vk, cmd, transition);
+        if (!m_context->endOneShot(cmd, error))
+        {
+            vk.vkFreeMemory(device, memory, nullptr);
+            vk.vkDestroyImage(device, image, nullptr);
+            return {};
+        }
     }
 
     VkImageViewCreateInfo viewInfo{};
@@ -927,6 +989,11 @@ rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFor
     return rhi::TargetHandle{id};
 }
 
+/**
+ * @brief 提交本帧已录制的全部 pass 并等待 GPU 完成，不回读。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true；没有待提交内容时也是 true。
+ */
 bool VkRenderDevice::flush(QString* error)
 {
     if (!m_recording)

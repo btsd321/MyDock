@@ -140,6 +140,7 @@ std::optional<AllocatedBuffer> createHostBuffer(VkContext& context, VkDeviceSize
  * @param clear true 时 loadOp 为 CLEAR（初始布局 UNDEFINED），false 时为 LOAD
  *        （初始布局 SHADER_READ_ONLY_OPTIMAL）；两者互相兼容，管线与帧缓冲可以混用。
  * @param error 失败原因，可为 nullptr。
+ * @param format 颜色附件格式：必须与帧缓冲附件、管线目标格式一致（导入目标用 Bgra8）。
  * @return render pass；失败时 `get()` 为 VK_NULL_HANDLE。
  */
 DeviceObject<VkRenderPass> createRenderPass(VkContext& context, bool clear, QString* error,

@@ -370,7 +370,7 @@ struct SceneRenderer::Impl
     QList<PreparedLayer> layers;                             ///< 绘制图层
     QHash<qint32, rhi::ShaderProgram> programs;              ///< 混合模式 → 着色器程序
     std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
-        pipelines;                             ///< 混合模式 → 管线（句柄只能移动）
+        pipelines;  ///< 混合模式 + 目标格式 → 管线（键为 blend * 8 + format，句柄只能移动）
     rhi::ScopedHandle<TargetHandle> target;    ///< 输出目标
     QSize targetSize;                          ///< 输出目标尺寸
     QList<rhi::TargetHandle> externalTargets;  ///< 外部共享纹理目标（直出路径）

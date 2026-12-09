@@ -112,10 +112,21 @@ public:
     /**
      * @brief 发布一张由外部（Vulkan）直接写入的环纹理。
      * @param index 已写好的环下标。
-     * @note 只推进可读下标，不碰 keyed mutex：Vulkan 侧不参与 keyed mutex，
-     *       消费端读取时的 `AcquireSync` 在初始状态就能拿到。
+     * @note 只推进可读下标，不碰 keyed mutex：写入方在写之前必须通过
+     *       `acquireForWrite()` 取得同一把锁，写完 `releaseAfterWrite()` 再发布。
      */
     void publish(qint32 index);
+
+    /**
+     * @brief 为外部写入（Vulkan 直出）取得某张环纹理的写锁。
+     * @param index 环下标。
+     * @return 拿到返回 true；对端正持有该张（超时）返回 false，本轮应跳过。
+     * @note 与 `beginWrite()` 共用同一把 keyed mutex（key 0），保证消费端不会读到半成品。
+     */
+    bool acquireForWrite(qint32 index);
+
+    /// @brief 外部写入完成后释放该张环纹理的写锁。
+    void releaseAfterWrite(qint32 index);
 
     /// @brief 最近一次 `submit()` / `advance()` 后的可读下标；还没写过返回 -1。
     qint32 currentIndex() const;

@@ -292,14 +292,6 @@ bool VkContext::pickPhysicalDevice(QString* error)
     VkPhysicalDeviceFeatures features{};
     vkGetPhysicalDeviceFeatures(m_physical, &features);
     m_bcEnabled = features.textureCompressionBC == VK_TRUE;
-    // 记录 LUID：导入 D3D11 共享纹理时必须和 D3D11 适配器落在同一块 GPU 上
-    VkPhysicalDeviceIDProperties idProperties{};
-    idProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
-    VkPhysicalDeviceProperties2 properties2{};
-    properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-    properties2.pNext = &idProperties;
-    vkGetPhysicalDeviceProperties2(m_physical, &properties2);
-    std::memcpy(&m_luid, idProperties.deviceLUID, sizeof(quint64));
     return true;
 }
 

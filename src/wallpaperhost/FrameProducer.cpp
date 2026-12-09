@@ -319,6 +319,7 @@ void FrameProducer::closeSource()
     m_ringProxiesReady = false;
     m_sceneRingReady = false;
     m_sceneRingGeneration = -1;
+    m_sceneWindowDisabled = false;
     m_audio.stop();
     m_audioUnavailable = false;
     m_videoPath.clear();
@@ -493,7 +494,7 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     }
     if (sceneMode)
     {
-        return produceSceneToRing(error);
+        return produceSceneToRing();
     }
     if (!m_ringProxiesReady)
     {
@@ -542,8 +543,13 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     return true;
 }
 
-bool FrameProducer::produceSceneToRing(QString* error)
+bool FrameProducer::produceSceneToRing()
 {
+    if (m_sceneWindowDisabled)
+    {
+        // 本来源内已经判定窗口呈现不可用：让调用方走像素路径
+        return false;
+    }
     if (!m_sceneRingReady || m_sceneRingGeneration != m_ring.generation())
     {
         // 环刚建好/重建：把每张纹理的 NT 句柄交给渲染器导入成 Vulkan 目标
@@ -560,6 +566,7 @@ bool FrameProducer::produceSceneToRing(QString* error)
             // 驱动不支持导入或句柄无效：错误留空，让 produce() 回退像素路径
             qCWarning(lcFrameProducer).noquote()
                 << "produceToWindow: scene external targets unavailable:" << prepareError;
+            m_sceneWindowDisabled = true;
             return false;
         }
         m_sceneRingReady = true;
@@ -571,11 +578,25 @@ bool FrameProducer::produceSceneToRing(QString* error)
     {
         return true;
     }
-    // Vulkan 直接渲染进这一张：完成即代表 GPU 写完，随后通知 dock 取用
-    if (!m_renderer.renderToExternal(slot, playedMs(), error))
+    if (!m_ring.acquireForWrite(slot))
     {
+        // 对端正持有这一张：跳过本轮，下一拍再写
+        return true;
+    }
+    // Vulkan 直接渲染进这一张：完成即代表 GPU 写完，随后通知 dock 取用
+    QString renderError;
+    if (!m_renderer.renderToExternal(slot, playedMs(), &renderError))
+    {
+        m_ring.releaseAfterWrite(slot);
+        // 渲染失败（设备丢失等）不关掉整条壁纸：本来源内回退像素路径
+        qCWarning(lcFrameProducer).noquote()
+            << "produceToWindow: scene render failed, falling back to pixels:" << renderError;
+        m_sceneWindowDisabled = true;
+        m_sceneRingReady = false;
+        m_sceneRingGeneration = -1;
         return false;
     }
+    m_ring.releaseAfterWrite(slot);
     m_ring.publish(slot);
     emit frameTexture(slot, m_ring.generation());
     if (!m_firstFrameSent)

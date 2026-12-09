@@ -165,6 +165,8 @@ public:
      * @brief 提交本帧已录制的全部 pass 并等待 GPU 完成，不回读。
      * @param error 失败原因，可为 nullptr。
      * @return 成功返回 true；没有待提交内容时也是 true。
+     * @note 失败语义与 `readback()` 一致：还有未 `endPass()` 的 pass 时返回 false 且不改录制状态
+     *       （修正后可以重试）；`vkEndCommandBuffer` 或提交失败时丢弃本帧录制并写 `error`。
      */
     bool flush(QString* error) override;
 

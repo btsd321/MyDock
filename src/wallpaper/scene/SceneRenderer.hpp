@@ -1,6 +1,7 @@
 /**
  * @file   SceneRenderer.hpp
- * @brief  Wallpaper Engine 场景渲染器：把一个场景按指定尺寸与时间渲染成一帧 QImage。
+ * @brief  Wallpaper Engine 场景渲染器：把场景按指定尺寸与时间渲染成一帧 QImage，
+ *         或直接渲染进共享纹理（不回读）。
  *
  * @details
  * 本类是壁纸辅助进程里「场景播放器」与渲染实现之间的唯一接口：
@@ -8,6 +9,8 @@
  *   上传纹理、编译着色器，并按偏好创建渲染设备（`rhi::createPreferredRenderDevice()`）；
  * - `render()`：按目标尺寸与场景时间出一帧，输出与 `VideoDecoder` 相同的口径
  *   （`Format_ARGB32_Premultiplied`，等比铺满 + 居中裁切到目标尺寸）；
+ * - `prepareExternalTargets()` / `renderToExternal()`：把 D3D11 共享纹理导入成渲染目标，
+ *   直接渲染进去并等待 GPU 完成（启动台窗口呈现的直出路径，不经过 CPU 回读）；
  * - `isAnimated()`：渲染器实际输出的帧是否随时间变化；false 时调用方只需渲染一帧。
  * 渲染器不支持的对象类型（粒子、文字、光源、音频等）跳过，其余图层照常渲染。
  *
