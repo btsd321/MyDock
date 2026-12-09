@@ -278,6 +278,10 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
                 layer.puppet = parsed;
             }
         }
+        for (const format::SceneAnimationLayer& animationLayer : object.animationLayers)
+        {
+            layer.animationLayers.append(animationLayer);
+        }
         for (const format::SceneEffect& effect : object.effects)
         {
             if (!effect.visible)

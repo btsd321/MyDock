@@ -81,6 +81,18 @@ struct SceneEffect
 };
 
 /**
+ * @brief 对象的动画层（`animationlayers[]`）：引用模型里的动画并给出播放参数。
+ */
+struct SceneAnimationLayer
+{
+    qint32 animation{0};   ///< 引用的动画 id（与 MDLA 的 id 对应）
+    qreal rate{1.0};       ///< 播放速度倍率
+    qreal blend{1.0};      ///< 覆盖下层的权重 0..1
+    bool additive{false};  ///< true 时把相对 rest 的变化叠加到下层，而不是替换
+    bool visible{true};    ///< 是否启用（编辑器里可以关掉单层）
+};
+
+/**
  * @brief 场景里的一个对象。
  */
 struct SceneObject
@@ -88,17 +100,19 @@ struct SceneObject
     qint32 id{0};                                    ///< 对象 id
     QString name;                                    ///< 名称
     SceneObjectKind kind{SceneObjectKind::Unknown};  ///< 类型
-    QString image;                      ///< image 对象引用的模型 json（`models/xxx.json`）
-    QVector3D origin;                   ///< 位置
-    QVector3D angles;                   ///< 欧拉角（弧度）
-    QVector3D scale{1.0F, 1.0F, 1.0F};  ///< 缩放
-    QVector2D size;                     ///< 尺寸（像素），未给出为 0
-    QColor color{Qt::white};            ///< 颜色乘子
-    qreal alpha{1.0};                   ///< 透明度
-    bool visible{true};                 ///< 是否可见
-    qint32 parent{-1};                  ///< 父对象 id，-1 表示根
-    QList<SceneEffect> effects;         ///< 效果链（按文档顺序）
-    QJsonObject extra;                  ///< 其余未建模字段
+    QString image;                               ///< image 对象引用的模型 json（`models/xxx.json`）
+    QVector3D origin;                            ///< 位置
+    QVector3D angles;                            ///< 欧拉角（弧度）
+    QVector3D scale{1.0F, 1.0F, 1.0F};           ///< 缩放
+    QVector2D size;                              ///< 尺寸（像素），未给出为 0
+    QColor color{Qt::white};                     ///< 颜色乘子
+    qreal alpha{1.0};                            ///< 透明度
+    bool visible{true};                          ///< 是否可见
+    qint32 parent{-1};                           ///< 父对象 id，-1 表示根
+    QList<SceneEffect> effects;                  ///< 效果链（按文档顺序）
+    QList<SceneAnimationLayer> animationLayers;  ///< 动画层（按文档顺序叠加：非 additive 层按 blend
+                                                 ///< 覆盖，additive 层叠加相对 rest 的变化）
+    QJsonObject extra;                           ///< 其余未建模字段
 };
 
 /**

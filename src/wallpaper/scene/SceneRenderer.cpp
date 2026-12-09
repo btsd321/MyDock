@@ -38,6 +38,7 @@
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/EffectChain.hpp"
+#include "wallpaper/scene/PuppetAnimator.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaper/source/WallpaperProject.hpp"
@@ -840,7 +841,7 @@ struct SceneRenderer::Impl
         }
         const bool premultiplied =
             blend == rhi::BlendMode::Opaque || blend == rhi::BlendMode::Normal;
-        rhi::ShaderProgram program = meshProgram(premultiplied);
+        rhi::ShaderProgram program = meshProgram(premultiplied, kMaxMeshBones);
         rhi::PipelineDesc desc;
         desc.blend = blend;
         desc.targetFormat = format;
@@ -1387,11 +1388,18 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
         impl->animated = impl->animated || !asset->frames.isEmpty();
         if (prepared.layer.puppet != nullptr)
         {
+            const qsizetype boneCount = prepared.layer.puppet->bones.size();
             if (prepared.layer.hasEffects)
             {
                 // effect 链按整张纹理工作，网格图层不参与 effect：这类图层按静态贴图绘制
                 qCWarning(lcSceneRenderer).noquote() << "puppet 图层" << prepared.layer.objectId
                                                      << "同时挂了 effect，按静态贴图绘制";
+            }
+            else if (boneCount > kMaxMeshBones)
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "puppet 骨骼数超过着色器容量（" << boneCount << " > " << kMaxMeshBones
+                    << "），按静态贴图绘制";
             }
             else
             {
@@ -1401,6 +1409,12 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
                     qCWarning(lcSceneRenderer).noquote()
                         << "puppet 网格上传失败，按静态贴图绘制：" << prepared.layer.objectId
                         << "：" << textureError;
+                }
+                else if (puppetLayersAnimate(*prepared.layer.puppet,
+                                             prepared.layer.animationLayers))
+                {
+                    // 图层真的会动：场景要持续出帧，不能按静态场景只出一帧
+                    impl->animated = true;
                 }
             }
         }
@@ -1704,6 +1718,25 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
             call.vertexBuffer = prepared.mesh->vertices.get();
             call.indexBuffer = prepared.mesh->indices.get();
             call.indexCount = prepared.mesh->indexCount;
+            // 骨骼蒙皮：按动画层求每骨蒙皮矩阵，写进 uniform 块的 g_Bones（列主序 mat4 数组）。
+            // 图层没有动画层时蒙皮矩阵等于单位阵，顶点保持 rest 姿势。
+            if (prepared.layer.puppet != nullptr && !prepared.layer.puppet->bones.isEmpty())
+            {
+                const QList<QMatrix4x4> skins =
+                    puppetSkinMatrices(*prepared.layer.puppet, prepared.layer.animationLayers,
+                                       static_cast<qreal>(timeMs));
+                const qint32 boneCount = static_cast<qint32>(
+                    qMin<qsizetype>(skins.size(), static_cast<qsizetype>(kMaxMeshBones)));
+                QByteArray bones(static_cast<qsizetype>(boneCount) * 64, '\0');
+                for (qint32 bone = 0; bone < boneCount; ++bone)
+                {
+                    std::memcpy(bones.data() + static_cast<qsizetype>(bone) * 64,
+                                skins.at(bone).constData(), 64);
+                }
+                writeUniform(program, QStringLiteral("g_Bones"),
+                             reinterpret_cast<const float*>(bones.constData()), boneCount * 16,
+                             &call.uniformData);
+            }
         }
         device.draw(call);
     }
