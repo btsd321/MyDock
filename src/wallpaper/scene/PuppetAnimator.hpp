@@ -17,10 +17,10 @@
 #pragma once
 
 #include <QList>
-#include <QMatrix4x4>
 #include <QPointF>
 #include <QtGlobal>
 
+#include <QMatrix4x4>
 
 #include "wallpaper/format/MdlFile.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
@@ -32,9 +32,9 @@ namespace my_dock::wallpaper::scene
  */
 struct PuppetPose
 {
-    QPointF position;           ///< 相对父级的平移（像素）
-    qreal angle{0.0};           ///< 绕视线轴的旋转（弧度）
-    QPointF scale{1.0, 1.0};    ///< 相对父级的缩放
+    QPointF position;         ///< 相对父级的平移（像素）
+    qreal angle{0.0};         ///< 绕视线轴的旋转（弧度）
+    QPointF scale{1.0, 1.0};  ///< 相对父级的缩放
 };
 
 /**
