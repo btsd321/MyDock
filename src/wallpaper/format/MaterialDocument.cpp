@@ -3,7 +3,8 @@
  * @brief  模型 / 材质 / effect json 的解析实现。
  *
  * @details
- * - 模型：`material`、`fullscreen`、`passthrough`、`width`、`height`；
+ * -
+ * 模型：`material`、`puppet`（骨骼动画模型路径）、`fullscreen`、`passthrough`、`width`、`height`；
  * - 材质：`passes[]`，每个 pass 取 shader、混合、剔除、深度、`textures`、`combos`、
  *   `constantshadervalues`；
  * - effect：`name`、`passes[]`（每个 pass 的 `material` 与 `target` / `bind` 等覆盖）、`fbos[]`。
@@ -172,6 +173,8 @@ std::optional<ModelDocument> parseModelDocument(const QByteArray& json, QString*
     model.passthrough = toBool(root->value(QStringLiteral("passthrough")), model.passthrough);
     model.width = qMax(0, toInt32(root->value(QStringLiteral("width")), model.width));
     model.height = qMax(0, toInt32(root->value(QStringLiteral("height")), model.height));
+    // puppet：模型绑定的骨骼动画文件（`models/*_puppet.mdl`），没有时是普通图片图层
+    model.puppet = toText(root->value(QStringLiteral("puppet")));
     return model;
 }
 

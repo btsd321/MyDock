@@ -11,8 +11,6 @@
  *
  * 所有长度、下标、父级顺序都在解析时校验；任何不一致都返回失败，由调用方退回静态贴图。
  */
-#include "wallpaper/format/MdlFile.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -20,6 +18,7 @@
 #include "wallpaper/format/ByteReader.hpp"
 #include "wallpaper/format/FormatError.hpp"
 #include "wallpaper/format/FormatLimits.hpp"
+#include "wallpaper/format/MdlFile.hpp"
 
 namespace my_dock::wallpaper::format
 {
@@ -68,9 +67,9 @@ qint32 readVersionedTag(ByteReader& reader, const QByteArray& tag, QString* erro
     const QByteArray magic = reader.cString(8);
     if (!reader.ok() || magic.size() != 8 || !magic.startsWith(tag))
     {
-        setFormatError(error, QStringLiteral("不是 %1 段：%2")
-                                  .arg(QString::fromLatin1(tag),
-                                       QString::fromLatin1(magic.left(8))));
+        setFormatError(error,
+                       QStringLiteral("不是 %1 段：%2")
+                           .arg(QString::fromLatin1(tag), QString::fromLatin1(magic.left(8))));
         return -1;
     }
     bool ok = false;
@@ -90,12 +89,12 @@ qint32 readVersionedTag(ByteReader& reader, const QByteArray& tag, QString* erro
  */
 qsizetype vertexStride(quint32 flags)
 {
-    const quint32 known = kVertexPosition | kVertexNormal | kVertexTangent | kVertexTexcoord |
-                          kVertexSkin;
+    const quint32 known =
+        kVertexPosition | kVertexNormal | kVertexTangent | kVertexTexcoord | kVertexSkin;
     // 两个皮肤位必须同时出现或同时缺席：只有一半时无法判断步长，按非法处理
     const quint32 skinBits = flags & kVertexSkin;
-    if ((flags & known) != flags || (flags & (kVertexPosition | kVertexTexcoord)) !=
-                                       (kVertexPosition | kVertexTexcoord) ||
+    if ((flags & known) != flags ||
+        (flags & (kVertexPosition | kVertexTexcoord)) != (kVertexPosition | kVertexTexcoord) ||
         (skinBits != 0U && skinBits != kVertexSkin))
     {
         return 0;
@@ -149,8 +148,8 @@ bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
     const qsizetype stride = vertexStride(flags);
     if (stride == 0)
     {
-        setFormatError(error, QStringLiteral("MDLV 顶点标志位非法：0x%1")
-                                  .arg(flags, 8, 16, QLatin1Char('0')));
+        setFormatError(
+            error, QStringLiteral("MDLV 顶点标志位非法：0x%1").arg(flags, 8, 16, QLatin1Char('0')));
         return false;
     }
     if (vertexBytes == 0 || vertexBytes % static_cast<quint32>(stride) != 0U)
@@ -352,9 +351,8 @@ bool parseSkeleton(ByteReader& reader, const QByteArray& bytes, MdlFile& model, 
         }
         else
         {
-            setFormatError(error, QStringLiteral("MDLS 骨骼父级不先于子级：%1 → %2")
-                                      .arg(index)
-                                      .arg(parent));
+            setFormatError(
+                error, QStringLiteral("MDLS 骨骼父级不先于子级：%1 → %2").arg(index).arg(parent));
             return false;
         }
         std::array<float, 16> values{};
@@ -540,8 +538,8 @@ bool parseAnimations(ByteReader& reader, MdlFile& model, QString* error)
             const float sy = reader.f32();
             const float sz = reader.f32();
             Q_UNUSED(sz)
-            if (!reader.ok() || !std::isfinite(x) || !std::isfinite(y) ||
-                !std::isfinite(angle) || !std::isfinite(sx) || !std::isfinite(sy))
+            if (!reader.ok() || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(angle) ||
+                !std::isfinite(sx) || !std::isfinite(sy))
             {
                 setFormatError(error, QStringLiteral("MDLA 关键帧数据非法"));
                 return false;

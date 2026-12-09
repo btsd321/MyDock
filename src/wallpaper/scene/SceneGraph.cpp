@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QtMath>
 #include <cmath>
+#include <utility>
 
 #include "wallpaper/format/MaterialDocument.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
@@ -161,6 +162,8 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
         }
     }
     QHash<qsizetype, WorldState> memo;
+    // puppet 模型按路径缓存：同一份 `_puppet.mdl` 常被多个克隆对象引用，只解析一次
+    QHash<QString, std::shared_ptr<const format::MdlFile>> puppetCache;
 
     for (qsizetype index = 0; index < document.objects.size(); ++index)
     {
@@ -239,6 +242,42 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
         layer.color = object.color;
         layer.alpha = qBound(0.0, object.alpha, 1.0);
         layer.blend = blendModeFromMaterial(pass.blending);
+        // puppet：模型 json 引用骨骼动画文件。同一路径只解析一次（克隆对象共享同一份网格）；
+        // 解析失败就按普通图片图层画，并让日志能查到原因（失败也缓存，告警只出一次）
+        if (!model->puppet.isEmpty())
+        {
+            const auto cached = puppetCache.constFind(model->puppet);
+            if (cached != puppetCache.constEnd())
+            {
+                layer.puppet = *cached;
+            }
+            else
+            {
+                std::shared_ptr<const format::MdlFile> parsed;
+                const std::optional<QByteArray> puppetBytes = reader(model->puppet);
+                if (!puppetBytes.has_value())
+                {
+                    qCWarning(lcSceneGraph).noquote()
+                        << "puppet 模型缺失，按静态图层绘制：" << model->puppet;
+                }
+                else
+                {
+                    std::optional<format::MdlFile> puppet =
+                        format::parseMdlFile(*puppetBytes, &error);
+                    if (!puppet.has_value())
+                    {
+                        qCWarning(lcSceneGraph).noquote()
+                            << "puppet 模型无法解析，按静态图层绘制：" << model->puppet << error;
+                    }
+                    else
+                    {
+                        parsed = std::make_shared<const format::MdlFile>(std::move(*puppet));
+                    }
+                }
+                puppetCache.insert(model->puppet, parsed);
+                layer.puppet = parsed;
+            }
+        }
         for (const format::SceneEffect& effect : object.effects)
         {
             if (!effect.visible)

@@ -17,6 +17,7 @@
 #include <QVector3D>
 #include <QVector4D>
 
+#include "MdlTestBytes.hpp"
 #include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
@@ -26,6 +27,8 @@ using my_dock::wallpaper::format::SceneDocument;
 using my_dock::wallpaper::format::SceneObject;
 using my_dock::wallpaper::format::SceneObjectKind;
 using my_dock::wallpaper::format::TexFrame;
+using my_dock::wallpaper::format::testing::makeMdlBytes;
+using my_dock::wallpaper::format::testing::MdlSpec;
 using my_dock::wallpaper::rhi::BlendMode;
 using my_dock::wallpaper::rhi::kMaxTextureEdge;
 using my_dock::wallpaper::scene::AssetReader;
@@ -61,11 +64,17 @@ public:
      * @param name 资源名（模型 `models/<name>.json`、材质 `materials/<name>.json`、纹理
      * `<name>`）。
      * @param blending 材质混合模式原文。
+     * @param puppet 模型 json 里的 `puppet` 字段；空表示普通图片图层。
      */
-    void addLayer(const QString& name, const QString& blending)
+    void addLayer(const QString& name, const QString& blending, const QString& puppet = QString())
     {
-        m_files.insert(QStringLiteral("models/%1.json").arg(name),
-                       QStringLiteral(R"({"material":"materials/%1.json"})").arg(name).toUtf8());
+        QString model = QStringLiteral(R"({"material":"materials/%1.json"})").arg(name);
+        if (!puppet.isEmpty())
+        {
+            model.chop(1);  // 去掉结尾的 '}'
+            model += QStringLiteral(R"(,"puppet":"%1"})").arg(puppet);
+        }
+        m_files.insert(QStringLiteral("models/%1.json").arg(name), model.toUtf8());
         m_files.insert(
             QStringLiteral("materials/%1.json").arg(name),
             QStringLiteral(
@@ -180,6 +189,10 @@ private slots:
 
     /// @brief 纹理名解析成资源路径。
     void texturePath_resolvesNames();
+
+    /// @brief 模型带 `puppet` 时加载骨骼动画模型；模型缺失或损坏时退回静态图层。
+    void build_loadsPuppet();
+    void build_puppetFailureFallsBackToStatic();
 
     /// @brief 等比铺满投影：宽场景投到方形目标时左右对称裁掉，y 轴翻转为向下。
     void coverProjection_cropsCentered();
@@ -379,6 +392,45 @@ void SceneGraphTest::texturePath_resolvesNames()
              QStringLiteral("materials/x.TEX"));
     QVERIFY(scene::texturePathForName(QStringLiteral("_rt_FullFrameBuffer")).isEmpty());
     QVERIFY(scene::texturePathForName(QStringLiteral("  ")).isEmpty());
+}
+
+void SceneGraphTest::build_loadsPuppet()
+{
+    FakeAssets assets;
+    assets.addLayer(QStringLiteral("pup"), QStringLiteral("normal"),
+                    QStringLiteral("models/pup_puppet.mdl"));
+    assets.put(QStringLiteral("models/pup_puppet.mdl"), makeMdlBytes(MdlSpec{}));
+    SceneDocument document;
+    document.objects = {imageObject(1, QStringLiteral("pup"))};
+    const SceneGraph graph = scene::buildSceneGraph(document, assets.reader());
+    QCOMPARE(graph.layers.size(), qsizetype{1});
+    const scene::SceneLayer& layer = graph.layers.constFirst();
+    QVERIFY(layer.puppet != nullptr);
+    QCOMPARE(layer.puppet->vertices.size(), qsizetype{2});
+    QCOMPARE(layer.puppet->bones.size(), qsizetype{1});
+    QCOMPARE(layer.puppet->animations.size(), qsizetype{1});
+}
+
+void SceneGraphTest::build_puppetFailureFallsBackToStatic()
+{
+    // 模型引用的 puppet 文件不存在：图层本身仍要画出来（静态贴图），只是没有骨骼动画
+    FakeAssets missing;
+    missing.addLayer(QStringLiteral("pup"), QStringLiteral("normal"),
+                     QStringLiteral("models/nope_puppet.mdl"));
+    SceneDocument document;
+    document.objects = {imageObject(1, QStringLiteral("pup"))};
+    const SceneGraph graph = scene::buildSceneGraph(document, missing.reader());
+    QCOMPARE(graph.layers.size(), qsizetype{1});
+    QVERIFY(graph.layers.constFirst().puppet == nullptr);
+
+    // puppet 文件损坏：同样退回静态
+    FakeAssets broken;
+    broken.addLayer(QStringLiteral("pup"), QStringLiteral("normal"),
+                    QStringLiteral("models/pup_puppet.mdl"));
+    broken.put(QStringLiteral("models/pup_puppet.mdl"), QByteArrayLiteral("MDLV0023broken"));
+    const SceneGraph brokenGraph = scene::buildSceneGraph(document, broken.reader());
+    QCOMPARE(brokenGraph.layers.size(), qsizetype{1});
+    QVERIFY(brokenGraph.layers.constFirst().puppet == nullptr);
 }
 
 void SceneGraphTest::coverProjection_cropsCentered()

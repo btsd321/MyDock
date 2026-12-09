@@ -25,12 +25,13 @@
 
 #include <QByteArray>
 #include <QList>
-#include <QMatrix4x4>
 #include <QPointF>
 #include <QString>
 #include <QtGlobal>
 #include <array>
 #include <optional>
+
+#include <QMatrix4x4>
 
 namespace my_dock::wallpaper::format
 {
@@ -51,10 +52,10 @@ enum class MdlAnimationMode : qint32
  */
 struct MdlVertex
 {
-    QPointF position;                 ///< 位置（文件原值，图片中心为原点、y 轴向上，单位像素）
-    QPointF uv;                       ///< 贴图坐标（图片左上角为 0,0，右上为 1,0）
-    std::array<qint32, 4> bones{};    ///< 四根影响骨骼的下标；权重为 0 的位置填 0
-    std::array<qreal, 4> weights{};   ///< 四根骨骼的权重（文件原值；未蒙皮时全为 0）
+    QPointF position;                ///< 位置（文件原值，图片中心为原点、y 轴向上，单位像素）
+    QPointF uv;                      ///< 贴图坐标（图片左上角为 0,0，右上为 1,0）
+    std::array<qint32, 4> bones{};   ///< 四根影响骨骼的下标；权重为 0 的位置填 0
+    std::array<qreal, 4> weights{};  ///< 四根骨骼的权重（文件原值；未蒙皮时全为 0）
 };
 
 /**
@@ -62,8 +63,8 @@ struct MdlVertex
  */
 struct MdlBone
 {
-    QString name;        ///< 骨骼名（编辑器显示用；可能为空）
-    qint32 parent{-1};   ///< 父级下标；-1 表示根骨骼
+    QString name;       ///< 骨骼名（编辑器显示用；可能为空）
+    qint32 parent{-1};  ///< 父级下标；-1 表示根骨骼
     /// rest 矩阵，已转成 Qt 的列向量约定（平移在最后一列），可直接用 `rest * 点` 变换
     QMatrix4x4 rest;
 };
@@ -73,9 +74,9 @@ struct MdlBone
  */
 struct MdlKeyframe
 {
-    QPointF position;              ///< 相对父级的平移（像素）
-    qreal angle{0.0};              ///< 相对父级的旋转（弧度）
-    QPointF scale{1.0, 1.0};       ///< 相对父级的缩放
+    QPointF position;         ///< 相对父级的平移（像素）
+    qreal angle{0.0};         ///< 相对父级的旋转（弧度）
+    QPointF scale{1.0, 1.0};  ///< 相对父级的缩放
 };
 
 /**
@@ -83,10 +84,10 @@ struct MdlKeyframe
  */
 struct MdlAnimation
 {
-    qint32 id{0};                              ///< 动画 id（与 scene.json 的 animation 对应）
-    QString name;                              ///< 动画名（编辑器显示用）
-    qreal fps{0.0};                            ///< 帧率（帧/秒）
-    qint32 frames{0};                          ///< 帧数
+    qint32 id{0};                                   ///< 动画 id（与 scene.json 的 animation 对应）
+    QString name;                                   ///< 动画名（编辑器显示用）
+    qreal fps{0.0};                                 ///< 帧率（帧/秒）
+    qint32 frames{0};                               ///< 帧数
     MdlAnimationMode mode{MdlAnimationMode::Loop};  ///< 播放模式
     /// 每根骨骼的关键帧轨道；`tracks[bone][frame]`。每轨恰好 `frames + 1` 个键（末键回绕到首键，
     /// 解析器对键数不等的文件判失败）
@@ -98,12 +99,12 @@ struct MdlAnimation
  */
 struct MdlFile
 {
-    QList<MdlVertex> vertices;                    ///< 顶点
-    QList<std::array<quint16, 3>> triangles;      ///< 三角形（顶点下标）
-    QList<MdlBone> bones;                         ///< 骨骼（父级一定排在子级之前）
-    QList<MdlAnimation> animations;               ///< 动画；文件没有 MDLA 时为空
-    qint32 animationCount{0};                     ///< 文件里声明的动画数
-    bool animationsTruncated{false};              ///< 声明多于 1 条、只解析了第一条
+    QList<MdlVertex> vertices;                ///< 顶点
+    QList<std::array<quint16, 3>> triangles;  ///< 三角形（顶点下标）
+    QList<MdlBone> bones;                     ///< 骨骼（父级一定排在子级之前）
+    QList<MdlAnimation> animations;           ///< 动画；文件没有 MDLA 时为空
+    qint32 animationCount{0};                 ///< 文件里声明的动画数
+    bool animationsTruncated{false};          ///< 声明多于 1 条、只解析了第一条
 };
 
 /**
