@@ -1,0 +1,112 @@
+name: deps-cache
+
+# 依赖预热：把 vcpkg_installed 预热到默认分支（main）作用域，供发布标签复用。
+#
+# 为什么需要这个任务：Actions 的缓存按 ref 隔离——一次 run 只能恢复「自己所在分支/标签」
+# 或「默认分支」保存的缓存，不同标签之间互相不可见（GitHub 文档
+# "Caching dependencies to speed up workflows" → Restrictions for accessing a cache）。
+# release.yml 只在推 v* 标签时跑，于是每个新版本标签都会从零编译整个 Qt：既慢（1.5–2.5 小时），
+# 又留下 ~22 GB buildtrees，偶尔把 runner 的系统盘写满。
+#
+# 缓存键必须与 release.yml 完全一致，否则标签 run 命中不到这里预热的树。
+
+on:
+  push:
+    branches:
+      - main
+    # 只有依赖本身变化才需要重新预热；普通代码提交不触发
+    paths:
+      - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
+      - 'CMakePresets.json'
+      - 'overlay_ports/**'
+      - '.github/workflows/deps-cache.yml'
+  # 缓存超过 7 天没被访问就会被 GitHub 清掉，而依赖变化往往比这稀疏。
+  # 每周一次「恢复 + 重新保存」把访问时间刷新掉；条目已被清掉时这次就是一次冷构建。
+  schedule:
+    - cron: '0 3 * * 1'
+  # 手动预热 / 验证冷构建用（这个入口不发布任何东西）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare .env for build scripts
+        shell: pwsh
+        run: |
+          # 与 release.yml 同一份 .env：build.ps1 通过 scripts/env.ps1 读它来定位 vcpkg 与 MSVC
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * `
+              -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+              -property installationPath
+          if (-not $vs) { throw '找不到 Visual Studio C++ 工具集（vswhere）' }
+          @(
+            "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT"
+            'VCPKG_DEFAULT_TRIPLET=x64-windows'
+            "VS_INSTALL_DIR=$vs"
+            'CMAKE_EXE=cmake'
+            'NINJA_EXE=ninja'
+          ) | Set-Content -LiteralPath .env -Encoding UTF8
+          Get-Content .env
+
+      - name: Report runner disk
+        shell: pwsh
+        run: |
+          # 冷构建曾在"磁盘写满"上失败过，先把可用空间记进日志，便于下次一眼定位
+          foreach ($drive in 'C', 'D')
+          {
+            $d = Get-PSDrive -Name $drive -PSProvider FileSystem -ErrorAction SilentlyContinue
+            if ($d)
+            {
+              '{0}: free {1:N1} GB / total {2:N1} GB' -f $drive, ($d.Free / 1GB), (($d.Used + $d.Free) / 1GB)
+            }
+          }
+
+      - name: Cache vcpkg installed tree
+        uses: actions/cache@v4
+        with:
+          path: vcpkg_installed
+          # 键与 release.yml 逐字一致：标签 run 靠它命中这里预热的树。
+          # actions/cache 对同一个键不会覆盖旧条目，所以凡是改变预热结果、却没被哈希进来的
+          # 输入（.env 里的 triplet、build.ps1 传给 vcpkg 的参数）都要靠手工把 v1 递增一次，
+          # 两个工作流改完后必须保持一致。
+          key: vcpkg-${{ runner.os }}-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'overlay_ports/**') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-v1-
+            vcpkg-${{ runner.os }}-
+
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        # 只跑到 configure：manifest 依赖在这一步装好，不需要编译项目
+        run: .\scripts\build.ps1 -Preset release -ConfigureOnly -CleanVcpkgAfterBuild
+
+      - name: Report runner disk after install
+        # always()：安装失败（例如系统盘写满）时这一组磁盘数字才是最需要的
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($drive in 'C', 'D')
+          {
+            $d = Get-PSDrive -Name $drive -PSProvider FileSystem -ErrorAction SilentlyContinue
+            if ($d)
+            {
+              '{0}: free {1:N1} GB' -f $drive, ($d.Free / 1GB)
+            }
+          }
+          if (Test-Path vcpkg_installed)
+          {
+            $size = (Get-ChildItem vcpkg_installed -Recurse -File | Measure-Object -Property Length -Sum).Sum
+            'vcpkg_installed: {0:N0} MB' -f ($size / 1MB)
+          }
