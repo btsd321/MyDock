@@ -14,7 +14,8 @@
  * @note
  * - 本类**不落盘**，也不引用 `LaunchPadItems` / `LaunchPadItemsStore`：设置持久化在调用方。
  * - 窗口没有系统标题栏（`Qt::FramelessWindowHint` + `Qt::WA_TranslucentBackground`），
- *   标题行与空白处可拖动；首次显示时相对 parent 居中。
+ *   位置完全由启动台决定（`slideOutFromLeft()` / `slideBackAndHide()` 贴它的左边缘滑入滑出），
+ *   不提供拖动，用户不能移动它；只有不经这两个槽独立显示时才按 parent 居中。
  * - 非模态：面板贴在启动台左侧，显示期间启动台仍可交互；落盘失败等提示由调用方负责。
  * - 每个可编辑控件都带 `objectName`（`areaSpin` / `iconSizeSpin` / `cellSizeSpin` /
  *   `showNamesCheck` / `backgroundSourceControl` / `backgroundColorEdit` /
@@ -35,12 +36,10 @@
 
 #include "launcher/LaunchPadModel.hpp"
 #include "render/Skin.hpp"
-#include "ui/common/WindowDragMover.hpp"
 
 class QCheckBox;
 class QKeyEvent;
 class QPropertyAnimation;
-class QMouseEvent;
 class QPushButton;
 class QShowEvent;
 class QSpinBox;
@@ -133,28 +132,9 @@ protected:
     /**
      * @brief 首次显示时按 parent 居中。
      * @param event 显示事件。
-     * @note 只在第一次显示时摆位：用户拖动过之后再弹出不该被拉回 parent 中央。
+     * @note 只在第一次显示时摆位；正常流程的位置由 `slideOutFromLeft()` 接管。
      */
     void showEvent(QShowEvent* event) override;
-
-    /**
-     * @brief 按下左键时记录拖动偏移。
-     * @param event 鼠标事件。
-     */
-    void mousePressEvent(QMouseEvent* event) override;
-
-    /**
-     * @brief 按住左键移动时整体平移窗口。
-     * @param event 鼠标事件。
-     */
-    void mouseMoveEvent(QMouseEvent* event) override;
-
-    /**
-     * @brief 松开左键时结束拖动。
-     * @param event 鼠标事件。
-     * @note 不实现它会让拖动标志一直为真，之后任何移动都会拖动窗口。
-     */
-    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     /**
@@ -235,7 +215,6 @@ private:
     QPropertyAnimation* m_slide{nullptr};  ///< 水平滑入/滑出动画
     QPoint m_dockedPos;                    ///< 滑入到位后的窗口位置
     bool m_docked{false};                  ///< 是否已经算过 m_dockedPos
-    WindowDragMover m_dragMover;           ///< 无边框窗口拖动（ui/common/WindowDragMover）
     bool m_applying{false};                ///< 是否正在把设置回填到控件（期间忽略控件信号）
     bool m_placed{false};                  ///< 是否已定位过（滑入逻辑会自己置 true）
     render::SkinSpec m_skin;               ///< 当前皮肤（换肤时重建整份样式表）
