@@ -228,6 +228,8 @@ bool FrameProducer::openScene(const wallpaper::SceneSource& source,
         }
         qCWarning(lcFrameProducer).noquote() << "embedded video failed:" << *error;
     }
+    // 纹理只需覆盖输出尺寸：超过它的封装大图按比例缩小后解码，省解码时间与显存
+    applySceneTextureLimit();
     if (!m_renderer.open(source, m_spec.backend, error))
     {
         *code = wallpaper::WallpaperErrorCode::BackendUnavailable;
@@ -242,6 +244,13 @@ bool FrameProducer::openScene(const wallpaper::SceneSource& source,
     const std::optional<wallpaper::RenderBackendKind> kind = m_renderer.backend();
     m_backend = kind.has_value() ? wallpaper::renderBackendKindKey(*kind) : QString();
     return true;
+}
+
+void FrameProducer::applySceneTextureLimit()
+{
+    wallpaper::PlaybackSpec native = m_spec;
+    native.blur = 0;
+    m_renderer.setTextureSizeLimit(wallpaper::backdropFrameSize(native));
 }
 
 bool FrameProducer::openWriter(const wallpaper::SurfaceInfo& surface, QString* error)
@@ -344,6 +353,7 @@ std::optional<QImage> FrameProducer::nextSceneFrame(QString* error)
         qCWarning(lcFrameProducer).noquote()
             << "scene render failed, rebuilding renderer" << m_rendererRebuilds << ":" << *error;
         m_renderer = wallpaper::scene::SceneRenderer();
+        applySceneTextureLimit();
         if (!m_renderer.open(m_sceneSource, m_spec.backend, error))
         {
             continue;

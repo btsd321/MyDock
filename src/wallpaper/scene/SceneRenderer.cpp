@@ -148,6 +148,7 @@ struct UploadedImage
     rhi::ScopedHandle<TextureHandle> texture;  ///< 纹理
     QSize textureSize;                         ///< 纹理第 0 级像素尺寸
     QSize imageSize;                           ///< 有效图像尺寸（不含补齐）
+    QSize declaredSize;                        ///< 解码前的声明尺寸（缩放解码时大于 imageSize）
 };
 
 /**
@@ -375,6 +376,7 @@ struct SceneRenderer::Impl
     QSize targetSize;                          ///< 输出目标尺寸
     QList<rhi::TargetHandle> externalTargets;  ///< 外部共享纹理目标（直出路径）
     QSize externalSize;                        ///< 外部目标的帧尺寸
+    QSize textureLimit;                        ///< 纹理解码上限（超过它的封装图像按比例缩小后解码）
     QSize sceneSize;                           ///< 构图尺寸
     bool animated{false};                      ///< 是否含 GIF 动画纹理
     bool effectsAnimated{false};  ///< 是否有可执行的 effect 引用 `g_Time` / `g_Frametime`
@@ -407,6 +409,8 @@ struct SceneRenderer::Impl
                                                          device->createTexture(desc, data, error));
         image.textureSize = desc.size;
         image.imageSize = imageSize.isEmpty() ? desc.size : imageSize.boundedTo(desc.size);
+        // 原始 mip 路径没有缩放：声明尺寸就是有效图像尺寸；封装图像路径会再覆盖它
+        image.declaredSize = image.imageSize;
         return image;
     }
 
@@ -414,11 +418,12 @@ struct SceneRenderer::Impl
      * @brief 解码 FreeImage 封装的图像并上传（后端生成 mip）。
      * @param encoded PNG / JPEG 等字节。
      * @param options 寻址与过滤方式。
+     * @param sizeLimit 解码尺寸上限（像素，按比例缩小后解码）；空表示不限制。
      * @param error 失败原因，可为 nullptr。
      * @return 上传结果。
      */
     UploadedImage uploadEncoded(const QByteArray& encoded, const TextureOptions& options,
-                                QString* error)
+                                QSize sizeLimit, QString* error)
     {
         QBuffer buffer;
         buffer.setData(encoded);
@@ -447,11 +452,30 @@ struct SceneRenderer::Impl
                 QStringLiteral("封装图像解码后过大：%1x%2").arg(size.width()).arg(size.height()));
             return {};
         }
+        // 大图按上限缩小：JPEG 能按 DCT 缩放直接解出目标尺寸，解码成本随像素数下降；
+        // PNG 等格式忽略该请求，解完仍是原尺寸，下面再统一缩到上限，省下纹理显存与上传量
+        rhi::TextureDesc desc;
+        QSize scaledSize;
+        if (!sizeLimit.isEmpty())
+        {
+            const qreal scale = qMin(static_cast<qreal>(sizeLimit.width()) / size.width(),
+                                     static_cast<qreal>(sizeLimit.height()) / size.height());
+            if (scale < 1.0)
+            {
+                scaledSize = QSize(qMax(1, qRound(size.width() * scale)),
+                                   qMax(1, qRound(size.height() * scale)));
+                reader.setScaledSize(scaledSize);
+            }
+        }
         QImage decoded = reader.read();
         if (decoded.isNull())
         {
             setError(error, QStringLiteral("封装图像解码失败：%1").arg(reader.errorString()));
             return {};
+        }
+        if (!scaledSize.isEmpty() && decoded.size() != scaledSize)
+        {
+            decoded = decoded.scaled(scaledSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         }
         if (decodedBytes(decoded.size()) > budget)
         {
@@ -461,7 +485,6 @@ struct SceneRenderer::Impl
             return {};
         }
         decoded = decoded.convertToFormat(QImage::Format_RGBA8888);
-        rhi::TextureDesc desc;
         desc.size = decoded.size();
         desc.format = rhi::PixelFormat::Rgba8;
         desc.mipLevels = qMin(rhi::maxMipLevels(desc.size), rhi::kMaxMipLevels);
@@ -476,7 +499,10 @@ struct SceneRenderer::Impl
                         static_cast<size_t>(rowBytes));
         }
         data.mips.append(pixels);
-        return upload(desc, data, desc.size, options, error);
+        UploadedImage uploaded = upload(desc, data, desc.size, options, error);
+        // 图层与构图尺寸的回退要按声明尺寸算：缩小解码不改变图层在场景里的大小
+        uploaded.declaredSize = size;
+        return uploaded;
     }
 
     /**
@@ -650,11 +676,14 @@ struct SceneRenderer::Impl
             options.dataChannels = true;
         }
         auto asset = std::make_shared<TextureAsset>();
+        // 动画纹理的帧表是原始像素坐标（见 `format::TexFrame`），帧 uv 用 `textureSize`
+        // 换算：缩放解码会让帧矩形错位，这类纹理因此整尺寸解码
+        const QSize limit = tex->frames.isEmpty() ? textureLimit : QSize();
         for (const format::TexImage& image : tex->images)
         {
             UploadedImage uploaded = image.encodedImage.isEmpty()
                                          ? uploadRaw(*tex, image.mips, options, error)
-                                         : uploadEncoded(image.encodedImage, options, error);
+                                         : uploadEncoded(image.encodedImage, options, limit, error);
             if (!uploaded.texture.isValid())
             {
                 return nullptr;
@@ -1155,6 +1184,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
 {
     close();
     auto impl = std::make_unique<Impl>();
+    impl->textureLimit = m_textureLimit;
     // 资源读取器负责 scene.pkg 与三种来源的定位；失败原因由它写回 error
     if (!impl->assets.open(source, error))
     {
@@ -1202,6 +1232,10 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
         setError(error, QStringLiteral("场景没有可渲染的图层"));
         return false;
     }
+    // cover 投影在宽高比不同时会把场景等比放大后居中裁切：全屏图层的四边形按
+    // `构图 × coverScale` 光栅化，比输出帧更大，上限要跟着换算，否则裁切方向上的
+    // 采样密度会低于 1:1
+    impl->textureLimit = coverTextureLimit(QSizeF(impl->graph.sceneSize), impl->textureLimit);
 
     QString deviceError;
     impl->device = rhi::createPreferredRenderDevice(preference, &deviceError);
@@ -1231,7 +1265,8 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
         prepared.asset = asset;
         if (prepared.layer.size.isEmpty())
         {
-            prepared.layer.size = QSizeF(asset->images.front().imageSize);
+            // 用声明尺寸而不是解码尺寸：缩小解码过的图层在场景里仍是原来的大小
+            prepared.layer.size = QSizeF(asset->images.front().declaredSize);
         }
         impl->animated = impl->animated || !asset->frames.isEmpty();
         if (!impl->prepareEffects(prepared, &textureError))
@@ -1263,6 +1298,11 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
         << "个对象，构图" << impl->sceneSize << "，后端" << impl->device->description();
     m_impl = std::move(impl);
     return true;
+}
+
+void SceneRenderer::setTextureSizeLimit(QSize limit)
+{
+    m_textureLimit = limit;
 }
 
 bool SceneRenderer::prepareExternalTargets(const QList<void*>& sharedHandles, QSize frameSize,

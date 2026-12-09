@@ -115,6 +115,15 @@ public:
      */
     bool prepareExternalTargets(const QList<void*>& sharedHandles, QSize frameSize, QString* error);
 
+    /**
+     * @brief 设置纹理解码上限（超过它的封装图像按比例缩小后解码）。
+     * @param limit 像素尺寸；为空表示不限制。
+     * @note 在 `open()` 前设置，`open()` 时按场景构图换算成实际上限（见 `coverTextureLimit()`）
+     *       并固定下来；之后改变输出帧尺寸不会重新解码纹理，调用方应按最大输出尺寸设限。
+     * @note 内部目标与共享纹理目标共用同一份上限；带帧表的动画纹理不受限制（整尺寸解码）。
+     */
+    void setTextureSizeLimit(QSize limit);
+
     /// @brief 是否已准备好外部输出目标。
     bool hasExternalTargets() const;
 
@@ -144,5 +153,6 @@ private:
 
     struct Impl;
     std::unique_ptr<Impl> m_impl;  ///< 场景模型、渲染设备与资源
+    QSize m_textureLimit;          ///< 纹理解码上限（open 时传给 Impl）
 };
 }  // namespace my_dock::wallpaper::scene

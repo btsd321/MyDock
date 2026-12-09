@@ -173,6 +173,13 @@ private:
                    QString* error);
 
     /**
+     * @brief 给渲染器设纹理解码上限：按「不降采样的输出尺寸」算，与模糊强度无关。
+     * @note 模糊强度改变的是输出帧尺寸；上限若跟着帧尺寸走，滑杆调小后场景会一直用旧的低
+     *       分辨率纹理（`SceneRenderer` 只在 `open()` 时解码），所以这里取 blur = 0 的帧尺寸。
+     */
+    void applySceneTextureLimit();
+
+    /**
      * @brief 按共享内存描述打开写端。
      * @param surface 共享内存描述。
      * @param error 失败原因。

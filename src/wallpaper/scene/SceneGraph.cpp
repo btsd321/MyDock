@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QLoggingCategory>
 #include <QSet>
+#include <QtMath>
 #include <cmath>
 
 #include "wallpaper/format/MaterialDocument.hpp"
@@ -270,6 +271,27 @@ QMatrix4x4 coverProjection(const QSizeF& sceneSize, const QSize& targetSize)
                  static_cast<float>(bottom + visibleHeight), static_cast<float>(bottom), -1.0F,
                  1.0F);
     return matrix;
+}
+
+QSize coverTextureLimit(const QSizeF& sceneSize, const QSize& limit)
+{
+    if (sceneSize.isEmpty() || limit.isEmpty())
+    {
+        return limit;
+    }
+    const qreal scale = qMax(static_cast<qreal>(limit.width()) / sceneSize.width(),
+                             static_cast<qreal>(limit.height()) / sceneSize.height());
+    if (!std::isfinite(scale) || scale <= 0.0)
+    {
+        return limit;
+    }
+    // 极端宽高比会算出很大的边长：先卡到纹理边长硬上限，避免溢出成非法尺寸
+    const auto toEdge = [](qreal value) -> qint32
+    {
+        return qBound<qint32>(1, qCeil(qMin(value, static_cast<qreal>(rhi::kMaxTextureEdge))),
+                              rhi::kMaxTextureEdge);
+    };
+    return QSize(toEdge(sceneSize.width() * scale), toEdge(sceneSize.height() * scale));
 }
 
 qsizetype animationFrameIndex(const QList<format::TexFrame>& frames, qint64 timeMs)
