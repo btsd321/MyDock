@@ -61,6 +61,16 @@ public:
                                         QString* error) = 0;
 
     /**
+     * @brief 创建顶点 / 索引缓冲并上传数据。
+     * @param kind 缓冲用途（顶点或 16 位索引）。
+     * @param data 缓冲内容；空数据视为失败。
+     * @param error 失败原因，可为 nullptr。
+     * @return 缓冲句柄；失败返回无效句柄。
+     * @note 网格数据在创建时上传一次（宿主可见缓冲），之后只读；销毁前不得复用同一块内存。
+     */
+    virtual BufferHandle createBuffer(BufferKind kind, const QByteArray& data, QString* error) = 0;
+
+    /**
      * @brief 创建可采样的离屏渲染目标。
      * @param size 像素尺寸。
      * @param format 像素格式（只支持 Rgba8；Bgra8 只用于 `createImportedTarget()`）。
@@ -118,6 +128,9 @@ public:
 
     /// @brief 释放管线；无效句柄为空操作。
     virtual void destroy(PipelineHandle handle) = 0;
+
+    /// @brief 释放顶点 / 索引缓冲；无效句柄为空操作。
+    virtual void destroy(BufferHandle handle) = 0;
 
     /**
      * @brief 开始向目标绘制。

@@ -24,6 +24,7 @@ struct PipelineParts
     VkPipelineLayout layout{VK_NULL_HANDLE};       ///< 管线布局
     VkRenderPass renderPass{VK_NULL_HANDLE};       ///< 兼容的 render pass
     rhi::BlendMode blend{rhi::BlendMode::Normal};  ///< 混合模式
+    bool meshInput{false};                         ///< 是否读取顶点缓冲（网格绘制）
 };
 
 /**
@@ -165,8 +166,24 @@ DeviceObject<VkPipeline> createGraphicsPipeline(VkContext& context, const Pipeli
     stages[1].module = parts.fragment;
     stages[1].pName = "main";
 
+    // 网格绘制（puppet）读顶点缓冲：位置 vec2 / 贴图坐标 vec2 / 四骨骼下标 uvec4 / 四骨骼权重
+    // vec4， 共 48 字节；四边形绘制没有顶点输入，顶点由着色器按 gl_VertexIndex 生成
+    const std::array<VkVertexInputBindingDescription, 1> binding{{VkVertexInputBindingDescription{
+        0, static_cast<quint32>(rhi::kSkinnedVertexBytes), VK_VERTEX_INPUT_RATE_VERTEX}}};
+    const std::array<VkVertexInputAttributeDescription, 4> attributes{
+        {VkVertexInputAttributeDescription{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+         VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32_SFLOAT, 8},
+         VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32B32A32_UINT, 16},
+         VkVertexInputAttributeDescription{3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}}};
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    if (parts.meshInput)
+    {
+        vertexInput.vertexBindingDescriptionCount = static_cast<quint32>(binding.size());
+        vertexInput.pVertexBindingDescriptions = binding.data();
+        vertexInput.vertexAttributeDescriptionCount = static_cast<quint32>(attributes.size());
+        vertexInput.pVertexAttributeDescriptions = attributes.data();
+    }
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
     assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -271,6 +288,7 @@ QSharedPointer<PipelineObject> buildPipeline(VkContext& context, const rhi::Pipe
     parts.layout = layout;
     parts.renderPass = renderPass;
     parts.blend = desc.blend;
+    parts.meshInput = desc.meshInput;
     object->pipeline = createGraphicsPipeline(context, parts, error);
     if (object->pipeline.get() == VK_NULL_HANDLE)
     {

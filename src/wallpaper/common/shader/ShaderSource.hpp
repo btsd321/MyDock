@@ -1,11 +1,14 @@
 /**
  * @file   ShaderSource.hpp
- * @brief  着色器源码规范化：内置图层着色器、#include 展开、combo 宏注入与 std140 uniform 布局计算。
+ * @brief  着色器源码规范化：内置图层 / 网格着色器、#include 展开、combo 宏注入与 std140 uniform
+ * 布局计算。
  *
  * @details
  * 两个后端共用同一份规范化 GLSL 450：显式 `layout(binding)`、std140 uniform 块（binding 0）、
  * 组合采样器（binding 1..kMaxTextureSlots）。本文件提供：
- * - `layerProgram()`：基础图层使用的内置顶点 / 片元着色器；
+ * - `layerProgram()`：基础图层使用的内置顶点 / 片元着色器（顶点由 `gl_VertexIndex` 生成四边形）；
+ * - `meshProgram()`：网格绘制使用的顶点着色器（读顶点缓冲的位置 / 贴图坐标 /
+ * 四骨骼索引与权重），片元与基础图层相同；
  * - `expandIncludes()`：把带 `#include` 的源码展开成单文件文本；
  * - `layoutStd140()`：按 std140 规则计算 uniform 成员的偏移与块大小，写入反射信息。
  *
@@ -94,7 +97,15 @@ std::optional<QByteArray> expandIncludes(const QByteArray& source, const Include
 QString programCacheKey(const QString& name, const QHash<QString, qint32>& combos);
 
 /**
- * @brief 基础图层的内置着色器：顶点按 `gl_VertexIndex` 生成单位四边形，片元输出
+ * @brief 网格（puppet）的内置着色器：顶点读 kSkinnedVertexBytes 布局的顶点缓冲（位置 / 贴图坐标 /
+ *        四骨骼索引与权重），蒙皮矩阵留到骨骼动画阶段接入；片元与基础图层相同。
+ * @param premultipliedOutput true 时输出预乘 alpha。
+ * @return 着色器程序。
+ */
+rhi::ShaderProgram meshProgram(bool premultipliedOutput);
+
+/**
+ * @brief 基础图层的内置着色器：顶点按 gl_VertexIndex 生成单位四边形，片元输出
  *        纹理 × 颜色乘子 × alpha。
  * @param premultipliedOutput true 时片元输出预乘 alpha（配合 `BlendMode::Normal`），
  *        false 时输出非预乘颜色（配合 `Translucent` / `Additive`）。

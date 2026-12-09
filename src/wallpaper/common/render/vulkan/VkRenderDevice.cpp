@@ -265,15 +265,17 @@ rhi::PipelineHandle VkRenderDevice::createPipeline(const rhi::PipelineDesc& desc
         setError(error, QStringLiteral("管线目标格式只支持 Rgba8 / Bgra8"));
         return {};
     }
-    // 源码哈希与目标格式一并进键：同名程序换了源码或目标格式不会误用旧管线
-    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6|%7")
+    // 源码哈希、目标格式与顶点输入状态一并进键：同名程序换了源码、目标格式或顶点布局
+    // 都不会误用旧管线
+    const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8")
                             .arg(program.cacheKey)
                             .arg(qHash(program.vertexGlsl))
                             .arg(qHash(program.fragmentGlsl))
                             .arg(static_cast<qint32>(desc.blend))
                             .arg(static_cast<qint32>(desc.targetFormat))
                             .arg(program.uniformBlockBytes)
-                            .arg(program.textureSlotCount);
+                            .arg(program.textureSlotCount)
+                            .arg(desc.meshInput ? 1 : 0);
     QSharedPointer<PipelineObject> object = m_pipelineCache.value(key).toStrongRef();
     if (object.isNull())
     {
@@ -321,6 +323,58 @@ void VkRenderDevice::destroy(rhi::PipelineHandle handle)
     {
         it = it.value().isNull() ? m_pipelineCache.erase(it) : std::next(it);
     }
+}
+
+rhi::BufferHandle VkRenderDevice::createBuffer(rhi::BufferKind kind, const QByteArray& data,
+                                               QString* error)
+{
+    if (data.isEmpty())
+    {
+        setError(error, QStringLiteral("缓冲数据为空"));
+        return {};
+    }
+    if (kind == rhi::BufferKind::Vertex && data.size() % rhi::kSkinnedVertexBytes != 0)
+    {
+        setError(error, QStringLiteral("顶点数据 %1 字节不是 %2 字节步长的整数倍")
+                            .arg(data.size())
+                            .arg(rhi::kSkinnedVertexBytes));
+        return {};
+    }
+    if (kind == rhi::BufferKind::Index && data.size() % 2 != 0)
+    {
+        setError(error, QStringLiteral("索引数据 %1 字节不是 2 字节对齐").arg(data.size()));
+        return {};
+    }
+    const VkBufferUsageFlags usage = kind == rhi::BufferKind::Index
+                                         ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+                                         : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    // 网格数据在打开场景时上传一次、之后只读：主机可见 + 持久映射，省掉 staging 与等待
+    std::optional<AllocatedBuffer> buffer =
+        createHostBuffer(*m_context, static_cast<VkDeviceSize>(data.size()), usage, false, error);
+    if (!buffer.has_value())
+    {
+        return {};
+    }
+    std::memcpy(buffer->mapped(), data.constData(), static_cast<size_t>(data.size()));
+    // VMA 给的主机可见内存不一定是一致的（coherent）：首次上传后必须 flush，否则顶点着色器
+    // 可能读到旧值或写了一半的数据
+    if (vmaFlushAllocation(m_context->allocator(), buffer->allocation(), 0, VK_WHOLE_SIZE) !=
+        VK_SUCCESS)
+    {
+        setError(error, QStringLiteral("缓冲上传后 flush 失败"));
+        return {};
+    }
+    auto object = QSharedPointer<BufferObject>::create();
+    object->buffer = std::move(*buffer);
+    object->kind = kind;
+    const quint32 id = nextId();
+    m_buffers.insert(id, object);
+    return rhi::BufferHandle{id};
+}
+
+void VkRenderDevice::destroy(rhi::BufferHandle handle)
+{
+    m_buffers.remove(handle.id);
 }
 
 bool VkRenderDevice::beginPass(rhi::TargetHandle target, std::optional<QColor> clear)
@@ -457,10 +511,48 @@ void VkRenderDevice::draw(const rhi::DrawCall& call)
     {
         vk.vkUpdateDescriptorSets(m_context->device(), writeCount, writes.data(), 0, nullptr);
     }
+    // 网格缓冲在录制绑定命令之前解析并校验：校验失败直接返回时，命令缓冲里还没有任何引用，
+    // 不会出现「已录制 bind、却漏登记本帧强引用」的状态
+    QSharedPointer<BufferObject> vertices;
+    QSharedPointer<BufferObject> indices;
+    if (call.vertexBuffer.isValid())
+    {
+        vertices = m_buffers.value(call.vertexBuffer.id);
+        indices = m_buffers.value(call.indexBuffer.id);
+        if (vertices.isNull() || indices.isNull() || vertices->kind != rhi::BufferKind::Vertex ||
+            indices->kind != rhi::BufferKind::Index)
+        {
+            qCWarning(lcVkDevice) << "draw：网格缓冲无效或用途不符，跳过" << call.vertexBuffer.id
+                                  << call.indexBuffer.id;
+            return;
+        }
+        // robustBufferAccess 没有开启：索引数必须真的落在索引缓冲里，越界读取是未定义行为
+        if (static_cast<VkDeviceSize>(call.indexCount) * sizeof(quint16) > indices->buffer.size())
+        {
+            qCWarning(lcVkDevice) << "draw：索引数超出索引缓冲" << call.indexCount
+                                  << indices->buffer.size();
+            return;
+        }
+    }
     vk.vkCmdBindPipeline(m_frameCmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline.get());
     vk.vkCmdBindDescriptorSets(m_frameCmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout.get(),
                                0, 1, &set, 0, nullptr);
-    vk.vkCmdDraw(m_frameCmd, static_cast<quint32>(call.vertexCount), 1, 0, 0);
+    if (!vertices.isNull())
+    {
+        // 网格绘制：绑定顶点 / 索引缓冲后按索引画；缓冲引用记进本帧，提交结束后才允许释放
+        VkBuffer verticesBuffer = vertices->buffer.buffer();
+        const VkBuffer indicesBuffer = indices->buffer.buffer();
+        const VkDeviceSize vertexOffset = 0;
+        vk.vkCmdBindVertexBuffers(m_frameCmd, 0, 1, &verticesBuffer, &vertexOffset);
+        vk.vkCmdBindIndexBuffer(m_frameCmd, indicesBuffer, 0, VK_INDEX_TYPE_UINT16);
+        vk.vkCmdDrawIndexed(m_frameCmd, static_cast<quint32>(call.indexCount), 1, 0, 0, 0);
+        m_frameBuffers.append(vertices);
+        m_frameBuffers.append(indices);
+    }
+    else
+    {
+        vk.vkCmdDraw(m_frameCmd, static_cast<quint32>(call.vertexCount), 1, 0, 0);
+    }
 
     // 本帧强引用：帧内 destroy() 不会让命令缓冲引用到已释放的对象
     m_framePipelines.append(pipeline);
@@ -801,6 +893,7 @@ void VkRenderDevice::resetFrame()
     m_frameTextures.clear();
     m_frameTargets.clear();
     m_framePipelines.clear();
+    m_frameBuffers.clear();
     m_recording = false;
 }
 

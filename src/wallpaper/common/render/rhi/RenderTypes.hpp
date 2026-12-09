@@ -4,9 +4,10 @@
  *
  * @details
  * 与后端无关的场景渲染器（`SceneRenderer`）只经这些类型与 `RenderDevice` 交互：
- * - 资源一律用强类型句柄（`TextureHandle` / `TargetHandle` / `PipelineHandle`）表示，
- *   `id == 0` 是无效句柄；具体后端在内部维护自己的资源表，调用方拿不到后端类型，
- *   因此不需要也不允许 `dynamic_cast`；
+ * - 资源一律用强类型句柄（`TextureHandle` / `TargetHandle` / `PipelineHandle` /
+ * `BufferHandle`）表示， `id == 0`
+ * 是无效句柄；具体后端在内部维护自己的资源表，调用方拿不到后端类型， 因此不需要也不允许
+ * `dynamic_cast`；
  * - 着色器以规范化后的 GLSL 450 源码 + 反射信息（`ShaderProgram`）交给后端：目前唯一的
  *   实现是 Vulkan 后端，它用 glslang 编成 SPIR-V（OpenGL 后端没有实现）。
  *
@@ -102,12 +103,28 @@ struct ResourceHandle
 };
 
 struct TextureTag;   ///< 纹理句柄标签
+struct BufferTag;    ///< 顶点 / 索引缓冲句柄标签
 struct TargetTag;    ///< 渲染目标句柄标签
 struct PipelineTag;  ///< 管线句柄标签
 
 using TextureHandle = ResourceHandle<TextureTag>;    ///< 纹理句柄
 using TargetHandle = ResourceHandle<TargetTag>;      ///< 渲染目标句柄
 using PipelineHandle = ResourceHandle<PipelineTag>;  ///< 管线句柄
+using BufferHandle = ResourceHandle<BufferTag>;      ///< 顶点 / 索引缓冲句柄
+
+/**
+ * @brief 缓冲用途。
+ */
+enum class BufferKind : qint32
+{
+    Vertex = 0,  ///< 顶点缓冲
+    Index = 1    ///< 16 位索引缓冲
+};
+
+/**
+ * @brief 网格顶点布局的字节数：位置 2 + 贴图坐标 2 + 骨骼下标 4（各 4 字节）+ 骨骼权重 4。
+ */
+inline constexpr qint32 kSkinnedVertexBytes = 48;
 
 /**
  * @brief 纹理描述。
@@ -169,10 +186,13 @@ struct PipelineDesc
 {
     BlendMode blend{BlendMode::Normal};            ///< 混合模式
     PixelFormat targetFormat{PixelFormat::Rgba8};  ///< 目标格式
+    /// true 时管线读取 `kSkinnedVertexBytes` 的网格顶点布局（位置 / 贴图坐标 / 四骨骼索引与权重）；
+    /// false 时顶点由着色器按 `gl_VertexIndex` 生成四边形
+    bool meshInput{false};
 };
 
 /**
- * @brief 一次绘制：画一个四边形（两个三角形），顶点由着色器按 gl_VertexIndex 生成或读 uniform。
+ * @brief 一次绘制：四边形（顶点由着色器生成）或网格（顶点 / 索引缓冲）。
  */
 struct DrawCall
 {
@@ -180,7 +200,10 @@ struct DrawCall
     /// 纹理槽；无效句柄表示不绑定，后端改绑 1×1 不透明白色默认纹理（不是未定义采样）
     std::array<TextureHandle, kMaxTextureSlots> textures{};
     QByteArray uniformData;  ///< uniform 块内容，长度等于管线的 `uniformBlockBytes`
-    /// 顶点数：绘制四边形时为 6（两个三角形），校验允许 1..6
+    /// 四边形绘制的顶点数：6（两个三角形），校验允许 1..6；网格绘制时忽略
     qint32 vertexCount{6};
+    BufferHandle vertexBuffer;  ///< 网格顶点缓冲；无效时按四边形绘制
+    BufferHandle indexBuffer;   ///< 网格索引缓冲（16 位）
+    qint32 indexCount{0};       ///< 网格索引个数；`vertexBuffer` 有效时必须大于 0
 };
 }  // namespace my_dock::wallpaper::rhi

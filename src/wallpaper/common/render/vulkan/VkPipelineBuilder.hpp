@@ -4,7 +4,8 @@
  *
  * @details
  * 描述符集布局与 `ShaderProgram` 的绑定约定一致：binding 0 为 uniform 块（块大小为 0 时省略），
- * binding 1..textureSlotCount 为组合采样器。管线不带顶点输入（顶点由 `gl_VertexIndex` 生成），
+ * binding 1..textureSlotCount 为组合采样器。四边形管线不带顶点输入（顶点由 `gl_VertexIndex`
+ * 生成）；desc.meshInput 为 true 时读 `kSkinnedVertexBytes` 布局的顶点缓冲，
  * 视口与裁剪矩形为动态状态。
  *
  * @note 内部头：只允许 `scene/vulkan/` 下的 .cpp 包含。
