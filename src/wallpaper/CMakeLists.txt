@@ -31,6 +31,8 @@ mydock_add_module(
             format/Lz4Block.hpp
             format/MaterialDocument.cpp
             format/MaterialDocument.hpp
+            format/MdlFile.cpp
+            format/MdlFile.hpp
             format/PkgArchive.cpp
             format/PkgArchive.hpp
             format/SceneDocument.cpp
