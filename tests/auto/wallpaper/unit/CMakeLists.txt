@@ -29,6 +29,15 @@ endforeach()
 # lz4 的导入目标只在 src/wallpaper 目录作用域可见，这里需要再查找一次。
 find_package(lz4 CONFIG REQUIRED)
 
+# puppet 骨骼动画求值：纯 CPU（链接 scene 库取 Animator 与 format 类型），不需要图形设备。
+mydock_add_test(
+    NAME    puppetanimator
+    SOURCES tst_puppetanimator.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
 foreach(_format_test IN ITEMS lz4block mdlfile pkgarchive texfile)
     mydock_add_test(
         NAME    ${_format_test}

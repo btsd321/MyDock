@@ -62,6 +62,8 @@ struct SceneLayer
     rhi::BlendMode blend{rhi::BlendMode::Translucent};  ///< 混合模式
     /// 骨骼动画模型（`models/*_puppet.mdl`）；为空时按普通图片图层绘制
     std::shared_ptr<const format::MdlFile> puppet;
+    QList<format::SceneAnimationLayer>
+        animationLayers;                 ///< 动画层（按文档顺序叠加，语义见 PuppetAnimator）
     bool hasEffects{false};              ///< 对象上是否挂了启用的 effect
     QList<format::SceneEffect> effects;  ///< 对象上启用的 effect（按文档顺序），供渲染器规划执行
 };

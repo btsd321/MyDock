@@ -46,6 +46,12 @@ struct MdlSpec
     bool quadMesh{false};                  ///< true 时生成覆盖图层尺寸的矩形网格（4 顶点 2 三角形）
     float meshWidth{8.0F};                 ///< 矩形网格宽（像素）
     float meshHeight{4.0F};                ///< 矩形网格高（像素）
+    float boneX{4.0F};                     ///< 骨骼 rest 平移 x（像素）
+    float boneY{6.0F};                     ///< 骨骼 rest 平移 y（像素）
+    float keyXStep{1.0F};                  ///< 第 n 个关键帧的 x = n * keyXStep
+    float keyY{1.0F};                      ///< 关键帧的 y
+    float keyAngleStep{0.5F};              ///< 第 n 个关键帧的旋转 = n * keyAngleStep（弧度）
+    float keyScaleY{2.0F};                 ///< 关键帧的 y 缩放
 };
 
 /**
@@ -152,7 +158,7 @@ inline QByteArray makeMdlBytes(const MdlSpec& spec)
             bones.f32(1.0F).f32(0.0F).f32(0.0F).f32(0.0F);
             bones.f32(0.0F).f32(1.0F).f32(0.0F).f32(0.0F);
             bones.f32(0.0F).f32(0.0F).f32(1.0F).f32(0.0F);
-            bones.f32(4.0F).f32(6.0F).f32(0.0F).f32(1.0F);
+            bones.f32(spec.boneX).f32(spec.boneY).f32(0.0F).f32(1.0F);
         }
         bones.cString(QByteArray());
     }
@@ -193,8 +199,9 @@ inline QByteArray makeMdlBytes(const MdlSpec& spec)
         animation.u32(static_cast<quint32>(keyCount) * 36U);
         for (qint32 key = 0; key < keyCount; ++key)
         {
-            animation.raw(makeMdlKeyframe(static_cast<float>(key), 1.0F,
-                                          0.5F * static_cast<float>(key), 1.0F, 2.0F));
+            animation.raw(makeMdlKeyframe(static_cast<float>(key) * spec.keyXStep, spec.keyY,
+                                          static_cast<float>(key) * spec.keyAngleStep, 1.0F,
+                                          spec.keyScaleY));
         }
     }
     return file + animation.bytes();

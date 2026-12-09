@@ -57,12 +57,49 @@ const QStringList& generalModeledKeys()
  */
 const QStringList& objectModeledKeys()
 {
-    static const QStringList keys{
-        QStringLiteral("id"),      QStringLiteral("name"),   QStringLiteral("image"),
-        QStringLiteral("origin"),  QStringLiteral("angles"), QStringLiteral("scale"),
-        QStringLiteral("size"),    QStringLiteral("color"),  QStringLiteral("alpha"),
-        QStringLiteral("visible"), QStringLiteral("parent"), QStringLiteral("effects")};
+    static const QStringList keys{QStringLiteral("id"),
+                                  QStringLiteral("name"),
+                                  QStringLiteral("image"),
+                                  QStringLiteral("origin"),
+                                  QStringLiteral("angles"),
+                                  QStringLiteral("scale"),
+                                  QStringLiteral("size"),
+                                  QStringLiteral("color"),
+                                  QStringLiteral("alpha"),
+                                  QStringLiteral("visible"),
+                                  QStringLiteral("parent"),
+                                  QStringLiteral("effects"),
+                                  QStringLiteral("animationlayers")};
     return keys;
+}
+
+/**
+ * @brief 解析对象的动画层（`animationlayers[]`）。
+ * @param value `animationlayers` 字段。
+ * @return 动画层；非对象元素跳过，字段缺失取默认值。
+ */
+QList<SceneAnimationLayer> parseAnimationLayers(const QJsonValue& value)
+{
+    QList<SceneAnimationLayer> layers;
+    const QJsonArray array = unwrapUserValue(value).toArray();
+    for (const QJsonValue& element : array)
+    {
+        const QJsonObject object = element.toObject();
+        if (object.isEmpty())
+        {
+            continue;
+        }
+        SceneAnimationLayer layer;
+        layer.animation = toInt32(object.value(QStringLiteral("animation")), layer.animation);
+        layer.rate = toReal(object.value(QStringLiteral("rate")), layer.rate);
+        layer.blend = qBound(0.0, toReal(object.value(QStringLiteral("blend")), layer.blend), 1.0);
+        layer.additive = toBool(object.value(QStringLiteral("additive")), layer.additive);
+        // visible 在文件里是布尔或 `{ "user": ..., "value": bool }` 两种形态
+        layer.visible =
+            toBool(unwrapUserValue(object.value(QStringLiteral("visible"))), layer.visible);
+        layers.append(layer);
+    }
+    return layers;
 }
 
 /**
@@ -223,6 +260,7 @@ SceneObject parseObject(const QJsonObject& object)
     result.alpha = qBound(0.0, toReal(object.value(QStringLiteral("alpha")), result.alpha), 1.0);
     result.visible = toBool(object.value(QStringLiteral("visible")), result.visible);
     result.parent = toInt32(object.value(QStringLiteral("parent")), result.parent);
+    result.animationLayers = parseAnimationLayers(object.value(QStringLiteral("animationlayers")));
     result.effects = parseEffects(object.value(QStringLiteral("effects")));
     result.extra = withoutKeys(object, objectModeledKeys());
     return result;

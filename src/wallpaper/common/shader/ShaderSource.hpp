@@ -54,6 +54,7 @@ struct UniformDecl
 {
     QString name;                          ///< 成员名
     UniformType type{UniformType::Float};  ///< 成员类型
+    qint32 count{1};                       ///< 数组元素个数（1 表示标量 / 非数组）
 };
 
 /**
@@ -98,11 +99,16 @@ QString programCacheKey(const QString& name, const QHash<QString, qint32>& combo
 
 /**
  * @brief 网格（puppet）的内置着色器：顶点读 kSkinnedVertexBytes 布局的顶点缓冲（位置 / 贴图坐标 /
- *        四骨骼索引与权重），蒙皮矩阵留到骨骼动画阶段接入；片元与基础图层相同。
+ *        四骨骼索引与权重），按 g_Bones 里的蒙皮矩阵做四骨加权；片元与基础图层相同。
  * @param premultipliedOutput true 时输出预乘 alpha。
+ * @param boneCapacity 蒙皮矩阵数组的容量（按每根骨骼一个 mat4 分配 uniform 空间；钳在
+ *        kMaxMeshBones 以内，超出部分不参与蒙皮）。
  * @return 着色器程序。
  */
-rhi::ShaderProgram meshProgram(bool premultipliedOutput);
+rhi::ShaderProgram meshProgram(bool premultipliedOutput, qint32 boneCapacity);
+
+/// 网格蒙皮矩阵数组的容量上限（每根骨骼一个 mat4，64 根即 4 KiB uniform）。
+inline constexpr qint32 kMaxMeshBones = 64;
 
 /**
  * @brief 基础图层的内置着色器：顶点按 gl_VertexIndex 生成单位四边形，片元输出

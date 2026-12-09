@@ -558,6 +558,9 @@ private slots:
     /// @brief puppet 网格：网格正好覆盖图层矩形时，渲染结果与普通四边形路径逐像素一致。
     void puppetMesh_matchesQuadPath();
 
+    /// @brief puppet 骨骼动画：不同场景时间渲染出不同画面，位移量符合蒙皮矩阵。
+    void puppetMesh_animatesWithBones();
+
     /// @brief 真实样本：渲染本机 scene.pkg 到 2560×1440，结果写到临时目录。
     void realSample_renders();
 
@@ -1218,6 +1221,57 @@ void SceneRendererTest::puppetMesh_matchesQuadPath()
     QVERIFY(!isUniform(*mesh));
 }
 
+void SceneRendererTest::puppetMesh_animatesWithBones()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 网格覆盖 8×4 的图层，骨骼 rest 在原点；动画每帧把图层整体右移 1 个单位（2 像素），
+    // fps = 1、两帧：t=0 时位移 0（与静态一致），t=1000ms 时位移 1 个单位。
+    MdlSpec spec;
+    spec.quadMesh = true;
+    spec.meshWidth = 8.0F;
+    spec.meshHeight = 4.0F;
+    spec.boneX = 0.0F;
+    spec.boneY = 0.0F;
+    spec.keyXStep = 1.0F;
+    spec.keyY = 0.0F;
+    spec.keyAngleStep = 0.0F;
+    spec.keyScaleY = 1.0F;
+    spec.fps = 1.0F;
+    const QByteArray texture = rgbaTex(solidRgba(2, 2, Qt::red), {2, 2}, {2, 2});
+    // 对象引用一条动画层（id 7 与合成模型里的动画 id 一致）
+    const QStringList objects{
+        imageObject(1, QStringLiteral("pup"), "4 2 0", "8 4",
+                    QStringLiteral(R"(,"animationlayers":[{"animation":7}])"))};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"models/pup.json",
+          modelJsonWithPuppet(QStringLiteral("pup"), QStringLiteral("models/pup_puppet.mdl"))},
+         {"models/pup_puppet.mdl", makeMdlBytes(spec)},
+         {"materials/pup.json", materialJson(QStringLiteral("pup"), QStringLiteral("normal"))},
+         {"materials/pup.tex", texture}},
+        &renderer));
+
+    QString error;
+    const std::optional<QImage> first = renderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(first.has_value(), qPrintable(error));
+    const std::optional<QImage> later = renderer.render(QSize(16, 8), 1000, &error);
+    QVERIFY2(later.has_value(), qPrintable(error));
+
+    // t=0 时整幅都被图层盖住；t=1000ms 时整体右移 2 像素，左边两列露出清屏色
+    QCOMPARE(first->pixel(0, 4), QColor(Qt::red).rgb());
+    QCOMPARE(first->pixel(15, 4), QColor(Qt::red).rgb());
+    QVERIFY(later->pixel(0, 4) != QColor(Qt::red).rgb());
+    QCOMPARE(later->pixel(0, 4), later->pixel(0, 0));
+    for (qint32 x = 0; x < 14; ++x)
+    {
+        QCOMPARE(later->pixel(x + 2, 6), first->pixel(x, 6));
+    }
+}
+
 void SceneRendererTest::realSample_renders()
 {
     const QString pkgPath = qEnvironmentVariable("MYDOCK_WE_SAMPLE_PKG");
@@ -1326,6 +1380,9 @@ void SceneRendererTest::realSample_animatesWithEffects()
     const QString output =
         QDir(QDir::tempPath()).filePath(QStringLiteral("mydock_scene_t2000.png"));
     QVERIFY2(later->save(output, "PNG"), qPrintable(output));
+    const QString firstOutput =
+        QDir(QDir::tempPath()).filePath(QStringLiteral("mydock_scene_t0.png"));
+    QVERIFY2(first->save(firstOutput, "PNG"), qPrintable(firstOutput));
     qInfo().noquote() << "输出 PNG：" << QDir::toNativeSeparators(output);
 }
 QTEST_GUILESS_MAIN(SceneRendererTest)

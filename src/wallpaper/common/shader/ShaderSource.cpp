@@ -2,7 +2,8 @@
  * @file   ShaderSource.cpp
  * @brief  ShaderSource 实现：std140 布局、#include 展开、combo 宏注入与内置图层着色器。
  *
- * @note 内置着色器源码以 GLSL 450 原文写在本文件，顶点与片元共用同一个 uniform 块声明。
+ * @note 内置着色器源码以 GLSL 450 原文写在本文件：图层程序两个阶段共用同一个三成员 uniform 块；
+ *       网格程序的顶点阶段在同一块末尾追加 g_Bones 数组，片元阶段仍只有三个成员。
  */
 #include <QSet>
 #include <QStringList>
@@ -237,8 +238,9 @@ void main()
 }
 )glsl";
 
-/// 网格（puppet）顶点着色器：位置与贴图坐标来自顶点缓冲；骨骼下标与权重只作为顶点输入声明，
-/// 当前不参与顶点变换。
+/// 网格（puppet）顶点着色器：位置与贴图坐标来自顶点缓冲，四骨加权蒙皮后乘 MVP。
+/// `g_Bones` 是每根骨骼的蒙皮矩阵，数组长度由 `meshProgram()` 的骨骼容量决定。
+/// 没有权重的顶点（未蒙皮）按原位置输出。
 constexpr const char* kMeshVertexBody = R"glsl(
 layout(location = 0) in vec2 a_Position;
 layout(location = 1) in vec2 a_TexCoord;
@@ -248,8 +250,25 @@ layout(location = 0) out vec2 v_TexCoord;
 
 void main()
 {
+    vec4 local = vec4(a_Position, 0.0, 1.0);
+    float total = a_Weights.x + a_Weights.y + a_Weights.z + a_Weights.w;
+    vec4 skinned = local;
+    if (total > 1e-6)
+    {
+        skinned = vec4(0.0);
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            float weight = a_Weights[slot];
+            if (weight > 0.0)
+            {
+                int bone = min(int(a_Bones[slot]), MYDOCK_MESH_BONES - 1);
+                skinned += weight * (g_Bones[bone] * local);
+            }
+        }
+        skinned /= total;
+    }
     v_TexCoord = g_UvRect.xy + a_TexCoord * g_UvRect.zw;
-    gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 0.0, 1.0);
+    gl_Position = g_ModelViewProjectionMatrix * skinned;
 }
 )glsl";
 
@@ -296,13 +315,18 @@ std::optional<Std140Layout> layoutStd140(const QList<UniformDecl>& decls, QStrin
         }
         seen.insert(decl.name);
         const TypeLayout type = typeLayout(decl.type);
-        offset = alignUp(offset, type.align);
+        const qint32 count = qMax<qint32>(1, decl.count);
+        // 数组按 std140 规则排布：每个元素的步长向上取整到 16 字节，数组本身也从 16 字节边界开始
+        const qint32 stride = count > 1 ? alignUp(type.size, 16) : type.size;
+        const qint32 align = count > 1 ? qMax(type.align, 16) : type.align;
+        offset = alignUp(offset, align);
+        const qint64 memberBytes = static_cast<qint64>(stride) * count;
         rhi::UniformMember member;
         member.name = decl.name;
         member.offset = offset;
-        member.size = type.size;
+        member.size = static_cast<qint32>(qMin<qint64>(memberBytes, rhi::kMaxUniformBytes));
         layout.members.append(member);
-        offset += type.size;
+        offset += static_cast<qint32>(qMin<qint64>(memberBytes, rhi::kMaxUniformBytes));
         if (offset > rhi::kMaxUniformBytes)
         {
             if (error != nullptr)
@@ -386,14 +410,43 @@ rhi::ShaderProgram layerProgram(bool premultipliedOutput)
     return program;
 }
 
-rhi::ShaderProgram meshProgram(bool premultipliedOutput)
+rhi::ShaderProgram meshProgram(bool premultipliedOutput, qint32 boneCapacity)
 {
+    // 容量钳在文档给出的上限内：再大就会超出 uniform 块上限，块声明与反射信息会不一致
+    const qint32 capacity = qBound<qint32>(1, boneCapacity, kMaxMeshBones);
     const QByteArray header = QByteArrayLiteral("#version 450\n");
-    const QByteArray block = QByteArray(kLayerBlock);
+    // 网格程序的顶点阶段在图层块之后追加骨骼蒙皮矩阵数组；片元阶段沿用图层块（三个成员），
+    // 描述符范围按两者较大的顶点块分配，两个阶段都能取到自己的成员
+    QByteArray block = QByteArrayLiteral(
+        "layout(std140, binding = 0) uniform LayerParams\n"
+        "{\n"
+        "    mat4 g_ModelViewProjectionMatrix;\n"
+        "    vec4 g_Color;\n"
+        "    vec4 g_UvRect;\n"
+        "    mat4 g_Bones[");
+    block += QByteArray::number(capacity) + QByteArrayLiteral("];\n};\n");
     rhi::ShaderProgram program = layerProgram(premultipliedOutput);
-    program.cacheKey = premultipliedOutput ? QStringLiteral("builtin/mesh|premultiplied")
-                                           : QStringLiteral("builtin/mesh");
-    program.vertexGlsl = header + block + QByteArray(kMeshVertexBody);
+    program.cacheKey = QStringLiteral("%1|bones=%2")
+                           .arg(premultipliedOutput ? QStringLiteral("builtin/mesh|premultiplied")
+                                                    : QStringLiteral("builtin/mesh"))
+                           .arg(capacity);
+    // 顶点着色器里用 `MYDOCK_MESH_BONES` 把骨骼下标钳在数组范围内：下标来自不可信的 .mdl，
+    // 超出容量时钳制比越界读 uniform 数组安全
+    program.vertexGlsl = header + QByteArrayLiteral("#define MYDOCK_MESH_BONES ") +
+                         QByteArray::number(capacity) + QByteArrayLiteral("\n") + block +
+                         QByteArray(kMeshVertexBody);
+
+    const QList<UniformDecl> decls{
+        {QStringLiteral("g_ModelViewProjectionMatrix"), UniformType::Mat4},
+        {QStringLiteral("g_Color"), UniformType::Vec4},
+        {QStringLiteral("g_UvRect"), UniformType::Vec4},
+        {QStringLiteral("g_Bones"), UniformType::Mat4, capacity}};
+    const std::optional<Std140Layout> layout = layoutStd140(decls, nullptr);
+    if (layout.has_value())
+    {
+        program.uniforms = layout->members;
+        program.uniformBlockBytes = layout->totalBytes;
+    }
     return program;
 }
 }  // namespace my_dock::wallpaper::scene
