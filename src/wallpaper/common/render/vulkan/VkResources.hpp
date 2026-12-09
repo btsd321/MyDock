@@ -43,16 +43,50 @@ struct TextureObject
 };
 
 /**
+ * @brief 外部导入的图像与内存（不属于 VMA，随本结构析构销毁）。
+ */
+struct ImportedImage
+{
+    VkDevice device{VK_NULL_HANDLE};           ///< 所属设备
+    VkImage image{VK_NULL_HANDLE};             ///< 导入的图像（来自 D3D11 共享纹理）
+    VkDeviceMemory memory{VK_NULL_HANDLE};     ///< 导入的专用分配
+    PFN_vkDestroyImage destroyImage{nullptr};  ///< 销毁函数
+    PFN_vkFreeMemory freeMemory{nullptr};      ///< 释放函数
+
+    /// @brief 销毁导入的图像与内存；空句柄是空操作。
+    /// @note 必须在 image view / framebuffer 之后析构：`TargetObject` 把本成员声明在它们之前。
+    ~ImportedImage()
+    {
+        if (image != VK_NULL_HANDLE && destroyImage != nullptr)
+        {
+            destroyImage(device, image, nullptr);
+        }
+        if (memory != VK_NULL_HANDLE && freeMemory != nullptr)
+        {
+            freeMemory(device, memory, nullptr);
+        }
+    }
+
+    ImportedImage() = default;
+    ImportedImage(const ImportedImage&) = delete;
+    ImportedImage& operator=(const ImportedImage&) = delete;
+    ImportedImage(ImportedImage&&) = delete;
+    ImportedImage& operator=(ImportedImage&&) = delete;
+};
+
+/**
  * @brief 一个离屏渲染目标。
  */
 struct TargetObject
 {
-    AllocatedImage image;                     ///< 颜色图像
-    DeviceObject<VkImageView> view;           ///< 颜色视图（同时用于采样）
-    DeviceObject<VkFramebuffer> framebuffer;  ///< 帧缓冲
-    QSize size;                               ///< 像素尺寸
-    quint32 textureId{0};                     ///< 对应的采样纹理 id
-    AllocatedBuffer readback;                 ///< 回读缓冲（首次回读时创建）
+    AllocatedImage image;                              ///< 颜色图像（自有目标；导入目标为空）
+    ImportedImage imported;                            ///< 导入的外部图像（外部目标；自有目标为空）
+    DeviceObject<VkImageView> view;                    ///< 颜色视图（同时用于采样）
+    DeviceObject<VkFramebuffer> framebuffer;           ///< 帧缓冲
+    QSize size;                                        ///< 像素尺寸
+    rhi::PixelFormat format{rhi::PixelFormat::Rgba8};  ///< 像素格式（外部导入目标为 Bgra8）
+    quint32 textureId{0};                              ///< 对应的采样纹理 id
+    AllocatedBuffer readback;                          ///< 回读缓冲（首次回读时创建）
 };
 
 /**
@@ -108,7 +142,8 @@ std::optional<AllocatedBuffer> createHostBuffer(VkContext& context, VkDeviceSize
  * @param error 失败原因，可为 nullptr。
  * @return render pass；失败时 `get()` 为 VK_NULL_HANDLE。
  */
-DeviceObject<VkRenderPass> createRenderPass(VkContext& context, bool clear, QString* error);
+DeviceObject<VkRenderPass> createRenderPass(VkContext& context, bool clear, QString* error,
+                                            VkFormat format = kTargetFormat);
 
 /**
  * @brief 创建采样器。

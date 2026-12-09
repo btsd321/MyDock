@@ -96,6 +96,17 @@ public:
                                          QString* error) override;
 
     /**
+     * @brief 用 D3D11 共享纹理（NT 句柄）创建可渲染目标。
+     * @param size 像素尺寸。
+     * @param format 像素格式；只支持 `Bgra8`（与 D3D11/DComp 共享纹理一致）。
+     * @param sharedHandle 共享纹理 NT 句柄（调用方持有，目标不关闭它）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 句柄；设备未启用外部内存、句柄无效或导入失败时返回无效句柄。
+     */
+    rhi::TargetHandle createImportedTarget(QSize size, rhi::PixelFormat format, void* sharedHandle,
+                                           QString* error) override;
+
+    /**
      * @brief 取渲染目标的可采样纹理。
      * @param target 渲染目标。
      * @return 纹理句柄；目标无效返回无效句柄。
@@ -149,6 +160,13 @@ public:
      *       回读缓冲分配失败与提交失败会丢弃本帧未提交的录制。
      */
     bool readback(rhi::TargetHandle target, QImage* out, QString* error) override;
+
+    /**
+     * @brief 提交本帧已录制的全部 pass 并等待 GPU 完成，不回读。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；没有待提交内容时也是 true。
+     */
+    bool flush(QString* error) override;
 
 private:
     /**
@@ -230,9 +248,11 @@ private:
      */
     void discardFrame();
 
-    std::unique_ptr<VkContext> m_context;    ///< 上下文（最后析构）
-    DeviceObject<VkRenderPass> m_clearPass;  ///< loadOp = CLEAR 的 render pass
-    DeviceObject<VkRenderPass> m_loadPass;   ///< loadOp = LOAD 的 render pass
+    std::unique_ptr<VkContext> m_context;        ///< 上下文（最后析构）
+    DeviceObject<VkRenderPass> m_clearPass;      ///< loadOp = CLEAR 的 render pass（Rgba8）
+    DeviceObject<VkRenderPass> m_loadPass;       ///< loadOp = LOAD 的 render pass（Rgba8）
+    DeviceObject<VkRenderPass> m_clearPassBgra;  ///< 外部导入目标（Bgra8）的 CLEAR pass
+    DeviceObject<VkRenderPass> m_loadPassBgra;   ///< 外部导入目标（Bgra8）的 LOAD pass
     QHash<qint32, QSharedPointer<DeviceObject<VkSampler>>> m_samplers;  ///< 采样器缓存
     QSharedPointer<TextureObject> m_defaultTexture;            ///< 未绑定槽使用的 1×1 不透明白纹理
     QHash<quint32, QSharedPointer<TextureObject>> m_textures;  ///< 纹理表

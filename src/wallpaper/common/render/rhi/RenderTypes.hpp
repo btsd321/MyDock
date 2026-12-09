@@ -49,7 +49,8 @@ enum class PixelFormat : qint32
     Bc3 = 2,    ///< BC3（DXT5）块压缩，4×4 块 16 字节
     R8 = 3,     ///< 单通道 8 位（遮罩）
     Rg8 = 4,    ///< 双通道 8 位
-    Bc2 = 5     ///< BC2（DXT3）块压缩，4×4 块 16 字节
+    Bc2 = 5,    ///< BC2（DXT3）块压缩，4×4 块 16 字节
+    Bgra8 = 6   ///< 8 位 BGRA，未压缩（与 D3D11/DirectComposition 共享纹理的格式一致）
 };
 
 /**

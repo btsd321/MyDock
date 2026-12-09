@@ -62,6 +62,12 @@ public:
         return m_device;
     }
 
+    /// @brief 物理设备（内存类型查询等需要）。
+    VkPhysicalDevice physicalDevice() const
+    {
+        return m_physical;
+    }
+
     /// @brief 图形队列。
     VkQueue queue() const
     {
@@ -96,6 +102,18 @@ public:
     bool blockCompressionEnabled() const
     {
         return m_bcEnabled;
+    }
+
+    /// @brief 是否启用了 Win32 外部内存扩展（可导入 D3D11 共享纹理）。
+    bool externalMemoryEnabled() const
+    {
+        return m_externalMemory;
+    }
+
+    /// @brief 本设备对应的 LUID（用于和 D3D11 适配器匹配；同一 GPU 才能共享纹理）。
+    quint64 luid() const
+    {
+        return m_luid;
     }
 
     /**
@@ -182,6 +200,8 @@ private:
     VkPhysicalDeviceLimits m_limits{};                     ///< 设备限制
     QString m_description;                                 ///< 描述
     bool m_bcEnabled{false};                               ///< 是否启用 BC 纹理
+    bool m_externalMemory{false};                          ///< 是否启用 Win32 外部内存扩展
+    quint64 m_luid{0};                                     ///< 物理设备 LUID
     bool m_lost{false};                                    ///< 是否已丢失
     QHash<qint32, VkFormatFeatureFlags> m_formatFeatures;  ///< 格式 → 最优排布特性
 };

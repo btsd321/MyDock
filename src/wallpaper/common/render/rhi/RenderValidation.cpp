@@ -150,9 +150,9 @@ bool validateRenderTarget(QSize size, PixelFormat format, QString* error)
                  QStringLiteral("渲染目标尺寸非法：%1x%2").arg(size.width()).arg(size.height()));
         return false;
     }
-    if (format != PixelFormat::Rgba8)
+    if (format != PixelFormat::Rgba8 && format != PixelFormat::Bgra8)
     {
-        setError(error, QStringLiteral("渲染目标只支持 Rgba8"));
+        setError(error, QStringLiteral("渲染目标只支持 Rgba8 / Bgra8"));
         return false;
     }
     return true;
