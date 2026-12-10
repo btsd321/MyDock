@@ -67,4 +67,16 @@ inline constexpr qint32 kMaxMdlAnimations = 64;
 
 /// puppet 模型的材质路径 / 骨骼名 / 动画名的最大字节数。
 inline constexpr qint32 kMaxMdlNameBytes = 1024;
+
+/// 一个粒子系统的最大粒子数（本机样本 20，WE 内置示例最高 25000，上限取到 32768）。
+inline constexpr qint32 kMaxParticles = 32768;
+
+/// 单个发射器每秒最多生成的粒子数；超过按此值钳制，避免不可信的 rate 拖死加载线程。
+inline constexpr qreal kMaxParticleRate = 4096.0;
+
+/// 一个粒子系统最多的发射器数。
+inline constexpr qint32 kMaxParticleEmitters = 16;
+
+/// 一个粒子系统最多的初始化器 / 算子条目数（两者各自计数）。
+inline constexpr qint32 kMaxParticleItems = 64;
 }  // namespace my_dock::wallpaper::format

@@ -33,6 +33,8 @@ mydock_add_module(
             format/MaterialDocument.hpp
             format/MdlFile.cpp
             format/MdlFile.hpp
+            format/ParticleDocument.cpp
+            format/ParticleDocument.hpp
             format/PkgArchive.cpp
             format/PkgArchive.hpp
             format/SceneDocument.cpp
@@ -173,6 +175,8 @@ mydock_add_module(
     NAME    my_dock_wallpaper_scene
     SOURCES scene/EffectChain.cpp
             scene/EffectChain.hpp
+            scene/ParticleSystem.cpp
+            scene/ParticleSystem.hpp
             scene/PuppetAnimator.cpp
             scene/PuppetAnimator.hpp
             scene/SceneGraph.cpp

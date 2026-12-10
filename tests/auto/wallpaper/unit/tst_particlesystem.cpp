@@ -1,0 +1,188 @@
+/**
+ * @file   tst_particlesystem.cpp
+ * @brief  ParticleSystem 单测：生成、上限、寿命回收、确定性、透明度与降级记录。
+ *
+ * @details
+ * 用例直接构造粒子 preset 的 JSON 文本（字段与本机壁纸 `leaves5` 同构），走真实解析路径，
+ * 再用固定种子验证模拟结果可复现。
+ */
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QTest>
+#include <optional>
+
+#include "wallpaper/format/ParticleDocument.hpp"
+#include "wallpaper/scene/ParticleSystem.hpp"
+
+using my_dock::wallpaper::format::parseParticlePreset;
+using my_dock::wallpaper::format::ParticlePreset;
+using my_dock::wallpaper::scene::ParticleState;
+using my_dock::wallpaper::scene::ParticleSystem;
+
+namespace
+{
+/**
+ * @brief 构造一个最小可用 preset 的 JSON。
+ * @param maxCount 粒子数上限。
+ * @param rate 每秒生成数。
+ * @param startTime 预热秒数。
+ * @param extra 追加在根对象里的字段（含前导逗号）。
+ * @return JSON 字节。
+ */
+QByteArray presetJson(qint32 maxCount, qreal rate, qreal startTime, const QByteArray& extra = {})
+{
+    return QByteArrayLiteral("{\"material\": \"m\", \"maxcount\": ") +
+           QByteArray::number(maxCount) + QByteArrayLiteral(", \"starttime\": ") +
+           QByteArray::number(startTime) +
+           QByteArrayLiteral(", \"emitter\": [{\"name\": \"sphererandom\", \"origin\": "
+                              "\"0 0 0\", \"rate\": ") +
+           QByteArray::number(rate) +
+           QByteArrayLiteral("}], \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 4, "
+                              "\"max\": 4}, {\"name\": \"velocityrandom\", \"min\": \"0 -100 0\", "
+                              "\"max\": \"0 -100 0\"}], \"operator\": "
+                              "[{\"name\": \"movement\"}]") +
+           extra + QByteArrayLiteral("}");
+}
+
+/**
+ * @brief 按固定步长推进模拟。
+ * @param system 模拟器。
+ * @param seconds 总时长。
+ */
+void step(ParticleSystem& system, qreal seconds)
+{
+    constexpr qreal kStep = 1.0 / 60.0;
+    for (qreal elapsed = 0.0; elapsed < seconds; elapsed += kStep)
+    {
+        system.advance(kStep);
+    }
+}
+}  // namespace
+
+/**
+ * @brief 粒子模拟单测。
+ */
+class ParticleSystemTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    /// @brief 预热后立即有粒子，粒子数量不超过上限。
+    void simulate_prewarmSpawnsParticles();
+
+    /// @brief 粒子数封顶、寿命到点回收、位置随时间下落。
+    void simulate_capsAndRecycles();
+
+    /// @brief 同种子两次模拟结果完全一致。
+    void simulate_deterministic();
+
+    /// @brief 透明度按寿命比例淡入淡出。
+    void simulate_alphaFade();
+
+    /// @brief 未实现的发射器 / 算子 / 渲染器记入 unsupported，rate 为 0 不算动画。
+    void simulate_reportsUnsupported();
+};
+
+void ParticleSystemTest::simulate_prewarmSpawnsParticles()
+{
+    QString error;
+    const std::optional<ParticlePreset> preset = parseParticlePreset(presetJson(20, 10.0, 3.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, 1);
+    QVERIFY(system.animated());
+    QVERIFY(!system.particles().isEmpty());
+    QVERIFY(system.particles().size() <= 20);
+}
+
+void ParticleSystemTest::simulate_capsAndRecycles()
+{
+    QString error;
+    const std::optional<ParticlePreset> preset = parseParticlePreset(presetJson(3, 100.0, 0.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, 1);
+
+    step(system, 2.0);
+    QCOMPARE(system.particles().size(), qsizetype{3});
+    const qreal yBefore = system.particles().at(0).position.y();
+    step(system, 1.0);
+    QCOMPARE(system.particles().size(), qsizetype{3});
+    QVERIFY(system.particles().at(0).position.y() < yBefore);
+    for (const ParticleState& particle : system.particles())
+    {
+        QVERIFY(particle.age < particle.lifetime);
+    }
+    // 寿命 4 s：推进到 11 s 后仍然有粒子（持续补充），但每个都在寿命内
+    step(system, 8.0);
+    QVERIFY(!system.particles().isEmpty());
+    for (const ParticleState& particle : system.particles())
+    {
+        QVERIFY(particle.age < particle.lifetime);
+    }
+}
+
+void ParticleSystemTest::simulate_deterministic()
+{
+    QString error;
+    const std::optional<ParticlePreset> preset = parseParticlePreset(presetJson(20, 10.0, 1.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem first(*preset, 42);
+    ParticleSystem second(*preset, 42);
+    step(first, 2.0);
+    step(second, 2.0);
+    QCOMPARE(first.particles().size(), second.particles().size());
+    for (qsizetype index = 0; index < first.particles().size(); ++index)
+    {
+        QCOMPARE(first.particles().at(index).position, second.particles().at(index).position);
+        QCOMPARE(first.particles().at(index).lifetime, second.particles().at(index).lifetime);
+        QCOMPARE(first.particles().at(index).size, second.particles().at(index).size);
+    }
+}
+
+void ParticleSystemTest::simulate_alphaFade()
+{
+    const QByteArray json = QByteArrayLiteral(
+        "{\"material\": \"m\", \"maxcount\": 1, \"emitter\": [{\"name\": \"sphererandom\", "
+        "\"rate\": 1}], \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 10, \"max\": "
+        "10}], \"operator\": [{\"name\": \"alphafade\", \"fadeintime\": 0.2, "
+        "\"fadeouttime\": 0.8}]}");
+    QString error;
+    const std::optional<ParticlePreset> preset = parseParticlePreset(json, &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, 1);
+
+    step(system, 1.0);
+    QCOMPARE(system.particles().size(), qsizetype{1});
+    const qreal early = system.particles().at(0).alpha;
+    step(system, 2.0);
+    const qreal middle = system.particles().at(0).alpha;
+    // 寿命 10 s、80% 之后开始淡出：推进到 ~9.5 s 时透明度应明显低于中段
+    step(system, 7.5);
+    QCOMPARE(system.particles().size(), qsizetype{1});
+    const qreal late = system.particles().at(0).alpha;
+    QVERIFY(middle > early);
+    QVERIFY(middle > late);
+    QVERIFY(late < 0.5);
+}
+
+void ParticleSystemTest::simulate_reportsUnsupported()
+{
+    const QByteArray json = QByteArrayLiteral(
+        "{\"material\": \"m\", \"maxcount\": 4, \"emitter\": [{\"name\": \"boxrandom\", "
+        "\"rate\": 0}], \"operator\": [{\"name\": \"turbulence\"}], \"renderer\": [{\"name\": "
+        "\"rope\"}]}");
+    QString error;
+    const std::optional<ParticlePreset> preset = parseParticlePreset(json, &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, 3);
+    QVERIFY(!system.animated());
+    QVERIFY(system.unsupported().contains(QStringLiteral("boxrandom")));
+    QVERIFY(system.unsupported().contains(QStringLiteral("turbulence")));
+    QVERIFY(system.unsupported().contains(QStringLiteral("rope")));
+    QVERIFY(!system.usesSpriteRenderer());
+    QVERIFY(system.particles().isEmpty());
+}
+
+QTEST_GUILESS_MAIN(ParticleSystemTest)
+
+#include "tst_particlesystem.moc"

@@ -31,6 +31,14 @@ find_package(lz4 CONFIG REQUIRED)
 
 # puppet 骨骼动画求值：纯 CPU（链接 scene 库取 Animator 与 format 类型），不需要图形设备。
 mydock_add_test(
+    NAME    particlesystem
+    SOURCES tst_particlesystem.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
     NAME    puppetanimator
     SOURCES tst_puppetanimator.cpp
     LIBS    my_dock_wallpaper_scene
@@ -38,7 +46,7 @@ mydock_add_test(
     TESTLIB OFF
 )
 
-foreach(_format_test IN ITEMS lz4block mdlfile pkgarchive texfile)
+foreach(_format_test IN ITEMS lz4block mdlfile pkgarchive texfile particledocument)
     mydock_add_test(
         NAME    ${_format_test}
         SOURCES tst_${_format_test}.cpp FormatTestBytes.hpp

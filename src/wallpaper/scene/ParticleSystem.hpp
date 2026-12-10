@@ -1,0 +1,189 @@
+/**
+ * @file   ParticleSystem.hpp
+ * @brief  WE 场景粒子的 CPU 模拟：按 preset 生成、演化粒子，供渲染层逐帧取快照。
+ *
+ * @details
+ * 求值顺序与 WE 一致：生成时按 `initializer[]` 的**作者顺序**逐条赋初值，之后每帧按
+ * `operator[]` 的作者顺序逐条演化；每个发射器按自己的 `rate` 独立生成（累计小数部分，
+ * 不丢生成量）。
+ *
+ * 已实现的部分（本机壁纸 3394688278 用到的那套）：
+ * - 发射器：`sphererandom`（球内随机取点，`distancemin` / `distancemax` 控制半径）；
+ * - 初始化器：`lifetimerandom`、`sizerandom`（含 `exponent` 偏置）、`velocityrandom`、
+ *   `colorrandom`、`rotationrandom`、`angularvelocityrandom`、`turbulentvelocityrandom`；
+ * - 算子：`movement`（速度 + 重力 + 阻尼）、`alphafade`（按寿命比例淡入淡出）、
+ *   `angularmovement`（角速度累积）；
+ * - 渲染器：`sprite`。
+ *
+ * 其它名字不报错，记进 `unsupported()` 由调用方告警；未知初始化器 / 算子直接跳过，
+ * 画面按已实现的部分继续动。
+ *
+ * @note 参数语义没有权威文档，湍流与阻尼按观感近似，不保证与 WE 逐帧一致。
+ *       模拟粒子数另有上限 kMaxSimulatedParticles：maxcount 更大的 preset 只模拟前这么多个，
+ *       多出来的部分不生成（保留在 	runcated() 里供调用方告警）。
+ *       模拟是纯 CPU、可注入种子的确定性逻辑，便于单测。
+ */
+#pragma once
+
+#include <QColor>
+#include <QList>
+#include <QString>
+#include <QStringList>
+#include <QVector3D>
+#include <QtGlobal>
+#include <array>
+#include <random>
+#include <utility>
+
+#include "wallpaper/format/ParticleDocument.hpp"
+
+namespace my_dock::wallpaper::scene
+{
+/// 同时模拟的粒子数上限：preset 的 `maxcount` 可能很大（WE 内置示例到 25000），模拟层只跑这么多。
+inline constexpr qint32 kMaxSimulatedParticles = 2048;
+/**
+ * @brief 一个存活粒子的状态。
+ */
+struct ParticleState
+{
+    QVector3D position;        ///< 位置（像素，y 向上）
+    QVector3D velocity;        ///< 速度（像素/秒）
+    QVector3D turbulence;      ///< 湍流速度（像素/秒）
+    qreal age{0.0};            ///< 已存活时间（秒）
+    qreal lifetime{1.0};       ///< 寿命（秒）
+    qreal size{1.0};           ///< 边长（像素）
+    qreal angle{0.0};          ///< 当前旋转（弧度）
+    qreal angularVelocity{0.0};  ///< 角速度（弧度/秒）
+    qreal alpha{1.0};          ///< 当前透明度 0..1（由 alphafade 算子算出）
+    QColor color{Qt::white};   ///< 当前颜色
+    qint32 frame{0};           ///< 雪碧图帧号
+};
+
+/**
+ * @brief 一个粒子系统的模拟器。
+ */
+class ParticleSystem
+{
+public:
+    /**
+     * @brief 用 preset 构造，并按 `starttime` 预热（打开时空中已有粒子）。
+     * @param preset 已解析的 preset。
+     * @param seed 随机种子（同种子同结果，便于单测）。
+     */
+    explicit ParticleSystem(format::ParticlePreset preset, quint32 seed = 0);
+
+    /**
+     * @brief 推进模拟。
+     * @param seconds 时间增量（秒）；负数与 0 直接忽略。
+     * @note 内部按不超过 `kMaxStepSeconds` 的子步演化（湍流 / 阻尼的小步长近似），单次调用最多推进
+     *       30 秒；构造函数的预热同样受这个上限约束。
+     */
+    void advance(qreal seconds);
+
+    /**
+     * @brief 当前存活的粒子。
+     * @return 粒子列表（顺序稳定，便于渲染层复用顶点缓冲）。
+     */
+    const QList<ParticleState>& particles() const { return m_particles; }
+
+    /**
+     * @brief 粒子数上限。
+     * @return `min(preset.maxCount, kMaxSimulatedParticles)`。
+     */
+    qint32 maxCount() const { return m_simulatedMax; }
+
+    /**
+     * @brief preset 的 `maxcount` 是否被模拟上限截断（由调用方告警）。
+     * @return 被截断时返回 true。
+     */
+    bool truncated() const { return m_simulatedMax < m_preset.maxCount; }
+
+    /**
+     * @brief 雪碧图帧数（渲染层从 `.tex-json` 读到后设置）。
+     * @param frames 帧数；小于 1 按 1 处理。
+     */
+    void setFrameCount(qint32 frames);
+
+    /**
+     * @brief 是否会产生动画。
+     * @return 有发射器、且至少一个发射器 `rate > 0` 时返回 true。
+     */
+    bool animated() const;
+
+    /**
+     * @brief 模拟器跳过的名字（未实现的发射器 / 初始化器 / 算子 / 渲染器）。
+     * @return 名字列表，去重后按首次出现顺序排列。
+     */
+    const QStringList& unsupported() const { return m_unsupported; }
+
+    /**
+     * @brief 是否用 sprite 渲染器绘制。
+     * @return `renderer` 里包含 `sprite` 时返回 true。
+     */
+    bool usesSpriteRenderer() const;
+
+private:
+    /**
+     * @brief 生成一个粒子（按初始化器作者顺序赋值）。
+     * @param emitter 发射器。
+     */
+    void spawn(const format::ParticleEmitter& emitter);
+
+    /**
+     * @brief 取 [minValue, maxValue] 之间的均匀随机数。
+     */
+    qreal uniform(qreal minValue, qreal maxValue);
+
+    /**
+     * @brief 取 [0, 1) 的均匀随机数。
+     */
+    qreal unit();
+
+    /**
+     * @brief 记录一个未实现的名字（去重）。
+     * @param name 名字。
+     */
+    void noteUnsupported(const QString& name);
+
+    /**
+     * @brief 演化一个粒子一帧。
+     * @param particle 粒子。
+     * @param seconds 时间增量。
+     */
+    void integrate(ParticleState& particle, qreal seconds);
+
+    /**
+     * @brief 解析后的算子参数：构造时读一次，避免每帧每粒子重新解析 JSON。
+     */
+    struct OperatorParam
+    {
+        enum class Kind
+        {
+            Movement,        ///< movement：速度 + 重力 + 阻尼
+            AlphaFade,       ///< lphafade：按寿命比例淡入淡出
+            AngularMovement  ///< ngularmovement：角速度累积
+        };
+        Kind kind{Kind::Movement};  ///< 算子种类
+        QVector3D gravity;          ///< 重力（像素/秒²）
+        qreal drag{0.0};            ///< 阻尼系数
+        qreal fadeIn{0.0};          ///< 淡入占寿命的比例
+        qreal fadeOut{1.0};         ///< 淡出开始的寿命比例
+    };
+
+    format::ParticlePreset m_preset;   ///< preset
+    QList<ParticleState> m_particles;  ///< 存活粒子
+    QList<qreal> m_spawnCredit;        ///< 每个发射器累计的生成量（小数部分不丢）
+    QList<OperatorParam> m_operatorParams;  ///< 解析后的算子
+    QStringList m_unsupported;         ///< 未实现的名字
+    qint32 m_frameCount{1};            ///< 雪碧图帧数
+    qint32 m_simulatedMax{0};           ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
+    std::mt19937 m_random;             ///< 随机源（固定种子）
+};
+
+/**
+ * @brief 按 preset 预先算好的每发射器"每秒生成量"。
+ * @param preset preset。
+ * @return 与 `preset.emitters` 等长的速率列表。
+ */
+QList<qreal> particleEmitterRates(const format::ParticlePreset& preset);
+}  // namespace my_dock::wallpaper::scene
