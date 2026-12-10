@@ -120,6 +120,15 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   每帧的骨骼矩阵由 `scene/PuppetAnimator` 在 CPU 侧算出（rest 逆缓存、按模型复用）再上传。
   不支持的模型版本、骨骼数超过着色器容量（64）、网格上传失败、或图层同时挂了 effect 时，
   退回静态贴图并各记一条带对象 id 的告警。
+- **粒子**：`particle` 对象按 `particles/presets/*.json` 加载 preset（发射器 / 初始化器 /
+  算子 / 渲染器），材质给出雪碧图纹理，帧数取纹理旁的 `<纹理>.tex-json` 的
+  `spritesheetsequences[0].frames`。模拟在 CPU：按 `rate` 生成、`lifetimerandom` 寿命、
+  `movement` 重力与阻尼、`alphafade` 淡入淡出、`angularmovement` 角速度、
+  `turbulentvelocityrandom` 湍流；固定种子可复现，`starttime` 预热让打开时空中已有粒子。
+  每帧把粒子展开成四边形（位置 / 雪碧图 uv / 顶点色）写进预分配的顶点缓冲，用
+  `particleProgram` 按材质混合模式绘制。只支持 `sprite` 渲染器；未知的发射器 / 初始化器 /
+  算子逐条告警并按已实现部分绘制，粒子数超过模拟上限（2048）只画前 N 个并告警，
+  非 sprite 渲染器整层跳过。
 - 暂停时停定时器与播放时钟；`updateSpec` 后补出一帧，暂停中或静态场景也能拿到新尺寸。
 
 ### 5.1 解码与缩放（硬解优先）
