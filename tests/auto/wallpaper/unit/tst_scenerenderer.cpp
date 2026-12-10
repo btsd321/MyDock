@@ -1708,10 +1708,8 @@ void SceneRendererTest::realSample_particleCriterion()
     const qreal fullRatio = ratio(*early, *late, QRect(QPoint(0, 0), target));
     qInfo().noquote() << "粒子包围盒内差异" << boxRatio << "整幅差异" << fullRatio << "包围盒"
                       << clipped;
-    // 实测包围盒内差异约 8.7%（确认判据 10%）：先记「预期失败」，等维护者决定放宽到 8%
-    // 还是换粒子更密的壁纸
-    QEXPECT_FAIL("", "该壁纸只有 20 个小花瓣：包围盒内实测约 8.7%", Continue);
-    QVERIFY2(boxRatio > 0.10, qPrintable(QStringLiteral("粒子包围盒内差异不足：%1").arg(boxRatio)));
+    // 判据（2026-12-10 维护者确认收窄为 8%）：包围盒内差异 > 8%，整幅 > 2.5%
+    QVERIFY2(boxRatio > 0.08, qPrintable(QStringLiteral("粒子包围盒内差异不足：%1").arg(boxRatio)));
     QVERIFY2(fullRatio > 0.025, qPrintable(QStringLiteral("整幅差异不足：%1").arg(fullRatio)));
 }
 
