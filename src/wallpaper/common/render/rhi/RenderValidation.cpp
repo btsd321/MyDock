@@ -17,6 +17,9 @@ constexpr qint32 kMaxDrawVertices = 6;
 /// 网格绘制允许的最多索引数（2^20 个三角形）。
 constexpr qint32 kMaxDrawIndices = 3 * (1 << 20);
 
+/// 粒子绘制允许的最多顶点数（每个粒子 6 个顶点，按模拟上限 2048 留余量）。
+constexpr qint32 kMaxParticleDrawVertices = 6 * 2048;
+
 /**
  * @brief 写入失败原因。
  * @param error 输出位置，可为 nullptr。
@@ -198,6 +201,22 @@ bool validateDrawCall(const DrawCall& call, qint32 uniformBlockBytes, QString* e
                             .arg(call.uniformData.size())
                             .arg(uniformBlockBytes));
         return false;
+    }
+    if (call.vertexBuffer.isValid() && call.indexBuffer.isValid() && call.indexCount == 0)
+    {
+        setError(error, QStringLiteral("网格绘制给了索引缓冲但索引数为 0"));
+        return false;
+    }
+    if (call.vertexBuffer.isValid() && call.indexCount == 0)
+    {
+        // 粒子绘制：每个粒子 6 个顶点（两个三角形），顶点总数由顶点缓冲决定
+        if (call.vertexCount < 6 || call.vertexCount % 6 != 0 ||
+            call.vertexCount > kMaxParticleDrawVertices)
+        {
+            setError(error, QStringLiteral("粒子顶点数非法：%1").arg(call.vertexCount));
+            return false;
+        }
+        return true;
     }
     if (call.vertexBuffer.isValid())
     {

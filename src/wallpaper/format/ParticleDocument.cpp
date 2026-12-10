@@ -1,6 +1,6 @@
 /**
  * @file   ParticleDocument.cpp
- * @brief  粒子 preset 的解析实现（口径见头文件）。
+ * @brief  粒子 preset 与 `.tex-json` 雪碧图帧数的解析实现（口径见头文件）。
  *
  * @details
  * - `emitter[]`：`name` / `id` / `origin` / `directions` / `rate` / `distancemin` / `distancemax`；
@@ -48,12 +48,9 @@ const QStringList& itemModeledKeys()
  */
 const QStringList& emitterModeledKeys()
 {
-    static const QStringList keys{QStringLiteral("name"),
-                                  QStringLiteral("id"),
-                                  QStringLiteral("origin"),
-                                  QStringLiteral("directions"),
-                                  QStringLiteral("rate"),
-                                  QStringLiteral("distancemin"),
+    static const QStringList keys{QStringLiteral("name"),       QStringLiteral("id"),
+                                  QStringLiteral("origin"),     QStringLiteral("directions"),
+                                  QStringLiteral("rate"),       QStringLiteral("distancemin"),
                                   QStringLiteral("distancemax")};
     return keys;
 }
@@ -89,8 +86,10 @@ std::optional<QList<ParticleEmitter>> parseEmitters(const QJsonValue& value, QSt
         // 不可信的 rate 钳到上限：模拟层按 rate 逐颗生成，超大值会让加载线程空转
         emitter.rate = qBound(0.0, toReal(object.value(QStringLiteral("rate")), emitter.rate),
                               kMaxParticleRate);
-        emitter.distanceMin = toReal(object.value(QStringLiteral("distancemin")), emitter.distanceMin);
-        emitter.distanceMax = toReal(object.value(QStringLiteral("distancemax")), emitter.distanceMax);
+        emitter.distanceMin =
+            toReal(object.value(QStringLiteral("distancemin")), emitter.distanceMin);
+        emitter.distanceMax =
+            toReal(object.value(QStringLiteral("distancemax")), emitter.distanceMax);
         emitter.extra = withoutKeys(object, emitterModeledKeys());
         emitters.append(emitter);
     }
@@ -163,6 +162,24 @@ std::optional<QStringList> parseRenderers(const QJsonValue& value, QString* erro
 }
 }  // namespace
 
+qint32 parseSpriteSheetFrames(const QByteArray& json)
+{
+    const std::optional<QJsonObject> root =
+        detail::parseJsonObject(json, QStringLiteral("纹理 .tex-json"), nullptr);
+    if (!root.has_value())
+    {
+        return 1;
+    }
+    const QJsonArray sequences =
+        unwrapUserValue(root->value(QStringLiteral("spritesheetsequences"))).toArray();
+    if (sequences.isEmpty())
+    {
+        return 1;
+    }
+    const qint32 frames = toInt32(sequences.at(0).toObject().value(QStringLiteral("frames")), 1);
+    return qBound(1, frames, kMaxTexImages);
+}
+
 std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QString* error)
 {
     const std::optional<QJsonObject> root =
@@ -186,7 +203,8 @@ std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QStrin
         return std::nullopt;
     }
     preset.animationMode = toText(root->value(QStringLiteral("animationmode")));
-    preset.startTime = qMax(0.0, toReal(root->value(QStringLiteral("starttime")), preset.startTime));
+    preset.startTime =
+        qMax(0.0, toReal(root->value(QStringLiteral("starttime")), preset.startTime));
     preset.sequenceMultiplier =
         toReal(root->value(QStringLiteral("sequencemultiplier")), preset.sequenceMultiplier);
 
@@ -198,18 +216,16 @@ std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QStrin
     }
     preset.emitters = *emitters;
 
-    const std::optional<QList<ParticleInitializer>> initializers =
-        parseItems<ParticleInitializer>(root->value(QStringLiteral("initializer")),
-                                       QStringLiteral("initializer"), error);
+    const std::optional<QList<ParticleInitializer>> initializers = parseItems<ParticleInitializer>(
+        root->value(QStringLiteral("initializer")), QStringLiteral("initializer"), error);
     if (!initializers.has_value())
     {
         return std::nullopt;
     }
     preset.initializers = *initializers;
 
-    const std::optional<QList<ParticleOperator>> operators =
-        parseItems<ParticleOperator>(root->value(QStringLiteral("operator")),
-                                     QStringLiteral("operator"), error);
+    const std::optional<QList<ParticleOperator>> operators = parseItems<ParticleOperator>(
+        root->value(QStringLiteral("operator")), QStringLiteral("operator"), error);
     if (!operators.has_value())
     {
         return std::nullopt;
@@ -225,11 +241,11 @@ std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QStrin
     preset.renderers = *renderers;
 
     preset.extra = detail::withoutKeys(
-        *root, {QStringLiteral("material"), QStringLiteral("animationmode"),
-                QStringLiteral("starttime"), QStringLiteral("sequencemultiplier"),
-                QStringLiteral("maxcount"), QStringLiteral("emitter"),
-                QStringLiteral("initializer"), QStringLiteral("operator"),
-                QStringLiteral("renderer")});
+        *root,
+        {QStringLiteral("material"), QStringLiteral("animationmode"), QStringLiteral("starttime"),
+         QStringLiteral("sequencemultiplier"), QStringLiteral("maxcount"),
+         QStringLiteral("emitter"), QStringLiteral("initializer"), QStringLiteral("operator"),
+         QStringLiteral("renderer")});
     return preset;
 }
 }  // namespace my_dock::wallpaper::format

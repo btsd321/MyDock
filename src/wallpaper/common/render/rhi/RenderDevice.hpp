@@ -64,11 +64,15 @@ public:
      * @brief 创建顶点 / 索引缓冲并上传数据。
      * @param kind 缓冲用途（顶点或 16 位索引）。
      * @param data 缓冲内容；空数据视为失败。
+     * @param strideBytes 顶点步长（字节）：网格传 `kSkinnedVertexBytes`、粒子传
+     *        `kParticleVertexBytes`、索引缓冲传 2；其它值没有对应的管线布局。
      * @param error 失败原因，可为 nullptr。
      * @return 缓冲句柄；失败返回无效句柄。
-     * @note 网格数据在创建时上传一次（宿主可见缓冲），之后只读；销毁前不得复用同一块内存。
+     * @note 数据在创建时上传；网格缓冲之后只读，粒子缓冲按上限预分配后每帧用
+     *        `updateBuffer()` 改写。销毁前不得复用同一块内存。
      */
-    virtual BufferHandle createBuffer(BufferKind kind, const QByteArray& data, QString* error) = 0;
+    virtual BufferHandle createBuffer(BufferKind kind, const QByteArray& data, qint32 strideBytes,
+                                      QString* error) = 0;
 
     /**
      * @brief 创建可采样的离屏渲染目标。
@@ -128,6 +132,15 @@ public:
 
     /// @brief 释放管线；无效句柄为空操作。
     virtual void destroy(PipelineHandle handle) = 0;
+
+    /**
+     * @brief 改写已有缓冲的内容（每帧变化的粒子顶点用它，不重新分配）。
+     * @param handle 缓冲句柄。
+     * @param data 新内容；字节数不得超过创建时的容量。
+     * @param error 失败原因；可为 nullptr。
+     * @return 成功返回 true；句柄无效、容量不够或映射 / 刷新失败返回 false。
+     */
+    virtual bool updateBuffer(BufferHandle handle, const QByteArray& data, QString* error) = 0;
 
     /// @brief 释放顶点 / 索引缓冲；无效句柄为空操作。
     virtual void destroy(BufferHandle handle) = 0;

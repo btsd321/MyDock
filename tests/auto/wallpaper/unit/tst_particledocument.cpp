@@ -131,7 +131,8 @@ void ParticleDocumentTest::parse_rejectsMissingMaterialAndBadCount()
 void ParticleDocumentTest::parse_rejectsTooManyItems()
 {
     QString error;
-    QByteArray emitters = QByteArrayLiteral("{\"material\": \"m\", \"maxcount\": 10, \"emitter\": [");
+    QByteArray emitters =
+        QByteArrayLiteral("{\"material\": \"m\", \"maxcount\": 10, \"emitter\": [");
     for (qint32 index = 0; index < kMaxParticleEmitters + 1; ++index)
     {
         if (index > 0)
@@ -145,7 +146,8 @@ void ParticleDocumentTest::parse_rejectsTooManyItems()
     QVERIFY(!error.isEmpty());
 
     error.clear();
-    QByteArray operators = QByteArrayLiteral("{\"material\": \"m\", \"maxcount\": 10, \"operator\": [");
+    QByteArray operators =
+        QByteArrayLiteral("{\"material\": \"m\", \"maxcount\": 10, \"operator\": [");
     for (qint32 index = 0; index < kMaxParticleItems + 1; ++index)
     {
         if (index > 0)
@@ -162,10 +164,10 @@ void ParticleDocumentTest::parse_rejectsTooManyItems()
 void ParticleDocumentTest::parse_defaultsRendererAndKeepsExtra()
 {
     QString error;
-    const std::optional<ParticlePreset> preset = parseParticlePreset(
-        QByteArrayLiteral(R"({"material": "m", "maxcount": 3, "flags": 4,
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(QByteArrayLiteral(R"({"material": "m", "maxcount": 3, "flags": 4,
                                 "children": [1, 2], "controlpoint": []})"),
-        &error);
+                            &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
     QCOMPARE(preset->renderers, QStringList{QStringLiteral("sprite")});
     QVERIFY(preset->extra.contains(QStringLiteral("flags")));

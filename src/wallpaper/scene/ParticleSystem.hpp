@@ -29,11 +29,12 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
-#include <QVector3D>
 #include <QtGlobal>
 #include <array>
 #include <random>
 #include <utility>
+
+#include <QVector3D>
 
 #include "wallpaper/format/ParticleDocument.hpp"
 
@@ -46,17 +47,17 @@ inline constexpr qint32 kMaxSimulatedParticles = 2048;
  */
 struct ParticleState
 {
-    QVector3D position;        ///< 位置（像素，y 向上）
-    QVector3D velocity;        ///< 速度（像素/秒）
-    QVector3D turbulence;      ///< 湍流速度（像素/秒）
-    qreal age{0.0};            ///< 已存活时间（秒）
-    qreal lifetime{1.0};       ///< 寿命（秒）
-    qreal size{1.0};           ///< 边长（像素）
-    qreal angle{0.0};          ///< 当前旋转（弧度）
+    QVector3D position;          ///< 位置（像素，y 向上）
+    QVector3D velocity;          ///< 速度（像素/秒）
+    QVector3D turbulence;        ///< 湍流速度（像素/秒）
+    qreal age{0.0};              ///< 已存活时间（秒）
+    qreal lifetime{1.0};         ///< 寿命（秒）
+    qreal size{1.0};             ///< 边长（像素）
+    qreal angle{0.0};            ///< 当前旋转（弧度）
     qreal angularVelocity{0.0};  ///< 角速度（弧度/秒）
-    qreal alpha{1.0};          ///< 当前透明度 0..1（由 alphafade 算子算出）
-    QColor color{Qt::white};   ///< 当前颜色
-    qint32 frame{0};           ///< 雪碧图帧号
+    qreal alpha{1.0};            ///< 当前透明度 0..1（由 alphafade 算子算出）
+    QColor color{Qt::white};     ///< 当前颜色
+    qint32 frame{0};             ///< 雪碧图帧号
 };
 
 /**
@@ -84,25 +85,43 @@ public:
      * @brief 当前存活的粒子。
      * @return 粒子列表（顺序稳定，便于渲染层复用顶点缓冲）。
      */
-    const QList<ParticleState>& particles() const { return m_particles; }
+    const QList<ParticleState>& particles() const
+    {
+        return m_particles;
+    }
 
     /**
      * @brief 粒子数上限。
      * @return `min(preset.maxCount, kMaxSimulatedParticles)`。
      */
-    qint32 maxCount() const { return m_simulatedMax; }
+    qint32 maxCount() const
+    {
+        return m_simulatedMax;
+    }
 
     /**
      * @brief preset 的 `maxcount` 是否被模拟上限截断（由调用方告警）。
      * @return 被截断时返回 true。
      */
-    bool truncated() const { return m_simulatedMax < m_preset.maxCount; }
+    bool truncated() const
+    {
+        return m_simulatedMax < m_preset.maxCount;
+    }
 
     /**
      * @brief 雪碧图帧数（渲染层从 `.tex-json` 读到后设置）。
      * @param frames 帧数；小于 1 按 1 处理。
      */
     void setFrameCount(qint32 frames);
+
+    /**
+     * @brief 雪碧图帧数（渲染层按帧号取 uv）。
+     * @return 帧数，至少 1。
+     */
+    qint32 frameCount() const
+    {
+        return m_frameCount;
+    }
 
     /**
      * @brief 是否会产生动画。
@@ -114,7 +133,10 @@ public:
      * @brief 模拟器跳过的名字（未实现的发射器 / 初始化器 / 算子 / 渲染器）。
      * @return 名字列表，去重后按首次出现顺序排列。
      */
-    const QStringList& unsupported() const { return m_unsupported; }
+    const QStringList& unsupported() const
+    {
+        return m_unsupported;
+    }
 
     /**
      * @brief 是否用 sprite 渲染器绘制。
@@ -170,14 +192,14 @@ private:
         qreal fadeOut{1.0};         ///< 淡出开始的寿命比例
     };
 
-    format::ParticlePreset m_preset;   ///< preset
-    QList<ParticleState> m_particles;  ///< 存活粒子
-    QList<qreal> m_spawnCredit;        ///< 每个发射器累计的生成量（小数部分不丢）
+    format::ParticlePreset m_preset;        ///< preset
+    QList<ParticleState> m_particles;       ///< 存活粒子
+    QList<qreal> m_spawnCredit;             ///< 每个发射器累计的生成量（小数部分不丢）
     QList<OperatorParam> m_operatorParams;  ///< 解析后的算子
-    QStringList m_unsupported;         ///< 未实现的名字
-    qint32 m_frameCount{1};            ///< 雪碧图帧数
-    qint32 m_simulatedMax{0};           ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
-    std::mt19937 m_random;             ///< 随机源（固定种子）
+    QStringList m_unsupported;              ///< 未实现的名字
+    qint32 m_frameCount{1};                 ///< 雪碧图帧数
+    qint32 m_simulatedMax{0};               ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
+    std::mt19937 m_random;                  ///< 随机源（固定种子）
 };
 
 /**

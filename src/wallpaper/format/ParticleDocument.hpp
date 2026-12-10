@@ -1,6 +1,7 @@
 /**
  * @file   ParticleDocument.hpp
- * @brief  WE 场景粒子 preset（`particles/presets/*.json`）的值模型与解析入口。
+ * @brief  WE 场景粒子 preset（`particles/presets/*.json`）的值模型与解析入口，另含
+ *         纹理 `.tex-json` 里的雪碧图帧数解析。
  *
  * @details
  * 一个粒子系统由五部分组成，键名都是单数形式（`emitter` / `initializer` / `operator` /
@@ -16,19 +17,20 @@
  * 改解析器。
  *
  * @note 数量上限见 `FormatLimits.hpp`（发射器、初始化器 / 算子条目、粒子总数）；超出即判定文件
- *       损坏或恶意，返回失败而不是截断。字段缺失取默认值，非对象数组元素跳过；ate 按
- *       kMaxParticleRate 钳制（它驱动逐颗生成的循环，不能交给不可信内容决定）。
+ *       损坏或恶意，返回失败而不是截断。字段缺失取默认值，非对象数组元素跳过；
+ * rate 按 kMaxParticleRate 钳制（它驱动逐颗生成的循环，不能交给不可信内容决定）。
  */
 #pragma once
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
-#include <QVector3D>
-#include <QByteArray>
 #include <QtGlobal>
 #include <optional>
+
+#include <QVector3D>
 
 namespace my_dock::wallpaper::format
 {
@@ -37,14 +39,14 @@ namespace my_dock::wallpaper::format
  */
 struct ParticleEmitter
 {
-    QString name;                     ///< 类型名（`sphererandom` 等）
-    qint32 id{0};                     ///< 文件里的 id
-    QVector3D origin;                 ///< 发射原点（像素，y 向上）
+    QString name;                            ///< 类型名（`sphererandom` 等）
+    qint32 id{0};                            ///< 文件里的 id
+    QVector3D origin;                        ///< 发射原点（像素，y 向上）
     QVector3D directions{1.0F, 1.0F, 1.0F};  ///< 方向范围（按轴缩放）
-    qreal rate{0.0};                  ///< 每秒生成的粒子数
-    qreal distanceMin{0.0};           ///< 生成位置到原点的最小距离
-    qreal distanceMax{0.0};           ///< 生成位置到原点的最大距离
-    QJsonObject extra;                ///< 未建模字段
+    qreal rate{0.0};                         ///< 每秒生成的粒子数
+    qreal distanceMin{0.0};                  ///< 生成位置到原点的最小距离
+    qreal distanceMax{0.0};                  ///< 生成位置到原点的最大距离
+    QJsonObject extra;                       ///< 未建模字段
 };
 
 /**
@@ -74,16 +76,16 @@ struct ParticleOperator
  */
 struct ParticlePreset
 {
-    QString material;                  ///< 粒子材质 json 路径（如 `materials/presets/leaves5.json`）
-    QString animationMode;             ///< 雪碧图动画模式原文（如 `randomframe`）
-    qreal startTime{0.0};              ///< 预先模拟的秒数（让打开时就有粒子在空中）
-    qreal sequenceMultiplier{1.0};     ///< 雪碧图序列倍率
-    qint32 maxCount{0};                ///< 粒子数上限
-    QList<ParticleEmitter> emitters;   ///< 发射器（按文档顺序）
+    QString material;                 ///< 粒子材质 json 路径（如 `materials/presets/leaves5.json`）
+    QString animationMode;            ///< 雪碧图动画模式原文（如 `randomframe`）
+    qreal startTime{0.0};             ///< 预先模拟的秒数（让打开时就有粒子在空中）
+    qreal sequenceMultiplier{1.0};    ///< 雪碧图序列倍率
+    qint32 maxCount{0};               ///< 粒子数上限
+    QList<ParticleEmitter> emitters;  ///< 发射器（按文档顺序）
     QList<ParticleInitializer> initializers;  ///< 初始化器（按文档顺序，逐条执行）
     QList<ParticleOperator> operators;        ///< 算子（按文档顺序，每帧逐条执行）
-    QStringList renderers;             ///< 渲染器名（缺省为 `sprite`）
-    QJsonObject extra;                 ///< 其余未建模字段
+    QStringList renderers;                    ///< 渲染器名（缺省为 `sprite`）
+    QJsonObject extra;                        ///< 其余未建模字段
 };
 
 /**
@@ -94,4 +96,12 @@ struct ParticlePreset
  *         结构不对时返回 `std::nullopt`。
  */
 std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QString* error);
+
+/**
+ * @brief 解析 `.tex-json` 侧写的雪碧图帧数。
+ * @param json `.tex-json` 文件字节。
+ * @return `spritesheetsequences[0].frames`（钳在 1..`kMaxTexImages`）；缺字段或结构不对时返回 1
+ *         （按单帧处理）。
+ */
+qint32 parseSpriteSheetFrames(const QByteArray& json);
 }  // namespace my_dock::wallpaper::format

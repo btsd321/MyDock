@@ -92,8 +92,18 @@ public:
      * @param error 失败原因，可为 nullptr。
      * @return 句柄；数据为空或分配失败返回无效句柄。
      */
-    rhi::BufferHandle createBuffer(rhi::BufferKind kind, const QByteArray& data,
+    rhi::BufferHandle createBuffer(rhi::BufferKind kind, const QByteArray& data, qint32 strideBytes,
                                    QString* error) override;
+
+    /**
+     * @brief 改写已有缓冲内容（宿主可见内存 + 刷新）。
+     * @param handle 缓冲句柄。
+     * @param data 新内容；字节数不得超过创建时的容量。
+     * @param error 失败原因；可为 nullptr。
+     * @return 成功返回 true；句柄无效、数据为空、容量不够或刷新失败返回 false。
+     * @note 拷贝立即生效：同一帧里先前录制的绘制也会读到新数据。
+     */
+    bool updateBuffer(rhi::BufferHandle handle, const QByteArray& data, QString* error) override;
 
     /**
      * @brief 创建离屏渲染目标（初始内容全零）。

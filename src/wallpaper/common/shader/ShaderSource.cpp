@@ -238,6 +238,39 @@ void main()
 }
 )glsl";
 
+/// 粒子顶点着色器：位置 / 贴图坐标 / 顶点色都来自顶点缓冲，直接乘 MVP 输出。
+/// 顶点色由 CPU 侧预乘好 alpha（透明粒子不需要在着色器里再乘一次）。
+constexpr const char* kParticleVertexBody = R"glsl(
+layout(location = 0) in vec2 a_Position;
+layout(location = 1) in vec2 a_TexCoord;
+layout(location = 2) in vec4 a_Color;
+layout(location = 0) out vec2 v_TexCoord;
+layout(location = 1) out vec4 v_Color;
+
+void main()
+{
+    v_TexCoord = a_TexCoord;
+    v_Color = a_Color;
+    gl_Position = g_ModelViewProjectionMatrix * vec4(a_Position, 0.0, 1.0);
+}
+)glsl";
+
+/// 粒子片元着色器：纹理乘顶点色。
+constexpr const char* kParticleFragmentBody = R"glsl(
+layout(location = 0) in vec2 v_TexCoord;
+layout(location = 1) in vec4 v_Color;
+layout(binding = 1) uniform sampler2D g_Texture0;
+layout(location = 0) out vec4 o_Color;
+
+void main()
+{
+    o_Color = texture(g_Texture0, v_TexCoord) * v_Color;
+#ifdef MYDOCK_PREMULTIPLIED_OUTPUT
+    o_Color.rgb *= o_Color.a;
+#endif
+}
+)glsl";
+
 /// 网格（puppet）顶点着色器：位置与贴图坐标来自顶点缓冲，四骨加权蒙皮后乘 MVP。
 /// `g_Bones` 是每根骨骼的蒙皮矩阵，数组长度由 `meshProgram()` 的骨骼容量决定。
 /// 没有权重的顶点（未蒙皮）按原位置输出。
@@ -379,6 +412,34 @@ QString programCacheKey(const QString& name, const QHash<QString, qint32>& combo
         }
     }
     return key;
+}
+
+rhi::ShaderProgram particleProgram(bool premultipliedOutput)
+{
+    const QByteArray header = QByteArrayLiteral("#version 450\n");
+    const QByteArray block = QByteArray(kLayerBlock);
+    rhi::ShaderProgram program;
+    program.cacheKey = premultipliedOutput ? QStringLiteral("builtin/particle|premultiplied")
+                                           : QStringLiteral("builtin/particle");
+    QByteArray define = QByteArrayLiteral("#define MYDOCK_PARTICLE 1\n");
+    if (premultipliedOutput)
+    {
+        define += QByteArrayLiteral("#define MYDOCK_PREMULTIPLIED_OUTPUT 1\n");
+    }
+    program.vertexGlsl = header + block + define + QByteArray(kParticleVertexBody);
+    program.fragmentGlsl = header + block + define + QByteArray(kParticleFragmentBody);
+    const QList<UniformDecl> decls{
+        {QStringLiteral("g_ModelViewProjectionMatrix"), UniformType::Mat4},
+        {QStringLiteral("g_Color"), UniformType::Vec4},
+        {QStringLiteral("g_UvRect"), UniformType::Vec4}};
+    const std::optional<Std140Layout> layout = layoutStd140(decls, nullptr);
+    if (layout.has_value())
+    {
+        program.uniforms = layout->members;
+        program.uniformBlockBytes = layout->totalBytes;
+    }
+    program.textureSlotCount = 1;
+    return program;
 }
 
 rhi::ShaderProgram layerProgram(bool premultipliedOutput)

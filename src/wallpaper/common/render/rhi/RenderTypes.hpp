@@ -126,6 +126,9 @@ enum class BufferKind : qint32
  */
 inline constexpr qint32 kSkinnedVertexBytes = 48;
 
+/// 粒子顶点布局的字节数：位置 2 + 贴图坐标 2 + 顶点色 4（各 4 字节）。
+inline constexpr qint32 kParticleVertexBytes = 32;
+
 /**
  * @brief 纹理描述。
  */
@@ -189,10 +192,13 @@ struct PipelineDesc
     /// true 时管线读取 `kSkinnedVertexBytes` 的网格顶点布局（位置 / 贴图坐标 / 四骨骼索引与权重）；
     /// false 时顶点由着色器按 `gl_VertexIndex` 生成四边形
     bool meshInput{false};
+    /// true 时管线读取 `kParticleVertexBytes` 的粒子顶点布局（位置 / 贴图坐标 / 顶点色）；
+    /// 与 `meshInput` 互斥，两者都为 false 时是着色器生成顶点的四边形
+    bool particleInput{false};
 };
 
 /**
- * @brief 一次绘制：四边形（顶点由着色器生成）或网格（顶点 / 索引缓冲）。
+ * @brief 一次绘制：四边形（顶点由着色器生成）、网格（顶点 / 索引缓冲）或粒子（顶点缓冲）。
  */
 struct DrawCall
 {
@@ -200,10 +206,12 @@ struct DrawCall
     /// 纹理槽；无效句柄表示不绑定，后端改绑 1×1 不透明白色默认纹理（不是未定义采样）
     std::array<TextureHandle, kMaxTextureSlots> textures{};
     QByteArray uniformData;  ///< uniform 块内容，长度等于管线的 `uniformBlockBytes`
-    /// 四边形绘制的顶点数：6（两个三角形），校验允许 1..6；网格绘制时忽略
+    /// 四边形绘制的顶点数 1..6；粒子绘制时是实际顶点数（6 的倍数）；网格绘制时忽略
     qint32 vertexCount{6};
-    BufferHandle vertexBuffer;  ///< 网格顶点缓冲；无效时按四边形绘制
+    BufferHandle vertexBuffer;  ///< 顶点缓冲（网格或粒子）；无效时按四边形绘制
     BufferHandle indexBuffer;   ///< 网格索引缓冲（16 位）
-    qint32 indexCount{0};       ///< 网格索引个数；`vertexBuffer` 有效时必须大于 0
+    /// 网格索引个数；`vertexBuffer` 有效时为 0 表示按粒子顶点缓冲绘制
+    /// （`vertexCount` 必须是 6 的倍数），大于 0 表示按网格索引绘制
+    qint32 indexCount{0};
 };
 }  // namespace my_dock::wallpaper::rhi

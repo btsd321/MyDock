@@ -35,13 +35,15 @@ QByteArray presetJson(qint32 maxCount, qreal rate, qreal startTime, const QByteA
     return QByteArrayLiteral("{\"material\": \"m\", \"maxcount\": ") +
            QByteArray::number(maxCount) + QByteArrayLiteral(", \"starttime\": ") +
            QByteArray::number(startTime) +
-           QByteArrayLiteral(", \"emitter\": [{\"name\": \"sphererandom\", \"origin\": "
-                              "\"0 0 0\", \"rate\": ") +
+           QByteArrayLiteral(
+               ", \"emitter\": [{\"name\": \"sphererandom\", \"origin\": "
+               "\"0 0 0\", \"rate\": ") +
            QByteArray::number(rate) +
-           QByteArrayLiteral("}], \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 4, "
-                              "\"max\": 4}, {\"name\": \"velocityrandom\", \"min\": \"0 -100 0\", "
-                              "\"max\": \"0 -100 0\"}], \"operator\": "
-                              "[{\"name\": \"movement\"}]") +
+           QByteArrayLiteral(
+               "}], \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 4, "
+               "\"max\": 4}, {\"name\": \"velocityrandom\", \"min\": \"0 -100 0\", "
+               "\"max\": \"0 -100 0\"}], \"operator\": "
+               "[{\"name\": \"movement\"}]") +
            extra + QByteArrayLiteral("}");
 }
 
@@ -87,7 +89,8 @@ private slots:
 void ParticleSystemTest::simulate_prewarmSpawnsParticles()
 {
     QString error;
-    const std::optional<ParticlePreset> preset = parseParticlePreset(presetJson(20, 10.0, 3.0), &error);
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(20, 10.0, 3.0), &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
     ParticleSystem system(*preset, 1);
     QVERIFY(system.animated());
@@ -98,7 +101,8 @@ void ParticleSystemTest::simulate_prewarmSpawnsParticles()
 void ParticleSystemTest::simulate_capsAndRecycles()
 {
     QString error;
-    const std::optional<ParticlePreset> preset = parseParticlePreset(presetJson(3, 100.0, 0.0), &error);
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(3, 100.0, 0.0), &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
     ParticleSystem system(*preset, 1);
 
@@ -124,7 +128,8 @@ void ParticleSystemTest::simulate_capsAndRecycles()
 void ParticleSystemTest::simulate_deterministic()
 {
     QString error;
-    const std::optional<ParticlePreset> preset = parseParticlePreset(presetJson(20, 10.0, 1.0), &error);
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(20, 10.0, 1.0), &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
     ParticleSystem first(*preset, 42);
     ParticleSystem second(*preset, 42);

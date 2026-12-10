@@ -25,6 +25,7 @@ struct PipelineParts
     VkRenderPass renderPass{VK_NULL_HANDLE};       ///< 兼容的 render pass
     rhi::BlendMode blend{rhi::BlendMode::Normal};  ///< 混合模式
     bool meshInput{false};                         ///< 是否读取顶点缓冲（网格绘制）
+    bool particleInput{false};                     ///< 是否读取粒子顶点缓冲（位置 / uv / 颜色）
 };
 
 /**
@@ -149,7 +150,8 @@ VkPipelineColorBlendAttachmentState blendState(rhi::BlendMode mode)
 /**
  * @brief 创建图形管线。
  * @param context 上下文。
- * @param parts 着色器模块、布局、render pass 与混合模式。
+ * @param parts 着色器模块、布局、render pass、混合模式与顶点输入布局选择（meshInput /
+ * particleInput）。
  * @param error 失败原因，可为 nullptr。
  * @return 管线；失败时 `get()` 为 VK_NULL_HANDLE。
  */
@@ -177,12 +179,28 @@ DeviceObject<VkPipeline> createGraphicsPipeline(VkContext& context, const Pipeli
          VkVertexInputAttributeDescription{3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 32}}};
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    // 粒子绘制读 32 字节顶点：位置 vec2 / 贴图坐标 vec2 / 顶点色 vec4
+    const std::array<VkVertexInputBindingDescription, 1> particleBinding{
+        {VkVertexInputBindingDescription{0, static_cast<quint32>(rhi::kParticleVertexBytes),
+                                         VK_VERTEX_INPUT_RATE_VERTEX}}};
+    const std::array<VkVertexInputAttributeDescription, 3> particleAttributes{
+        {VkVertexInputAttributeDescription{0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
+         VkVertexInputAttributeDescription{1, 0, VK_FORMAT_R32G32_SFLOAT, 8},
+         VkVertexInputAttributeDescription{2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16}}};
     if (parts.meshInput)
     {
         vertexInput.vertexBindingDescriptionCount = static_cast<quint32>(binding.size());
         vertexInput.pVertexBindingDescriptions = binding.data();
         vertexInput.vertexAttributeDescriptionCount = static_cast<quint32>(attributes.size());
         vertexInput.pVertexAttributeDescriptions = attributes.data();
+    }
+    else if (parts.particleInput)
+    {
+        vertexInput.vertexBindingDescriptionCount = static_cast<quint32>(particleBinding.size());
+        vertexInput.pVertexBindingDescriptions = particleBinding.data();
+        vertexInput.vertexAttributeDescriptionCount =
+            static_cast<quint32>(particleAttributes.size());
+        vertexInput.pVertexAttributeDescriptions = particleAttributes.data();
     }
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -239,7 +257,7 @@ DeviceObject<VkPipeline> createGraphicsPipeline(VkContext& context, const Pipeli
 /**
  * @brief 编译两个阶段并创建完整图形管线（着色器模块 + 描述符集布局 + 管线布局 + 管线）。
  * @param context 上下文。
- * @param desc 固定功能状态（目前只用到混合模式）。
+ * @param desc 固定功能状态：混合模式、目标格式与顶点输入布局（四边形 / 网格 / 粒子）。
  * @param program 规范化后的着色器程序。
  * @param renderPass 管线使用的 render pass。
  * @param error 失败原因，可为 nullptr。
@@ -289,6 +307,7 @@ QSharedPointer<PipelineObject> buildPipeline(VkContext& context, const rhi::Pipe
     parts.renderPass = renderPass;
     parts.blend = desc.blend;
     parts.meshInput = desc.meshInput;
+    parts.particleInput = desc.particleInput;
     object->pipeline = createGraphicsPipeline(context, parts, error);
     if (object->pipeline.get() == VK_NULL_HANDLE)
     {

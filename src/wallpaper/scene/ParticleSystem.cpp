@@ -2,18 +2,18 @@
  * @file   ParticleSystem.cpp
  * @brief  粒子模拟实现（口径与近似说明见头文件）。
  */
-#include "wallpaper/scene/ParticleSystem.hpp"
-
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
-#include <QVector3D>
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
+#include <QVector3D>
+
 #include "wallpaper/format/JsonValues.hpp"
+#include "wallpaper/scene/ParticleSystem.hpp"
 
 namespace my_dock::wallpaper::scene
 {
@@ -116,9 +116,9 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset, quint32 seed)
     for (const format::ParticleInitializer& initializer : m_preset.initializers)
     {
         static const QStringList supported{
-            QStringLiteral("lifetimerandom"),        QStringLiteral("sizerandom"),
-            QStringLiteral("velocityrandom"),        QStringLiteral("colorrandom"),
-            QStringLiteral("rotationrandom"),        QStringLiteral("angularvelocityrandom"),
+            QStringLiteral("lifetimerandom"),         QStringLiteral("sizerandom"),
+            QStringLiteral("velocityrandom"),         QStringLiteral("colorrandom"),
+            QStringLiteral("rotationrandom"),         QStringLiteral("angularvelocityrandom"),
             QStringLiteral("turbulentvelocityrandom")};
         if (!supported.contains(initializer.name))
         {
@@ -131,9 +131,8 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset, quint32 seed)
         {
             OperatorParam param;
             param.kind = OperatorParam::Kind::Movement;
-            param.gravity = vectorParam(
-                op.values.value(QStringLiteral("gravity")),
-                QVector3D(0.0F, static_cast<float>(kDefaultGravity), 0.0F));
+            param.gravity = vectorParam(op.values.value(QStringLiteral("gravity")),
+                                        QVector3D(0.0F, static_cast<float>(kDefaultGravity), 0.0F));
             param.drag = qMax(0.0, realParam(op.values.value(QStringLiteral("drag")), 0.0));
             m_operatorParams.append(param);
         }
@@ -198,9 +197,8 @@ void ParticleSystem::advance(qreal seconds)
         {
             const format::ParticleEmitter& emitter = m_preset.emitters.at(index);
             // 未实现的发射器不生成粒子：信用照常消耗，避免按错误类型画出粒子
-            m_spawnCredit[index] =
-                qMin(m_spawnCredit[index] + rates.at(index) * step,
-                     static_cast<qreal>(qMax(1, m_simulatedMax)));
+            m_spawnCredit[index] = qMin(m_spawnCredit[index] + rates.at(index) * step,
+                                        static_cast<qreal>(qMax(1, m_simulatedMax)));
             if (emitter.name != QStringLiteral("sphererandom"))
             {
                 m_spawnCredit[index] = std::fmod(m_spawnCredit[index], 1.0);
@@ -257,9 +255,9 @@ void ParticleSystem::integrate(ParticleState& particle, qreal seconds)
         }
     }
     // 湍流按正弦扰动叠加到位移上：不改变速度方向，只让轨迹摆动
-    particle.position +=
-        (particle.velocity + particle.turbulence * static_cast<float>(std::sin(particle.age * 2.0))) *
-        static_cast<float>(seconds);
+    particle.position += (particle.velocity +
+                          particle.turbulence * static_cast<float>(std::sin(particle.age * 2.0))) *
+                         static_cast<float>(seconds);
 }
 
 void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
@@ -301,12 +299,12 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
         }
         else if (initializer.name == QStringLiteral("velocityrandom"))
         {
-            const QVector3D minValue = vectorParam(values.value(QStringLiteral("min")), QVector3D());
+            const QVector3D minValue =
+                vectorParam(values.value(QStringLiteral("min")), QVector3D());
             const QVector3D maxValue = vectorParam(values.value(QStringLiteral("max")), minValue);
-            particle.velocity =
-                QVector3D(static_cast<float>(uniform(minValue.x(), maxValue.x())),
-                          static_cast<float>(uniform(minValue.y(), maxValue.y())),
-                          static_cast<float>(uniform(minValue.z(), maxValue.z())));
+            particle.velocity = QVector3D(static_cast<float>(uniform(minValue.x(), maxValue.x())),
+                                          static_cast<float>(uniform(minValue.y(), maxValue.y())),
+                                          static_cast<float>(uniform(minValue.z(), maxValue.z())));
         }
         else if (initializer.name == QStringLiteral("colorrandom"))
         {
@@ -325,14 +323,16 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
         }
         else if (initializer.name == QStringLiteral("rotationrandom"))
         {
-            const QVector3D minValue = vectorParam(values.value(QStringLiteral("min")), QVector3D());
+            const QVector3D minValue =
+                vectorParam(values.value(QStringLiteral("min")), QVector3D());
             const QVector3D maxValue = vectorParam(values.value(QStringLiteral("max")), minValue);
             const std::pair<qreal, qreal> range = scalarRange(minValue, maxValue);
             particle.angle = uniform(range.first, range.second);
         }
         else if (initializer.name == QStringLiteral("angularvelocityrandom"))
         {
-            const QVector3D minValue = vectorParam(values.value(QStringLiteral("min")), QVector3D());
+            const QVector3D minValue =
+                vectorParam(values.value(QStringLiteral("min")), QVector3D());
             const QVector3D maxValue = vectorParam(values.value(QStringLiteral("max")), minValue);
             const std::pair<qreal, qreal> range = scalarRange(minValue, maxValue);
             particle.angularVelocity = uniform(range.first, range.second);

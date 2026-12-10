@@ -145,6 +145,10 @@ void SceneDocumentTest::parse_objects_kindsAndEffects()
     const SceneDocument document = parseOk(json, &ok);
     QVERIFY(ok);
     QCOMPARE(document.objects.size(), 6);
+    const auto& particle = document.objects.at(1);
+    QCOMPARE(particle.kind, SceneObjectKind::Particle);
+    QCOMPARE(particle.particle, QStringLiteral("particles/leaves.json"));
+    QVERIFY(!particle.extra.contains(QStringLiteral("particle")));
     const auto& image = document.objects.at(0);
     QCOMPARE(image.kind, SceneObjectKind::Image);
     QCOMPARE(image.id, 16);
