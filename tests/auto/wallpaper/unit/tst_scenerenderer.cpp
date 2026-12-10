@@ -564,6 +564,9 @@ private slots:
     /// @brief puppet 骨骼动画：不同场景时间渲染出不同画面，位移量符合蒙皮矩阵。
     void puppetMesh_animatesWithBones();
 
+    /// @brief 粒子图层：三角形组成的四边形按时间移动，同一时刻重复渲染一致。
+    void particleLayer_rendersAndMoves();
+
     /// @brief 两块骨骼各占一半权重：位移是两骨蒙皮矩阵的加权平均。
     void puppetMesh_weightsTwoBones();
 
@@ -1339,6 +1342,58 @@ void SceneRendererTest::puppetMesh_animatesWithBones()
     {
         QCOMPARE(later->pixel(x + 2, 6), first->pixel(x, 6));
     }
+}
+
+void SceneRendererTest::particleLayer_rendersAndMoves()
+{
+    if (!m_hasVulkan)
+    {
+        QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
+    }
+    // 一个粒子图层：中心生成、向下落、寿命 4 秒、上限 4 个
+    const QByteArray preset = QByteArrayLiteral(
+        R"({"material":"materials/p.particle.json","maxcount":4,"starttime":1,
+            "emitter":[{"name":"sphererandom","origin":"4 2 0","rate":2}],
+            "initializer":[{"name":"lifetimerandom","min":4,"max":4},
+                           {"name":"sizerandom","min":3,"max":3},
+                           {"name":"velocityrandom","min":"0 -20 0","max":"0 -20 0"}],
+            "operator":[{"name":"movement","gravity":"0 0 0"}],
+            "renderer":[{"name":"sprite"}]})");
+    const QStringList objects{
+        QStringLiteral(R"({"id":9,"name":"petals","particle":"particles/p.leaf.json"})")};
+    SceneRenderer renderer;
+    QVERIFY(openPkg(
+        {{"scene.json", sceneJson(8, 4, objects)},
+         {"particles/p.leaf.json", preset},
+         {"materials/p.particle.json",
+          materialJson(QStringLiteral("p"), QStringLiteral("translucent"))},
+         {"materials/p.tex", rgbaTex(solidRgba(2, 2, Qt::white), {2, 2}, {2, 2})},
+         {"materials/p.tex-json", QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":1}]})")}},
+        &renderer));
+
+    QString error;
+    const std::optional<QImage> first = renderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(first.has_value(), qPrintable(error));
+    const std::optional<QImage> later = renderer.render(QSize(16, 8), 1500, &error);
+    QVERIFY2(later.has_value(), qPrintable(error));
+    const std::optional<QImage> repeat = renderer.render(QSize(16, 8), 0, &error);
+    QVERIFY2(repeat.has_value(), qPrintable(error));
+
+    // 画面里确实画出了粒子（不是纯清屏色）
+    qint32 litPixels = 0;
+    for (qint32 y = 0; y < first->height(); ++y)
+    {
+        for (qint32 x = 0; x < first->width(); ++x)
+        {
+            litPixels += first->pixel(x, y) == QColor(Qt::black).rgb() ? 0 : 1;
+        }
+    }
+    QVERIFY2(litPixels > 0, "粒子图层没有画出任何像素");
+    // 时间推进后画面变化；同一时刻重复渲染逐像素一致
+    QVERIFY(first->convertToFormat(QImage::Format_ARGB32) !=
+            later->convertToFormat(QImage::Format_ARGB32));
+    QCOMPARE(repeat->convertToFormat(QImage::Format_ARGB32),
+             first->convertToFormat(QImage::Format_ARGB32));
 }
 
 void SceneRendererTest::puppetMesh_weightsTwoBones()

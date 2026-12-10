@@ -85,8 +85,9 @@ bool validateProgram(const ShaderProgram& program, QString* error);
  * @param call 绘制参数。
  * @param uniformBlockBytes 管线的 uniform 块字节数。
  * @param error 失败原因，可为 nullptr。
- * @return 四边形绘制：uniform 数据长度等于块大小、顶点数在 1..6；网格绘制（`vertexBuffer` 有效）：
- *         `indexBuffer` 有效、索引数在 3..kMaxDrawIndices 且是 3 的倍数。
+ * @return 四边形绘制：uniform 数据长度等于块大小、顶点数在 1..6；粒子绘制（`vertexBuffer` 有效且
+ *         `indexCount == 0`）：顶点数 ≥6、是 6 的倍数且不超过粒子上限；网格绘制（`vertexBuffer`
+ *         有效）：`indexBuffer` 有效、索引数在 3..kMaxDrawIndices 且是 3 的倍数。
  */
 bool validateDrawCall(const DrawCall& call, qint32 uniformBlockBytes, QString* error);
 }  // namespace my_dock::wallpaper::rhi

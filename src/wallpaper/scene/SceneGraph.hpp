@@ -36,6 +36,7 @@
 
 #include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/format/MdlFile.hpp"
+#include "wallpaper/format/ParticleDocument.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 
@@ -62,6 +63,9 @@ struct SceneLayer
     rhi::BlendMode blend{rhi::BlendMode::Translucent};  ///< 混合模式
     /// 骨骼动画模型（`models/*_puppet.mdl`）；为空时按普通图片图层绘制
     std::shared_ptr<const format::MdlFile> puppet;
+    /// 粒子 preset；为空时不是粒子图层（`texturePath` 此时指向雪碧图纹理）
+    std::shared_ptr<const format::ParticlePreset> particle;
+    qint32 spriteFrames{1};  ///< 粒子雪碧图的帧数（来自 `.tex-json`，缺省 1 帧）
     QList<format::SceneAnimationLayer>
         animationLayers;                 ///< 动画层（按文档顺序叠加，语义见 PuppetAnimator）
     bool hasEffects{false};              ///< 对象上是否挂了启用的 effect
@@ -106,7 +110,7 @@ QMatrix4x4 localTransform(const format::SceneObject& object);
 /**
  * @brief 组装场景图。
  * @param document 已解析的 scene.json。
- * @param reader 读模型 / 材质 json 与 puppet 模型的回调。
+ * @param reader 读模型 / 材质 / 粒子 preset / 纹理 `.tex-json` / puppet 模型的回调。
  * @return 场景图；单个对象的模型或材质缺失、解析失败只跳过该对象并记入 `skipped`；
  *         模型声明的 puppet 缺失或解析失败时该图层仍保留（按静态贴图绘制），只记日志。
  */

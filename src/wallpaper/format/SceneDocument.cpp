@@ -69,7 +69,8 @@ const QStringList& objectModeledKeys()
                                   QStringLiteral("visible"),
                                   QStringLiteral("parent"),
                                   QStringLiteral("effects"),
-                                  QStringLiteral("animationlayers")};
+                                  QStringLiteral("animationlayers"),
+                                  QStringLiteral("particle")};
     return keys;
 }
 
@@ -260,6 +261,7 @@ SceneObject parseObject(const QJsonObject& object)
     result.alpha = qBound(0.0, toReal(object.value(QStringLiteral("alpha")), result.alpha), 1.0);
     result.visible = toBool(object.value(QStringLiteral("visible")), result.visible);
     result.parent = toInt32(object.value(QStringLiteral("parent")), result.parent);
+    result.particle = toText(unwrapUserValue(object.value(QStringLiteral("particle"))));
     result.animationLayers = parseAnimationLayers(object.value(QStringLiteral("animationlayers")));
     result.effects = parseEffects(object.value(QStringLiteral("effects")));
     result.extra = withoutKeys(object, objectModeledKeys());

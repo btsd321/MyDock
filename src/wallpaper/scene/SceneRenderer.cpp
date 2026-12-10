@@ -38,6 +38,7 @@
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/EffectChain.hpp"
+#include "wallpaper/scene/ParticleSystem.hpp"
 #include "wallpaper/scene/PuppetAnimator.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
@@ -231,6 +232,20 @@ struct MeshBuffers
 };
 
 /**
+ * @brief 粒子图层的运行时状态：模拟器 + 每帧写入的顶点缓冲。
+ */
+struct ParticleRuntime
+{
+    ParticleSystem system;                                 ///< 粒子模拟
+    std::shared_ptr<const format::ParticlePreset> preset;  ///< 时间回退时重建模拟用
+    quint32 seed{0};                                       ///< 随机种子（同种子重建结果一致）
+    rhi::ScopedHandle<rhi::BufferHandle> vertices;         ///< 顶点缓冲（容量按上限分配）
+    qint32 vertexCount{0};                                 ///< 当前顶点数（6 的倍数）
+    qreal lastTimeMs{0.0};                                 ///< 上一次推进到的场景时间
+    bool advanced{false};                                  ///< 是否推进过（首帧不补时间）
+};
+
+/**
  * @brief 准备好的一个绘制图层。
  */
 struct PreparedLayer
@@ -240,6 +255,8 @@ struct PreparedLayer
     QList<PreparedEffect> effects;       ///< 可执行的 effect 链（按场景顺序）
     /// 骨骼动画网格的共享缓冲（属于 `Impl::meshes`）；为空表示按四边形绘制
     const MeshBuffers* mesh{nullptr};
+    /// 粒子运行时（模拟 + 每帧顶点缓冲）；为空表示不是粒子图层
+    struct ParticleRuntime* particle{nullptr};
 };
 
 /**
@@ -350,6 +367,71 @@ QSize fboSize(QSize base, qint32 scale)
 }
 
 /**
+ * @brief 一个粒子顶点：位置 + 贴图坐标 + 顶点色（预乘 alpha）。
+ */
+struct ParticleVertex
+{
+    float x{0.0F};
+    float y{0.0F};
+    float u{0.0F};
+    float v{0.0F};
+    float r{0.0F};
+    float g{0.0F};
+    float b{0.0F};
+    float a{0.0F};
+};
+
+/**
+ * @brief 把一个粒子展开成 6 个顶点（两个三角形）追加到缓冲。
+ * @param out 顶点字节（每个顶点 `kParticleVertexBytes` 字节）。
+ * @param particle 粒子状态。
+ * @param frames 雪碧图帧数（按帧号取 uv 子区间）。
+ * @param tint 图层颜色乘子。
+ * @param alpha 图层透明度。
+ */
+void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 frames,
+                        const QColor& tint, qreal alpha)
+{
+    const float half = static_cast<float>(qMax(0.0, particle.size) * 0.5);
+    const float cos = static_cast<float>(std::cos(particle.angle));
+    const float sin = static_cast<float>(std::sin(particle.angle));
+    const qint32 frame = qBound(0, particle.frame, qMax(0, frames - 1));
+    const float frameSpan = 1.0F / static_cast<float>(qMax(1, frames));
+    const float u0 = static_cast<float>(frame) * frameSpan;
+    const float u1 = u0 + frameSpan;
+    // 输出直通颜色：预乘与否交给着色器（预乘混合路径）与混合状态（非预乘路径）各做一次
+    const float opacity =
+        static_cast<float>(qBound(0.0, particle.alpha * alpha * particle.color.alphaF(), 1.0));
+    const float red = static_cast<float>(particle.color.redF()) * static_cast<float>(tint.redF());
+    const float green =
+        static_cast<float>(particle.color.greenF()) * static_cast<float>(tint.greenF());
+    const float blue =
+        static_cast<float>(particle.color.blueF()) * static_cast<float>(tint.blueF());
+
+    const std::array<std::array<float, 2>, 4> corners{
+        std::array<float, 2>{-half, -half}, std::array<float, 2>{half, -half},
+        std::array<float, 2>{-half, half}, std::array<float, 2>{half, half}};
+    const std::array<std::array<float, 2>, 4> uvs{
+        std::array<float, 2>{u0, 1.0F}, std::array<float, 2>{u1, 1.0F},
+        std::array<float, 2>{u0, 0.0F}, std::array<float, 2>{u1, 0.0F}};
+    const std::array<qint32, 6> order{0, 1, 2, 2, 1, 3};
+    for (const qint32 index : order)
+    {
+        const std::array<float, 2>& corner = corners.at(static_cast<size_t>(index));
+        const std::array<float, 2>& uv = uvs.at(static_cast<size_t>(index));
+        const ParticleVertex vertex{particle.position.x() + corner[0] * cos - corner[1] * sin,
+                                    particle.position.y() + corner[0] * sin + corner[1] * cos,
+                                    uv[0],
+                                    uv[1],
+                                    red,
+                                    green,
+                                    blue,
+                                    opacity};
+        out->append(reinterpret_cast<const char*>(&vertex), static_cast<qsizetype>(sizeof(vertex)));
+    }
+}
+
+/**
  * @brief 按名字把 float 数组写进 uniform 块。
  * @param program 着色器程序（反射信息）。
  * @param name 成员名。
@@ -385,9 +467,13 @@ struct SceneRenderer::Impl
     QHash<const format::MdlFile*, std::shared_ptr<MeshBuffers>> meshes;  ///< 模型 → 共享网格缓冲
     QHash<QString, std::shared_ptr<TextureAsset>> textures;              ///< 纹理路径 → 资源
     // 元素含只能移动的缓冲句柄，QList 的隐式共享要求可拷贝，这里用 std::vector
-    std::vector<PreparedLayer> layers;               ///< 绘制图层
-    QHash<qint32, rhi::ShaderProgram> programs;      ///< 混合模式 → 着色器程序
-    QHash<qint32, rhi::ShaderProgram> meshPrograms;  ///< 混合模式 → 网格着色器程序
+    std::vector<PreparedLayer> layers;                               ///< 绘制图层
+    std::vector<std::unique_ptr<ParticleRuntime>> particleRuntimes;  ///< 粒子运行时（与图层同寿命）
+    QHash<qint32, rhi::ShaderProgram> programs;                      ///< 混合模式 → 着色器程序
+    QHash<qint32, rhi::ShaderProgram> meshPrograms;                  ///< 混合模式 → 网格着色器程序
+    QHash<qint32, rhi::ShaderProgram> particlePrograms;              ///< 混合模式 → 粒子着色器程序
+    std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
+        particlePipelines;  ///< 粒子管线（键同 pipelines）
     std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
         meshPipelines;  ///< 网格管线（键同 pipelines：blend * 8 + format）
     std::map<qint32, rhi::ScopedHandle<PipelineHandle>>
@@ -772,9 +858,10 @@ struct SceneRenderer::Impl
         }
         auto buffers = std::make_shared<MeshBuffers>();
         buffers->vertices = rhi::ScopedHandle<rhi::BufferHandle>(
-            device.get(), device->createBuffer(rhi::BufferKind::Vertex, vertices, error));
+            device.get(), device->createBuffer(rhi::BufferKind::Vertex, vertices,
+                                               rhi::kSkinnedVertexBytes, error));
         buffers->indices = rhi::ScopedHandle<rhi::BufferHandle>(
-            device.get(), device->createBuffer(rhi::BufferKind::Index, indices, error));
+            device.get(), device->createBuffer(rhi::BufferKind::Index, indices, 2, error));
         if (!buffers->vertices.isValid() || !buffers->indices.isValid())
         {
             // 任意一个缓冲失败就整体放弃：只留顶点缓冲会让绘制走网格路径却缺少索引
@@ -856,6 +943,40 @@ struct SceneRenderer::Impl
         }
         meshPrograms.insert(programKey, program);
         meshPipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
+        return handle;
+    }
+
+    /**
+     * @brief 取粒子绘制用的管线（按混合模式与目标格式惰性创建）。
+     * @param blend 混合模式。
+     * @param format 目标像素格式。
+     * @param error 失败原因，可为 nullptr。
+     * @return 管线；失败返回无效句柄。
+     */
+    PipelineHandle pipelineForParticle(rhi::BlendMode blend, rhi::PixelFormat format,
+                                       QString* error)
+    {
+        const qint32 programKey = static_cast<qint32>(blend);
+        const qint32 key = programKey * 8 + static_cast<qint32>(format);
+        const auto found = particlePipelines.find(key);
+        if (found != particlePipelines.end())
+        {
+            return found->second.get();
+        }
+        const bool premultiplied =
+            blend == rhi::BlendMode::Opaque || blend == rhi::BlendMode::Normal;
+        rhi::ShaderProgram program = particleProgram(premultiplied);
+        rhi::PipelineDesc desc;
+        desc.blend = blend;
+        desc.targetFormat = format;
+        desc.particleInput = true;
+        const PipelineHandle handle = device->createPipeline(desc, program, error);
+        if (!handle.isValid())
+        {
+            return {};
+        }
+        particlePrograms.insert(programKey, program);
+        particlePipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
         return handle;
     }
 
@@ -1389,6 +1510,53 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
             prepared.layer.size = QSizeF(asset->images.front().declaredSize);
         }
         impl->animated = impl->animated || !asset->frames.isEmpty();
+        if (prepared.layer.particle != nullptr)
+        {
+            const quint32 seed = static_cast<quint32>(prepared.layer.objectId);
+            auto runtime = std::make_unique<ParticleRuntime>(ParticleRuntime{
+                ParticleSystem(*prepared.layer.particle, seed), prepared.layer.particle, seed,
+                rhi::ScopedHandle<rhi::BufferHandle>{}, 0, 0.0, false});
+            runtime->system.setFrameCount(prepared.layer.spriteFrames);
+            if (!runtime->system.usesSpriteRenderer())
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "粒子图层只支持 sprite 渲染器，跳过：" << prepared.layer.objectId << "："
+                    << prepared.layer.name;
+                continue;
+            }
+            if (runtime->system.truncated())
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "粒子数超过模拟上限，只画前" << runtime->system.maxCount() << "个："
+                    << prepared.layer.objectId;
+            }
+            for (const QString& name : runtime->system.unsupported())
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "粒子系统有未实现的名字，按已实现部分绘制：" << name << "（图层"
+                    << prepared.layer.objectId << "）";
+            }
+            // 顶点缓冲按上限预分配：每个粒子 6 个顶点，之后每帧只 updateBuffer 不重建
+            const qint32 capacityVertices = qMax(6, runtime->system.maxCount() * 6);
+            const QByteArray zeros(capacityVertices * rhi::kParticleVertexBytes, '\0');
+            const rhi::BufferHandle handle = impl->device->createBuffer(
+                rhi::BufferKind::Vertex, zeros, rhi::kParticleVertexBytes, &textureError);
+            if (!handle.isValid())
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "粒子顶点缓冲创建失败，跳过图层：" << prepared.layer.objectId << "："
+                    << textureError;
+                continue;
+            }
+            runtime->vertices = rhi::ScopedHandle<rhi::BufferHandle>(impl->device.get(), handle);
+            if (runtime->system.animated())
+            {
+                // 粒子会动：场景要持续出帧
+                impl->animated = true;
+            }
+            prepared.particle = runtime.get();
+            impl->particleRuntimes.push_back(std::move(runtime));
+        }
         if (prepared.layer.puppet != nullptr)
         {
             const qsizetype boneCount = prepared.layer.puppet->bones.size();
@@ -1654,6 +1822,80 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
         const SceneLayer& layer = prepared.layer;
         const TextureAsset& asset = *prepared.asset;
         const qint32 key = static_cast<qint32>(layer.blend);
+        if (prepared.particle != nullptr)
+        {
+            // 粒子图层：推进模拟 → 生成四边形顶点 → 更新缓冲 → 按顶点缓冲绘制
+            ParticleRuntime& runtime = *prepared.particle;
+            const qreal requestedMs = static_cast<qreal>(timeMs);
+            const qreal deltaMs =
+                requestedMs - (runtime.advanced ? runtime.lastTimeMs : requestedMs);
+            // 首帧、时间回退或跳变超过 1 秒：用同一种子从 0 重放到目标时刻，保证同一
+            // timeMs 渲染结果一致；正常播放只推进增量
+            if (!runtime.advanced || deltaMs < 0.0 || deltaMs > 1000.0)
+            {
+                runtime.system = ParticleSystem(*runtime.preset, runtime.seed);
+                runtime.system.setFrameCount(layer.spriteFrames);
+                constexpr qreal kStepSeconds = 1.0 / 60.0;
+                // 重放上限：超过它就不再逐帧补，直接对齐到上限（视觉上花瓣早已稳住）
+                constexpr qreal kMaxReplaySeconds = 10.0;
+                const qreal target = qBound(0.0, requestedMs / 1000.0, kMaxReplaySeconds);
+                qreal elapsed = 0.0;
+                while (elapsed + kStepSeconds <= target)
+                {
+                    runtime.system.advance(kStepSeconds);
+                    elapsed += kStepSeconds;
+                }
+                if (target > elapsed)
+                {
+                    runtime.system.advance(target - elapsed);
+                }
+            }
+            else
+            {
+                runtime.system.advance(deltaMs / 1000.0);
+            }
+            runtime.lastTimeMs = requestedMs;
+            runtime.advanced = true;
+            QByteArray vertices;
+            vertices.reserve(runtime.system.particles().size() * 6 * rhi::kParticleVertexBytes);
+            for (const ParticleState& particle : runtime.system.particles())
+            {
+                appendParticleQuad(&vertices, particle, runtime.system.frameCount(), layer.color,
+                                   layer.alpha);
+            }
+            runtime.vertexCount = static_cast<qint32>(vertices.size() / rhi::kParticleVertexBytes);
+            if (vertices.isEmpty())
+            {
+                continue;
+            }
+            const rhi::PipelineHandle pipeline =
+                impl.pipelineForParticle(layer.blend, outputFormat, error);
+            if (!pipeline.isValid())
+            {
+                device.endPass();
+                return false;
+            }
+            if (!impl.device->updateBuffer(runtime.vertices.get(), vertices, error))
+            {
+                qCWarning(lcSceneRenderer).noquote()
+                    << "粒子顶点更新失败，跳过本帧：" << layer.objectId << "："
+                    << (error != nullptr ? *error : QStringLiteral("未知原因"));
+                continue;
+            }
+            const rhi::ShaderProgram& program = impl.particlePrograms[key];
+            rhi::DrawCall call;
+            call.pipeline = pipeline;
+            call.textures[0] = asset.images.front().texture.get();
+            call.uniformData = QByteArray(program.uniformBlockBytes, '\0');
+            const QMatrix4x4 mvp = projection * layer.transform;
+            writeUniform(program, QStringLiteral("g_ModelViewProjectionMatrix"), mvp.constData(),
+                         16, &call.uniformData);
+            call.vertexBuffer = runtime.vertices.get();
+            call.indexCount = 0;
+            call.vertexCount = runtime.vertexCount;
+            device.draw(call);
+            continue;
+        }
         // puppet 图层走网格绘制（顶点缓冲），其余按顶点着色器生成的四边形绘制
         const bool mesh = prepared.mesh != nullptr;
         const rhi::ShaderProgram& program = mesh ? impl.meshPrograms[key] : impl.programs[key];

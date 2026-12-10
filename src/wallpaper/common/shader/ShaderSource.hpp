@@ -9,6 +9,8 @@
  * - `layerProgram()`：基础图层使用的内置顶点 / 片元着色器（顶点由 `gl_VertexIndex` 生成四边形）；
  * - `meshProgram()`：网格绘制使用的顶点着色器（读顶点缓冲的位置 / 贴图坐标 /
  * 四骨骼索引与权重），片元与基础图层相同；
+ * - `particleProgram()`：粒子绘制使用的顶点 / 片元着色器（读位置 / 贴图坐标 / 顶点色，
+ * 片元按顶点色乘纹理）；
  * - `expandIncludes()`：把带 `#include` 的源码展开成单文件文本；
  * - `layoutStd140()`：按 std140 规则计算 uniform 成员的偏移与块大小，写入反射信息。
  *
@@ -109,6 +111,16 @@ rhi::ShaderProgram meshProgram(bool premultipliedOutput, qint32 boneCapacity);
 
 /// 网格蒙皮矩阵数组的容量上限（每根骨骼一个 mat4，64 根即 4 KiB uniform）。
 inline constexpr qint32 kMaxMeshBones = 64;
+
+/**
+ * @brief 粒子的内置着色器：顶点读 `kParticleVertexBytes` 布局（位置 / 贴图坐标 / 顶点色），
+ *        片元把顶点色乘到纹理上；预乘输出路径按纹理 alpha 再乘一次，非预乘路径交给混合状态。
+ * @param premultipliedOutput true 时输出预乘 alpha。
+ * @return 着色器程序。
+ * @note uniform 块与基础图层相同（只有 `g_ModelViewProjectionMatrix` 被顶点阶段使用）；
+ *       顶点色由调用方按直通颜色给出（不预乘）。
+ */
+rhi::ShaderProgram particleProgram(bool premultipliedOutput);
 
 /**
  * @brief 基础图层的内置着色器：顶点按 gl_VertexIndex 生成单位四边形，片元输出

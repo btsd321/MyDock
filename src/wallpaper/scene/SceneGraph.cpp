@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "wallpaper/format/MaterialDocument.hpp"
+#include "wallpaper/format/ParticleDocument.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 
 namespace my_dock::wallpaper::scene
@@ -168,7 +169,8 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
     for (qsizetype index = 0; index < document.objects.size(); ++index)
     {
         const format::SceneObject& object = document.objects.at(index);
-        if (object.kind != format::SceneObjectKind::Image)
+        if (object.kind != format::SceneObjectKind::Image &&
+            object.kind != format::SceneObjectKind::Particle)
         {
             skip(&graph, object,
                  QStringLiteral("不支持的对象类型（%1）").arg(kindName(object.kind)));
@@ -183,6 +185,72 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
         if (!(object.alpha > 0.0))
         {
             skip(&graph, object, QStringLiteral("透明度为 0"));
+            continue;
+        }
+        if (object.kind == format::SceneObjectKind::Particle)
+        {
+            // 粒子：preset → 材质 → 雪碧图纹理；帧数来自纹理旁的 `.tex-json`
+            if (object.particle.isEmpty())
+            {
+                skip(&graph, object, QStringLiteral("粒子对象缺少 preset 路径"));
+                continue;
+            }
+            const std::optional<QByteArray> presetBytes =
+                reader ? reader(object.particle) : std::nullopt;
+            if (!presetBytes.has_value())
+            {
+                skip(&graph, object, QStringLiteral("粒子 preset 缺失：%1").arg(object.particle));
+                continue;
+            }
+            QString error;
+            const std::optional<format::ParticlePreset> preset =
+                format::parseParticlePreset(*presetBytes, &error);
+            if (!preset.has_value())
+            {
+                skip(&graph, object, QStringLiteral("粒子 preset 无法解析：%1").arg(error));
+                continue;
+            }
+            const std::optional<QByteArray> materialBytes = reader(preset->material);
+            if (!materialBytes.has_value())
+            {
+                skip(&graph, object, QStringLiteral("粒子材质缺失：%1").arg(preset->material));
+                continue;
+            }
+            const std::optional<format::MaterialDocument> material =
+                format::parseMaterialDocument(*materialBytes, &error);
+            if (!material.has_value() || material->passes.isEmpty() ||
+                material->passes.constFirst().textures.isEmpty())
+            {
+                skip(&graph, object, QStringLiteral("粒子材质无法解析：%1").arg(error));
+                continue;
+            }
+            const format::MaterialPass& pass = material->passes.constFirst();
+            const QString texture = texturePathForName(pass.textures.constFirst());
+            if (texture.isEmpty())
+            {
+                skip(&graph, object, QStringLiteral("粒子纹理名无效"));
+                continue;
+            }
+            SceneLayer layer;
+            layer.objectId = object.id;
+            layer.name = object.name;
+            layer.texturePath = texture;
+            layer.transform = world.transform;
+            layer.color = object.color;
+            layer.alpha = object.alpha;
+            layer.blend = blendModeFromMaterial(pass.blending);
+            if (!object.effects.isEmpty())
+            {
+                // 粒子按自身着色器绘制，effect 链不参与：记一条日志说明丢失了什么
+                graph.skipped.append(QStringLiteral("#%1 %2：粒子图层的 effect 不支持，已忽略")
+                                         .arg(object.id)
+                                         .arg(object.name));
+            }
+            layer.particle = std::make_shared<const format::ParticlePreset>(*preset);
+            const std::optional<QByteArray> sheetBytes = reader(texture + QStringLiteral("-json"));
+            layer.spriteFrames =
+                sheetBytes.has_value() ? format::parseSpriteSheetFrames(*sheetBytes) : 1;
+            graph.layers.append(layer);
             continue;
         }
         const std::optional<QByteArray> modelBytes = reader ? reader(object.image) : std::nullopt;
