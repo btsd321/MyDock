@@ -33,6 +33,7 @@ using my_dock::wallpaper::rhi::BlendMode;
 using my_dock::wallpaper::rhi::kMaxTextureEdge;
 using my_dock::wallpaper::scene::AssetReader;
 using my_dock::wallpaper::scene::SceneGraph;
+using my_dock::wallpaper::scene::SceneLayer;
 
 namespace scene = my_dock::wallpaper::scene;
 
@@ -186,6 +187,9 @@ private slots:
 
     /// @brief 粒子、文字、音频、光源、未识别对象、全屏层、渲染目标纹理与缺失模型都被跳过。
     void build_skipsUnsupportedObjects();
+
+    /// @brief 粒子对象：preset → 材质 → 纹理 → `.tex-json` 帧数，缺件时逐条记录跳过原因。
+    void build_loadsParticle();
 
     /// @brief 纹理名解析成资源路径。
     void texturePath_resolvesNames();
@@ -381,6 +385,48 @@ void SceneGraphTest::build_skipsUnsupportedObjects()
     // 没有读取回调时所有图层都缺模型
     const SceneGraph empty = scene::buildSceneGraph(document, AssetReader());
     QVERIFY(empty.layers.isEmpty());
+}
+
+void SceneGraphTest::build_loadsParticle()
+{
+    FakeAssets assets;
+    assets.put(QStringLiteral("particles/p.leaf.json"),
+               R"({"material":"materials/p.particle.json","maxcount":4,
+                   "emitter":[{"name":"sphererandom","rate":1}],
+                   "renderer":[{"name":"sprite"}]})");
+    assets.put(QStringLiteral("materials/p.particle.json"),
+               R"({"passes":[{"shader":"genericparticle","blending":"additive",
+                              "textures":["p"]}]})");
+    assets.put(QStringLiteral("materials/p.tex-json"),
+               R"({"spritesheetsequences":[{"frames":5}]})");
+
+    my_dock::wallpaper::format::SceneObject particle;
+    particle.id = 20;
+    particle.kind = my_dock::wallpaper::format::SceneObjectKind::Particle;
+    particle.particle = QStringLiteral("particles/p.leaf.json");
+    my_dock::wallpaper::format::SceneObject missingPreset = particle;
+    missingPreset.id = 21;
+    missingPreset.particle = QStringLiteral("particles/missing.json");
+    my_dock::wallpaper::format::SceneObject badPreset = particle;
+    badPreset.id = 22;
+    badPreset.particle = QStringLiteral("particles/bad.json");
+    assets.put(QStringLiteral("particles/bad.json"), "{not json");
+
+    SceneDocument document;
+    document.objects = {particle, missingPreset, badPreset};
+    const SceneGraph graph = scene::buildSceneGraph(document, assets.reader());
+
+    QCOMPARE(graph.layers.size(), qsizetype{1});
+    const SceneLayer& layer = graph.layers.constFirst();
+    QCOMPARE(layer.objectId, 20);
+    QVERIFY(layer.particle != nullptr);
+    QCOMPARE(layer.particle->maxCount, 4);
+    QCOMPARE(layer.texturePath, QStringLiteral("materials/p.tex"));
+    QCOMPARE(layer.spriteFrames, 5);
+    QCOMPARE(layer.blend, BlendMode::Additive);
+    QCOMPARE(graph.skipped.size(), qsizetype{2});
+    QVERIFY(graph.skipped.at(0).contains(QStringLiteral("粒子 preset 缺失")));
+    QVERIFY(graph.skipped.at(1).contains(QStringLiteral("粒子 preset 无法解析")));
 }
 
 void SceneGraphTest::texturePath_resolvesNames()

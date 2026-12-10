@@ -16,6 +16,9 @@
 #include "wallpaper/format/FormatLimits.hpp"
 #include "wallpaper/format/ParticleDocument.hpp"
 
+using my_dock::wallpaper::format::kMaxTexImages;
+using my_dock::wallpaper::format::parseSpriteSheetFrames;
+
 using my_dock::wallpaper::format::kMaxParticleEmitters;
 using my_dock::wallpaper::format::kMaxParticleItems;
 using my_dock::wallpaper::format::kMaxParticles;
@@ -75,6 +78,9 @@ private slots:
 
     /// @brief 条目数超限时整份失败，不截断。
     void parse_rejectsTooManyItems();
+
+    /// @brief `.tex-json` 的雪碧图帧数：读出 frames、缺字段取 1、超大值钳到上限。
+    void spriteFrames_readsAndClamps();
 
     /// @brief 没有 `renderer` 时按 `sprite`；`extra` 保留未建模字段。
     void parse_defaultsRendererAndKeepsExtra();
@@ -159,6 +165,19 @@ void ParticleDocumentTest::parse_rejectsTooManyItems()
     operators += QByteArrayLiteral("]}");
     QVERIFY(!parseParticlePreset(operators, &error).has_value());
     QVERIFY(!error.isEmpty());
+}
+
+void ParticleDocumentTest::spriteFrames_readsAndClamps()
+{
+    QCOMPARE(
+        parseSpriteSheetFrames(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5}]})")), 5);
+    QCOMPARE(parseSpriteSheetFrames(QByteArrayLiteral(R"({"spritesheetsequences":[]})")), 1);
+    QCOMPARE(parseSpriteSheetFrames(QByteArrayLiteral("{}")), 1);
+    QCOMPARE(parseSpriteSheetFrames(QByteArrayLiteral("not json")), 1);
+    const QByteArray huge = QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":999999}]})");
+    QCOMPARE(parseSpriteSheetFrames(huge), kMaxTexImages);
+    QCOMPARE(
+        parseSpriteSheetFrames(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":0}]})")), 1);
 }
 
 void ParticleDocumentTest::parse_defaultsRendererAndKeepsExtra()
