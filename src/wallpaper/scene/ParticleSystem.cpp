@@ -20,14 +20,16 @@ namespace my_dock::wallpaper::scene
 {
 namespace
 {
-/// 单个子步的最长时间（秒）：湍流 / 阻尼用小步长近似更稳。
-constexpr qreal kMaxStepSeconds = 0.1;
+/// 模拟的固定步长（秒）：逐帧推进与整段重放都按它走，保证同种子得到同一串粒子。
+constexpr qreal kFixedStepSeconds = 1.0 / 60.0;
 
 /// 单次 `advance()` 最多推进的时间（秒）：掉帧时宁可慢放，也不要一次补完半小时。
 constexpr qreal kMaxAdvanceSeconds = 30.0;
 
-/// preset 没给重力时的默认值（像素/秒²，向下）。
-constexpr qreal kDefaultGravity = -98.0;
+/// preset 没给 `gravity` 时的默认重力（像素/秒²）：WE 的 Movement 算子默认零重力，只有显式写了
+/// `gravity` 才施加加速度。这里必须跟 WE 一致——壁纸普遍按「初速度 + 长寿命」设计匀速飘落，
+/// 擅自加上重力会让粒子一两秒内飞出画面，看起来就是「不循环」。
+constexpr qreal kDefaultGravity = 0.0;
 
 /**
  * @brief 读实数参数。
@@ -91,6 +93,20 @@ std::pair<qreal, qreal> scalarRange(const QVector3D& minValue, const QVector3D& 
 }
 }  // namespace
 
+qint32 particleSpriteFrame(qreal age, qreal lifetime, qint32 frames, qreal sequenceMultiplier)
+{
+    const qint32 frameCount = qMax(1, frames);
+    if (frameCount <= 1)
+    {
+        return 0;
+    }
+    const qreal progress = lifetime > 0.0 ? qBound(0.0, age / lifetime, 1.0) : 0.0;
+    const qreal cycles = qMax(1.0, static_cast<qreal>(frameCount) * sequenceMultiplier);
+    // 先取模再转整型：sequencemultiplier 来自文件，超大时直接转换是未定义行为
+    const qreal wrapped = std::fmod(progress * cycles, static_cast<qreal>(frameCount));
+    return qBound(0, static_cast<qint32>(wrapped), frameCount - 1);
+}
+
 QList<qreal> particleEmitterRates(const format::ParticlePreset& preset)
 {
     QList<qreal> rates;
@@ -106,13 +122,18 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
                                format::ParticleInstanceOverride instance, quint32 seed)
     : m_preset(std::move(preset)), m_instance(instance), m_random(seed)
 {
-    // 实例覆盖先乘到规模参数上：count 决定上限，rate 在 advance() 里逐帧乘
+    // 实例覆盖先乘到规模参数上：count 决定上限；rate 在这里一次乘进 m_rates，之后每步直接用
     // 倍率来自文件，先夹到 qint32 范围内再取整，避免超大值溢出
     const qreal requested = qBound(0.0, static_cast<qreal>(m_preset.maxCount) * m_instance.count,
                                    static_cast<qreal>(std::numeric_limits<qint32>::max()));
     m_requestedMax = static_cast<qint32>(std::llround(requested));
     m_simulatedMax = qMin(m_requestedMax, kMaxSimulatedParticles);
     m_spawnCredit.fill(0.0, m_preset.emitters.size());
+    m_rates = particleEmitterRates(m_preset);
+    for (qreal& rate : m_rates)
+    {
+        rate *= m_instance.rate;
+    }
     for (const format::ParticleEmitter& emitter : m_preset.emitters)
     {
         if (emitter.name != QStringLiteral("sphererandom"))
@@ -171,8 +192,10 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
             noteUnsupported(renderer);
         }
     }
-    // 预热：让打开时空中已经有粒子
-    advance(m_preset.startTime);
+    // 预热：让打开时空中已经有粒子（按整数步预热，重放时步数可精确复现）。
+    // starttime 来自外部 preset，必须夹住，否则一个巨大的值会在构造时同步跑上百万步
+    const qreal prewarmSeconds = qMin(qMax(0.0, m_preset.startTime), kMaxAdvanceSeconds);
+    advanceSteps(static_cast<qint32>(std::llround(prewarmSeconds / kFixedStepSeconds)));
 }
 
 void ParticleSystem::advance(qreal seconds)
@@ -181,16 +204,26 @@ void ParticleSystem::advance(qreal seconds)
     {
         return;
     }
-    qreal remaining = qMin(seconds, kMaxAdvanceSeconds);
-    QList<qreal> rates = particleEmitterRates(m_preset);
-    for (qreal& rate : rates)
+    m_stepRemainder += qMin(seconds, kMaxAdvanceSeconds);
+    while (m_stepRemainder >= kFixedStepSeconds)
     {
-        rate *= m_instance.rate;
+        m_stepRemainder -= kFixedStepSeconds;
+        step(kFixedStepSeconds);
     }
-    while (remaining > 0.0)
+}
+
+void ParticleSystem::advanceSteps(qint32 steps)
+{
+    for (qint32 index = 0; index < steps; ++index)
     {
-        const qreal step = qMin(remaining, kMaxStepSeconds);
-        remaining -= step;
+        step(kFixedStepSeconds);
+    }
+}
+
+void ParticleSystem::step(qreal step)
+{
+    ++m_steps;
+    {
         // 先演化已有粒子，再生成新粒子：新粒子从 age 0 开始，不会在同一子步里被老化
         for (qsizetype index = 0; index < m_particles.size();)
         {
@@ -208,7 +241,7 @@ void ParticleSystem::advance(qreal seconds)
         {
             const format::ParticleEmitter& emitter = m_preset.emitters.at(index);
             // 未实现的发射器不生成粒子：信用照常消耗，避免按错误类型画出粒子
-            m_spawnCredit[index] = qMin(m_spawnCredit[index] + rates.at(index) * step,
+            m_spawnCredit[index] = qMin(m_spawnCredit[index] + m_rates.at(index) * step,
                                         static_cast<qreal>(qMax(1, m_simulatedMax)));
             if (emitter.name != QStringLiteral("sphererandom"))
             {
@@ -375,16 +408,7 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
             particle.alpha = op.fadeIn > 0.0 ? 0.0 : 1.0;
         }
     }
-    if (m_frameCount > 1)
-    {
-        particle.frame = static_cast<qint32>(qFloor(unit() * m_frameCount));
-    }
     m_particles.append(particle);
-}
-
-void ParticleSystem::setFrameCount(qint32 frames)
-{
-    m_frameCount = qMax(1, frames);
 }
 
 bool ParticleSystem::animated() const

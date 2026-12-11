@@ -18,6 +18,7 @@
 using my_dock::wallpaper::format::parseParticlePreset;
 using my_dock::wallpaper::format::ParticleInstanceOverride;
 using my_dock::wallpaper::format::ParticlePreset;
+using my_dock::wallpaper::scene::particleSpriteFrame;
 using my_dock::wallpaper::scene::ParticleState;
 using my_dock::wallpaper::scene::ParticleSystem;
 
@@ -88,6 +89,15 @@ private slots:
 
     /// @brief 实例覆盖倍率：count 乘上限，size / lifetime / speed 乘到粒子初值上。
     void simulate_instanceOverride();
+
+    /// @brief 雪碧图帧号按年龄推进，sequencemultiplier 决定循环次数。
+    void simulate_spriteFrameFollowsAge();
+
+    /// @brief 一次性推 60 步与分 60 次各推 1 步得到完全相同的粒子（含预热步数）。
+    void simulate_advanceSteps_matchesChunkedAdvance();
+
+    /// @brief movement 没写 gravity 时保持匀速（WE 的默认零重力）。
+    void simulate_movementWithoutGravity_keepsVelocity();
 };
 
 void ParticleSystemTest::simulate_prewarmSpawnsParticles()
@@ -217,6 +227,63 @@ void ParticleSystemTest::simulate_instanceOverride()
     QCOMPARE(particle.size, 5.0);
     QCOMPARE(particle.lifetime, 8.0);
     QCOMPARE(particle.velocity.y(), -50.0F);
+}
+
+void ParticleSystemTest::simulate_spriteFrameFollowsAge()
+{
+    // 5 帧、倍率 1：寿命走到 45% 时是第 2 帧，99% 时是最后一帧
+    QCOMPARE(particleSpriteFrame(0.0, 10.0, 5, 1.0), qint32{0});
+    QCOMPARE(particleSpriteFrame(4.5, 10.0, 5, 1.0), qint32{2});
+    QCOMPARE(particleSpriteFrame(9.9, 10.0, 5, 1.0), qint32{4});
+    // 倍率 3：整段动画在寿命里循环 3 次
+    QCOMPARE(particleSpriteFrame(1.5, 10.0, 5, 3.0), qint32{2});
+    QCOMPARE(particleSpriteFrame(9.9, 10.0, 5, 3.0), qint32{4});
+    // 单帧、寿命为 0 都退化为第 0 帧
+    QCOMPARE(particleSpriteFrame(1.0, 2.0, 1, 1.0), qint32{0});
+    QCOMPARE(particleSpriteFrame(1.0, 0.0, 5, 1.0), qint32{0});
+}
+
+void ParticleSystemTest::simulate_advanceSteps_matchesChunkedAdvance()
+{
+    QString error;
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(6, 30.0, 1.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem whole(*preset, {}, 11);
+    ParticleSystem chunked(*preset, {}, 11);
+    // 两个系统构造时都按 starttime 预热过，步数应当相同
+    QCOMPARE(whole.steps(), chunked.steps());
+    const qint32 prewarmSteps = whole.steps();
+    whole.advanceSteps(60);
+    for (qint32 index = 0; index < 60; ++index)
+    {
+        chunked.advance(1.0 / 60.0);
+    }
+    QCOMPARE(whole.steps(), prewarmSteps + 60);
+    QCOMPARE(chunked.steps(), whole.steps());
+    QCOMPARE(whole.particles().size(), chunked.particles().size());
+    for (qsizetype index = 0; index < whole.particles().size(); ++index)
+    {
+        QCOMPARE(whole.particles().at(index).position, chunked.particles().at(index).position);
+        QCOMPARE(whole.particles().at(index).age, chunked.particles().at(index).age);
+    }
+}
+
+void ParticleSystemTest::simulate_movementWithoutGravity_keepsVelocity()
+{
+    QString error;
+    // rate 60/s：单个 1/60 秒的步就会生成一颗粒子
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(2, 60.0, 0.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, {}, 5);
+    system.advanceSteps(1);
+    QCOMPARE(system.particles().size(), qsizetype{1});
+    const qreal velocityBefore = system.particles().constFirst().velocity.y();
+    system.advanceSteps(60);
+    // 零重力：速度不变，位置匀速移动（preset 给的是 y = -100 像素/秒）
+    QCOMPARE(system.particles().constFirst().velocity.y(), velocityBefore);
+    QCOMPARE(velocityBefore, -100.0);
 }
 
 QTEST_GUILESS_MAIN(ParticleSystemTest)

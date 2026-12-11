@@ -1370,10 +1370,10 @@ void SceneRendererTest::particleLayer_rendersAndMoves()
     // 一个粒子图层：中心生成、向下落、寿命 4 秒、上限 4 个
     const QByteArray preset = QByteArrayLiteral(
         R"({"material":"materials/p.particle.json","maxcount":4,"starttime":1,
-            "emitter":[{"name":"sphererandom","origin":"4 2 0","rate":2}],
+            "emitter":[{"name":"sphererandom","origin":"4 3 0","rate":2}],
             "initializer":[{"name":"lifetimerandom","min":4,"max":4},
                            {"name":"sizerandom","min":3,"max":3},
-                           {"name":"velocityrandom","min":"0 -20 0","max":"0 -20 0"}],
+                           {"name":"velocityrandom","min":"0 -2 0","max":"0 -2 0"}],
             "operator":[{"name":"movement","gravity":"0 0 0"}],
             "renderer":[{"name":"sprite"}]})");
     const QStringList objects{
@@ -1648,7 +1648,6 @@ void SceneRendererTest::realSample_particleCriterion()
         }
         ParticleSystem system(*layer.particle, layer.particleInstance,
                               static_cast<quint32>(layer.objectId));
-        system.setFrameCount(layer.spriteFrames);
         constexpr qreal kStepSeconds = 1.0 / 60.0;
         const qreal goal = qMin(3.0, 10.0);
         for (qreal elapsed = 0.0; elapsed + kStepSeconds <= goal; elapsed += kStepSeconds)
@@ -1768,9 +1767,7 @@ void SceneRendererTest::realSample_animationAcrossTime()
     // 至少要有可见变化，否则说明动画图层根本没动
     QVERIFY2(maxRatio > 0.001,
              qPrintable(QStringLiteral("扫了 5 个时刻都没有可见变化：%1").arg(maxRatio)));
-    // 同一 timeMs 再渲染一次：差异必须远小于「不同时刻」，否则说明渲染本身不稳定。
-    // 允许极小差异是因为两条路径的积分步长不同：时间回退走固定 1/60 步重放，
-    // 正序推进走 advance() 内部的 ≤0.1 s 子步
+    // 同一 timeMs 再渲染一次：必须逐像素一致（渲染侧按整数步推进，回退重放走同一串步）
     const std::optional<QImage> repeated = renderer.render(target, times.at(4), &error);
     QVERIFY2(repeated.has_value(), qPrintable(error));
     const QImage repeatedArgb = repeated->convertToFormat(QImage::Format_ARGB32);
@@ -1787,8 +1784,9 @@ void SceneRendererTest::realSample_animationAcrossTime()
     const qreal replayRatio = static_cast<qreal>(replayDiffering) /
                               (static_cast<qreal>(target.width()) * target.height());
     qInfo().noquote() << "同刻重渲染差异比例" << replayRatio;
-    QVERIFY2(replayRatio < 0.02,
-             qPrintable(QStringLiteral("同一时刻重渲染差异过大，渲染不稳定：%1").arg(replayRatio)));
+    // 同一 timeMs 必须逐像素一致：渲染侧按「场景时间 → 整数步数」推进粒子，回退重建后
+    // 走的是同一串步，所以这里要求严格相等
+    QCOMPARE(replayRatio, 0.0);
     // 上限只用于「别把整幅换掉当动画」：本样本（神里樱花）的樱花粒子被实例倍率放大 5 倍、数量 ×2，
     // 5 个时刻里最大差异约 8.6%，按 15% 留余量
     QVERIFY2(maxRatio < 0.15,
