@@ -20,14 +20,16 @@ namespace my_dock::wallpaper::scene
 {
 namespace
 {
-/// 单个子步的最长时间（秒）：湍流 / 阻尼用小步长近似更稳。
-constexpr qreal kMaxStepSeconds = 0.1;
+/// 模拟的固定步长（秒）：逐帧推进与整段重放都按它走，保证同种子得到同一串粒子。
+constexpr qreal kFixedStepSeconds = 1.0 / 60.0;
 
 /// 单次 `advance()` 最多推进的时间（秒）：掉帧时宁可慢放，也不要一次补完半小时。
 constexpr qreal kMaxAdvanceSeconds = 30.0;
 
-/// preset 没给重力时的默认值（像素/秒²，向下）。
-constexpr qreal kDefaultGravity = -98.0;
+/// preset 没给 `gravity` 时的默认重力（像素/秒²）：WE 的 Movement 算子默认零重力，只有显式写了
+/// `gravity` 才施加加速度。这里必须跟 WE 一致——壁纸普遍按「初速度 + 长寿命」设计匀速飘落，
+/// 擅自加上重力会让粒子一两秒内飞出画面，看起来就是「不循环」。
+constexpr qreal kDefaultGravity = 0.0;
 
 /**
  * @brief 读实数参数。
@@ -113,6 +115,11 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
     m_requestedMax = static_cast<qint32>(std::llround(requested));
     m_simulatedMax = qMin(m_requestedMax, kMaxSimulatedParticles);
     m_spawnCredit.fill(0.0, m_preset.emitters.size());
+    m_rates = particleEmitterRates(m_preset);
+    for (qreal& rate : m_rates)
+    {
+        rate *= m_instance.rate;
+    }
     for (const format::ParticleEmitter& emitter : m_preset.emitters)
     {
         if (emitter.name != QStringLiteral("sphererandom"))
@@ -181,16 +188,17 @@ void ParticleSystem::advance(qreal seconds)
     {
         return;
     }
-    qreal remaining = qMin(seconds, kMaxAdvanceSeconds);
-    QList<qreal> rates = particleEmitterRates(m_preset);
-    for (qreal& rate : rates)
+    m_stepRemainder += qMin(seconds, kMaxAdvanceSeconds);
+    while (m_stepRemainder >= kFixedStepSeconds)
     {
-        rate *= m_instance.rate;
+        m_stepRemainder -= kFixedStepSeconds;
+        step(kFixedStepSeconds);
     }
-    while (remaining > 0.0)
+}
+
+void ParticleSystem::step(qreal step)
+{
     {
-        const qreal step = qMin(remaining, kMaxStepSeconds);
-        remaining -= step;
         // 先演化已有粒子，再生成新粒子：新粒子从 age 0 开始，不会在同一子步里被老化
         for (qsizetype index = 0; index < m_particles.size();)
         {
@@ -208,7 +216,7 @@ void ParticleSystem::advance(qreal seconds)
         {
             const format::ParticleEmitter& emitter = m_preset.emitters.at(index);
             // 未实现的发射器不生成粒子：信用照常消耗，避免按错误类型画出粒子
-            m_spawnCredit[index] = qMin(m_spawnCredit[index] + rates.at(index) * step,
+            m_spawnCredit[index] = qMin(m_spawnCredit[index] + m_rates.at(index) * step,
                                         static_cast<qreal>(qMax(1, m_simulatedMax)));
             if (emitter.name != QStringLiteral("sphererandom"))
             {

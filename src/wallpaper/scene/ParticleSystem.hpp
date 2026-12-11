@@ -78,8 +78,9 @@ public:
     /**
      * @brief 推进模拟。
      * @param seconds 时间增量（秒）；负数与 0 直接忽略。
-     * @note 内部按不超过 `kMaxStepSeconds` 的子步演化（湍流 / 阻尼的小步长近似），单次调用最多推进
-     *       30 秒；构造函数的预热同样受这个上限约束。
+     * @note 内部固定按 `kFixedStepSeconds` 步进，不足一步的余量留到下次调用：这样「逐帧小步推进」
+     *       与「从 0 重放一大段」得到完全相同的粒子序列（同种子同结果），时间回退后画面不会换一批。
+     *       单次调用最多累积 30 秒；构造函数的预热同样受这个上限约束。
      */
     void advance(qreal seconds);
 
@@ -148,6 +149,12 @@ public:
 
 private:
     /**
+     * @brief 按固定步长推进已有粒子并生成新粒子。
+     * @param seconds 步长（秒）；调用方只会传 `kFixedStepSeconds`。
+     */
+    void step(qreal seconds);
+
+    /**
      * @brief 生成一个粒子（按初始化器作者顺序赋值）。
      * @param emitter 发射器。
      */
@@ -198,6 +205,8 @@ private:
     format::ParticleInstanceOverride m_instance;  ///< 实例覆盖倍率
     QList<ParticleState> m_particles;             ///< 存活粒子
     QList<qreal> m_spawnCredit;                   ///< 每个发射器累计的生成量（小数部分不丢）
+    QList<qreal> m_rates;                         ///< 每个发射器每秒生成量（已乘实例倍率）
+    qreal m_stepRemainder{0.0};                   ///< 不足一个固定步长的余量（留到下次推进）
     QList<OperatorParam> m_operatorParams;        ///< 解析后的算子
     QStringList m_unsupported;                    ///< 未实现的名字
     qint32 m_frameCount{1};                       ///< 雪碧图帧数
