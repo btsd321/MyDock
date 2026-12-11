@@ -315,9 +315,4 @@ void VideoDecoder::Impl::release()
     pendingLoopRestarted = false;
 }
 
-/**
- * @brief 解码状态机：取出下一帧到 `decoded`，必要时读包、冲刷或回到开头。
- * @param error 失败原因，可为 nullptr。
- * @return 取帧结果。
- */
 }  // namespace my_dock::wallpaper::media

@@ -43,8 +43,35 @@ Q_LOGGING_CATEGORY(lcWidgetStore, "mydock.widgets.store")
 
 namespace my_dock::widgets
 {
+using detail::checkedInstances;
+using detail::clampAxis;
+using detail::dataDirectoryName;
+using detail::defaultDataDirectoryFor;
+using detail::findScreenByName;
+using detail::findScreenByPoint;
+using detail::hostStateFileName;
+using detail::isReservedWindowsName;
+using detail::isSafeFileNameCharacter;
+using detail::keyId;
+using detail::keyInstances;
+using detail::keyLoading;
+using detail::keyLocked;
+using detail::keyPosition;
+using detail::keyQuarantined;
+using detail::keyScale;
+using detail::keyScreen;
+using detail::keySettings;
+using detail::keyType;
+using detail::keyVersion;
+using detail::keyVisible;
+using detail::keyX;
+using detail::keyY;
+using detail::kMaxDataFileNameLength;
+using detail::readBool;
+using detail::readJsonFile;
+using detail::widgetStoreFileName;
+using detail::writeJsonFile;
 using my_dock::core::setError;
-using namespace detail;
 
 QJsonObject normalizedWidgetSettings(WidgetType type, const QJsonObject& settings)
 {

@@ -93,16 +93,78 @@ struct VideoDecoder::Impl
     qint64 pendingTimestampMs{0};      ///< 待取帧的时间戳（毫秒）
     bool pendingLoopRestarted{false};  ///< 待取帧是否是回到开头后的第一帧
 
+    /**
+     * @brief 打开文件：校验、建封装上下文，并按需建解码器与复用的包裹帧。
+     * @param filePath 文件路径。
+     * @param useHardware 是否挂 D3D11VA。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；失败时全部资源都已释放。
+     */
     bool openFile(const QString& filePath, bool useHardware, QString* error);
+    /**
+     * @brief 打开封装上下文：限制探测字节与流数，并分析流信息。
+     * @param filePath 本地文件路径。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
     bool openInput(const QString& filePath, QString* error);
+    /**
+     * @brief 选出第一条视频流；没有视频流或流数超限时失败。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
     bool selectStream(QString* error);
+    /**
+     * @brief 为选中的流找解码器并建解码上下文。
+     * @param stream 视频流。
+     * @param useHardware 是否尝试 D3D11VA。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     */
     bool openCodec(const AVStream& stream, bool useHardware, QString* error);
+    /**
+     * @brief 建解码上下文与（可选）D3D11VA 设备，并初始化缩放器。
+     * @param stream 视频流。
+     * @param decoder 选定的解码器。
+     * @param hardware 是否挂 D3D11VA 设备。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true；失败时已建资源在内部释放。
+     */
     bool createCodec(const AVStream& stream, const AVCodec& decoder, bool hardware, QString* error);
+    /**
+     * @brief 释放全部 FFmpeg 资源并把状态复位到「未打开」。
+     */
     void release();
+    /**
+     * @brief 排空解码器取一帧，必要时读包喂入。
+     * @param error 失败原因，可为 nullptr。
+     * @return 取帧结果。
+     */
     Fetch fetchFrame(QString* error);
+    /**
+     * @brief 读一个包并送入解码器；输入已读完时送冲刷空包。
+     * @param decodeErrors 输入输出：本次取帧累计的解码错误数。
+     * @param error 失败原因，可为 nullptr。
+     * @return 继续取帧返回 true；已到结尾或出错返回 false。
+     */
     bool feedPacket(qint32* decodeErrors, QString* error);
+    /**
+     * @brief 回到视频开头并清空解码缓冲（循环播放用）。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功返回 true。
+     * @note 封装不支持按时间跳转时退回按字节回卷到文件头。
+     */
     bool restartStream(QString* error);
+    /**
+     * @brief 由解出的帧时间戳推导显示时间与时长，并夹到上限内。
+     * @param frame 解码输出的帧（硬解时是 GPU 帧）。
+     */
     void stampFrame(const AVFrame& frame);
+    /**
+     * @brief 推进一拍：取下一帧并记录它的时间信息。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功取到一帧返回 true；播完或出错返回 false。
+     */
     bool advanceFrame(QString* error);
     /**
      * @brief 把待取帧缩放并回读成图像。
@@ -114,14 +176,12 @@ struct VideoDecoder::Impl
      */
     Take takePendingImage(DecodedFrame* out, bool blocking, QString* error,
                           ID3D11Texture2D* presentTarget = nullptr);
+    /**
+     * @brief 同步取一帧：推进一拍后等它的图出来，再连同时间信息一起返回。
+     * @param error 失败原因，可为 nullptr。
+     * @return 成功时是带图像的帧；播完或出错返回 nullopt。
+     */
     std::optional<DecodedFrame> pull(QString* error);
 };
 
-/**
- * @brief 打开文件：校验、建封装与解码器、分配复用的包与帧。
- * @param filePath 文件路径。
- * @param useHardware 是否尝试 D3D11VA。
- * @param error 失败原因，可为 nullptr。
- * @return 成功返回 true；失败时全部资源已释放。
- */
 }  // namespace my_dock::wallpaper::media
