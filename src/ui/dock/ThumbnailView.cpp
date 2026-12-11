@@ -467,48 +467,21 @@ void ThumbnailView::updateHoverSlot(const QPoint& position)
     }
 }
 
-void ThumbnailView::applyFrame()
+/**
+ * @brief 计算每个槽的屏幕矩形（静止中心 + 布局位移 + leadingGrowth，宽高乘倍率）。
+ * @param layout 放大布局。
+ * @param baseWidth 基准槽宽。
+ * @param baseHeight 基准槽高。
+ * @param contentHeight 内容区高度（槽在其中垂直居中）。
+ * @return 槽矩形列表，长度与 layout 一致。
+ */
+QList<QRect> ThumbnailView::slotRectsFor(const dock::MagnifyLayout& layout, qreal baseWidth,
+                                         qreal baseHeight, qreal contentHeight) const
 {
-    const qsizetype count = m_slots.size();
-    if (count <= 0 || m_basePanel.isEmpty())
-    {
-        return;
-    }
-
-    // 1. 统一内核：条目长度 = 基准槽宽（缩略图都参与放大），间距与基准尺寸沿用几何常量
-    dock::MagnifyInput input;
-    input.items.reserve(count);
-    for (qsizetype index = 0; index < count; ++index)
-    {
-        input.items.append(dock::MagnifyItem{static_cast<qreal>(kSlotWidth), true});
-    }
-    input.spacing = kSlotSpacing;
-    input.referenceSize = kSlotWidth;  // sigma = 1.2 × 基准槽宽
-    // 光标取夹过的弹簧值：过冲产生的负值会被内核当成「没有光标」
-    input.cursor = clampedMagnifyCursor();
-    // 强度 0 时上界恰好是 1.0：内核返回全 1、零增长，窗口逐像素回到静止布局
-    input.maxScale = 1.0 + (dock::kPreviewHoverScale - 1.0) * m_animator.amount();
-    const MagnifySlack slack = magnifySlack();
-    input.slackLeading = slack.leading;
-    input.slackTrailing = slack.trailing;
-    const dock::MagnifyLayout layout = dock::computeMagnifyLayout(input);
-
-    // 2. 内容区高度：最高槽决定整条预览条的高度（各槽在内容区里垂直居中）
-    const QSize baseSlot = baseSlotSize();
-    const qreal baseWidth = static_cast<qreal>(baseSlot.width());
-    const qreal baseHeight = static_cast<qreal>(baseSlot.height());
-    qreal contentHeight = baseHeight;
-    for (qsizetype index = 0; index < count; ++index)
-    {
-        const qreal scale = std::max<qreal>(1.0, layout.scales.value(index, 1.0));
-        contentHeight = std::max(contentHeight, baseHeight * scale);
-    }
-
-    // 3. 逐槽矩形：静止中心 + 内核位移 + leadingGrowth（窗口在主轴上平移了同样距离），
-    //    宽高同时乘倍率，缩略图宽高比因此保持不变
+    const qsizetype slotCount = layout.scales.size();
     QList<QRect> rects;
-    rects.reserve(count);
-    for (qsizetype index = 0; index < count; ++index)
+    rects.reserve(slotCount);
+    for (qsizetype index = 0; index < slotCount; ++index)
     {
         const qreal scale = std::max<qreal>(1.0, layout.scales.value(index, 1.0));
         const qreal width = baseWidth * scale;
@@ -524,7 +497,19 @@ void ThumbnailView::applyFrame()
         rects.append(QRect(left, topEdge, std::max<qint32>(1, right - left),
                            std::max<qint32>(1, bottomEdge - topEdge)));
     }
+    return rects;
+}
 
+/**
+ * @brief 计算预览条窗口几何（主轴随两端增长展开、交叉轴贴 dock 边固定）。
+ * @param layout 放大布局。
+ * @param contentHeight 内容区高度。
+ * @param baseHeight 基准槽高。
+ * @return 夹进屏幕可用区后的窗口矩形。
+ */
+QRect ThumbnailView::frameGeometryFor(const dock::MagnifyLayout& layout, qreal contentHeight,
+                                      qreal baseHeight) const
+{
     // 4. 窗口几何：主轴宽度随两端增长量扩张，增长往哪边窗口就往哪边挪；
     //    交叉轴上贴 dock 的近边不动、只朝屏幕内侧长
     const qint32 newWidth =
@@ -562,6 +547,51 @@ void ThumbnailView::applyFrame()
     }
 
     const QRect frame(qRound(left), qRound(top), newWidth, newHeight);
+    return frame;
+}
+
+void ThumbnailView::applyFrame()
+{
+    const qsizetype count = m_slots.size();
+    if (count <= 0 || m_basePanel.isEmpty())
+    {
+        return;
+    }
+
+    // 1. 统一内核：条目长度 = 基准槽宽（缩略图都参与放大），间距与基准尺寸沿用几何常量
+    dock::MagnifyInput input;
+    input.items.reserve(count);
+    for (qsizetype index = 0; index < count; ++index)
+    {
+        input.items.append(dock::MagnifyItem{static_cast<qreal>(kSlotWidth), true});
+    }
+    input.spacing = kSlotSpacing;
+    input.referenceSize = kSlotWidth;  // sigma = 1.2 × 基准槽宽
+    // 光标取夹过的弹簧值：过冲产生的负值会被内核当成「没有光标」
+    input.cursor = clampedMagnifyCursor();
+    // 强度 0 时上界恰好是 1.0：内核返回全 1、零增长，窗口逐像素回到静止布局
+    input.maxScale = 1.0 + (dock::kPreviewHoverScale - 1.0) * m_animator.amount();
+    const MagnifySlack slack = magnifySlack();
+    input.slackLeading = slack.leading;
+    input.slackTrailing = slack.trailing;
+    const dock::MagnifyLayout layout = dock::computeMagnifyLayout(input);
+
+    // 2. 内容区高度：最高槽决定整条预览条的高度（各槽在内容区里垂直居中）
+    const QSize baseSlot = baseSlotSize();
+    const qreal baseWidth = static_cast<qreal>(baseSlot.width());
+    const qreal baseHeight = static_cast<qreal>(baseSlot.height());
+    qreal contentHeight = baseHeight;
+    for (qsizetype index = 0; index < count; ++index)
+    {
+        const qreal scale = std::max<qreal>(1.0, layout.scales.value(index, 1.0));
+        contentHeight = std::max(contentHeight, baseHeight * scale);
+    }
+
+    // 3. 逐槽矩形：静止中心 + 内核位移 + leadingGrowth（窗口在主轴上平移了同样距离）
+    const QList<QRect> rects = slotRectsFor(layout, baseWidth, baseHeight, contentHeight);
+
+    // 4. 窗口几何：主轴宽度随两端增长量扩张，增长往哪边窗口就往哪边挪
+    const QRect frame = frameGeometryFor(layout, contentHeight, baseHeight);
 
     // 亚像素帧：槽矩形与上一提交帧逐项相同、窗口也不用改，没有任何可见变化。
     // 弹簧在收敛尾段每拍只走零点几像素，不挡掉的话会白刷 DWM 与重绘

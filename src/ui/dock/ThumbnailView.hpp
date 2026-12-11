@@ -47,6 +47,7 @@
 #include <Qt>
 #include <QtGlobal>
 
+#include "dock/MagnifyLayout.hpp"
 #include "render/Skin.hpp"
 #include "ui/common/MagnifyAnimator.hpp"
 
@@ -256,6 +257,27 @@ private:
      * @note 几何与 DWM 只按 DWM 的合成节拍提交（约 60fps），见 commitDue()。
      */
     void applyFrame();
+
+    /**
+     * @brief 计算每个槽的屏幕矩形（静止中心 + 布局位移 + leadingGrowth，宽高乘倍率）。
+     * @param layout 放大布局。
+     * @param baseWidth 基准槽宽。
+     * @param baseHeight 基准槽高。
+     * @param contentHeight 内容区高度（槽在其中垂直居中）。
+     * @return 槽矩形列表，长度与 layout 一致。
+     */
+    QList<QRect> slotRectsFor(const dock::MagnifyLayout& layout, qreal baseWidth, qreal baseHeight,
+                              qreal contentHeight) const;
+
+    /**
+     * @brief 计算预览条窗口几何（主轴随两端增长展开、交叉轴贴 dock 边固定）。
+     * @param layout 放大布局。
+     * @param contentHeight 内容区高度。
+     * @param baseHeight 基准槽高。
+     * @return 夹进屏幕可用区后的窗口矩形。
+     */
+    QRect frameGeometryFor(const dock::MagnifyLayout& layout, qreal contentHeight,
+                           qreal baseHeight) const;
 
     /**
      * @brief 距上次提交是否已经够久（按 DWM 合成节拍节流）。
