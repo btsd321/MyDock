@@ -197,6 +197,10 @@ mydock_add_module(
             media/AudioDecoder.hpp
             media/VideoDecoder.cpp
             media/VideoDecoder.hpp
+            media/VideoDecoderImpl.cpp
+            media/VideoDecoderImpl.hpp
+            media/VideoDecoderSupport.hpp
+            media/VideoDecoderPull.cpp
             media/VideoPacing.cpp
             media/VideoPacing.hpp
     DEPS    my_dock_wallpaper_media_base Qt6::Core Qt6::Gui my_dock_ipc
