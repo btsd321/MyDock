@@ -244,9 +244,11 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 - 场景渲染器执行图层上的 effect 链（`effects/*/effect.json` 的材质 pass、FBO 与纹理绑定），
   但文字、光源、音频、全屏后处理层与 SceneScript 仍不执行，画面与 WE 本体不完全一致；
   单个 effect 规划或编译失败时只跳过该 effect。
-- WE **内置** effect（`shake` / `waterwaves` / `waterripple` / `clouds` 这类）的着色器随 WE 本体
-  分发，不在这类壁纸包里；`effect.json` 的 `dependencies` 虽然列了 `shaders/effects/*.frag`，包里
-  实际没有，于是按「着色器缺失」跳过该 effect，图层退化为静态贴图（画面看起来不动）。
+- WE **内置** effect（`shake` / `waterwaves` / `waterripple` / `clouds` 这类）的着色器与材质默认值
+  不在壁纸包里，而是从 WE 安装目录的 `assets/`（`weAssetsDir`，即
+  `assets/effects/<名字>/shaders/effects/<名字>.frag`）解析；装了 WE 的机器上通常都能取到。
+  取不到（没装 WE、`weAssetsDir` 为空或 assets 不完整）时该 effect 记一条「着色器缺失」并跳过，
+  图层退化为静态贴图。
 - 内嵌视频缓存不随卸载清理（位于用户缓存目录）。
 - 静态图片在启动台里仍由 `LaunchPadBackdrop` 生成，`StaticImagePlayer` 目前只供工厂与用例使用。
 - 视频硬解与 GPU 缩放依赖 D3D11 视频处理器：远程会话、虚拟显示驱动或很老的 GPU 上可能创建
