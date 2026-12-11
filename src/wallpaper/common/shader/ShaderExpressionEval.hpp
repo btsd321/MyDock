@@ -2,9 +2,9 @@
  * @file   ShaderExpressionEval.hpp
  * @brief  着色器条件表达式的宏表与求值入口。
  *
- * @details 从 `ShaderPreprocessor.cpp` 拆出：`#if` 族指令的表达式求值（整数、`defined`、
- *          算术 / 比较 / 位 / 逻辑运算、括号与宏展开）自成一套，与「逐行筛选条件编译」的编排
- *          分开维护。内部记号、宏展开器与递归下降解析器都留在实现文件里，只暴露宏表与求值入口。
+ * @details 宏表与求值入口：`#if` 族指令的条件表达式（整数、`defined`、算术 / 比较 / 位 /
+ *          逻辑运算、括号与宏展开）。记号化、宏展开器与递归下降解析器在实现文件与
+ *          `ShaderExpressionParser.hpp` 里，不属于本头暴露的接口。
  */
 #pragma once
 

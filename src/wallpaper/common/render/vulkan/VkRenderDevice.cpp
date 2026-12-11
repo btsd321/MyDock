@@ -1,11 +1,13 @@
 /**
  * @file   VkRenderDevice.cpp
- * @brief  VkRenderDevice 实现：资源表、管线缓存、帧命令录制、uniform / 描述符分配、回读与
- *         无回读提交（直出共享纹理）。
+ * @brief  Vulkan 渲染设备：创建与初始化、管线与纹理缓存、缓冲表与帧生命周期。
  *
- * @note 资源创建（纹理上传、目标初始化）各自同步提交；一帧的 pass 录进常驻命令缓冲，
- *       在 `readback()`（回读）或 `flush()`（直出）时一次提交并等待。没有跨帧在途的 GPU 工作，
- *       因此帧外的 `destroy()` 可以立即释放对象。
+ * @details
+ * 渲染通道（beginPass / draw / endPass / readback）在 `VkRenderDevicePass.cpp`，采样器、
+ * uniform 分配、描述符池、纹理解析与帧重置在 `VkRenderDeviceResources.cpp`；两处共用的工具
+ * 在 `detail/VkDeviceSupport.hpp`。
+ *
+ * @note 所有 Vk 调用都经 Volk 的函数表，未加载的设备函数会直接崩溃，因此必须先 `initialize()`。
  */
 #include <QLoggingCategory>
 #include <array>

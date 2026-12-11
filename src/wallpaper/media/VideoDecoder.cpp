@@ -1,17 +1,13 @@
 /**
  * @file   VideoDecoder.cpp
- * @brief  VideoDecoder 的 FFmpeg 实现：打开与校验、解码状态机、硬解回退与循环。
+ * @brief  VideoDecoder 的对外接口：打开、推进、取帧与关闭，以及软件解码线程数推导。
  *
  * @details
- * 解码按「先排空解码器、再读包喂入」的顺序循环：`avcodec_receive_frame` 返回 EAGAIN 才读下一个包，
- * 文件读完后送入空包冲刷，解码器报 EOF 即一遍播完；循环模式下 seek 回开头并清空解码缓冲。
- * 输入来自创意工坊，视为不可信：只允许本地 file 协议、限制探测量、流数与帧像素数、拒绝非视频流。
- * 裁切与缩放由 FrameScaler 完成。
+ * 只做接口层：参数校验、状态查询与把调用转给 `Impl`。FFmpeg 打开路径在
+ * `VideoDecoderImpl.cpp`，解码状态机与取帧在 `VideoDecoderPull.cpp`，共用的上限常量在
+ * `VideoDecoderSupport.hpp`。
  *
- * @note
- * - 本文件与 media/ 下的内部头、FrameScaler.cpp 是仅有的包含 libav* 头文件的位置。
- * - 实例不是线程安全的，调用方保证同一时刻只有一个线程使用。
- * - 首次打开时把 FFmpeg 的全局日志级别降到 error，影响整个进程（只在壁纸辅助进程里使用）。
+ * @note 实例不是线程安全的，调用方保证同一时刻只有一个线程使用。
  */
 #include <QByteArray>
 #include <QFileInfo>
