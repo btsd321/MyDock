@@ -104,19 +104,13 @@ FolderEditDialog::FolderEditDialog(win::IconLoader& loader, const render::SkinSp
     refreshPreview();
 }
 
-void FolderEditDialog::buildPanel()
+/**
+ * @brief 搭建标题行：居中标题、右上关闭按钮与副标题。
+ * @param layout 面板的主布局。
+ * @param panel 面板控件（父对象）。
+ */
+void FolderEditDialog::buildHeaderSection(QVBoxLayout* layout, QWidget* panel)
 {
-    auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-
-    auto* panel = new QFrame(this);
-    panel->setObjectName(QStringLiteral("panel"));
-    outer->addWidget(panel);
-
-    auto* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(18, 12, 18, 16);
-    layout->setSpacing(10);
-
     // ---- 标题行：标题居中、关闭按钮靠右 ----
     auto* header = new QHBoxLayout();
     auto* title = new QLabel(m_existing.id.isEmpty() ? tr("添加子条目") : tr("图标设置"), panel);
@@ -130,7 +124,15 @@ void FolderEditDialog::buildPanel()
 
     layout->addWidget(
         addHeaderSubtitle(panel, tr("只会出现在这个列表菜单里，不改变 dock 上的图标")));
+}
 
+/**
+ * @brief 搭建预览与表单（名称 / 目标 / 类型 / 提示）。
+ * @param layout 面板的主布局。
+ * @param panel 面板控件（父对象）。
+ */
+void FolderEditDialog::buildFormSection(QVBoxLayout* layout, QWidget* panel)
+{
     // ---- 预览 ----
     m_preview = new QLabel(panel);
     m_preview->setFixedSize(kPreviewSize, kPreviewSize);
@@ -175,7 +177,15 @@ void FolderEditDialog::buildPanel()
     m_hint->setObjectName(QStringLiteral("subtitle"));
     m_hint->setWordWrap(true);
     layout->addWidget(m_hint);
+}
 
+/**
+ * @brief 搭建底部按钮行（修正图标 / 选择图标 / 保存）。
+ * @param layout 面板的主布局。
+ * @param panel 面板控件（父对象）。
+ */
+void FolderEditDialog::buildButtonRow(QVBoxLayout* layout, QWidget* panel)
+{
     // ---- 按钮行：修正图标 / 选择图标 / 保存 ----
     auto* buttons = new QHBoxLayout();
     buttons->setSpacing(8);
@@ -187,7 +197,13 @@ void FolderEditDialog::buildPanel()
     buttons->addStretch(1);
     buttons->addWidget(m_save);
     layout->addLayout(buttons);
+}
 
+/**
+ * @brief 连接控件信号并设置默认按钮与回车行为。
+ */
+void FolderEditDialog::wireSignals()
+{
     // 预览去抖：目标连续输入时只解析最后一次
     m_previewTimer.setSingleShot(true);
     m_previewTimer.setInterval(140);
@@ -225,6 +241,25 @@ void FolderEditDialog::buildPanel()
     m_save->setDefault(true);
     m_save->setAutoDefault(true);
     updateValidity();
+}
+
+void FolderEditDialog::buildPanel()
+{
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+
+    auto* panel = new QFrame(this);
+    panel->setObjectName(QStringLiteral("panel"));
+    outer->addWidget(panel);
+
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(18, 12, 18, 16);
+    layout->setSpacing(10);
+
+    buildHeaderSection(layout, panel);
+    buildFormSection(layout, panel);
+    buildButtonRow(layout, panel);
+    wireSignals();
 }
 
 core::DockChildItem FolderEditDialog::result() const

@@ -19,6 +19,8 @@
 #pragma once
 
 #include <QDialog>
+
+class QVBoxLayout;
 #include <QPoint>
 #include <QString>
 #include <QTimer>
@@ -98,6 +100,32 @@ private:
      * @brief 搭建面板内的全部控件（构造时调用一次）。
      */
     void buildPanel();
+
+    /**
+     * @brief 搭建标题行：居中标题、右上关闭按钮与副标题。
+     * @param layout 面板的主布局。
+     * @param panel 面板控件（父对象）。
+     */
+    void buildHeaderSection(QVBoxLayout* layout, QWidget* panel);
+
+    /**
+     * @brief 搭建预览与表单（名称 / 目标 / 类型 / 提示）。
+     * @param layout 面板的主布局。
+     * @param panel 面板控件（父对象）。
+     */
+    void buildFormSection(QVBoxLayout* layout, QWidget* panel);
+
+    /**
+     * @brief 搭建底部按钮行（修正图标 / 选择图标 / 保存）。
+     * @param layout 面板的主布局。
+     * @param panel 面板控件（父对象）。
+     */
+    void buildButtonRow(QVBoxLayout* layout, QWidget* panel);
+
+    /**
+     * @brief 连接控件信号并设置默认按钮与回车行为。
+     */
+    void wireSignals();
 
     /**
      * @brief 弹文件 / 文件夹选择框更换目标，成功后刷新预览。
