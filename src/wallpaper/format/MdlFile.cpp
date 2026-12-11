@@ -111,7 +111,17 @@ qsizetype vertexStride(quint32 flags)
  * @param error 失败原因，可为 nullptr。
  * @return 成功返回 true。
  */
-bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
+/**
+ * @brief 校验并跳过 MDLV 头部，取出顶点布局标志与顶点字节数。
+ * @param reader 读取器（成功时停在顶点数据起点）。
+ * @param flags 输出：顶点布局标志位。
+ * @param vertexBytes 输出：顶点数据字节数。
+ * @param stride 输出：单个顶点步长。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool parseMeshHeader(ByteReader& reader, quint32* outFlags, quint32* outVertexBytes,
+                     qsizetype* outStride, QString* error)
 {
     const qint32 version = readVersionedTag(reader, QByteArrayLiteral("MDLV"), error);
     if (version < 0)
@@ -173,6 +183,26 @@ bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
                                   .arg(reader.remaining()));
         return false;
     }
+    *outFlags = flags;
+    *outVertexBytes = vertexBytes;
+    *outStride = stride;
+    return true;
+}
+
+/**
+ * @brief 读顶点数组（位置 / 可选蒙皮 / uv）。
+ * @param reader 读取器（定位在顶点数据起点）。
+ * @param model 输出模型。
+ * @param flags 顶点布局标志位。
+ * @param vertexBytes 顶点数据字节数。
+ * @param stride 单个顶点步长。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool parseMeshVertices(ByteReader& reader, MdlFile& model, quint32 flags, quint32 vertexBytes,
+                       qsizetype stride, QString* error)
+{
+    const qsizetype vertexCount = static_cast<qsizetype>(vertexBytes) / stride;
     const bool skinned = (flags & kVertexSkin) == kVertexSkin;
     const qsizetype middleBytes = (stride - kPositionBytes - kUvBytes - (skinned ? kSkinBytes : 0));
     model.vertices.reserve(vertexCount);
@@ -212,7 +242,20 @@ bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
         vertex.uv = QPointF(u, v);
         model.vertices.append(vertex);
     }
+    return true;
+}
 
+/**
+ * @brief 读三角形索引。
+ * @param reader 读取器（定位在索引段起点）。
+ * @param model 输出模型。
+ * @param vertexCount 顶点数（索引越界检查用）。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool parseMeshTriangles(ByteReader& reader, MdlFile& model, qsizetype vertexCount, QString* error)
+{
+    // vertexCount 用于索引越界检查
     const quint32 indexBytes = reader.u32();
     if (!reader.ok() || indexBytes == 0 || indexBytes % kTriangleBytes != 0U)
     {
@@ -246,6 +289,23 @@ bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
         model.triangles.append(std::array<quint16, 3>{a, b, c});
     }
     return true;
+}
+
+bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
+{
+    quint32 flags = 0;
+    quint32 vertexBytes = 0;
+    qsizetype stride = 0;
+    if (!parseMeshHeader(reader, &flags, &vertexBytes, &stride, error))
+    {
+        return false;
+    }
+    if (!parseMeshVertices(reader, model, flags, vertexBytes, stride, error))
+    {
+        return false;
+    }
+    const qsizetype vertexCount = static_cast<qsizetype>(vertexBytes) / stride;
+    return parseMeshTriangles(reader, model, vertexCount, error);
 }
 
 /**
@@ -411,89 +471,68 @@ bool parseSkeleton(ByteReader& reader, const QByteArray& bytes, MdlFile& model, 
  * @note 文件里声明的动画多于一条时只解析第一条并置 `animationsTruncated`：本仓库样本每条模型
  *       只有一条动画，而「一条动画之后到哪里」在各版本间不一致，闭眼往后读会解析错。
  */
-bool parseAnimations(ByteReader& reader, MdlFile& model, QString* error)
+/**
+ * @brief 读一个动画的头部字段（id / 名称 / 播放模式 / fps / 帧数）。
+ * @param reader 读取器（定位在动画头起点）。
+ * @param model 模型（校验轨道骨骼数用）。
+ * @param animation 输出动画。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool readAnimationHeader(ByteReader& reader, const MdlFile& model, MdlAnimation* animation,
+                         QString* error)
 {
-    if (reader.remaining() < kTagBytes)
-    {
-        return true;  // 没有动画段：只有网格与骨架也是合法文件
-    }
-    const QByteArray header = reader.bytes(kTagBytes);
-    if (!reader.ok() || !header.startsWith(QByteArrayLiteral("MDLA")))
-    {
-        // 未知尾部：不影响网格与骨架，按「没有动画」处理
-        return true;
-    }
-    if (!reader.seek(reader.position() - kTagBytes))
-    {
-        setFormatError(error, QStringLiteral("MDLA 定位失败"));
-        return false;
-    }
-    const qint32 version = readVersionedTag(reader, QByteArrayLiteral("MDLA"), error);
-    if (version < 0)
-    {
-        return false;
-    }
-    if (version != 6)
-    {
-        setFormatError(error, QStringLiteral("不支持的 MDLA 版本：%1").arg(version));
-        return false;
-    }
+    animation->id = static_cast<qint32>(reader.u32());
     reader.skip(4);  // 未知字段（本机样本为 0）
-    const quint32 animationCount = reader.u32();
-    if (!reader.ok())
-    {
-        setFormatError(error, QStringLiteral("MDLA 头部截断"));
-        return false;
-    }
-    model.animationCount = static_cast<qint32>(animationCount);
-    if (animationCount == 0)
-    {
-        return true;
-    }
-    if (animationCount > static_cast<quint32>(kMaxMdlAnimations))
-    {
-        setFormatError(error, QStringLiteral("MDLA 动画数过多：%1").arg(animationCount));
-        return false;
-    }
-
-    MdlAnimation animation;
-    animation.id = static_cast<qint32>(reader.u32());
-    reader.skip(4);  // 未知字段（本机样本为 0）
-    animation.name = QString::fromUtf8(reader.cString(kMaxMdlNameBytes));
+    animation->name = QString::fromUtf8(reader.cString(kMaxMdlNameBytes));
     const QString mode = QString::fromUtf8(reader.cString(kMaxMdlNameBytes));
     if (mode == QStringLiteral("loop"))
     {
-        animation.mode = MdlAnimationMode::Loop;
+        animation->mode = MdlAnimationMode::Loop;
     }
     else if (mode == QStringLiteral("mirror"))
     {
-        animation.mode = MdlAnimationMode::Mirror;
+        animation->mode = MdlAnimationMode::Mirror;
     }
     else if (mode == QStringLiteral("single"))
     {
-        animation.mode = MdlAnimationMode::Single;
+        animation->mode = MdlAnimationMode::Single;
     }
     else
     {
         setFormatError(error, QStringLiteral("MDLA 播放模式未知：%1").arg(mode));
         return false;
     }
-    animation.fps = reader.f32();
+    animation->fps = reader.f32();
     const quint32 frames = reader.u32();
     reader.skip(4);  // 未知字段（本机样本为 0）
     const quint32 trackBones = reader.u32();
-    if (!reader.ok() || !(animation.fps > 0.0) || frames == 0 ||
+    if (!reader.ok() || !(animation->fps > 0.0) || frames == 0 ||
         frames > static_cast<quint32>(kMaxMdlFrames) ||
         trackBones != static_cast<quint32>(model.bones.size()))
     {
         setFormatError(error, QStringLiteral("MDLA 头部字段非法（fps %1，帧数 %2，骨骼 %3）")
-                                  .arg(animation.fps)
+                                  .arg(animation->fps)
                                   .arg(frames)
                                   .arg(trackBones));
         return false;
     }
-    animation.frames = static_cast<qint32>(frames);
-    animation.tracks.reserve(static_cast<qsizetype>(trackBones));
+    animation->frames = static_cast<qint32>(frames);
+    return true;
+}
+
+/**
+ * @brief 读全部骨骼轨道与关键帧。
+ * @param reader 读取器（定位在第一条轨道起点）。
+ * @param frames 动画帧数。
+ * @param trackBones 轨道数（等于骨骼数）。
+ * @param tracks 输出轨道列表。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
+bool readAnimationTracks(ByteReader& reader, quint32 frames, quint32 trackBones,
+                         QList<QList<MdlKeyframe>>* tracks, QString* error)
+{
     for (quint32 bone = 0; bone < trackBones; ++bone)
     {
         reader.skip(4);  // 未知字段（本机样本为 0）
@@ -549,7 +588,64 @@ bool parseAnimations(ByteReader& reader, MdlFile& model, QString* error)
             frame.scale = QPointF(sx, sy);
             track.append(frame);
         }
-        animation.tracks.append(track);
+        tracks->append(track);
+    }
+    return true;
+}
+
+bool parseAnimations(ByteReader& reader, MdlFile& model, QString* error)
+{
+    if (reader.remaining() < kTagBytes)
+    {
+        return true;  // 没有动画段：只有网格与骨架也是合法文件
+    }
+    const QByteArray header = reader.bytes(kTagBytes);
+    if (!reader.ok() || !header.startsWith(QByteArrayLiteral("MDLA")))
+    {
+        // 未知尾部：不影响网格与骨架，按「没有动画」处理
+        return true;
+    }
+    if (!reader.seek(reader.position() - kTagBytes))
+    {
+        setFormatError(error, QStringLiteral("MDLA 定位失败"));
+        return false;
+    }
+    const qint32 version = readVersionedTag(reader, QByteArrayLiteral("MDLA"), error);
+    if (version < 0)
+    {
+        return false;
+    }
+    if (version != 6)
+    {
+        setFormatError(error, QStringLiteral("不支持的 MDLA 版本：%1").arg(version));
+        return false;
+    }
+    reader.skip(4);  // 未知字段（本机样本为 0）
+    const quint32 animationCount = reader.u32();
+    if (!reader.ok())
+    {
+        setFormatError(error, QStringLiteral("MDLA 头部截断"));
+        return false;
+    }
+    model.animationCount = static_cast<qint32>(animationCount);
+    if (animationCount == 0)
+    {
+        return true;
+    }
+    if (animationCount > static_cast<quint32>(kMaxMdlAnimations))
+    {
+        setFormatError(error, QStringLiteral("MDLA 动画数过多：%1").arg(animationCount));
+        return false;
+    }
+    MdlAnimation animation;
+    if (!readAnimationHeader(reader, model, &animation, error))
+    {
+        return false;
+    }
+    if (!readAnimationTracks(reader, static_cast<quint32>(animation.frames),
+                             static_cast<quint32>(model.bones.size()), &animation.tracks, error))
+    {
+        return false;
     }
     model.animations.append(animation);
     if (animationCount > 1)
