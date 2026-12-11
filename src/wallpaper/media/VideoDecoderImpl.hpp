@@ -77,13 +77,13 @@ struct VideoDecoder::Impl
     qint64 startTimestamp{0};             ///< 视频流起点时间戳（流时间基单位）
     QSize sourceSize;                     ///< 源视频像素尺寸
     qint64 averageFrameMs{detail::kFallbackFrameDurationMs};  ///< 按平均帧率推导的帧间隔
-    bool hardwareActive{false};                       ///< 解码器是否挂了 D3D11VA 设备
-    bool inputDrained{false};                         ///< 已向解码器送入冲刷空包
-    bool finished{false};                             ///< 不循环模式已播完
-    bool restartPending{false};                       ///< 下一帧是回到开头后的第一帧
-    qint64 framesThisPass{0};                         ///< 当前这一遍取出的帧数
-    qint64 lastTimestampMs{-1};                       ///< 当前这一遍上一帧的时间戳（毫秒）
-    bool pendingFrame{false};                         ///< decoded 里是否有一帧已解码、待取图
+    bool hardwareActive{false};                               ///< 解码器是否挂了 D3D11VA 设备
+    bool inputDrained{false};                                 ///< 已向解码器送入冲刷空包
+    bool finished{false};                                     ///< 不循环模式已播完
+    bool restartPending{false};                               ///< 下一帧是回到开头后的第一帧
+    qint64 framesThisPass{0};                                 ///< 当前这一遍取出的帧数
+    qint64 lastTimestampMs{-1};                               ///< 当前这一遍上一帧的时间戳（毫秒）
+    bool pendingFrame{false};  ///< decoded 里是否有一帧已解码、待取图
     /// 上一拍提交给缩放器那一帧的时间信息（非阻塞回读晚一拍出图，元数据要跟着图走）
     DecodedFrame submittedFrame;
     bool hasSubmittedFrame{false};
