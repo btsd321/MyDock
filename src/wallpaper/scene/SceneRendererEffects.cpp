@@ -1,6 +1,10 @@
 /**
  * @file   SceneRendererEffects.cpp
  * @brief  SceneRenderer::Impl 的实现（效果链）。
+ *
+ * @note 与 `SceneRenderer.cpp` 同属场景渲染器实现，按职责分文件而非按 TU 切类：`Impl` 的设备、
+ *       缓存与效果链状态被这几条路径共享，抽成多个类会把同一份状态复制多份。后续若继续降行数，
+ *       应优先把「纹理上传」抽成独立协作类。
  */
 #include "wallpaper/scene/SceneRendererImpl.hpp"
 
