@@ -33,6 +33,10 @@ add_library(my_dock_ui STATIC
     dock/DockWorkAreaController.cpp
     dock/DockWorkAreaController.hpp
     dock/DockWindow.cpp
+    dock/DockWindowInit.cpp
+    dock/DockWindowGeometry.cpp
+    dock/DockWindowPreview.cpp
+    dock/DockWindowEvents.cpp
     dock/DockWindow.hpp
     dock/DockWindowDrop.cpp
     dock/DockWindowHost.cpp
