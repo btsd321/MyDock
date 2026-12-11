@@ -2,11 +2,9 @@
  * @file   WidgetStoreSupport.cpp
  * @brief  小部件存储的 JSON 键名、数据文件名与文件读写工具的实现。
  */
-#include "widgets/host/detail/WidgetStoreSupport.hpp"
-
 #include <QJsonArray>
-#include <QLoggingCategory>
 #include <QJsonValue>
+#include <QLoggingCategory>
 #include <QStandardPaths>
 #include <QtGlobal>
 
@@ -14,6 +12,7 @@
 #include "core/JsonFile.hpp"
 #include "core/PathText.hpp"
 #include "widgets/host/JsonPayloadIO.hpp"
+#include "widgets/host/detail/WidgetStoreSupport.hpp"
 
 Q_DECLARE_LOGGING_CATEGORY(lcWidgetStore)
 
