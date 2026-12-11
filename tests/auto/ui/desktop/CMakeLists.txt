@@ -22,6 +22,10 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowInit.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowGeometry.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowPreview.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowEvents.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWorkAreaController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowDrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowHost.cpp

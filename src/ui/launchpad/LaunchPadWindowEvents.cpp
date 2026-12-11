@@ -38,12 +38,11 @@
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
 #include "ui/launchpad/PlatformNativeBridge.hpp"
+#include "ui/launchpad/detail/WindowPresentation.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/DesktopWallpaper.hpp"
 #include "win/system/WallpaperEngineProbe.hpp"
-
-#include "ui/launchpad/detail/WindowPresentation.hpp"
 
 namespace my_dock::ui
 {
