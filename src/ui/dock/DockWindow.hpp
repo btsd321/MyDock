@@ -103,7 +103,7 @@
 class QMenu;
 class QScreen;
 class QPainter;
-/// dock 主窗口的日志分类（六个实现 TU 共用一份声明，定义在 DockWindow.cpp）。
+/// dock 主窗口的日志分类（多个实现 TU 共用一份声明，定义在 DockWindow.cpp）。
 Q_DECLARE_LOGGING_CATEGORY(lcDock)
 
 namespace my_dock::ui

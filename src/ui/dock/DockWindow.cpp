@@ -1,26 +1,18 @@
 /**
  * @file   DockWindow.cpp
- * @brief  Dock 主窗口实现：配置加载、图标绘制、悬停与启动。
+ * @brief  Dock 主窗口：配置加载、皮肤与几何编排、显示隐藏状态机、自动隐藏与唤出。
  *
  * @details
- * 窗口在构造时加载配置并按条目数量算出宽度，绘制时按 DockLayout 给出的矩形
- * 逐个贴图标。鼠标命中同样走 DockLayout，保证「看到的」和「点到的」一致。
+ * 窗口在构造时加载配置并按条目数量算出宽度；绘制、事件、几何、预览、拖放与系统动作分别在
+ * `DockWindowPaint.cpp`、`DockWindowEvents.cpp`、`DockWindowGeometry.cpp`、
+ * `DockWindowPreview.cpp`、`DockWindowDrop.cpp` 与 `DockWindowSystem*.cpp` 里，本文件只保留
+ * 析构、窗口标志、帧率与设置应用、以及显隐状态迁移。
  *
  * @note
- * - 透明窗口依赖分层窗口（Qt 在 WA_TranslucentBackground 下自动处理），
- *   不要再用 Win32 直接改窗口样式，否则与 Qt 的窗口管理冲突。
- * - 图标来自系统 shell，不打包任何第三方皮肤素材。
- * - 配色、内边距与运行点样式来自 render::SkinManager，绘制交给 render::SkinPainter：
- *   paintEvent 只贴 SkinPainter 预合成的背景位图，绘制路径里不读图、不合成。
- * - 小部件宿主（`widgets::WidgetHostSupervisor`）与全局热键（`win::GlobalHotkey`）只由
- *   菜单 / 快捷键槽驱动，`paintEvent`、悬停与布局路径一律不调用它们的命令入口，
- *   否则会在绘制回调里排队等套接字响应或引发事件风暴。
- * - 窗口预览的存续由保活带 + 预览条自身矩形判定（见 `cursorOverPreview()`），
- *   点击缩略图经 `win::activateWindow()` 激活目标窗口：`ui` 层只拿 quintptr 句柄，
- *   不直接 include windows.h。
- *
- * @warning paintEvent 内禁止创建 QPixmap / QFileIconProvider 等重对象，
- *          图标与字体走缓存，避免每帧触发 shell 调用。
+ * - 透明窗口依赖分层窗口（Qt 在 WA_TranslucentBackground 下自动处理），不要再用 Win32 直接改
+ *   窗口样式，否则与 Qt 的窗口管理冲突。
+ * - 隐藏态的贴边唤出由 `initRevealTimer()` 里的轮询驱动；`showDock()` / `hideDock()` 是唯一
+ *   改变位置的入口，别处不要直接 setGeometry。
  */
 #include <QActionGroup>
 #include <QContextMenuEvent>

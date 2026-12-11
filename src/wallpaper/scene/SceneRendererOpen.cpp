@@ -2,20 +2,6 @@
  * @file   SceneRendererOpen.cpp
  * @brief  SceneRenderer 的打开路径：选择后端、准备目标与外部目标共享。
  */
-/**
- * @file   SceneRenderer.cpp
- * @brief  SceneRenderer 实现：资源读取（scene.pkg / 松散目录 / WE assets）、纹理转换与上传、
- *         按图层录制绘制并回读成 ARGB32 预乘帧。
- *
- * @details
- * - 资源按「scene.pkg → 项目目录 → WE assets」的顺序查找；文件系统路径一律在根目录内解析，
- *   含 `..` 或绝对路径的引用被拒绝；
- * - 纹理：Rgba8888 原样上传全部 mip；BC1 / BC2 / BC3 在设备支持时原样上传，否则用
- *   `decodeBlockCompressed()` 解成 RGBA8；R8 展开为 (r, r, r, 255)，RG88 展开为 (r, r, r, g)；
- *   FreeImage 封装的 PNG / JPEG 用 QImageReader 解码后由后端生成 mip；
- * - GIF 纹理每张图像上传成一个纹理，按 `TexFrame` 的子矩形取 UV，按帧时长循环；
- * - 本文件不区分后端：坐标与回读方向由 rhi 契约统一。
- */
 #include <QBuffer>
 #include <QHash>
 #include <QImageReader>

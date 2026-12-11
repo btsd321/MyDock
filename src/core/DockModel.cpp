@@ -426,12 +426,6 @@ bool migrateLegacyConfig(qint32 configVersion, DockSettings* settings, QList<Doc
     return changed;
 }
 
-}  // namespace
-
-DockModel::DockModel(QString filePath) : m_filePath(std::move(filePath))
-{
-}
-
 /**
  * @brief 从根对象解析设置项（缺键或类型不符时保持默认值，越界夹到合法区间）。
  * @param root 配置根对象。
@@ -503,6 +497,12 @@ DockSettings parseSettingsObject(const QJsonObject& root)
         }
     }
     return loadedSettings;
+}
+
+}  // namespace
+
+DockModel::DockModel(QString filePath) : m_filePath(std::move(filePath))
+{
 }
 
 bool DockModel::load(QString* error)

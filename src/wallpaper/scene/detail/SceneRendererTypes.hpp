@@ -3,25 +3,11 @@
  * @brief  场景渲染器的内部类型：纹理/网格/管线缓存项、效果链与粒子运行时。
  *
  * @details
- * 从 `SceneRenderer.cpp` 的匿名命名空间提升到 `detail`：实现结构体与它的几条实现路径都要用
- * 这些类型，留在某个 .cpp 的匿名命名空间里无法共享。
+ * 场景渲染器的内部数据类型：纹理与网格的缓存项、效果链的预处理结果、粒子运行时状态，
+ * 以及它们用到的纯函数（目标尺寸、像素展开、粒子四边形生成、uniform 写入）。
  */
 #pragma once
 
-/**
- * @file   SceneRenderer.cpp
- * @brief  SceneRenderer 实现：资源读取（scene.pkg / 松散目录 / WE assets）、纹理转换与上传、
- *         按图层录制绘制并回读成 ARGB32 预乘帧。
- *
- * @details
- * - 资源按「scene.pkg → 项目目录 → WE assets」的顺序查找；文件系统路径一律在根目录内解析，
- *   含 `..` 或绝对路径的引用被拒绝；
- * - 纹理：Rgba8888 原样上传全部 mip；BC1 / BC2 / BC3 在设备支持时原样上传，否则用
- *   `decodeBlockCompressed()` 解成 RGBA8；R8 展开为 (r, r, r, 255)，RG88 展开为 (r, r, r, g)；
- *   FreeImage 封装的 PNG / JPEG 用 QImageReader 解码后由后端生成 mip；
- * - GIF 纹理每张图像上传成一个纹理，按 `TexFrame` 的子矩形取 UV，按帧时长循环；
- * - 本文件不区分后端：坐标与回读方向由 rhi 契约统一。
- */
 #include <QBuffer>
 #include <QHash>
 #include <QImageReader>

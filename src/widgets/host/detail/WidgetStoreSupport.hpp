@@ -2,8 +2,8 @@
  * @file   WidgetStoreSupport.hpp
  * @brief  小部件存储的 JSON 键名、数据文件名与文件读写工具。
  *
- * @details 从 `WidgetStore.cpp` 拆出：这些工具只被存储单元自身使用，
- *          统一放在 `detail` 命名空间里，避免与对外契约混在一起。
+ * @details 提供小部件存储用到的一组纯工具：JSON 键名、数据文件名的合法性校验与清洗、
+ *          以及带大小上限的 JSON 读写。它们在 `detail` 命名空间里，不属于对外契约。
  */
 #pragma once
 

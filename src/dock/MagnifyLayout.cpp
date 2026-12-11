@@ -169,15 +169,6 @@ void placeFrame(const RowGeometry& row, Frame& frame, qreal leading)
         consumed += frame.growths.at(index);
     }
 }
-}  // namespace
-
-MagnifyLayout computeMagnifyLayout(const MagnifyInput& input)
-{
-    MagnifyLayout layout;
-    computeMagnifyLayout(input, layout);
-    return layout;
-}
-
 /**
  * @brief 每个条目相对光标的高斯衰减系数。
  * @param items 条目序列。
@@ -269,6 +260,15 @@ void writeMagnifyLayout(const Frame& frame, qreal leading, qreal trailing, qreal
         peakScale = std::max(peakScale, layout->scales.at(index));
     }
     layout->effectiveMaxScale = (peakScale > 1.0 + kNoMagnifyScaleTolerance) ? effectiveScale : 1.0;
+}
+
+}  // namespace
+
+MagnifyLayout computeMagnifyLayout(const MagnifyInput& input)
+{
+    MagnifyLayout layout;
+    computeMagnifyLayout(input, layout);
+    return layout;
 }
 
 void computeMagnifyLayout(const MagnifyInput& input, MagnifyLayout& layout)
