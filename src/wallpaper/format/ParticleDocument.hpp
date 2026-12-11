@@ -25,6 +25,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QList>
+#include <QSizeF>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
@@ -118,17 +119,16 @@ std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QStrin
  */
 struct SpriteSheetInfo
 {
-    qint32 frames{1};       ///< 帧数（1 表示单帧，不播动画）
-    QSizeF frameSize;       ///< 单帧的像素尺寸（`width` / `height`）；缺字段时为空
-    qreal frameRatio{1.0};  ///< 单帧的 高/宽（粒子四边形长宽比）；判断不出时为 1.0
+    qint32 frames{1};  ///< 帧数（1 表示单帧，不播动画）
+    QSizeF frameSize;  ///< 单帧的像素尺寸（`width` / `height`）；缺字段时为空
 };
 
 /**
  * @brief 解析 `.tex-json` 里的雪碧图信息。
  * @param json `.tex-json` 文件字节。
  * @return 帧数与单帧长宽比；`frames` 钳在 1..`kMaxTexImages`。`width` / `height` 是整张图尺寸，
- *         `width` / `height` 是**单帧**像素尺寸（不是整图尺寸），整图按 `textureSize / frameSize`
- *         排成网格；缺少尺寸字段时 `frameSize` 为空、`frameRatio` 取 1.0（按正方形贴图处理）。
+ *         `width` / `height` 是**单帧**像素尺寸（不是整图尺寸），整图按 `imageSize / frameSize`
+ *         排成网格；缺少尺寸字段时 `frameSize` 为空，渲染侧按「`frames` 帧横向平铺」取帧。
  */
 SpriteSheetInfo parseSpriteSheetInfo(const QByteArray& json);
 

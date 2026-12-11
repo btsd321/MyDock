@@ -1401,6 +1401,15 @@ void SceneRendererTest::particleLayer_rendersAndMoves()
     QVERIFY2(later.has_value(), qPrintable(error));
     const std::optional<QImage> repeat = renderer.render(QSize(16, 8), 0, &error);
     QVERIFY2(repeat.has_value(), qPrintable(error));
+    // 12 s 与 13 s：粒子目标步数不设上限，两帧必须仍有差异（本场景没有 effect，
+    // 差异只可能来自粒子推进），否则说明播放 10 秒后粒子停住了
+    const std::optional<QImage> late = renderer.render(QSize(16, 8), 12000, &error);
+    QVERIFY2(late.has_value(), qPrintable(error));
+    const std::optional<QImage> later2 = renderer.render(QSize(16, 8), 13000, &error);
+    QVERIFY2(later2.has_value(), qPrintable(error));
+    QVERIFY2(late->convertToFormat(QImage::Format_ARGB32) !=
+                 later2->convertToFormat(QImage::Format_ARGB32),
+             "12 s 与 13 s 的画面完全相同，粒子在 10 秒后停止了推进");
 
     // 画面里确实画出了粒子（不是纯清屏色）
     qint32 litPixels = 0;
@@ -1793,7 +1802,7 @@ void SceneRendererTest::realSample_animationAcrossTime()
     // 同一 timeMs 必须逐像素一致：渲染侧按「场景时间 → 整数步数」推进粒子，回退重建后
     // 走的是同一串步，所以这里要求严格相等
     QCOMPARE(replayRatio, 0.0);
-    // 10 秒之后仍要推进：曾把「单次补步上限」错加在绝对目标步数上，导致播放到 10 秒后
+    // 整场景 12 s 与 13 s 仍要有差异：粒子与 effect 都在推进，完全一致说明某一路停住了
     // 粒子永久冻结（人物/effect 还在动，只有花瓣停住）。这里对比 12 s 与 13 s 两帧
     const std::optional<QImage> lateA = renderer.render(target, 12000, &error);
     const std::optional<QImage> lateB = renderer.render(target, 13000, &error);

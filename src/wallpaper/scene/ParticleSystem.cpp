@@ -347,7 +347,8 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
             const qreal exponent =
                 qMax(0.01, realParam(values.value(QStringLiteral("exponent")), 1.0));
             const qreal bias = std::pow(unit(), exponent);
-            particle.size = minValue + (maxValue - minValue) * bias;
+            // sizerandom 的值是四边形宽度的两倍（WE 与 linux-wallpaperengine 都在此处除以 2）
+            particle.size = (minValue + (maxValue - minValue) * bias) * kSizeValueToWidth;
         }
         else if (initializer.name == QStringLiteral("velocityrandom"))
         {
@@ -405,7 +406,7 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
     }
     // 实例覆盖：寿命、尺寸与速度按倍率缩放（WE 的 IParticleSystemInstance 语义）
     particle.lifetime = qMax(0.001, particle.lifetime * m_instance.lifetime);
-    particle.size *= m_instance.size * kSizeValueToWidth;
+    particle.size *= m_instance.size;
     particle.velocity *= static_cast<float>(m_instance.speed);
     particle.turbulence *= static_cast<float>(m_instance.speed);
     // 有淡入的粒子出生时透明，避免第一帧闪一下
