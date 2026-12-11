@@ -186,23 +186,21 @@ void ParticleDocumentTest::spriteFrames_readsAndClamps()
         QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5,"width":102.5,"height":128}]})"));
     QCOMPARE(sheet.frames, 5);
     QCOMPARE(sheet.frameSize, QSizeF(102.5, 128.0));
-    QVERIFY(qAbs(sheet.frameRatio - 128.0 / 102.5) < 0.001);
     // leaves1 原文（30 帧、单帧 85.33x102.4，整图 512x512 排成 6 列 x 5 行）
     const SpriteSheetInfo grid = parseSpriteSheetInfo(QByteArrayLiteral(
         R"({"spritesheetsequences":[{"frames":30,"width":85.334,"height":102.4}]})"));
     QCOMPARE(grid.frames, 30);
-    QVERIFY(qAbs(grid.frameRatio - 102.4 / 85.334) < 0.001);
+    QCOMPARE(grid.frameSize, QSizeF(85.334, 102.4));
     // 缺尺寸信息时按正方形，且帧尺寸为空（渲染侧按整张纹理一帧处理）
     const SpriteSheetInfo noSize =
         parseSpriteSheetInfo(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5}]})"));
     QCOMPARE(noSize.frames, 5);
     QVERIFY(noSize.frameSize.isEmpty());
-    QCOMPARE(noSize.frameRatio, 1.0);
     // 单帧方图：高/宽 = 1
     const SpriteSheetInfo single = parseSpriteSheetInfo(
         QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":1,"width":256,"height":256}]})"));
     QCOMPARE(single.frames, 1);
-    QCOMPARE(single.frameRatio, 1.0);
+    QCOMPARE(single.frameSize, QSizeF(256.0, 256.0));
 }
 
 void ParticleDocumentTest::parse_defaultsRendererAndKeepsExtra()

@@ -186,7 +186,6 @@ SpriteSheetInfo parseSpriteSheetInfo(const QByteArray& json)
     if (frameWidth > 0.0 && frameHeight > 0.0)
     {
         info.frameSize = QSizeF(frameWidth, frameHeight);
-        info.frameRatio = frameHeight / frameWidth;
     }
     return info;
 }

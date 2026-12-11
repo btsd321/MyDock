@@ -396,7 +396,8 @@ struct ParticleVertex
  * @param particle 粒子状态。
  * @param frames 雪碧图帧数（按帧号取 uv 子区间）。
  * @param frameSize 单帧的像素尺寸（来自 `.tex-json`）；为空时按整张纹理一帧处理。
- * @param textureSize 纹理实际像素尺寸（决定图集的行列数）。
+ * @param textureSize 纹理实际像素尺寸（uv 归一用，可能补齐到 2 的幂）。
+ * @param imageSize 有效图像尺寸（网格行列数按它算）；为空时按 `textureSize`。
  * @param sequenceMultiplier preset 的 `sequencemultiplier`（决定整段动画在寿命里循环几次）。
  * @param randomFrame `animationmode` 为 `randomframe` 时按出生时的随机种子固定一帧。
  * @param tint 图层颜色乘子。
@@ -405,31 +406,41 @@ struct ParticleVertex
  *       帧号按行优先排列；四边形宽度 = size，高 = size × 单帧高宽比。
  */
 void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 frames,
-                        QSizeF frameSize, QSize textureSize, qreal sequenceMultiplier,
-                        bool randomFrame, const QColor& tint, qreal alpha)
+                        QSizeF frameSize, QSize textureSize, QSize imageSize,
+                        qreal sequenceMultiplier, bool randomFrame, const QColor& tint, qreal alpha)
 {
-    const QSizeF frame = frameSize.isValid() && !frameSize.isEmpty()
-                             ? frameSize
-                             : QSizeF(qMax(1, textureSize.width()), qMax(1, textureSize.height()));
-    const qreal frameRatio = frame.height() > 0.0 ? frame.width() / frame.height() : 1.0;
+    // 单帧尺寸缺失时按「frames 帧横向平铺」处理，这样仍能逐帧取图，而不是整张图集贴一个粒子
+    const bool tiled = frameSize.isValid() && !frameSize.isEmpty();
+    const QSizeF frame =
+        tiled
+            ? frameSize
+            : QSizeF(static_cast<qreal>(textureSize.width()) / static_cast<qreal>(qMax(1, frames)),
+                     static_cast<qreal>(textureSize.height()));
+    const qreal frameRatio = frame.height() / frame.width();
     const float halfWidth = static_cast<float>(qMax(0.0, particle.size) * 0.5);
     const float halfHeight =
-        static_cast<float>(qMax(0.0, particle.size) * 0.5 * qMax(0.01, 1.0 / frameRatio));
+        static_cast<float>(qMax(0.0, particle.size) * 0.5 * qMax(0.01, frameRatio));
     const float cos = static_cast<float>(std::cos(particle.angle));
     const float sin = static_cast<float>(std::sin(particle.angle));
     const qint32 frameIndex =
         randomFrame
             ? qBound(0, static_cast<qint32>(particle.frameSeed * frames), qMax(0, frames - 1))
             : particleSpriteFrame(particle.age, particle.lifetime, frames, sequenceMultiplier);
-    // 图集网格：列数/行数由纹理尺寸与单帧尺寸决定（至少 1）
-    const qint32 columns = qMax(1, qRound(textureSize.width() / frame.width()));
+    // 图集网格按**未补齐**的图像尺寸算行数（纹理可能补齐到 2 的幂），
+    // uv 则按单帧像素在纹理里的实际位置归一
+    const QSize grid = imageSize.isValid() && !imageSize.isEmpty() ? imageSize : textureSize;
+    const qint32 columns = qMax(1, qRound(grid.width() / frame.width()));
+    const qint32 rows = qMax(1, qRound(grid.height() / frame.height()));
     const qint32 column = frameIndex % columns;
-    const float u0 = static_cast<float>(column) / static_cast<float>(columns);
-    const float u1 = static_cast<float>(column + 1) / static_cast<float>(columns);
-    const qint32 rows = qMax(1, qRound(textureSize.height() / frame.height()));
     const qint32 row = qMin(frameIndex / columns, rows - 1);
-    const float v0 = static_cast<float>(row) / static_cast<float>(rows);
-    const float v1 = static_cast<float>(row + 1) / static_cast<float>(rows);
+    const float u0 =
+        static_cast<float>(static_cast<qreal>(column) * frame.width() / textureSize.width());
+    const float u1 =
+        static_cast<float>(static_cast<qreal>(column + 1) * frame.width() / textureSize.width());
+    const float v0 =
+        static_cast<float>(static_cast<qreal>(row) * frame.height() / textureSize.height());
+    const float v1 =
+        static_cast<float>(static_cast<qreal>(row + 1) * frame.height() / textureSize.height());
     // 输出直通颜色：预乘与否交给着色器（预乘混合路径）与混合状态（非预乘路径）各做一次
     const float opacity =
         static_cast<float>(qBound(0.0, particle.alpha * alpha * particle.color.alphaF(), 1.0));
@@ -1890,7 +1901,7 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
             {
                 appendParticleQuad(
                     &vertices, particle, layer.spriteFrames, layer.spriteFrameSize,
-                    asset.images.front().textureSize,
+                    asset.images.front().textureSize, asset.images.front().imageSize,
                     runtime.preset != nullptr ? runtime.preset->sequenceMultiplier : 1.0,
                     randomFrame, layer.color, layer.alpha);
             }
