@@ -224,7 +224,8 @@ void ParticleSystemTest::simulate_instanceOverride()
     system.advance(1.0 / 60.0);
     QVERIFY(!system.particles().isEmpty());
     const ParticleState& particle = system.particles().constFirst();
-    QCOMPARE(particle.size, 5.0);
+    // sizerandom 的值是四边形宽度的两倍：1.0（preset 没写 sizerandom 的默认值）× 5 / 2
+    QCOMPARE(particle.size, 2.5);
     QCOMPARE(particle.lifetime, 8.0);
     QCOMPARE(particle.velocity.y(), -50.0F);
 }

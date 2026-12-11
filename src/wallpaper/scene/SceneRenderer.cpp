@@ -395,24 +395,38 @@ struct ParticleVertex
  * @param out 顶点字节（每个顶点 `kParticleVertexBytes` 字节）。
  * @param particle 粒子状态。
  * @param frames 雪碧图帧数（按帧号取 uv 子区间）。
- * @param frameRatio 单帧的高/宽（WE 的四边形宽 = size，高 = size × 该比例）。
+ * @param frameSize 单帧的像素尺寸（来自 `.tex-json`）；为空时按整张纹理一帧处理。
+ * @param textureSize 纹理实际像素尺寸（决定图集的行列数）。
  * @param sequenceMultiplier preset 的 `sequencemultiplier`（决定整段动画在寿命里循环几次）。
  * @param tint 图层颜色乘子。
  * @param alpha 图层透明度。
+ * @note WE 的图集是网格：列数 = 纹理宽 / 单帧宽、行数 = 纹理高 / 单帧高，
+ *       帧号按行优先排列；四边形宽度 = size，高 = size × 单帧高宽比。
  */
 void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 frames,
-                        qreal frameRatio, qreal sequenceMultiplier, const QColor& tint, qreal alpha)
+                        QSizeF frameSize, QSize textureSize, qreal sequenceMultiplier,
+                        const QColor& tint, qreal alpha)
 {
+    const QSizeF frame = frameSize.isValid() && !frameSize.isEmpty()
+                             ? frameSize
+                             : QSizeF(qMax(1, textureSize.width()), qMax(1, textureSize.height()));
+    const qreal frameRatio = frame.height() > 0.0 ? frame.width() / frame.height() : 1.0;
     const float halfWidth = static_cast<float>(qMax(0.0, particle.size) * 0.5);
     const float halfHeight =
-        static_cast<float>(qMax(0.0, particle.size) * 0.5 * qMax(0.01, frameRatio));
+        static_cast<float>(qMax(0.0, particle.size) * 0.5 * qMax(0.01, 1.0 / frameRatio));
     const float cos = static_cast<float>(std::cos(particle.angle));
     const float sin = static_cast<float>(std::sin(particle.angle));
-    const qint32 frame =
+    const qint32 frameIndex =
         particleSpriteFrame(particle.age, particle.lifetime, frames, sequenceMultiplier);
-    const float frameSpan = 1.0F / static_cast<float>(qMax(1, frames));
-    const float u0 = static_cast<float>(frame) * frameSpan;
-    const float u1 = u0 + frameSpan;
+    // 图集网格：列数/行数由纹理尺寸与单帧尺寸决定（至少 1）
+    const qint32 columns = qMax(1, qRound(textureSize.width() / frame.width()));
+    const qint32 column = frameIndex % columns;
+    const float u0 = static_cast<float>(column) / static_cast<float>(columns);
+    const float u1 = static_cast<float>(column + 1) / static_cast<float>(columns);
+    const qint32 rows = qMax(1, qRound(textureSize.height() / frame.height()));
+    const qint32 row = qMin(frameIndex / columns, rows - 1);
+    const float v0 = static_cast<float>(row) / static_cast<float>(rows);
+    const float v1 = static_cast<float>(row + 1) / static_cast<float>(rows);
     // 输出直通颜色：预乘与否交给着色器（预乘混合路径）与混合状态（非预乘路径）各做一次
     const float opacity =
         static_cast<float>(qBound(0.0, particle.alpha * alpha * particle.color.alphaF(), 1.0));
@@ -426,8 +440,8 @@ void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 f
         std::array<float, 2>{-halfWidth, -halfHeight}, std::array<float, 2>{halfWidth, -halfHeight},
         std::array<float, 2>{-halfWidth, halfHeight}, std::array<float, 2>{halfWidth, halfHeight}};
     const std::array<std::array<float, 2>, 4> uvs{
-        std::array<float, 2>{u0, 1.0F}, std::array<float, 2>{u1, 1.0F},
-        std::array<float, 2>{u0, 0.0F}, std::array<float, 2>{u1, 0.0F}};
+        std::array<float, 2>{u0, v1}, std::array<float, 2>{u1, v1}, std::array<float, 2>{u0, v0},
+        std::array<float, 2>{u1, v0}};
     const std::array<qint32, 6> order{0, 1, 2, 2, 1, 3};
     for (const qint32 index : order)
     {
@@ -1867,7 +1881,8 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
             for (const ParticleState& particle : runtime.system.particles())
             {
                 appendParticleQuad(
-                    &vertices, particle, layer.spriteFrames, layer.spriteFrameRatio,
+                    &vertices, particle, layer.spriteFrames, layer.spriteFrameSize,
+                    asset.images.front().textureSize,
                     runtime.preset != nullptr ? runtime.preset->sequenceMultiplier : 1.0,
                     layer.color, layer.alpha);
             }

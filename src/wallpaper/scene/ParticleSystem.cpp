@@ -31,6 +31,13 @@ constexpr qreal kMaxAdvanceSeconds = 30.0;
 /// 擅自加上重力会让粒子一两秒内飞出画面，看起来就是「不循环」。
 constexpr qreal kDefaultGravity = 0.0;
 
+/// `sizerandom` 的值换算成四边形宽度的系数：WE 的尺寸值是「四边形宽度的两倍」，
+/// 所以宽度 = 值 × instanceoverride.size / 2。依据两条独立证据：
+/// - linux-wallpaperengine 的 createSizeRandomInitializer 就是
+///   `(min + pow(t, exponent) * (max - min)) * instanceOverride.size / 2`；
+/// - 和 WE 实拍（3840x2160 桌面）逐处比对时，我们不除 2 的花瓣宽度约为 WE 的两倍。
+constexpr qreal kSizeValueToWidth = 0.5;
+
 /**
  * @brief 读实数参数。
  * @param value 参数值。
@@ -397,7 +404,7 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
     }
     // 实例覆盖：寿命、尺寸与速度按倍率缩放（WE 的 IParticleSystemInstance 语义）
     particle.lifetime = qMax(0.001, particle.lifetime * m_instance.lifetime);
-    particle.size *= m_instance.size;
+    particle.size *= m_instance.size * kSizeValueToWidth;
     particle.velocity *= static_cast<float>(m_instance.speed);
     particle.turbulence *= static_cast<float>(m_instance.speed);
     // 有淡入的粒子出生时透明，避免第一帧闪一下
