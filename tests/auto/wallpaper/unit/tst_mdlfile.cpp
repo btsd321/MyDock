@@ -243,10 +243,16 @@ void MdlFileTest::parse_rejectsEmptyAndTruncated()
 
 void MdlFileTest::parse_realSamples()
 {
-    const QString pkgPath = qEnvironmentVariable("MYDOCK_WE_SAMPLE_PKG");
+    // 优先用「带 puppet 模型」的样本包变量：粒子样本与 puppet 样本通常是两个不同的壁纸，
+    // 共用一个变量会互相排斥
+    QString pkgPath = qEnvironmentVariable("MYDOCK_WE_PUPPET_PKG");
     if (pkgPath.isEmpty())
     {
-        QSKIP("未设置 MYDOCK_WE_SAMPLE_PKG");
+        pkgPath = qEnvironmentVariable("MYDOCK_WE_SAMPLE_PKG");
+    }
+    if (pkgPath.isEmpty())
+    {
+        QSKIP("未设置 MYDOCK_WE_PUPPET_PKG（或 MYDOCK_WE_SAMPLE_PKG）");
     }
     QString error;
     const std::unique_ptr<my_dock::wallpaper::format::PkgArchive> archive =

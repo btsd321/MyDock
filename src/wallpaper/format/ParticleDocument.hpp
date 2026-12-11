@@ -72,6 +72,22 @@ struct ParticleOperator
 };
 
 /**
+ * @brief 粒子实例覆盖（场景对象上的 `instanceoverride`）：乘到 preset 对应参数上的倍率。
+ * @note 语义与 WE 的 `IParticleSystemInstance` 一致：每个因子都乘到初始化器 / 算子上，1.0 表示
+ *       该项不改。`count` 乘粒子数上限，`rate` 乘每秒生成量，`lifetime` / `size` / `speed` 分别
+ *       乘寿命、尺寸与初速度，`alpha` 乘整体透明度。
+ */
+struct ParticleInstanceOverride
+{
+    qreal alpha{1.0};     ///< 透明度倍率
+    qreal count{1.0};     ///< 最大粒子数倍率
+    qreal lifetime{1.0};  ///< 寿命倍率
+    qreal rate{1.0};      ///< 每秒生成量倍率
+    qreal size{1.0};      ///< 尺寸倍率
+    qreal speed{1.0};     ///< 速度倍率
+};
+
+/**
  * @brief 一个粒子 preset。
  */
 struct ParticlePreset

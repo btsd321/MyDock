@@ -69,9 +69,11 @@ public:
     /**
      * @brief 用 preset 构造，并按 `starttime` 预热（打开时空中已有粒子）。
      * @param preset 已解析的 preset。
+     * @param instance 实例覆盖倍率（`instanceoverride`）：1.0 表示该项不改。
      * @param seed 随机种子（同种子同结果，便于单测）。
      */
-    explicit ParticleSystem(format::ParticlePreset preset, quint32 seed = 0);
+    explicit ParticleSystem(format::ParticlePreset preset,
+                            format::ParticleInstanceOverride instance = {}, quint32 seed = 0);
 
     /**
      * @brief 推进模拟。
@@ -92,7 +94,7 @@ public:
 
     /**
      * @brief 粒子数上限。
-     * @return `min(preset.maxCount, kMaxSimulatedParticles)`。
+     * @return `min(覆盖倍率作用后的 maxcount, kMaxSimulatedParticles)`。
      */
     qint32 maxCount() const
     {
@@ -100,12 +102,12 @@ public:
     }
 
     /**
-     * @brief preset 的 `maxcount` 是否被模拟上限截断（由调用方告警）。
+     * @brief 覆盖倍率作用后的 `maxcount` 是否被模拟上限截断（由调用方告警）。
      * @return 被截断时返回 true。
      */
     bool truncated() const
     {
-        return m_simulatedMax < m_preset.maxCount;
+        return m_simulatedMax < m_requestedMax;
     }
 
     /**
@@ -125,7 +127,7 @@ public:
 
     /**
      * @brief 是否会产生动画。
-     * @return 有发射器、且至少一个发射器 `rate > 0` 时返回 true。
+     * @return 有发射器、且至少一个发射器 `rate × instanceoverride.rate` 大于 0 时返回 true。
      */
     bool animated() const;
 
@@ -192,14 +194,16 @@ private:
         qreal fadeOut{1.0};         ///< 淡出开始的寿命比例
     };
 
-    format::ParticlePreset m_preset;        ///< preset
-    QList<ParticleState> m_particles;       ///< 存活粒子
-    QList<qreal> m_spawnCredit;             ///< 每个发射器累计的生成量（小数部分不丢）
-    QList<OperatorParam> m_operatorParams;  ///< 解析后的算子
-    QStringList m_unsupported;              ///< 未实现的名字
-    qint32 m_frameCount{1};                 ///< 雪碧图帧数
-    qint32 m_simulatedMax{0};               ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
-    std::mt19937 m_random;                  ///< 随机源（固定种子）
+    format::ParticlePreset m_preset;              ///< preset
+    format::ParticleInstanceOverride m_instance;  ///< 实例覆盖倍率
+    QList<ParticleState> m_particles;             ///< 存活粒子
+    QList<qreal> m_spawnCredit;                   ///< 每个发射器累计的生成量（小数部分不丢）
+    QList<OperatorParam> m_operatorParams;        ///< 解析后的算子
+    QStringList m_unsupported;                    ///< 未实现的名字
+    qint32 m_frameCount{1};                       ///< 雪碧图帧数
+    qint32 m_simulatedMax{0};                     ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
+    qint32 m_requestedMax{0};                     ///< 覆盖倍率作用后的最大粒子数（截断前）
+    std::mt19937 m_random;                        ///< 随机源（固定种子）
 };
 
 /**
