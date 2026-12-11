@@ -341,16 +341,25 @@ void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, qreal frameSec
  * @brief 写一个纹理槽的分辨率内置量。
  * @param program 改写结果。
  * @param slot 纹理槽号。
- * @param size 该槽实际绑定的纹理像素尺寸。
+ * @param size 该槽实际绑定的纹理尺寸（可能补齐到 2 的幂）。
+ * @param imageSize 有效图像尺寸（不含补齐）。
  * @param block uniform 块。
- * @note WE 的 `g_TextureNResolution` 是 (宽, 高, 1/宽, 1/高)，effect 用它把像素偏移换算成 uv。
+ * @note WE 的 `g_TextureNResolution` 是 `(纹理宽, 纹理高, 图像宽, 图像高)`，不是
+ *       `(宽, 高, 1/宽, 1/高)`：WE 自己的着色器写着
+ *       `float unpaddedWidth = g_Texture0Resolution.z / g_Texture0Resolution.x;`，
+ *       `shake.vert` 也用 `uv * g_Texture1Resolution.z / g_Texture1Resolution.x` 做「未补齐」缩放，
+ *       所以 `.z/.x` 必须是 ≤ 1 的「图像宽 / 纹理宽」。写成 `1/宽` 会把 UV 压到接近 0，
+ *       采样恒为纹理角落（方向掩码的角落正好是中性值），shake / waterwaves 就一动不动。
  */
-void writeTextureResolution(const WeProgram& program, qint32 slot, QSize size, QByteArray* block)
+void writeTextureResolution(const WeProgram& program, qint32 slot, QSize size, QSize imageSize,
+                            QByteArray* block)
 {
     const qreal width = qMax(1, size.width());
     const qreal height = qMax(1, size.height());
+    const qreal imageWidth = imageSize.isValid() ? imageSize.width() : width;
+    const qreal imageHeight = imageSize.isValid() ? imageSize.height() : height;
     writeWeUniformByName(program, QStringLiteral("g_Texture%1Resolution").arg(slot),
-                         {width, height, 1.0 / width, 1.0 / height}, block);
+                         {width, height, imageWidth, imageHeight}, block);
 }
 
 /**
@@ -1349,6 +1358,7 @@ struct SceneRenderer::Impl
                     const EffectInput& input = pass.plan.inputs.at(static_cast<size_t>(slot));
                     TextureHandle texture{};
                     QSize textureSize;
+                    QSize imageSize;
                     switch (input.kind)
                     {
                         case EffectInputKind::Previous:
@@ -1366,6 +1376,7 @@ struct SceneRenderer::Impl
                             {
                                 texture = asset->images.front().texture.get();
                                 textureSize = asset->images.front().textureSize;
+                                imageSize = asset->images.front().imageSize;
                             }
                             break;
                         }
@@ -1392,7 +1403,7 @@ struct SceneRenderer::Impl
                     call.textures[static_cast<size_t>(slot)] = texture;
                     if (texture.isValid() && textureSize.isValid())
                     {
-                        writeTextureResolution(pass.plan.program, slot, textureSize,
+                        writeTextureResolution(pass.plan.program, slot, textureSize, imageSize,
                                                &call.uniformData);
                     }
                 }

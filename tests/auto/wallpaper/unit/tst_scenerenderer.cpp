@@ -1810,9 +1810,10 @@ void SceneRendererTest::realSample_animationAcrossTime()
     qInfo().noquote() << "t=12000 与 t=13000 的差异像素比例" << lateRatio;
     QVERIFY2(lateRatio > 0.005,
              qPrintable(QStringLiteral("10 秒后粒子不再推进：%1").arg(lateRatio)));
-    // 上限只用于「别把整幅换掉当动画」：本样本（神里樱花）的樱花粒子被实例倍率放大 5 倍、数量 ×2，
-    // 5 个时刻里最大差异约 8.6%，按 15% 留余量
-    QVERIFY2(maxRatio < 0.15,
+    // 上限只用于「别把整幅换掉当动画」。本样本（神里樱花）同时挂了 shake / waterripple / waterwaves
+    // 三条会动整层的效果，5 个时刻里最大差异约 42%（修好纹理分辨率之前这些效果是死的，只有 8.6%），
+    // 按 60% 留余量；真正的「渲染不稳定」由上面的同刻逐像素一致断言守住
+    QVERIFY2(maxRatio < 0.6,
              qPrintable(QStringLiteral("变化过大，可能是渲染不稳定：%1").arg(maxRatio)));
 }
 
