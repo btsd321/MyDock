@@ -454,6 +454,28 @@ private:
     void updateMagnifyFrame();
 
     /**
+     * @brief 把弹簧光标换算成内核输入（含过冲夹取与「无光标」判定）。
+     * @param count 条目数。
+     * @param maxScale 本帧实际倍率（1.0 表示不放大）。
+     */
+    void updateMagnifyCursorInput(qsizetype count, qreal maxScale);
+
+    /**
+     * @brief 计算静止条到屏幕可用区的主轴余量。
+     * @param horizontal 是否水平排布。
+     * @param rest 静止矩形。
+     */
+    void updateMagnifySlack(bool horizontal, const QRect& rest);
+
+    /**
+     * @brief 静止矩形按内核增长量扩张，并做兜底的屏幕夹取。
+     * @param rest 静止矩形。
+     * @param horizontal 是否水平排布。
+     * @return 放大后的窗口矩形（已夹进可用区）。
+     */
+    QRect magnifiedTargetRect(const QRect& rest, bool horizontal) const;
+
+    /**
      * @brief 把弹簧平滑后的光标位置喂给放大动画器（换算到条内坐标）。
      * @note 光标坐标要减去首条目的主轴起点：内核的静止布局从 0 开始摆。
      */

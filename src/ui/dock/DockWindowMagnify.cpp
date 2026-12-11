@@ -113,30 +113,13 @@ void DockWindow::warmBackgroundForFrame(const QRect& frameRect)
     m_skinPainter.prewarmBackground(warm, dockEdge(), devicePixelRatioF());
 }
 
-void DockWindow::updateMagnifyFrame()
+/**
+ * @brief 把弹簧光标换算成内核输入（含过冲夹取与「无光标」判定）。
+ * @param count 条目数。
+ * @param maxScale 本帧实际倍率（1.0 表示不放大）。
+ */
+void DockWindow::updateMagnifyCursorInput(qsizetype count, qreal maxScale)
 {
-    if (!m_layoutMetricsValid)
-    {
-        return;
-    }
-
-    const qsizetype count = itemCount();
-    if (m_magnifyInput.items.size() != count)
-    {
-        rebuildMagnifyInput();
-    }
-
-    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
-    const QRect rest = m_visibleRect;
-
-    // 拖拽或位置动画期间强度强制为 0：
-    // - 内部排序的落点与外部拖入的插入位都建立在静止矩形上，放大位移会让让位偏移翻倍；
-    // - 滑入 / 滑出动画在改窗口位置，逐帧 setGeometry 会与它抢同一个属性，dock 会突然跳到位。
-    const qreal amount = magnifyBlocked() ? 0.0 : std::clamp(m_magnify.amount(), 0.0, 1.0);
-    const qreal configured = std::clamp(m_layoutMetrics.magnifyScale, 1.0, kMaxMagnifyScale);
-    const qreal maxScale = 1.0 + (configured - 1.0) * amount;
-
-    m_magnifyInput.maxScale = maxScale;
     // 没有条目、强度为 0 或还没有指针位置时把光标置为「无」：内核会直接返回全 1、零增长。
     // 指针位置未知（刚构造 / 还没收到 move 或 enter）时拿默认的 0 会让条首图标莫名放大一帧；
     // 而**离开窗口时不清指针**：amount 弹簧还要靠它把缩放平滑收到 0，清掉会变成一帧瞬跳
@@ -149,7 +132,15 @@ void DockWindow::updateMagnifyFrame()
     m_magnifyInput.cursor =
         hasCursor ? std::clamp(springCursor, 0.0, dock::magnifyCursorSpan(m_layout, itemCount()))
                   : -1.0;
+}
 
+/**
+ * @brief 计算静止条到屏幕可用区的主轴余量。
+ * @param horizontal 是否水平排布。
+ * @param rest 静止矩形。
+ */
+void DockWindow::updateMagnifySlack(bool horizontal, const QRect& rest)
+{
     // slack = 静止条到屏幕可用区的余量（换算到主轴）。条通常居中，两侧都有余量；
     // dock 贴屏幕边缘时那一侧为 0，内核的处理是「增长全部导向另一侧」而不是禁止放大
     m_magnifyInput.slackLeading = 0.0;
@@ -171,18 +162,16 @@ void DockWindow::updateMagnifyFrame()
                 0.0, static_cast<qreal>(m_screenArea.bottom() + 1 - (rest.top() + rest.height())));
         }
     }
+}
 
-    dock::computeMagnifyLayout(m_magnifyInput, m_frameLayout);
-
-    // 滑入 / 滑出动画在改窗口位置：此时写 setGeometry 会与 QPropertyAnimation("pos")
-    // 抢同一个属性，dock 会先跳到终点再被拉回。位置动画结束时由 resumeMagnify() 放行
-    if (m_slide.state() == QAbstractAnimation::Running)
-    {
-        m_frameLeadingShift = 0;
-        requestFrameRepaint();
-        return;
-    }
-
+/**
+ * @brief 静止矩形按内核增长量扩张，并做兜底的屏幕夹取。
+ * @param rest 静止矩形。
+ * @param horizontal 是否水平排布。
+ * @return 放大后的窗口矩形（已夹进可用区）。
+ */
+QRect DockWindow::magnifiedTargetRect(const QRect& rest, bool horizontal) const
+{
     QRect target = rest;
     if (!rest.isEmpty())
     {
@@ -229,6 +218,50 @@ void DockWindow::updateMagnifyFrame()
             }
         }
     }
+    return target;
+}
+
+void DockWindow::updateMagnifyFrame()
+{
+    if (!m_layoutMetricsValid)
+    {
+        return;
+    }
+
+    const qsizetype count = itemCount();
+    if (m_magnifyInput.items.size() != count)
+    {
+        rebuildMagnifyInput();
+    }
+
+    const bool horizontal = m_layout.orientation() == Qt::Horizontal;
+    const QRect rest = m_visibleRect;
+
+    // 拖拽或位置动画期间强度强制为 0：
+    // - 内部排序的落点与外部拖入的插入位都建立在静止矩形上，放大位移会让让位偏移翻倍；
+    // - 滑入 / 滑出动画在改窗口位置，逐帧 setGeometry 会与它抢同一个属性，dock 会突然跳到位。
+    const qreal amount = magnifyBlocked() ? 0.0 : std::clamp(m_magnify.amount(), 0.0, 1.0);
+    const qreal configured = std::clamp(m_layoutMetrics.magnifyScale, 1.0, kMaxMagnifyScale);
+    const qreal maxScale = 1.0 + (configured - 1.0) * amount;
+
+    m_magnifyInput.maxScale = maxScale;
+    // 2. 光标与余量：都换算成内核输入（负值 / 超出条范围会塌回静止布局）
+    updateMagnifyCursorInput(count, maxScale);
+    updateMagnifySlack(horizontal, rest);
+
+    dock::computeMagnifyLayout(m_magnifyInput, m_frameLayout);
+
+    // 滑入 / 滑出动画在改窗口位置：此时写 setGeometry 会与 QPropertyAnimation("pos")
+    // 抢同一个属性，dock 会先跳到终点再被拉回。位置动画结束时由 resumeMagnify() 放行
+    if (m_slide.state() == QAbstractAnimation::Running)
+    {
+        m_frameLeadingShift = 0;
+        requestFrameRepaint();
+        return;
+    }
+
+    // 3. 目标几何：按内核增长量扩张，再做兜底夹取
+    const QRect target = magnifiedTargetRect(rest, horizontal);
 
     // 绘制与命中都按「窗口实际挪了多少」补正，而不是内核给的 leading：
     // 夹取之后两者可能差几像素，用错会让整排图标相对窗口偏一段
