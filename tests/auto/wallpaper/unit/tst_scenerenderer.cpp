@@ -1035,7 +1035,8 @@ void SceneRendererTest::effect_textureResolutionBuiltin()
     {
         QSKIP(qPrintable(QStringLiteral("没有 Vulkan 设备：") + m_vulkanError));
     }
-    // 8×8 图层：g_Texture0Resolution.z = 1/8，乘 8 得 1，输出满红
+    // g_TextureNResolution 是 (纹理宽, 纹理高, 图像宽, 图像高)：用一张 16×16 补齐、
+    // 有效图像 8×8 的贴图，断言 .z/.x 与 .w/.y 都是 0.5（若误写成 1/尺寸，这里会接近 0）
     const QStringList objects{imageObject(
         1, QStringLiteral("fx"), "4 4 0", "8 8",
         effectAttachment({effectEntry(3, QStringLiteral("effects/pass/effect.json"))}))};
@@ -1045,26 +1046,31 @@ void SceneRendererTest::effect_textureResolutionBuiltin()
          {"models/fx.json", modelJson(QStringLiteral("fx"))},
          {"materials/fx.json", materialJson(QStringLiteral("fx"), QStringLiteral("normal"))},
          {"materials/fx.tex", rgbaTex(solidRgba(8, 8, Qt::white), {8, 8}, {8, 8})},
+         {"materials/mats/padded.tex", rgbaTex(solidRgba(16, 16, Qt::white), {16, 16}, {8, 8})},
          {"effects/pass/effect.json",
           effectDocument(effectPass(QStringLiteral("materials/pass.json"),
-                                    QByteArrayLiteral(R"({"name":"previous","index":0})")))},
+                                    QByteArrayLiteral(R"({"name":"mats/padded","index":0})")))},
          {"effects/pass/materials/pass.json", effectMaterial(QStringLiteral("pass"))},
          {"effects/pass/shaders/pass.vert", effectVertexShader()},
          {"effects/pass/shaders/pass.frag",
-          QByteArrayLiteral("uniform sampler2D g_Texture0; // {\"material\": \"previous\"}\n"
-                            "uniform vec4 g_Texture0Resolution;\n"
-                            "varying vec2 v_TexCoord;\n"
-                            "void main()\n"
-                            "{\n"
-                            "    gl_FragColor = vec4(g_Texture0Resolution.z * 8.0, 0.0, 0.0, "
-                            "1.0);\n"
-                            "}\n")}},
+          QByteArrayLiteral(
+              "uniform sampler2D g_Texture0;\n"
+              "uniform vec4 g_Texture0Resolution;\n"
+              "varying vec2 v_TexCoord;\n"
+              "void main()\n"
+              "{\n"
+              "    gl_FragColor = vec4(g_Texture0Resolution.z / g_Texture0Resolution.x,\n"
+              "                        g_Texture0Resolution.w / g_Texture0Resolution.y,\n"
+              "                        0.0, 1.0);\n"
+              "}\n")}},
         &renderer));
     QVERIFY(renderer.isOpen());
     QString error;
     const std::optional<QImage> frame = renderer.render(QSize(8, 8), 0, &error);
     QVERIFY2(frame.has_value(), qPrintable(error));
-    QVERIFY2(isNearColor(frame->pixel(4, 4), Qt::red), qPrintable(describe(frame->pixel(4, 4))));
+    const QRgb pixel = frame->pixel(4, 4);
+    QVERIFY2(qAbs(qRed(pixel) - 128) <= 2 && qAbs(qGreen(pixel) - 128) <= 2,
+             qPrintable(describe(pixel)));
 }
 
 void SceneRendererTest::effect_fboTargetsAreUniquePerName()
@@ -1811,7 +1817,7 @@ void SceneRendererTest::realSample_animationAcrossTime()
     QVERIFY2(lateRatio > 0.005,
              qPrintable(QStringLiteral("10 秒后粒子不再推进：%1").arg(lateRatio)));
     // 上限只用于「别把整幅换掉当动画」。本样本（神里樱花）同时挂了 shake / waterripple / waterwaves
-    // 三条会动整层的效果，5 个时刻里最大差异约 42%（修好纹理分辨率之前这些效果是死的，只有 8.6%），
+    // 三条会动整层的效果，5 个时刻里最大差异约 42%，
     // 按 60% 留余量；真正的「渲染不稳定」由上面的同刻逐像素一致断言守住
     QVERIFY2(maxRatio < 0.6,
              qPrintable(QStringLiteral("变化过大，可能是渲染不稳定：%1").arg(maxRatio)));
