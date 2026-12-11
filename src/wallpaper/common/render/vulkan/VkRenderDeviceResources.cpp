@@ -21,7 +21,6 @@
 #include "wallpaper/common/render/rhi/RenderValidation.hpp"
 #include "wallpaper/common/render/vulkan/VkRenderDevice.hpp"
 #include "wallpaper/common/render/vulkan/VulkanRenderDevice.hpp"
-
 #include "wallpaper/common/render/vulkan/detail/VkDeviceSupport.hpp"
 
 namespace my_dock::wallpaper::vulkan
