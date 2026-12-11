@@ -67,113 +67,11 @@ void LaunchPadWindow::paintContent(QPainter& painter)
     m_lastPaintedBackgroundOpacity = -1;
 #endif  // MYDOCK_TESTING
 
-    // 背景：动态背景帧是降采样尺寸，按窗口逻辑尺寸平滑放大（SmoothPixmapTransform 已开）；
-    // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
-    // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
-    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读。
-    // 窗口呈现方式下视频由平台插件的 DComp visual 提供，合成器就绪时不再画自己的背景像素。
-    // isCompositorReady() 只说明交换链存在，不说明背后仍是视频源（重绑时会用缓存句柄重开），
-    // 因此再要求有动态播放器；来源切到静态图 / 纯色、播放器失败或被替换时
-    // BackdropPresenter::stopDynamicBackdrop() 会摘掉合成器，ready 与播放器同时归零，
-    // 绘制因此回到静态壁纸 / 纯色 / 兜底渐变，不会出现背景全空
-    const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.hasPlayer() &&
-                               m_backdropPresenter.isCompositorReady();
-    const bool transparentBackdrop = hasVideoLayer;
-    const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
-    const bool hasStaticBackdrop =
-        !transparentBackdrop && !m_backdropPresenter.staticBackdrop().isNull();
-    // 纯色不需要读盘：首帧可能在去抖的 reloadBackground() 之前就画了，这里直接按设置取色，
-    // 避免先闪一下深色渐变再变成用户选的纯色
-    QColor solidBackdrop = m_backdropPresenter.solidColor();
-    if (!solidBackdrop.isValid() &&
-        settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor)
-    {
-        solidBackdrop = QColor(settings().backgroundColor);
-        if (!solidBackdrop.isValid())
-        {
-            solidBackdrop = QColor(launcher::defaultBackgroundColor());
-        }
-    }
-    const bool hasSolidBackdrop = !transparentBackdrop && solidBackdrop.isValid();
-    if (hasDynamicFrame || hasStaticBackdrop || hasSolidBackdrop)
-    {
-        const qint32 opacity =
-            qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
-                           launcher::kMaxBackgroundOpacity);
-#if defined(MYDOCK_TESTING)
-        // 记录本次绘制用的不透明度：用例在没有像素断言能力时据此验证滑杆生效
-        m_lastPaintedBackgroundOpacity = opacity;
-#endif  // MYDOCK_TESTING
-        painter.setOpacity(static_cast<qreal>(opacity) / 100.0);
-        if (hasDynamicFrame)
-        {
-            painter.drawImage(QRectF(rect()), m_backdropPresenter.frame());
-        }
-        else if (hasStaticBackdrop)
-        {
-            painter.drawPixmap(QPointF(0.0, 0.0), m_backdropPresenter.staticBackdrop().pixmap());
-        }
-        else
-        {
-            painter.fillRect(rect(), solidBackdrop);
-        }
-        // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
-        painter.setOpacity(1.0);
-    }
-    else if (!transparentBackdrop)
-    {
-        // 兜底渐变始终不透明：它是「壁纸不可用」时的可读性降级路径，
-        // 跟着调透会变成深色底透桌面、白字直接看不清
-        QLinearGradient gradient(QPointF(0.0, 0.0), QPointF(0.0, static_cast<qreal>(height())));
-        gradient.setColorAt(0.0, m_skin.colors.wallpaperFallbackTop);
-        gradient.setColorAt(1.0, m_skin.colors.wallpaperFallbackBottom);
-        painter.fillRect(rect(), gradient);
-    }
-
-    // 绘制范围单独裁剪：滚动时上下溢出的格子不能画到范围之外。
-    // 外部拖入预览期间裁剪区会向下多一格（见 paintClipRect），让被让位的末行与末尾占位格可见
-    const QRect clipRect = paintClipRect();
-    painter.save();
-    painter.setClipRect(clipRect, Qt::IntersectClip);
-    drawDragGrid(painter);
-    // 外部拖入的虚线占位格画在条目之前：让位的条目从它上面滑出去，不会和虚线互相打架
-    drawDropPlaceholder(painter);
-    const qsizetype count = m_filtered.size();
-    const qsizetype draggedLocal = m_dragActive ? m_dragFrom : -1;
-    for (qsizetype local = 0; local < count; ++local)
-    {
-        // 拖动中的条目不在这里画：它要能跟着光标画出放置区域，见下面的裁剪区外绘制
-        if (local == draggedLocal)
-        {
-            continue;
-        }
-        // 只画与绘制范围相交的格子：条目多时滚动一屏就几百个，全画没必要。
-        // 用绘制矩形而不是原位矩形：外部拖入的让位/回位动画会让条目跨格移动，
-        // 按原位裁剪会把「从上面一行滑进视野」的条目、以及被让位到末行之外的条目漏掉
-        if (!drawnCellRect(local).intersects(clipRect))
-        {
-            continue;
-        }
-        drawCell(painter, local);
-    }
-    painter.restore();
-    if (draggedLocal >= 0 && draggedLocal < count)
-    {
-        // 被拖图标不受放置区域裁剪：拖到区域外也完整显示，松手时再判断落在哪个格子
-        drawCell(painter, draggedLocal, true);
-    }
-    drawScrollBar(painter);
-
+    paintBackdrop(painter);
+    paintCells(painter);
     if (m_filtered.isEmpty())
     {
-        // 两种空态文案不同：数据源一条条目都没有是「还没添加图标」，过滤后没结果是「没搜到」。
-        // 空态下上面一个格子都没画，因此不会留下空网格线或占位方块
-        const QString hint = m_sourceHasEntries ? tr("没有匹配的应用") : tr("右键空白处添加图标");
-        // 文案同样带一层阴影，保证浅色壁纸上可读
-        painter.setPen(m_skin.colors.labelShadow);
-        painter.drawText(m_gridArea.adjusted(1, 1, 1, 1), Qt::AlignCenter, hint);
-        painter.setPen(m_skin.colors.emptyText);
-        painter.drawText(m_gridArea, Qt::AlignCenter, hint);
+        paintEmptyState(painter);
     }
 }
 
@@ -412,6 +310,132 @@ void LaunchPadWindow::drawScrollBar(QPainter& painter)
     painter.drawRoundedRect(QRectF(m_scrollBarRect.left(), thumbTop, kScrollBarWidth, thumbHeight),
                             radius, radius);
     painter.restore();
+}
+
+/**
+ * @brief 绘制背景：动态帧 / 静态位图 / 纯色，三者都没有时退化为深色渐变。
+ * @param painter 画笔。
+ * @note 窗口呈现方式下视频由平台插件的 DComp visual 提供，合成器就绪时不画背景像素。
+ */
+void LaunchPadWindow::paintBackdrop(QPainter& painter)
+{
+    // 静态壁纸位图已按当前尺寸与像素比生成，直接按逻辑坐标贴图；纯色直接铺一块颜色。
+    // 不透明度来自设置（窗口是 WA_TranslucentBackground，降低后就会透出桌面）。
+    // 三者都没有时退化为深色渐变，保证浅色壁纸/无壁纸时图标与文字依然可读。
+    // 窗口呈现方式下视频由平台插件的 DComp visual 提供，合成器就绪时不再画自己的背景像素。
+    // isCompositorReady() 只说明交换链存在，不说明背后仍是视频源（重绑时会用缓存句柄重开），
+    // 因此再要求有动态播放器；来源切到静态图 / 纯色、播放器失败或被替换时
+    // BackdropPresenter::stopDynamicBackdrop() 会摘掉合成器，ready 与播放器同时归零，
+    // 绘制因此回到静态壁纸 / 纯色 / 兜底渐变，不会出现背景全空
+    const bool hasVideoLayer = usesWindowPresentation() && m_backdropPresenter.hasPlayer() &&
+                               m_backdropPresenter.isCompositorReady();
+    const bool transparentBackdrop = hasVideoLayer;
+    const bool hasDynamicFrame = !transparentBackdrop && !m_backdropPresenter.frame().isNull();
+    const bool hasStaticBackdrop =
+        !transparentBackdrop && !m_backdropPresenter.staticBackdrop().isNull();
+    // 纯色不需要读盘：首帧可能在去抖的 reloadBackground() 之前就画了，这里直接按设置取色，
+    // 避免先闪一下深色渐变再变成用户选的纯色
+    QColor solidBackdrop = m_backdropPresenter.solidColor();
+    if (!solidBackdrop.isValid() &&
+        settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor)
+    {
+        solidBackdrop = QColor(settings().backgroundColor);
+        if (!solidBackdrop.isValid())
+        {
+            solidBackdrop = QColor(launcher::defaultBackgroundColor());
+        }
+    }
+    const bool hasSolidBackdrop = !transparentBackdrop && solidBackdrop.isValid();
+    if (hasDynamicFrame || hasStaticBackdrop || hasSolidBackdrop)
+    {
+        const qint32 opacity =
+            qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
+                           launcher::kMaxBackgroundOpacity);
+#if defined(MYDOCK_TESTING)
+        // 记录本次绘制用的不透明度：用例在没有像素断言能力时据此验证滑杆生效
+        m_lastPaintedBackgroundOpacity = opacity;
+#endif  // MYDOCK_TESTING
+        painter.setOpacity(static_cast<qreal>(opacity) / 100.0);
+        if (hasDynamicFrame)
+        {
+            painter.drawImage(QRectF(rect()), m_backdropPresenter.frame());
+        }
+        else if (hasStaticBackdrop)
+        {
+            painter.drawPixmap(QPointF(0.0, 0.0), m_backdropPresenter.staticBackdrop().pixmap());
+        }
+        else
+        {
+            painter.fillRect(rect(), solidBackdrop);
+        }
+        // 复位画笔不透明度：后续图标、文字、滚动条都必须按原色绘制
+        painter.setOpacity(1.0);
+    }
+    else if (!transparentBackdrop)
+    {
+        // 兜底渐变始终不透明：它是「壁纸不可用」时的可读性降级路径，
+        // 跟着调透会变成深色底透桌面、白字直接看不清
+        QLinearGradient gradient(QPointF(0.0, 0.0), QPointF(0.0, static_cast<qreal>(height())));
+        gradient.setColorAt(0.0, m_skin.colors.wallpaperFallbackTop);
+        gradient.setColorAt(1.0, m_skin.colors.wallpaperFallbackBottom);
+        painter.fillRect(rect(), gradient);
+    }
+}
+
+/**
+ * @brief 绘制网格、条目与滚动条（拖动中的条目单独绘制在裁剪区之外）。
+ * @param painter 画笔。
+ */
+void LaunchPadWindow::paintCells(QPainter& painter)
+{
+    // 外部拖入预览期间裁剪区会向下多一格（见 paintClipRect），让被让位的末行与末尾占位格可见
+    const QRect clipRect = paintClipRect();
+    painter.save();
+    painter.setClipRect(clipRect, Qt::IntersectClip);
+    drawDragGrid(painter);
+    // 外部拖入的虚线占位格画在条目之前：让位的条目从它上面滑出去，不会和虚线互相打架
+    drawDropPlaceholder(painter);
+    const qsizetype count = m_filtered.size();
+    const qsizetype draggedLocal = m_dragActive ? m_dragFrom : -1;
+    for (qsizetype local = 0; local < count; ++local)
+    {
+        // 拖动中的条目不在这里画：它要能跟着光标画出放置区域，见下面的裁剪区外绘制
+        if (local == draggedLocal)
+        {
+            continue;
+        }
+        // 只画与绘制范围相交的格子：条目多时滚动一屏就几百个，全画没必要。
+        // 用绘制矩形而不是原位矩形：外部拖入的让位/回位动画会让条目跨格移动，
+        // 按原位裁剪会把「从上面一行滑进视野」的条目、以及被让位到末行之外的条目漏掉
+        if (!drawnCellRect(local).intersects(clipRect))
+        {
+            continue;
+        }
+        drawCell(painter, local);
+    }
+    painter.restore();
+    if (draggedLocal >= 0 && draggedLocal < count)
+    {
+        // 被拖图标不受放置区域裁剪：拖到区域外也完整显示，松手时再判断落在哪个格子
+        drawCell(painter, draggedLocal, true);
+    }
+    drawScrollBar(painter);
+}
+
+/**
+ * @brief 绘制空态提示（无条目与过滤无结果两种文案）。
+ * @param painter 画笔。
+ */
+void LaunchPadWindow::paintEmptyState(QPainter& painter)
+{
+    // 两种空态文案不同：数据源一条条目都没有是「还没添加图标」，过滤后没结果是「没搜到」。
+    // 空态下上面一个格子都没画，因此不会留下空网格线或占位方块
+    const QString hint = m_sourceHasEntries ? tr("没有匹配的应用") : tr("右键空白处添加图标");
+    // 文案同样带一层阴影，保证浅色壁纸上可读
+    painter.setPen(m_skin.colors.labelShadow);
+    painter.drawText(m_gridArea.adjusted(1, 1, 1, 1), Qt::AlignCenter, hint);
+    painter.setPen(m_skin.colors.emptyText);
+    painter.drawText(m_gridArea, Qt::AlignCenter, hint);
 }
 
 }  // namespace my_dock::ui

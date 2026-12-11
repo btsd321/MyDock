@@ -304,6 +304,24 @@ protected:
     void paintContent(QPainter& painter);
 
     /**
+     * @brief 绘制背景：动态帧 / 静态位图 / 纯色，三者都没有时退化为深色渐变。
+     * @param painter 画笔。
+     */
+    void paintBackdrop(QPainter& painter);
+
+    /**
+     * @brief 绘制网格、条目与滚动条（拖动中的条目单独绘制在裁剪区之外）。
+     * @param painter 画笔。
+     */
+    void paintCells(QPainter& painter);
+
+    /**
+     * @brief 绘制空态提示（无条目与过滤无结果两种文案）。
+     * @param painter 画笔。
+     */
+    void paintEmptyState(QPainter& painter);
+
+    /**
      * @brief 显示时按屏幕几何定位、重建壁纸与图标缓存，并让窗口拿到键盘焦点。
      * @param event 显示事件。
      */
