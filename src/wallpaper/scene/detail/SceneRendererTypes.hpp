@@ -54,9 +54,13 @@
 #include "wallpaper/scene/SceneRenderer.hpp"
 #include "wallpaper/source/WallpaperProject.hpp"
 
+namespace my_dock::wallpaper::scene
+{
+Q_DECLARE_LOGGING_CATEGORY(lcSceneRenderer)
+}  // namespace my_dock::wallpaper::scene
+
 namespace my_dock::wallpaper::scene::detail
 {
-Q_STATIC_LOGGING_CATEGORY(lcSceneRenderer, "mydock.wallpaper.scene")
 
 using rhi::PipelineHandle;
 using rhi::TargetHandle;

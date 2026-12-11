@@ -3,11 +3,11 @@
  * @brief  视频解码的内部常量与 FFmpeg 辅助（打开路径与取帧路径共享）。
  *
  * @details
- * 从 `VideoDecoder.cpp` 的匿名命名空间提升到独立头：`open` 与 `pull` 两个实现文件都需要这些
- * 上限常量与 D3D11 能力判定，留在某个 .cpp 的匿名命名空间里就得各写一份。
+ * 打开路径与取帧路径共用的上限常量与 FFmpeg 判定：探测字节、流数、单帧时长与 D3D11 能力。
  */
 #pragma once
 
+#include <QByteArray>
 #include <QString>
 #include <QtGlobal>
 
@@ -21,12 +21,6 @@ namespace my_dock::wallpaper::media::detail
 {
 namespace
 {
-Q_STATIC_LOGGING_CATEGORY(lcVideoDecoder, "mydock.wallpaper.media")
-
-using detail::avErrorString;
-using detail::isFrameSizeValid;
-using detail::setError;
-
 /// 打开时的探测字节上限：防止恶意文件让 avformat 无限读取。
 inline constexpr qint64 kProbeSizeBytes = qint64{8} * 1024 * 1024;
 
@@ -91,7 +85,7 @@ inline bool supportsD3d11(const AVCodec& decoder)
  * @return 选定的像素格式。
  * @note 硬解初始化失败时 FFmpeg 会去掉 D3D11 再次回调，于是自动落到软件格式。
  */
-AVPixelFormat selectPixelFormat(AVCodecContext* context, const AVPixelFormat* formats)
+inline AVPixelFormat selectPixelFormat(AVCodecContext* context, const AVPixelFormat* formats)
 {
     for (const AVPixelFormat* candidate = formats; *candidate != AV_PIX_FMT_NONE; ++candidate)
     {

@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include <QLoggingCategory>
 #include <QString>
 #include <QtGlobal>
 

@@ -96,29 +96,6 @@ QString sessionDesktopIconsMarkerValueName(const QString& session)
     return win::desktopIconsMarkerValueName() + QLatin1Char('-') + session;
 }
 
-/**
- * @brief 在子条目列表里按 id 找下标。
- * @param children 子条目列表。
- * @param id 子条目 id；空串直接返回 -1。
- * @return 下标；找不到返回 -1。
- * @note 列表菜单的动作都带 id 而不是下标：菜单打开期间列表可能被右键增删 / 拖入改过，
- *       下标会漂，id 不会。
- */
-qsizetype childIndexById(const QList<core::DockChildItem>& children, const QString& id)
-{
-    if (id.isEmpty())
-    {
-        return -1;
-    }
-    for (qsizetype i = 0; i < children.size(); ++i)
-    {
-        if (children.at(i).id == id)
-        {
-            return i;
-        }
-    }
-    return -1;
-}
 }  // namespace
 
 win::DesktopIconsOps sessionScopedDesktopIconsOps()

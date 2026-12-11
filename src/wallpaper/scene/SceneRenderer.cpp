@@ -47,6 +47,7 @@
 
 namespace my_dock::wallpaper::scene
 {
+Q_LOGGING_CATEGORY(lcSceneRenderer, "mydock.wallpaper.scene")
 using namespace detail;
 
 void SceneRenderer::close()

@@ -45,15 +45,6 @@ bool isIdentChar(char ch)
     return isIdentStart(ch) || (ch >= '0' && ch <= '9');
 }
 
-/// 表达式（括号、一元运算与条件运算）允许的最大嵌套深度。
-constexpr qint32 kMaxExpressionDepth = 64;
-
-/// 宏展开允许的最大嵌套深度。
-constexpr qint32 kMaxMacroDepth = 16;
-
-/// 一条条件表达式展开后允许的最多记号数。
-constexpr qsizetype kMaxExpressionTokens = 4096;
-
 /**
  * @brief 写入失败原因。
  * @param error 输出位置，可为 nullptr。
