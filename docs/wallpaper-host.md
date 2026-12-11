@@ -129,9 +129,14 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   `IParticleSystemInstance` 的语义当倍率用：分别乘粒子数上限、发射率、寿命、尺寸、初速度与图层
   透明度，缺省 1.0 等于不改。
   渲染口径对齐 WE 自带的粒子着色器（WE 安装目录 `assets/shaders/common_particles.h`、
-  `genericparticle.vert` / `.geom`）：粒子四边形**宽 = size、高 = size × 单帧高宽比**，单帧比例由
-  纹理旁 `.tex-json` 的 `spritesheetsequences[0]`（`frames` / `width` / `height`）换算（多行方图集
-  算出的比例不合理时回退正方形）；雪碧图帧号是 `floor(frac(年龄 / 寿命) × 帧数 ×
+  `genericparticle.vert` / `.geom`）：粒子四边形**宽 = size、高 = size × 单帧高/宽**。
+  `sizerandom` 的值是四边形宽度的两倍，所以宽度 = 值 × `instanceoverride.size` / 2
+  （与 linux-wallpaperengine 的 `createSizeRandomInitializer` 一致，也和 WE 实拍逐处比对的
+  花瓣宽度吻合）；单帧尺寸取纹理旁 `.tex-json` 的 `spritesheetsequences[0]`，其中
+  `width` / `height` 是**单帧**像素尺寸而不是整图尺寸（例：`rosepetals` 单帧 102.5x128、整图
+  512x128；`leaves1` 单帧 85.33x102.4、整图 512x512 排成 6 列 x 5 行）。图集按
+  `纹理尺寸 / 单帧尺寸` 得到行列数，帧号行优先取 uv 子矩形，因此多行图集也能取对帧；
+  缺 `.tex-json` 时按 1 帧、整张纹理贴到四边形上。雪碧图帧号是 `floor(frac(年龄 / 寿命) × 帧数 ×
   sequencemultiplier) % 帧数`，即整段动画在粒子寿命里循环若干次，而不是出生时随机定格一帧。
   `movement` 算子没写 `gravity` 时按 WE 的默认零重力处理（只有显式给了重力才施加加速度）。
   粒子按「场景时间 → 整数步数」推进（每步 1/60 秒），逐帧推进与时间回退重放走同一串步，

@@ -181,25 +181,28 @@ void ParticleDocumentTest::spriteFrames_readsAndClamps()
     QCOMPARE(
         parseSpriteSheetFrames(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":0}]})")), 1);
 
-    // 单行图集 512x128、5 帧：单帧 102.4x128，高/宽 = 1.25
+    // WE 的 width/height 是单帧尺寸：rosepetals 原文（5 帧、单帧 102.5x128，整图 512x128）
     const SpriteSheetInfo sheet = parseSpriteSheetInfo(
-        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5,"width":512,"height":128}]})"));
+        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5,"width":102.5,"height":128}]})"));
     QCOMPARE(sheet.frames, 5);
-    QVERIFY(qAbs(sheet.frameRatio - 1.25) < 0.001);
-    // 多行方图集按单行算会得到 16 这种离谱比例：回退成正方形
-    const SpriteSheetInfo multiRow = parseSpriteSheetInfo(
-        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":16,"width":256,"height":256}]})"));
-    QCOMPARE(multiRow.frameRatio, 1.0);
-    // 缺尺寸信息时按正方形
+    QCOMPARE(sheet.frameSize, QSizeF(102.5, 128.0));
+    QVERIFY(qAbs(sheet.frameRatio - 128.0 / 102.5) < 0.001);
+    // leaves1 原文（30 帧、单帧 85.33x102.4，整图 512x512 排成 6 列 x 5 行）
+    const SpriteSheetInfo grid = parseSpriteSheetInfo(QByteArrayLiteral(
+        R"({"spritesheetsequences":[{"frames":30,"width":85.334,"height":102.4}]})"));
+    QCOMPARE(grid.frames, 30);
+    QVERIFY(qAbs(grid.frameRatio - 102.4 / 85.334) < 0.001);
+    // 缺尺寸信息时按正方形，且帧尺寸为空（渲染侧按整张纹理一帧处理）
     const SpriteSheetInfo noSize =
         parseSpriteSheetInfo(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5}]})"));
     QCOMPARE(noSize.frames, 5);
+    QVERIFY(noSize.frameSize.isEmpty());
     QCOMPARE(noSize.frameRatio, 1.0);
-    // 单帧图集同样按整图算：256x128 → 高/宽 = 0.5
+    // 单帧方图：高/宽 = 1
     const SpriteSheetInfo single = parseSpriteSheetInfo(
-        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":1,"width":256,"height":128}]})"));
+        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":1,"width":256,"height":256}]})"));
     QCOMPARE(single.frames, 1);
-    QVERIFY(qAbs(single.frameRatio - 0.5) < 0.001);
+    QCOMPARE(single.frameRatio, 1.0);
 }
 
 void ParticleDocumentTest::parse_defaultsRendererAndKeepsExtra()

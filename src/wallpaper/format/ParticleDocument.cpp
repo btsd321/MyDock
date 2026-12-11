@@ -179,19 +179,14 @@ SpriteSheetInfo parseSpriteSheetInfo(const QByteArray& json)
     }
     const QJsonObject sequence = sequences.at(0).toObject();
     info.frames = qBound(1, toInt32(sequence.value(QStringLiteral("frames")), 1), kMaxTexImages);
-    const qreal sheetWidth = toReal(sequence.value(QStringLiteral("width")), 0.0);
-    const qreal sheetHeight = toReal(sequence.value(QStringLiteral("height")), 0.0);
-    if (sheetWidth > 0.0 && sheetHeight > 0.0)
+    // WE 的 `width` / `height` 是**单帧**尺寸（例：rosepetals 102.5x128、整图 512x128；
+    // leaves1 85.33x102.4、整图 512x512 排成 6 列 x 5 行），不是整图尺寸
+    const qreal frameWidth = toReal(sequence.value(QStringLiteral("width")), 0.0);
+    const qreal frameHeight = toReal(sequence.value(QStringLiteral("height")), 0.0);
+    if (frameWidth > 0.0 && frameHeight > 0.0)
     {
-        // 单行图集：单帧宽 = 整图宽 / 帧数、单帧高 = 整图高
-        const qreal frameWidth = sheetWidth / static_cast<qreal>(info.frames);
-        const qreal ratio = sheetHeight / frameWidth;
-        // 多行方图集按单行算会放大成「行数的平方」（2 行正好 4、4 行 16），这类明显不合理的
-        // 比例按正方形处理；单行图集的真实比例不会达到 4:1
-        if (ratio < 4.0)
-        {
-            info.frameRatio = ratio;
-        }
+        info.frameSize = QSizeF(frameWidth, frameHeight);
+        info.frameRatio = frameHeight / frameWidth;
     }
     return info;
 }

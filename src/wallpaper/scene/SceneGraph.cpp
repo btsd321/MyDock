@@ -253,7 +253,7 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
             {
                 const format::SpriteSheetInfo sheet = format::parseSpriteSheetInfo(*sheetBytes);
                 layer.spriteFrames = sheet.frames;
-                layer.spriteFrameRatio = sheet.frameRatio;
+                layer.spriteFrameSize = sheet.frameSize;
             }
             graph.layers.append(layer);
             continue;
