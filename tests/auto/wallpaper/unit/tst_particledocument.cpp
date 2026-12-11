@@ -195,6 +195,11 @@ void ParticleDocumentTest::spriteFrames_readsAndClamps()
         parseSpriteSheetInfo(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5}]})"));
     QCOMPARE(noSize.frames, 5);
     QCOMPARE(noSize.frameRatio, 1.0);
+    // 单帧图集同样按整图算：256x128 → 高/宽 = 0.5
+    const SpriteSheetInfo single = parseSpriteSheetInfo(
+        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":1,"width":256,"height":128}]})"));
+    QCOMPARE(single.frames, 1);
+    QVERIFY(qAbs(single.frameRatio - 0.5) < 0.001);
 }
 
 void ParticleDocumentTest::parse_defaultsRendererAndKeepsExtra()

@@ -92,6 +92,12 @@ private slots:
 
     /// @brief 雪碧图帧号按年龄推进，sequencemultiplier 决定循环次数。
     void simulate_spriteFrameFollowsAge();
+
+    /// @brief 一次性推 60 步与分 60 次各推 1 步得到完全相同的粒子（含预热步数）。
+    void simulate_advanceSteps_matchesChunkedAdvance();
+
+    /// @brief movement 没写 gravity 时保持匀速（WE 的默认零重力）。
+    void simulate_movementWithoutGravity_keepsVelocity();
 };
 
 void ParticleSystemTest::simulate_prewarmSpawnsParticles()
@@ -235,6 +241,49 @@ void ParticleSystemTest::simulate_spriteFrameFollowsAge()
     // 单帧、寿命为 0 都退化为第 0 帧
     QCOMPARE(particleSpriteFrame(1.0, 2.0, 1, 1.0), qint32{0});
     QCOMPARE(particleSpriteFrame(1.0, 0.0, 5, 1.0), qint32{0});
+}
+
+void ParticleSystemTest::simulate_advanceSteps_matchesChunkedAdvance()
+{
+    QString error;
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(6, 30.0, 1.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem whole(*preset, {}, 11);
+    ParticleSystem chunked(*preset, {}, 11);
+    // 两个系统构造时都按 starttime 预热过，步数应当相同
+    QCOMPARE(whole.steps(), chunked.steps());
+    const qint32 prewarmSteps = whole.steps();
+    whole.advanceSteps(60);
+    for (qint32 index = 0; index < 60; ++index)
+    {
+        chunked.advance(1.0 / 60.0);
+    }
+    QCOMPARE(whole.steps(), prewarmSteps + 60);
+    QCOMPARE(chunked.steps(), whole.steps());
+    QCOMPARE(whole.particles().size(), chunked.particles().size());
+    for (qsizetype index = 0; index < whole.particles().size(); ++index)
+    {
+        QCOMPARE(whole.particles().at(index).position, chunked.particles().at(index).position);
+        QCOMPARE(whole.particles().at(index).age, chunked.particles().at(index).age);
+    }
+}
+
+void ParticleSystemTest::simulate_movementWithoutGravity_keepsVelocity()
+{
+    QString error;
+    // rate 60/s：单个 1/60 秒的步就会生成一颗粒子
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(2, 60.0, 0.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, {}, 5);
+    system.advanceSteps(1);
+    QCOMPARE(system.particles().size(), qsizetype{1});
+    const qreal velocityBefore = system.particles().constFirst().velocity.y();
+    system.advanceSteps(60);
+    // 零重力：速度不变，位置匀速移动（preset 给的是 y = -100 像素/秒）
+    QCOMPARE(system.particles().constFirst().velocity.y(), velocityBefore);
+    QCOMPARE(velocityBefore, -100.0);
 }
 
 QTEST_GUILESS_MAIN(ParticleSystemTest)

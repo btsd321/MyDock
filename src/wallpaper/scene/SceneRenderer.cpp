@@ -243,7 +243,6 @@ struct ParticleRuntime
     rhi::ScopedHandle<rhi::BufferHandle> vertices;         ///< 顶点缓冲（容量按上限分配）
     qint32 vertexCount{0};                                 ///< 当前顶点数（6 的倍数）
     qint32 prewarmSteps{0};                                ///< 构造预热走掉的步数
-    bool advanced{false};                                  ///< 是否推进过（首帧按绝对时间对齐）
 };
 
 /**
@@ -1522,7 +1521,7 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
             auto runtime = std::make_unique<ParticleRuntime>(ParticleRuntime{
                 ParticleSystem(*prepared.layer.particle, prepared.layer.particleInstance, seed),
                 prepared.layer.particle, prepared.layer.particleInstance, seed,
-                rhi::ScopedHandle<rhi::BufferHandle>{}, 0, 0, false});
+                rhi::ScopedHandle<rhi::BufferHandle>{}, 0, 0});
             runtime->prewarmSteps = runtime->system.steps();
             if (!runtime->system.usesSpriteRenderer())
             {
@@ -1836,22 +1835,22 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
             // 目标步数只由场景时间决定：时间回退就重建后重放到同一总步数，正序推进只补差额，
             // 两条路径执行的步序列完全相同，同一 timeMs 的渲染结果逐像素一致
             constexpr qreal kParticleStepsPerSecond = 60.0;
-            // 单次最多补 10 秒的步数：时间跳得再远也不追，避免卡顿
-            constexpr qint32 kMaxParticleSteps = 600;
+            // 目标步数不设上限（否则播到某一刻就再也不推进）；只把「单次补步」夹到 10 秒，
+            // 时间跳得再远也不一次补几千步
+            constexpr qint32 kMaxCatchUpSteps = 600;
             const qint64 elapsedSteps = static_cast<qint64>(
                 static_cast<qreal>(qMax<qint64>(0, timeMs)) * (kParticleStepsPerSecond / 1000.0));
-            const qint64 wantedSteps = qMin<qint64>(
-                kMaxParticleSteps, static_cast<qint64>(runtime.prewarmSteps) + elapsedSteps);
-            if (!runtime.advanced || wantedSteps < runtime.system.steps())
+            const qint64 wantedSteps = static_cast<qint64>(runtime.prewarmSteps) + elapsedSteps;
+            if (wantedSteps < runtime.system.steps())
             {
                 runtime.system = ParticleSystem(*runtime.preset, runtime.instance, runtime.seed);
             }
-            if (wantedSteps > runtime.system.steps())
+            const qint64 pending = wantedSteps - runtime.system.steps();
+            if (pending > 0)
             {
                 runtime.system.advanceSteps(
-                    static_cast<qint32>(wantedSteps - runtime.system.steps()));
+                    static_cast<qint32>(qMin<qint64>(kMaxCatchUpSteps, pending)));
             }
-            runtime.advanced = true;
             QByteArray vertices;
             vertices.reserve(runtime.system.particles().size() * 6 * rhi::kParticleVertexBytes);
             for (const ParticleState& particle : runtime.system.particles())

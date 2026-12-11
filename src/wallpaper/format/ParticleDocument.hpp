@@ -127,7 +127,7 @@ struct SpriteSheetInfo
  * @param json `.tex-json` 文件字节。
  * @return 帧数与单帧长宽比；`frames` 钳在 1..`kMaxTexImages`。`width` / `height` 是整张图尺寸，
  *         WE 的图集按单行排列，因此单帧宽 = `width / frames`、单帧高 = `height`；
- *         算出的比例超过 4:1 时视为多行方图集，回退成 1.0。
+ *         算出的比例达到 4:1 时视为「多行方图集」（行数平方会让比例失真），回退成 1.0。
  */
 SpriteSheetInfo parseSpriteSheetInfo(const QByteArray& json);
 

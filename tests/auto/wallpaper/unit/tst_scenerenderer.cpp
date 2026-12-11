@@ -1767,9 +1767,7 @@ void SceneRendererTest::realSample_animationAcrossTime()
     // 至少要有可见变化，否则说明动画图层根本没动
     QVERIFY2(maxRatio > 0.001,
              qPrintable(QStringLiteral("扫了 5 个时刻都没有可见变化：%1").arg(maxRatio)));
-    // 同一 timeMs 再渲染一次：差异必须远小于「不同时刻」，否则说明渲染本身不稳定。
-    // 允许极小差异是因为两条路径的积分步长不同：时间回退走固定 1/60 步重放，
-    // 正序推进走 advance() 内部的 ≤0.1 s 子步
+    // 同一 timeMs 再渲染一次：必须逐像素一致（渲染侧按整数步推进，回退重放走同一串步）
     const std::optional<QImage> repeated = renderer.render(target, times.at(4), &error);
     QVERIFY2(repeated.has_value(), qPrintable(error));
     const QImage repeatedArgb = repeated->convertToFormat(QImage::Format_ARGB32);

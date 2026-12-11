@@ -96,7 +96,7 @@ public:
      * @param seconds 时间增量（秒）；负数与 0 直接忽略。
      * @note 内部固定按 `kFixedStepSeconds` 步进，不足一步的余量留到下次调用：这样「逐帧小步推进」
      *       与「从 0 重放一大段」得到完全相同的粒子序列（同种子同结果），时间回退后画面不会换一批。
-     *       单次调用最多累积 30 秒；构造函数的预热同样受这个上限约束。
+     *       单次调用最多累积 30 秒；构造函数的预热按 `preset.startTime` 走，同样夹在 30 秒以内。
      */
     void advance(qreal seconds);
 
@@ -225,7 +225,8 @@ private:
  * @param sequenceMultiplier preset 的 `sequencemultiplier`（让整段动画在寿命里循环几次）。
  * @return 帧号 0..frames-1。
  * @note WE 的粒子着色器用 `floor(frac(age / lifetime) * 有效帧数)` 取帧，有效帧数 =
- *       帧数 × sequencemultiplier，超出后对帧数取模（所以会循环）。
+ *       帧数 × sequencemultiplier，超出后对帧数取模（所以会循环）。这里把 `age / lifetime`
+ *       夹到 0..1（粒子回收时不会超出），有效帧数至少为 1，其余与 WE 一致。
  */
 qint32 particleSpriteFrame(qreal age, qreal lifetime, qint32 frames, qreal sequenceMultiplier);
 

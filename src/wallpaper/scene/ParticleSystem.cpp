@@ -102,8 +102,9 @@ qint32 particleSpriteFrame(qreal age, qreal lifetime, qint32 frames, qreal seque
     }
     const qreal progress = lifetime > 0.0 ? qBound(0.0, age / lifetime, 1.0) : 0.0;
     const qreal cycles = qMax(1.0, static_cast<qreal>(frameCount) * sequenceMultiplier);
-    const qint32 stepped = static_cast<qint32>(progress * cycles);
-    return qBound(0, stepped % frameCount, frameCount - 1);
+    // 先取模再转整型：sequencemultiplier 来自文件，超大时直接转换是未定义行为
+    const qreal wrapped = std::fmod(progress * cycles, static_cast<qreal>(frameCount));
+    return qBound(0, static_cast<qint32>(wrapped), frameCount - 1);
 }
 
 QList<qreal> particleEmitterRates(const format::ParticlePreset& preset)
@@ -121,7 +122,7 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
                                format::ParticleInstanceOverride instance, quint32 seed)
     : m_preset(std::move(preset)), m_instance(instance), m_random(seed)
 {
-    // 实例覆盖先乘到规模参数上：count 决定上限，rate 在 advance() 里逐帧乘
+    // 实例覆盖先乘到规模参数上：count 决定上限；rate 在这里一次乘进 m_rates，之后每步直接用
     // 倍率来自文件，先夹到 qint32 范围内再取整，避免超大值溢出
     const qreal requested = qBound(0.0, static_cast<qreal>(m_preset.maxCount) * m_instance.count,
                                    static_cast<qreal>(std::numeric_limits<qint32>::max()));
@@ -191,8 +192,10 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
             noteUnsupported(renderer);
         }
     }
-    // 预热：让打开时空中已经有粒子（按整数步预热，重放时步数可精确复现）
-    advanceSteps(static_cast<qint32>(std::llround(qMax(0.0, m_preset.startTime) * 60.0)));
+    // 预热：让打开时空中已经有粒子（按整数步预热，重放时步数可精确复现）。
+    // starttime 来自外部 preset，必须夹住，否则一个巨大的值会在构造时同步跑上百万步
+    const qreal prewarmSeconds = qMin(qMax(0.0, m_preset.startTime), kMaxAdvanceSeconds);
+    advanceSteps(static_cast<qint32>(std::llround(prewarmSeconds / kFixedStepSeconds)));
 }
 
 void ParticleSystem::advance(qreal seconds)
