@@ -77,6 +77,8 @@ mydock_add_module(
             common/shader/ShaderSource.hpp
             common/shader/ShaderPreprocessor.cpp
             common/shader/ShaderPreprocessor.hpp
+            common/shader/ShaderExpressionEval.cpp
+            common/shader/ShaderExpressionEval.hpp
             common/shader/WeShaderLexer.cpp
             common/shader/WeShaderLexer.hpp
             common/shader/WeShaderLayout.cpp
