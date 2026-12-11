@@ -18,7 +18,6 @@
 #include "core/ItemClassTraits.hpp"
 #include "core/JsonFile.hpp"
 #include "core/PathText.hpp"
-
 #include "core/detail/DockSettingsJson.hpp"
 
 namespace my_dock::core
