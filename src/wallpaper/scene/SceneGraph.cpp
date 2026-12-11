@@ -146,6 +146,236 @@ QMatrix4x4 localTransform(const format::SceneObject& object)
     return matrix;
 }
 
+/**
+ * @brief 建 id → 下标索引。
+ * @param document 场景文档。
+ * @return id 到下标的映射；重复 id 以第一个为准。
+ */
+QHash<qint32, qsizetype> buildObjectIndex(const format::SceneDocument& document)
+{
+    QHash<qint32, qsizetype> byId;
+    for (qsizetype index = 0; index < document.objects.size(); ++index)
+    {
+        if (!byId.contains(document.objects.at(index).id))
+        {
+            byId.insert(document.objects.at(index).id, index);
+        }
+    }
+    return byId;
+}
+
+namespace
+{
+/**
+ * @brief 生成一个粒子图层的 SceneLayer。
+ * @param object 场景对象（必须是粒子对象）。
+ * @param world 世界变换与可见性。
+ * @param reader 资源读取器。
+ * @param graph 场景图（失败原因写进 `skipped`）。
+ * @return 成功返回图层；失败返回 nullopt，并已写入跳过原因。
+ */
+std::optional<SceneLayer> buildParticleLayer(const format::SceneObject& object,
+                                             const WorldState& world, const AssetReader& reader,
+                                             SceneGraph* graph)
+{
+    // 粒子：preset → 材质 → 雪碧图纹理；帧数来自纹理旁的 `.tex-json`
+    if (object.particle.isEmpty())
+    {
+        skip(graph, object, QStringLiteral("粒子对象缺少 preset 路径"));
+        return std::nullopt;
+    }
+    const std::optional<QByteArray> presetBytes = reader ? reader(object.particle) : std::nullopt;
+    if (!presetBytes.has_value())
+    {
+        skip(graph, object, QStringLiteral("粒子 preset 缺失：%1").arg(object.particle));
+        return std::nullopt;
+    }
+    QString error;
+    const std::optional<format::ParticlePreset> preset =
+        format::parseParticlePreset(*presetBytes, &error);
+    if (!preset.has_value())
+    {
+        skip(graph, object, QStringLiteral("粒子 preset 无法解析：%1").arg(error));
+        return std::nullopt;
+    }
+    const std::optional<QByteArray> materialBytes = reader(preset->material);
+    if (!materialBytes.has_value())
+    {
+        skip(graph, object, QStringLiteral("粒子材质缺失：%1").arg(preset->material));
+        return std::nullopt;
+    }
+    const std::optional<format::MaterialDocument> material =
+        format::parseMaterialDocument(*materialBytes, &error);
+    if (!material.has_value() || material->passes.isEmpty() ||
+        material->passes.constFirst().textures.isEmpty())
+    {
+        skip(graph, object, QStringLiteral("粒子材质无法解析：%1").arg(error));
+        return std::nullopt;
+    }
+    const format::MaterialPass& pass = material->passes.constFirst();
+    const QString texture = texturePathForName(pass.textures.constFirst());
+    if (texture.isEmpty())
+    {
+        skip(graph, object, QStringLiteral("粒子纹理名无效"));
+        return std::nullopt;
+    }
+    SceneLayer layer;
+    layer.objectId = object.id;
+    layer.name = object.name;
+    layer.texturePath = texture;
+    layer.transform = world.transform;
+    layer.color = object.color;
+    layer.alpha = qBound(0.0, object.alpha * object.particleInstance.alpha, 1.0);
+    layer.blend = blendModeFromMaterial(pass.blending);
+    if (!object.effects.isEmpty())
+    {
+        // 粒子按自身着色器绘制，effect 链不参与：记一条日志说明丢失了什么
+        graph->skipped.append(QStringLiteral("#%1 %2：粒子图层的 effect 不支持，已忽略")
+                                  .arg(object.id)
+                                  .arg(object.name));
+    }
+    layer.particleInstance = object.particleInstance;
+    layer.particle = std::make_shared<const format::ParticlePreset>(*preset);
+    const std::optional<QByteArray> sheetBytes = reader(texture + QStringLiteral("-json"));
+    if (sheetBytes.has_value())
+    {
+        const format::SpriteSheetInfo sheet = format::parseSpriteSheetInfo(*sheetBytes);
+        layer.spriteFrames = sheet.frames;
+        layer.spriteFrameSize = sheet.frameSize;
+    }
+    return layer;
+}
+
+/**
+ * @brief 生成一个图片图层的 SceneLayer。
+ * @param object 场景对象（图片对象）。
+ * @param world 世界变换与可见性。
+ * @param reader 资源读取器。
+ * @param puppetCache puppet 模型缓存（同一路径只解析一次）。
+ * @param graph 场景图（失败原因写进 `skipped`）。
+ * @return 成功返回图层；失败返回 nullopt，并已写入跳过原因。
+ */
+std::optional<SceneLayer> buildImageLayer(
+    const format::SceneObject& object, const WorldState& world, const AssetReader& reader,
+    QHash<QString, std::shared_ptr<const format::MdlFile>>* puppetCache, SceneGraph* graph)
+{
+    const std::optional<QByteArray> modelBytes = reader ? reader(object.image) : std::nullopt;
+    if (!modelBytes.has_value())
+    {
+        skip(graph, object, QStringLiteral("模型缺失：%1").arg(object.image));
+        return std::nullopt;
+    }
+    QString error;
+    const std::optional<format::ModelDocument> model =
+        format::parseModelDocument(*modelBytes, &error);
+    if (!model.has_value())
+    {
+        skip(graph, object, QStringLiteral("模型无法解析：%1").arg(error));
+        return std::nullopt;
+    }
+    if (model->fullscreen || model->passthrough)
+    {
+        skip(graph, object, QStringLiteral("全屏后处理层不支持"));
+        return std::nullopt;
+    }
+    const std::optional<QByteArray> materialBytes = reader(model->material);
+    if (!materialBytes.has_value())
+    {
+        skip(graph, object, QStringLiteral("材质缺失：%1").arg(model->material));
+        return std::nullopt;
+    }
+    const std::optional<format::MaterialDocument> material =
+        format::parseMaterialDocument(*materialBytes, &error);
+    if (!material.has_value() || material->passes.isEmpty())
+    {
+        skip(graph, object, QStringLiteral("材质无法解析：%1").arg(error));
+        return std::nullopt;
+    }
+    const format::MaterialPass& pass = material->passes.constFirst();
+    const QString texture =
+        pass.textures.isEmpty() ? QString() : texturePathForName(pass.textures.constFirst());
+    if (texture.isEmpty())
+    {
+        skip(graph, object, QStringLiteral("基础纹理缺失或引用渲染目标"));
+        return std::nullopt;
+    }
+
+    SceneLayer layer;
+    layer.objectId = object.id;
+    layer.name = object.name;
+    layer.texturePath = texture;
+    layer.transform = world.transform;
+    if (object.size.x() > 0.0F && object.size.y() > 0.0F)
+    {
+        layer.size = QSizeF(object.size.x(), object.size.y());
+    }
+    else if (model->width > 0 && model->height > 0)
+    {
+        layer.size = QSizeF(model->width, model->height);
+    }
+    layer.color = object.color;
+    layer.alpha = qBound(0.0, object.alpha, 1.0);
+    layer.blend = blendModeFromMaterial(pass.blending);
+    // puppet：模型 json 引用骨骼动画文件。同一路径只解析一次（克隆对象共享同一份网格）；
+    // 解析失败就按普通图片图层画，并让日志能查到原因（失败也缓存，告警只出一次）
+    if (!model->puppet.isEmpty())
+    {
+        const auto cached = puppetCache->constFind(model->puppet);
+        if (cached != puppetCache->constEnd())
+        {
+            layer.puppet = *cached;
+        }
+        else
+        {
+            std::shared_ptr<const format::MdlFile> parsed;
+            const std::optional<QByteArray> puppetBytes = reader(model->puppet);
+            if (!puppetBytes.has_value())
+            {
+                qCWarning(lcSceneGraph).noquote()
+                    << "puppet 模型缺失，按静态图层绘制：" << model->puppet;
+            }
+            else
+            {
+                std::optional<format::MdlFile> puppet = format::parseMdlFile(*puppetBytes, &error);
+                if (!puppet.has_value())
+                {
+                    qCWarning(lcSceneGraph).noquote()
+                        << "puppet 模型无法解析，按静态图层绘制：" << model->puppet << error;
+                }
+                else
+                {
+                    parsed = std::make_shared<const format::MdlFile>(std::move(*puppet));
+                }
+            }
+            puppetCache->insert(model->puppet, parsed);
+            layer.puppet = parsed;
+        }
+    }
+    for (const format::SceneAnimationLayer& animationLayer : object.animationLayers)
+    {
+        layer.animationLayers.append(animationLayer);
+    }
+    for (const format::SceneEffect& effect : object.effects)
+    {
+        if (!effect.visible)
+        {
+            // 不可见的 effect 跳过，图层本身保留
+            continue;
+        }
+        layer.hasEffects = true;
+        layer.effects.append(effect);
+    }
+    return layer;
+}
+
+}  // namespace
+
+/**
+ * @brief 场景文档 → 场景图：过滤不支持的对象，按对象类型生成图层。
+ * @param document 场景文档。
+ * @param reader 资源读取器；为空时所有资源都读不到（只建空图）。
+ * @return 场景图（含跳过原因）。
+ */
 SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetReader& reader)
 {
     SceneGraph graph;
@@ -153,17 +383,8 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
     graph.clearColor = document.general.clearColor;
     graph.clearEnabled = document.general.clearEnabled;
 
-    QHash<qint32, qsizetype> byId;
-    for (qsizetype index = 0; index < document.objects.size(); ++index)
-    {
-        // 重复 id 以第一个为准，parent 引用总能落到一个确定的对象上
-        if (!byId.contains(document.objects.at(index).id))
-        {
-            byId.insert(document.objects.at(index).id, index);
-        }
-    }
     QHash<qsizetype, WorldState> memo;
-    // puppet 模型按路径缓存：同一份 `_puppet.mdl` 常被多个克隆对象引用，只解析一次
+    const QHash<qint32, qsizetype> byId = buildObjectIndex(document);
     QHash<QString, std::shared_ptr<const format::MdlFile>> puppetCache;
 
     for (qsizetype index = 0; index < document.objects.size(); ++index)
@@ -187,184 +408,14 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
             skip(&graph, object, QStringLiteral("透明度为 0"));
             continue;
         }
-        if (object.kind == format::SceneObjectKind::Particle)
+        std::optional<SceneLayer> layer =
+            object.kind == format::SceneObjectKind::Particle
+                ? buildParticleLayer(object, world, reader, &graph)
+                : buildImageLayer(object, world, reader, &puppetCache, &graph);
+        if (layer.has_value())
         {
-            // 粒子：preset → 材质 → 雪碧图纹理；帧数来自纹理旁的 `.tex-json`
-            if (object.particle.isEmpty())
-            {
-                skip(&graph, object, QStringLiteral("粒子对象缺少 preset 路径"));
-                continue;
-            }
-            const std::optional<QByteArray> presetBytes =
-                reader ? reader(object.particle) : std::nullopt;
-            if (!presetBytes.has_value())
-            {
-                skip(&graph, object, QStringLiteral("粒子 preset 缺失：%1").arg(object.particle));
-                continue;
-            }
-            QString error;
-            const std::optional<format::ParticlePreset> preset =
-                format::parseParticlePreset(*presetBytes, &error);
-            if (!preset.has_value())
-            {
-                skip(&graph, object, QStringLiteral("粒子 preset 无法解析：%1").arg(error));
-                continue;
-            }
-            const std::optional<QByteArray> materialBytes = reader(preset->material);
-            if (!materialBytes.has_value())
-            {
-                skip(&graph, object, QStringLiteral("粒子材质缺失：%1").arg(preset->material));
-                continue;
-            }
-            const std::optional<format::MaterialDocument> material =
-                format::parseMaterialDocument(*materialBytes, &error);
-            if (!material.has_value() || material->passes.isEmpty() ||
-                material->passes.constFirst().textures.isEmpty())
-            {
-                skip(&graph, object, QStringLiteral("粒子材质无法解析：%1").arg(error));
-                continue;
-            }
-            const format::MaterialPass& pass = material->passes.constFirst();
-            const QString texture = texturePathForName(pass.textures.constFirst());
-            if (texture.isEmpty())
-            {
-                skip(&graph, object, QStringLiteral("粒子纹理名无效"));
-                continue;
-            }
-            SceneLayer layer;
-            layer.objectId = object.id;
-            layer.name = object.name;
-            layer.texturePath = texture;
-            layer.transform = world.transform;
-            layer.color = object.color;
-            layer.alpha = qBound(0.0, object.alpha * object.particleInstance.alpha, 1.0);
-            layer.blend = blendModeFromMaterial(pass.blending);
-            if (!object.effects.isEmpty())
-            {
-                // 粒子按自身着色器绘制，effect 链不参与：记一条日志说明丢失了什么
-                graph.skipped.append(QStringLiteral("#%1 %2：粒子图层的 effect 不支持，已忽略")
-                                         .arg(object.id)
-                                         .arg(object.name));
-            }
-            layer.particleInstance = object.particleInstance;
-            layer.particle = std::make_shared<const format::ParticlePreset>(*preset);
-            const std::optional<QByteArray> sheetBytes = reader(texture + QStringLiteral("-json"));
-            if (sheetBytes.has_value())
-            {
-                const format::SpriteSheetInfo sheet = format::parseSpriteSheetInfo(*sheetBytes);
-                layer.spriteFrames = sheet.frames;
-                layer.spriteFrameSize = sheet.frameSize;
-            }
-            graph.layers.append(layer);
-            continue;
+            graph.layers.append(*layer);
         }
-        const std::optional<QByteArray> modelBytes = reader ? reader(object.image) : std::nullopt;
-        if (!modelBytes.has_value())
-        {
-            skip(&graph, object, QStringLiteral("模型缺失：%1").arg(object.image));
-            continue;
-        }
-        QString error;
-        const std::optional<format::ModelDocument> model =
-            format::parseModelDocument(*modelBytes, &error);
-        if (!model.has_value())
-        {
-            skip(&graph, object, QStringLiteral("模型无法解析：%1").arg(error));
-            continue;
-        }
-        if (model->fullscreen || model->passthrough)
-        {
-            skip(&graph, object, QStringLiteral("全屏后处理层不支持"));
-            continue;
-        }
-        const std::optional<QByteArray> materialBytes = reader(model->material);
-        if (!materialBytes.has_value())
-        {
-            skip(&graph, object, QStringLiteral("材质缺失：%1").arg(model->material));
-            continue;
-        }
-        const std::optional<format::MaterialDocument> material =
-            format::parseMaterialDocument(*materialBytes, &error);
-        if (!material.has_value() || material->passes.isEmpty())
-        {
-            skip(&graph, object, QStringLiteral("材质无法解析：%1").arg(error));
-            continue;
-        }
-        const format::MaterialPass& pass = material->passes.constFirst();
-        const QString texture =
-            pass.textures.isEmpty() ? QString() : texturePathForName(pass.textures.constFirst());
-        if (texture.isEmpty())
-        {
-            skip(&graph, object, QStringLiteral("基础纹理缺失或引用渲染目标"));
-            continue;
-        }
-
-        SceneLayer layer;
-        layer.objectId = object.id;
-        layer.name = object.name;
-        layer.texturePath = texture;
-        layer.transform = world.transform;
-        if (object.size.x() > 0.0F && object.size.y() > 0.0F)
-        {
-            layer.size = QSizeF(object.size.x(), object.size.y());
-        }
-        else if (model->width > 0 && model->height > 0)
-        {
-            layer.size = QSizeF(model->width, model->height);
-        }
-        layer.color = object.color;
-        layer.alpha = qBound(0.0, object.alpha, 1.0);
-        layer.blend = blendModeFromMaterial(pass.blending);
-        // puppet：模型 json 引用骨骼动画文件。同一路径只解析一次（克隆对象共享同一份网格）；
-        // 解析失败就按普通图片图层画，并让日志能查到原因（失败也缓存，告警只出一次）
-        if (!model->puppet.isEmpty())
-        {
-            const auto cached = puppetCache.constFind(model->puppet);
-            if (cached != puppetCache.constEnd())
-            {
-                layer.puppet = *cached;
-            }
-            else
-            {
-                std::shared_ptr<const format::MdlFile> parsed;
-                const std::optional<QByteArray> puppetBytes = reader(model->puppet);
-                if (!puppetBytes.has_value())
-                {
-                    qCWarning(lcSceneGraph).noquote()
-                        << "puppet 模型缺失，按静态图层绘制：" << model->puppet;
-                }
-                else
-                {
-                    std::optional<format::MdlFile> puppet =
-                        format::parseMdlFile(*puppetBytes, &error);
-                    if (!puppet.has_value())
-                    {
-                        qCWarning(lcSceneGraph).noquote()
-                            << "puppet 模型无法解析，按静态图层绘制：" << model->puppet << error;
-                    }
-                    else
-                    {
-                        parsed = std::make_shared<const format::MdlFile>(std::move(*puppet));
-                    }
-                }
-                puppetCache.insert(model->puppet, parsed);
-                layer.puppet = parsed;
-            }
-        }
-        for (const format::SceneAnimationLayer& animationLayer : object.animationLayers)
-        {
-            layer.animationLayers.append(animationLayer);
-        }
-        for (const format::SceneEffect& effect : object.effects)
-        {
-            if (!effect.visible)
-            {
-                continue;
-            }
-            layer.hasEffects = true;
-            layer.effects.append(effect);
-        }
-        graph.layers.append(layer);
     }
     return graph;
 }
