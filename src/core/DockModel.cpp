@@ -432,6 +432,79 @@ DockModel::DockModel(QString filePath) : m_filePath(std::move(filePath))
 {
 }
 
+/**
+ * @brief 从根对象解析设置项（缺键或类型不符时保持默认值，越界夹到合法区间）。
+ * @param root 配置根对象。
+ * @return 设置。
+ */
+DockSettings parseSettingsObject(const QJsonObject& root)
+{
+    const QJsonObject settingsObject = root.value(keySettings()).toObject();
+    DockSettings loadedSettings;
+    loadedSettings.autoHide = settingsObject.value(keyAutoHide()).toBool(loadedSettings.autoHide);
+    loadedSettings.reserveWorkArea =
+        settingsObject.value(keyReserveWorkArea()).toBool(loadedSettings.reserveWorkArea);
+    // 缺键 / 类型不符时保持默认关闭：老配置里没有自启动项，不能凭猜测写注册表
+    loadedSettings.autoStart =
+        settingsObject.value(keyAutoStart()).toBool(loadedSettings.autoStart);
+    // 缺键 / 类型不符时保持默认「不隐藏」：老配置没有这个偏好，不能擅自隐藏用户图标
+    loadedSettings.desktopIconsHidden =
+        settingsObject.value(keyDesktopIconsHidden()).toBool(loadedSettings.desktopIconsHidden);
+    const QString edgeStr = settingsObject.value(keyEdge()).toString();
+    if (!edgeStr.isEmpty())
+    {
+        loadedSettings.edge = edgeFromString(edgeStr);
+    }
+    // 皮肤标识：空串（或非字符串）视为未配置，保住默认的 "default"
+    const QString skinId = settingsObject.value(keySkin()).toString().trimmed();
+    if (!skinId.isEmpty())
+    {
+        loadedSettings.skin = skinId;
+    }
+    // 覆盖值：类型不符时用默认值（-1 跟随皮肤），越界则截断到合法区间
+    loadedSettings.cornerRadius =
+        readIntClamped(settingsObject, keyCornerRadius(), loadedSettings.cornerRadius,
+                       kMinCornerRadiusOverride, kMaxCornerRadiusOverride);
+    loadedSettings.opacity = readIntClamped(settingsObject, keyOpacity(), loadedSettings.opacity,
+                                            kMinOpacityOverride, kMaxOpacityOverride);
+    // 布局与行为偏好：缺键时保持默认值，越界夹到区间（与覆盖值同一套写法）
+    loadedSettings.iconSize = readIntClamped(settingsObject, keyIconSize(), loadedSettings.iconSize,
+                                             kMinIconSize, kMaxIconSize);
+    loadedSettings.iconSpacing = readIntClamped(settingsObject, keyIconSpacing(),
+                                                loadedSettings.iconSpacing, -1, kMaxIconSpacing);
+    loadedSettings.mainAxisPadding =
+        readIntClamped(settingsObject, keyMainAxisPadding(), loadedSettings.mainAxisPadding, -1,
+                       kMaxMainAxisPadding);
+    loadedSettings.magnifyPercent = readIntClamped(
+        settingsObject, keyMagnifyPercent(), loadedSettings.magnifyPercent, 0, kMaxMagnifyPercent);
+
+    loadedSettings.hideDelayMs = readIntClamped(settingsObject, keyHideDelayMs(),
+                                                loadedSettings.hideDelayMs, 0, kMaxHideDelayMs);
+    loadedSettings.renderFps = snapRenderFps(readIntClamped(
+        settingsObject, keyRenderFps(), loadedSettings.renderFps, kMinRenderFps, kMaxRenderFps));
+    loadedSettings.showRunDot =
+        settingsObject.value(keyShowRunDot()).toBool(loadedSettings.showRunDot);
+    loadedSettings.showHoverPreview =
+        settingsObject.value(keyShowHoverPreview()).toBool(loadedSettings.showHoverPreview);
+    loadedSettings.hideItemNames =
+        settingsObject.value(keyHideItemNames()).toBool(loadedSettings.hideItemNames);
+    loadedSettings.folderMenuVisibleItems = readIntClamped(
+        settingsObject, keyFolderMenuVisibleItems(), loadedSettings.folderMenuVisibleItems,
+        kMinFolderMenuVisibleItems, kMaxFolderMenuVisibleItems);
+
+    // 快捷键：缺键或类型不符时保持默认值，空串保持禁用
+    const QJsonObject hotkeyObject = settingsObject.value(keyHotkeys()).toObject();
+    for (qsizetype index = 0; index < kHotkeyCount; ++index)
+    {
+        const QJsonValue value = hotkeyObject.value(hotkeyJsonKey(index));
+        if (value.isString())
+        {
+            setHotkeyFieldText(&loadedSettings.hotkeys, index, value.toString());
+        }
+    }
+    return loadedSettings;
+}
+
 bool DockModel::load(QString* error)
 {
     setError(error, QString());
@@ -488,73 +561,10 @@ bool DockModel::load(QString* error)
     }
 
     const QJsonObject root = read.object;
-    const QJsonObject settingsObject = root.value(keySettings()).toObject();
-    DockSettings loadedSettings;
-    loadedSettings.autoHide = settingsObject.value(keyAutoHide()).toBool(loadedSettings.autoHide);
-    loadedSettings.reserveWorkArea =
-        settingsObject.value(keyReserveWorkArea()).toBool(loadedSettings.reserveWorkArea);
-    // 缺键 / 类型不符时保持默认关闭：老配置里没有自启动项，不能凭猜测写注册表
-    loadedSettings.autoStart =
-        settingsObject.value(keyAutoStart()).toBool(loadedSettings.autoStart);
-    // 缺键 / 类型不符时保持默认「不隐藏」：老配置没有这个偏好，不能擅自隐藏用户图标
-    loadedSettings.desktopIconsHidden =
-        settingsObject.value(keyDesktopIconsHidden()).toBool(loadedSettings.desktopIconsHidden);
-    const QString edgeStr = settingsObject.value(keyEdge()).toString();
-    if (!edgeStr.isEmpty())
-    {
-        loadedSettings.edge = edgeFromString(edgeStr);
-    }
+    DockSettings loadedSettings = parseSettingsObject(root);
     // 缺 version 的极旧配置按 v1 处理：缺省值不能跟着 kConfigVersion 走，
     // 否则版本号一涨，这些文件就跳过了 v1→v2 那一段迁移
     const qint32 configVersion = root.value(keyVersion()).toInt(kFirstConfigVersion);
-
-    // 皮肤标识：空串（或非字符串）视为未配置，保住默认的 "default"
-    const QString skinId = settingsObject.value(keySkin()).toString().trimmed();
-    if (!skinId.isEmpty())
-    {
-        loadedSettings.skin = skinId;
-    }
-    // 覆盖值：类型不符时用默认值（-1 跟随皮肤），越界则截断到合法区间
-    loadedSettings.cornerRadius =
-        readIntClamped(settingsObject, keyCornerRadius(), loadedSettings.cornerRadius,
-                       kMinCornerRadiusOverride, kMaxCornerRadiusOverride);
-    loadedSettings.opacity = readIntClamped(settingsObject, keyOpacity(), loadedSettings.opacity,
-                                            kMinOpacityOverride, kMaxOpacityOverride);
-    // 布局与行为偏好：缺键时保持默认值，越界夹到区间（与覆盖值同一套写法）
-    loadedSettings.iconSize = readIntClamped(settingsObject, keyIconSize(), loadedSettings.iconSize,
-                                             kMinIconSize, kMaxIconSize);
-    loadedSettings.iconSpacing = readIntClamped(settingsObject, keyIconSpacing(),
-                                                loadedSettings.iconSpacing, -1, kMaxIconSpacing);
-    loadedSettings.mainAxisPadding =
-        readIntClamped(settingsObject, keyMainAxisPadding(), loadedSettings.mainAxisPadding, -1,
-                       kMaxMainAxisPadding);
-    loadedSettings.magnifyPercent = readIntClamped(
-        settingsObject, keyMagnifyPercent(), loadedSettings.magnifyPercent, 0, kMaxMagnifyPercent);
-
-    loadedSettings.hideDelayMs = readIntClamped(settingsObject, keyHideDelayMs(),
-                                                loadedSettings.hideDelayMs, 0, kMaxHideDelayMs);
-    loadedSettings.renderFps = snapRenderFps(readIntClamped(
-        settingsObject, keyRenderFps(), loadedSettings.renderFps, kMinRenderFps, kMaxRenderFps));
-    loadedSettings.showRunDot =
-        settingsObject.value(keyShowRunDot()).toBool(loadedSettings.showRunDot);
-    loadedSettings.showHoverPreview =
-        settingsObject.value(keyShowHoverPreview()).toBool(loadedSettings.showHoverPreview);
-    loadedSettings.hideItemNames =
-        settingsObject.value(keyHideItemNames()).toBool(loadedSettings.hideItemNames);
-    loadedSettings.folderMenuVisibleItems = readIntClamped(
-        settingsObject, keyFolderMenuVisibleItems(), loadedSettings.folderMenuVisibleItems,
-        kMinFolderMenuVisibleItems, kMaxFolderMenuVisibleItems);
-
-    // 快捷键：缺键或类型不符时保持默认值，空串保持禁用
-    const QJsonObject hotkeyObject = settingsObject.value(keyHotkeys()).toObject();
-    for (qsizetype index = 0; index < kHotkeyCount; ++index)
-    {
-        const QJsonValue value = hotkeyObject.value(hotkeyJsonKey(index));
-        if (value.isString())
-        {
-            setHotkeyFieldText(&loadedSettings.hotkeys, index, value.toString());
-        }
-    }
 
     QList<DockItem> loaded = parseItems(root.value(keyItems()).toArray());
     // 按版本把老配置迁移到当前形态：改过内容就回写版本号，避免每次启动都重跑
