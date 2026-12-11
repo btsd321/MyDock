@@ -9,6 +9,8 @@ add_library(my_dock_widgets_proto STATIC
     host/WidgetProtocol.hpp
     host/WidgetStore.cpp
     host/WidgetStore.hpp
+    host/detail/WidgetStoreSupport.cpp
+    host/detail/WidgetStoreSupport.hpp
     # dock 侧的进程监督者：DockWidgetHost 拉宿主进程要用它，因此归协议层库
     host/WidgetHostSupervisor.cpp
     host/WidgetHostSupervisor.hpp

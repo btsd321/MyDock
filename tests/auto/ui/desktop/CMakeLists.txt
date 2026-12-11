@@ -77,6 +77,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostSupervisor.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostConnection.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+               ${CMAKE_SOURCE_DIR}/src/widgets/host/detail/WidgetStoreSupport.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/AppBar.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/DesktopIcons.cpp
