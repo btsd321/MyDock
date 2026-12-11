@@ -105,18 +105,11 @@ qsizetype vertexStride(quint32 flags)
 }
 
 /**
- * @brief 解析 MDLV 网格段。
- * @param reader 读取器。
- * @param model 输出。
- * @param error 失败原因，可为 nullptr。
- * @return 成功返回 true。
- */
-/**
  * @brief 校验并跳过 MDLV 头部，取出顶点布局标志与顶点字节数。
  * @param reader 读取器（成功时停在顶点数据起点）。
- * @param flags 输出：顶点布局标志位。
- * @param vertexBytes 输出：顶点数据字节数。
- * @param stride 输出：单个顶点步长。
+ * @param outFlags 输出：顶点布局标志位。
+ * @param outVertexBytes 输出：顶点数据字节数。
+ * @param outStride 输出：单个顶点步长。
  * @param error 失败原因，可为 nullptr。
  * @return 成功返回 true。
  */
@@ -291,6 +284,13 @@ bool parseMeshTriangles(ByteReader& reader, MdlFile& model, qsizetype vertexCoun
     return true;
 }
 
+/**
+ * @brief 解析整个 MDLV 网格段：头部、顶点、三角形。
+ * @param reader 读取器（定位在 MDLV 段起点）。
+ * @param model 输出模型。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ */
 bool parseMesh(ByteReader& reader, MdlFile& model, QString* error)
 {
     quint32 flags = 0;
@@ -593,6 +593,14 @@ bool readAnimationTracks(ByteReader& reader, quint32 frames, quint32 trackBones,
     return true;
 }
 
+/**
+ * @brief 解析 MDLA 动画段；只保留第一条动画，其余跳过并置 truncated 标记。
+ * @param reader 读取器（定位在 MDLA 段起点）。
+ * @param model 输出模型。
+ * @param error 失败原因，可为 nullptr。
+ * @return 成功返回 true。
+ * @note 没有动画段是合法文件：直接返回 true，不置错误。
+ */
 bool parseAnimations(ByteReader& reader, MdlFile& model, QString* error)
 {
     if (reader.remaining() < kTagBytes)

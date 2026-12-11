@@ -41,16 +41,6 @@
 #include "win/system/InstallerOptions.hpp"
 #include "win/system/PowerActions.hpp"
 
-// clang-format off
-// windows.h 只用来取会话号（ProcessIdToSessionId），桌面图标标记要按登录会话隔离
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-
 namespace my_dock::ui
 {
 void DockWindow::toggleDesktopIcons()

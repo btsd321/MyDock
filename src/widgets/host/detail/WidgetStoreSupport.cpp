@@ -124,12 +124,6 @@ QString hostStateFileName()
 }
 
 /**
- * @brief 数据文件名主干的最大长度。
- * @note id 由宿主生成（`w-3f2a`），但 `widgets.json` 可手改；截断到 64 字符既避开
- *       Windows 路径长度限制，也保证文件名不会长到无法定位。
- */
-
-/**
  * @brief 把一维坐标夹进「整窗可见」的合法区间。
  * @param value 期望的左上角坐标。
  * @param start 可用区起点（含）。

@@ -1,18 +1,15 @@
 /**
  * @file   ShaderPreprocessor.cpp
- * @brief  ShaderPreprocessor 实现：条件指令的栈式求值与 `#if` 表达式的递归下降求值。
+ * @brief  着色器条件编译：维护指令栈、逐行筛选生效分支并记账宏。
  *
  * @details
- * - 表达式先做宏展开：`defined X` / `defined(X)` 换成 0 / 1，对象宏按宏体递归展开（有深度上限，
- *   自引用按未定义处理），未定义的标识符换成 0（`true` / `false` 换成 1 / 0）；函数宏出现在
- *   条件里按语法错误处理；
- * - 展开后按 C 预处理器的优先级求值，`&&` / `||` / `?:` 短路，未求值一侧的除以零不报错；
- * - 算术按 64 位补码回绕，避免有符号溢出的未定义行为；
- * - 指令行以 `\` 续行时按一条逻辑行处理，被吞掉的物理行同样输出为空行。
+ * Wallpaper Engine 的着色器用 combo 宏切换代码分支。本文件负责指令层面的编排：识别
+ * `#if` / `#ifdef` / `#elif` / `#else` / `#endif` 与 `#define` / `#undef`，把条件表达式的
+ * 求值交给 `ShaderExpressionEval.hpp`，不生效的行与条件指令行输出为空行以保持行号。
+ *
+ * @note 纯 CPU 逻辑，只依赖 QtCore；嵌套深度有上限（`kMaxConditionalDepth`）。
  */
 #include <QList>
-#include <QSet>
-#include <array>
 
 #include "wallpaper/common/shader/ShaderExpressionEval.hpp"
 #include "wallpaper/common/shader/ShaderPreprocessor.hpp"

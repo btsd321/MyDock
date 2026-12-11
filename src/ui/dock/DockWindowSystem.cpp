@@ -1,20 +1,11 @@
 /**
  * @file   DockWindowSystem.cpp
- * @brief  Dock 的条目操作与系统集成：增删图标、启动目标、回收站、桌面图标、设置入口
- *         与开机自启动对账。
+ * @brief  Dock 的条目系统动作：打开 / 删除条目、启动台与应用中心入口、回收站与文件夹子条目。
  *
  * @details
- * `DockWindow` 按职责拆成多个编译单元，本文件覆盖「条目 → 动作」这条链路：
- * 自定义添加 / 文件夹快捷方式 / 删除、`launchItem()` 的类型分派与各类型的打开方式、
- * 回收站清空、桌面图标切换、系统设置页入口，以及把 `dock.json` 里的
- * 开机自启动设置对账到注册表（`syncAutoStart()`）。
- *
- * 桌面图标的「由 dock 隐藏」标记按登录会话隔离：dock 读写值名带会话号的标记
- * （`sessionScopedDesktopIconsOps()`），同用户的另一个会话不会清掉本会话的标记；同时维护
- * 一份不带后缀的契约值供卸载自定义动作使用。
- *
- * @note 类型能力（能不能启动、要不要 target）仍然只由 `core/ItemClassTraits.hpp` 决定，
- *       本文件不重复判断，只做「点了做什么」的分派。
+ * 文件夹菜单回调在 `DockWindowFolderMenu.cpp`，桌面图标开关在 `DockWindowDesktopIcons.cpp`，
+ * 打开目标、系统设置、电源与开机自启在 `DockWindowSystemActions.cpp`；本文件只保留条目层面的
+ * 动作与「按 id 查子条目」这类共享小工具。
  */
 
 #include <QAction>
