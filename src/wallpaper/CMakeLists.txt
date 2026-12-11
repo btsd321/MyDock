@@ -188,6 +188,9 @@ mydock_add_module(
             scene/SceneGraph.cpp
             scene/SceneGraph.hpp
             scene/SceneRenderer.cpp
+            scene/SceneRendererOpen.cpp
+            scene/SceneRendererImpl.hpp
+            scene/detail/SceneRendererTypes.hpp
             scene/SceneRenderer.hpp
     DEPS    my_dock_wallpaper_common my_dock_wallpaper_assets my_dock_wallpaper_render_vulkan
             my_dock_wallpaper_source my_dock_wallpaper_format Qt6::Core Qt6::Gui
