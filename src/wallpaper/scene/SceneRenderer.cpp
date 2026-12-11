@@ -398,6 +398,7 @@ struct ParticleVertex
  * @param frameSize 单帧的像素尺寸（来自 `.tex-json`）；为空时按整张纹理一帧处理。
  * @param textureSize 纹理实际像素尺寸（决定图集的行列数）。
  * @param sequenceMultiplier preset 的 `sequencemultiplier`（决定整段动画在寿命里循环几次）。
+ * @param randomFrame `animationmode` 为 `randomframe` 时按出生时的随机种子固定一帧。
  * @param tint 图层颜色乘子。
  * @param alpha 图层透明度。
  * @note WE 的图集是网格：列数 = 纹理宽 / 单帧宽、行数 = 纹理高 / 单帧高，
@@ -405,7 +406,7 @@ struct ParticleVertex
  */
 void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 frames,
                         QSizeF frameSize, QSize textureSize, qreal sequenceMultiplier,
-                        const QColor& tint, qreal alpha)
+                        bool randomFrame, const QColor& tint, qreal alpha)
 {
     const QSizeF frame = frameSize.isValid() && !frameSize.isEmpty()
                              ? frameSize
@@ -417,7 +418,9 @@ void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 f
     const float cos = static_cast<float>(std::cos(particle.angle));
     const float sin = static_cast<float>(std::sin(particle.angle));
     const qint32 frameIndex =
-        particleSpriteFrame(particle.age, particle.lifetime, frames, sequenceMultiplier);
+        randomFrame
+            ? qBound(0, static_cast<qint32>(particle.frameSeed * frames), qMax(0, frames - 1))
+            : particleSpriteFrame(particle.age, particle.lifetime, frames, sequenceMultiplier);
     // 图集网格：列数/行数由纹理尺寸与单帧尺寸决定（至少 1）
     const qint32 columns = qMax(1, qRound(textureSize.width() / frame.width()));
     const qint32 column = frameIndex % columns;
@@ -1876,6 +1879,11 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
                 runtime.system.advanceSteps(
                     static_cast<qint32>(qMin<qint64>(kMaxCatchUpSteps, pending)));
             }
+            // WE 的 `animationmode`：`randomframe` 时每个粒子固定显示出生时随机选的一帧
+            // （官方文档：Random frame 模式下每个粒子只显示一帧），`sequence` 才按年龄播放
+            const bool randomFrame = runtime.preset != nullptr &&
+                                     runtime.preset->animationMode.compare(
+                                         QLatin1String("randomframe"), Qt::CaseInsensitive) == 0;
             QByteArray vertices;
             vertices.reserve(runtime.system.particles().size() * 6 * rhi::kParticleVertexBytes);
             for (const ParticleState& particle : runtime.system.particles())
@@ -1884,7 +1892,7 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
                     &vertices, particle, layer.spriteFrames, layer.spriteFrameSize,
                     asset.images.front().textureSize,
                     runtime.preset != nullptr ? runtime.preset->sequenceMultiplier : 1.0,
-                    layer.color, layer.alpha);
+                    randomFrame, layer.color, layer.alpha);
             }
             runtime.vertexCount = static_cast<qint32>(vertices.size() / rhi::kParticleVertexBytes);
             if (vertices.isEmpty())

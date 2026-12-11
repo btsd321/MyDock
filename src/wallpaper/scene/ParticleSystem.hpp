@@ -48,6 +48,7 @@ inline constexpr qint32 kMaxSimulatedParticles = 2048;
 struct ParticleState
 {
     QVector3D position;          ///< 位置（像素，y 向上）
+    qreal frameSeed{0.0};        ///< 出生时取的随机数 [0,1)，`randomframe` 模式用它选固定帧
     QVector3D velocity;          ///< 速度（像素/秒）
     QVector3D turbulence;        ///< 湍流速度（像素/秒）
     qreal age{0.0};              ///< 已存活时间（秒）
