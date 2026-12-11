@@ -70,6 +70,7 @@ const QStringList& objectModeledKeys()
                                   QStringLiteral("parent"),
                                   QStringLiteral("effects"),
                                   QStringLiteral("animationlayers"),
+                                  QStringLiteral("instanceoverride"),
                                   QStringLiteral("particle")};
     return keys;
 }
@@ -242,6 +243,35 @@ QList<SceneEffect> parseEffects(const QJsonValue& value)
 }
 
 /**
+ * @brief 解析粒子实例覆盖（`instanceoverride`）。
+ * @param value `instanceoverride` 字段。
+ * @return 覆盖倍率；字段缺失或不是对象时全部取 1.0（等于不改）。倍率为负按 0 处理，
+ *         `alpha` 另外封顶到 1.0。
+ */
+ParticleInstanceOverride parseParticleInstance(const QJsonValue& value)
+{
+    ParticleInstanceOverride result;
+    const QJsonObject object = unwrapUserValue(value).toObject();
+    if (object.isEmpty())
+    {
+        return result;
+    }
+    // 每个键既可能是裸数字，也可能是 `{ "user": ..., "value": 数字 }`
+    const auto factor = [&object](const QString& key, qreal fallback)
+    {
+        const QJsonValue raw = unwrapUserValue(object.value(key));
+        return qMax(0.0, toReal(raw, fallback));
+    };
+    result.alpha = qBound(0.0, factor(QStringLiteral("alpha"), result.alpha), 1.0);
+    result.count = factor(QStringLiteral("count"), result.count);
+    result.lifetime = factor(QStringLiteral("lifetime"), result.lifetime);
+    result.rate = factor(QStringLiteral("rate"), result.rate);
+    result.size = factor(QStringLiteral("size"), result.size);
+    result.speed = factor(QStringLiteral("speed"), result.speed);
+    return result;
+}
+
+/**
  * @brief 解析一个场景对象。
  * @param object 对象 JSON。
  * @return 场景对象；字段缺失取默认值。
@@ -262,6 +292,8 @@ SceneObject parseObject(const QJsonObject& object)
     result.visible = toBool(object.value(QStringLiteral("visible")), result.visible);
     result.parent = toInt32(object.value(QStringLiteral("parent")), result.parent);
     result.particle = toText(unwrapUserValue(object.value(QStringLiteral("particle"))));
+    result.particleInstance =
+        parseParticleInstance(object.value(QStringLiteral("instanceoverride")));
     result.animationLayers = parseAnimationLayers(object.value(QStringLiteral("animationlayers")));
     result.effects = parseEffects(object.value(QStringLiteral("effects")));
     result.extra = withoutKeys(object, objectModeledKeys());

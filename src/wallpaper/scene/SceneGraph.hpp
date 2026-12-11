@@ -65,6 +65,7 @@ struct SceneLayer
     std::shared_ptr<const format::MdlFile> puppet;
     /// 粒子 preset；为空时不是粒子图层（`texturePath` 此时指向雪碧图纹理）
     std::shared_ptr<const format::ParticlePreset> particle;
+    format::ParticleInstanceOverride particleInstance;  ///< 粒子实例覆盖（仅粒子图层）
     qint32 spriteFrames{1};  ///< 粒子雪碧图的帧数（来自 `.tex-json`，缺省 1 帧）
     QList<format::SceneAnimationLayer>
         animationLayers;                 ///< 动画层（按文档顺序叠加，语义见 PuppetAnimator）

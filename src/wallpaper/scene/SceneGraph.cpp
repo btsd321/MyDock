@@ -237,7 +237,7 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
             layer.texturePath = texture;
             layer.transform = world.transform;
             layer.color = object.color;
-            layer.alpha = object.alpha;
+            layer.alpha = qBound(0.0, object.alpha * object.particleInstance.alpha, 1.0);
             layer.blend = blendModeFromMaterial(pass.blending);
             if (!object.effects.isEmpty())
             {
@@ -246,6 +246,7 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
                                          .arg(object.id)
                                          .arg(object.name));
             }
+            layer.particleInstance = object.particleInstance;
             layer.particle = std::make_shared<const format::ParticlePreset>(*preset);
             const std::optional<QByteArray> sheetBytes = reader(texture + QStringLiteral("-json"));
             layer.spriteFrames =

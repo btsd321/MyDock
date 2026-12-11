@@ -1646,7 +1646,8 @@ void SceneRendererTest::realSample_particleCriterion()
         {
             continue;
         }
-        ParticleSystem system(*layer.particle, static_cast<quint32>(layer.objectId));
+        ParticleSystem system(*layer.particle, layer.particleInstance,
+                              static_cast<quint32>(layer.objectId));
         system.setFrameCount(layer.spriteFrames);
         constexpr qreal kStepSeconds = 1.0 / 60.0;
         const qreal goal = qMin(3.0, 10.0);
@@ -1764,10 +1765,33 @@ void SceneRendererTest::realSample_animationAcrossTime()
         maxRatio = qMax(maxRatio, ratio);
     }
     qInfo().noquote() << "最大差异像素比例" << maxRatio;
-    // 动画图层（Zzz 气泡等）覆盖面积有限：要求至少千分之一，并低于整幅的 5%（防止把整幅变化当动画）
+    // 至少要有可见变化，否则说明动画图层根本没动
     QVERIFY2(maxRatio > 0.001,
              qPrintable(QStringLiteral("扫了 5 个时刻都没有可见变化：%1").arg(maxRatio)));
-    QVERIFY2(maxRatio < 0.05,
+    // 同一 timeMs 再渲染一次：差异必须远小于「不同时刻」，否则说明渲染本身不稳定。
+    // 允许极小差异是因为两条路径的积分步长不同：时间回退走固定 1/60 步重放，
+    // 正序推进走 advance() 内部的 ≤0.1 s 子步
+    const std::optional<QImage> repeated = renderer.render(target, times.at(4), &error);
+    QVERIFY2(repeated.has_value(), qPrintable(error));
+    const QImage repeatedArgb = repeated->convertToFormat(QImage::Format_ARGB32);
+    qint64 replayDiffering = 0;
+    for (qint32 y = 0; y < target.height(); ++y)
+    {
+        const QRgb* rowA = reinterpret_cast<const QRgb*>(repeatedArgb.constScanLine(y));
+        const QRgb* rowB = reinterpret_cast<const QRgb*>(frames.at(4).constScanLine(y));
+        for (qint32 x = 0; x < target.width(); ++x)
+        {
+            replayDiffering += rowA[x] != rowB[x] ? 1 : 0;
+        }
+    }
+    const qreal replayRatio = static_cast<qreal>(replayDiffering) /
+                              (static_cast<qreal>(target.width()) * target.height());
+    qInfo().noquote() << "同刻重渲染差异比例" << replayRatio;
+    QVERIFY2(replayRatio < 0.02,
+             qPrintable(QStringLiteral("同一时刻重渲染差异过大，渲染不稳定：%1").arg(replayRatio)));
+    // 上限只用于「别把整幅换掉当动画」：本样本（神里樱花）的樱花粒子被实例倍率放大 5 倍、数量 ×2，
+    // 5 个时刻里最大差异约 8.6%，按 15% 留余量
+    QVERIFY2(maxRatio < 0.15,
              qPrintable(QStringLiteral("变化过大，可能是渲染不稳定：%1").arg(maxRatio)));
 }
 

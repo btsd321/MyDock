@@ -238,6 +238,7 @@ struct ParticleRuntime
 {
     ParticleSystem system;                                 ///< 粒子模拟
     std::shared_ptr<const format::ParticlePreset> preset;  ///< 时间回退时重建模拟用
+    format::ParticleInstanceOverride instance;             ///< 实例覆盖倍率（重建模拟用）
     quint32 seed{0};                                       ///< 随机种子（同种子重建结果一致）
     rhi::ScopedHandle<rhi::BufferHandle> vertices;         ///< 顶点缓冲（容量按上限分配）
     qint32 vertexCount{0};                                 ///< 当前顶点数（6 的倍数）
@@ -1514,7 +1515,8 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
         {
             const quint32 seed = static_cast<quint32>(prepared.layer.objectId);
             auto runtime = std::make_unique<ParticleRuntime>(ParticleRuntime{
-                ParticleSystem(*prepared.layer.particle, seed), prepared.layer.particle, seed,
+                ParticleSystem(*prepared.layer.particle, prepared.layer.particleInstance, seed),
+                prepared.layer.particle, prepared.layer.particleInstance, seed,
                 rhi::ScopedHandle<rhi::BufferHandle>{}, 0, 0.0, false});
             runtime->system.setFrameCount(prepared.layer.spriteFrames);
             if (!runtime->system.usesSpriteRenderer())
@@ -1833,7 +1835,7 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
             // timeMs 渲染结果一致；正常播放只推进增量
             if (!runtime.advanced || deltaMs < 0.0 || deltaMs > 1000.0)
             {
-                runtime.system = ParticleSystem(*runtime.preset, runtime.seed);
+                runtime.system = ParticleSystem(*runtime.preset, runtime.instance, runtime.seed);
                 runtime.system.setFrameCount(layer.spriteFrames);
                 constexpr qreal kStepSeconds = 1.0 / 60.0;
                 // 重放上限：超过它就不再逐帧补，直接对齐到上限（视觉上花瓣早已稳住）

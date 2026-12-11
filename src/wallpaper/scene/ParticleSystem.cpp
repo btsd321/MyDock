@@ -8,6 +8,7 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include <QVector3D>
@@ -101,10 +102,16 @@ QList<qreal> particleEmitterRates(const format::ParticlePreset& preset)
     return rates;
 }
 
-ParticleSystem::ParticleSystem(format::ParticlePreset preset, quint32 seed)
-    : m_preset(std::move(preset)), m_random(seed)
+ParticleSystem::ParticleSystem(format::ParticlePreset preset,
+                               format::ParticleInstanceOverride instance, quint32 seed)
+    : m_preset(std::move(preset)), m_instance(instance), m_random(seed)
 {
-    m_simulatedMax = qMin(m_preset.maxCount, kMaxSimulatedParticles);
+    // 实例覆盖先乘到规模参数上：count 决定上限，rate 在 advance() 里逐帧乘
+    // 倍率来自文件，先夹到 qint32 范围内再取整，避免超大值溢出
+    const qreal requested = qBound(0.0, static_cast<qreal>(m_preset.maxCount) * m_instance.count,
+                                   static_cast<qreal>(std::numeric_limits<qint32>::max()));
+    m_requestedMax = static_cast<qint32>(std::llround(requested));
+    m_simulatedMax = qMin(m_requestedMax, kMaxSimulatedParticles);
     m_spawnCredit.fill(0.0, m_preset.emitters.size());
     for (const format::ParticleEmitter& emitter : m_preset.emitters)
     {
@@ -175,7 +182,11 @@ void ParticleSystem::advance(qreal seconds)
         return;
     }
     qreal remaining = qMin(seconds, kMaxAdvanceSeconds);
-    const QList<qreal> rates = particleEmitterRates(m_preset);
+    QList<qreal> rates = particleEmitterRates(m_preset);
+    for (qreal& rate : rates)
+    {
+        rate *= m_instance.rate;
+    }
     while (remaining > 0.0)
     {
         const qreal step = qMin(remaining, kMaxStepSeconds);
@@ -351,6 +362,11 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
                           static_cast<float>(speed * ringRandom * std::sin(thetaRandom)));
         }
     }
+    // 实例覆盖：寿命、尺寸与速度按倍率缩放（WE 的 IParticleSystemInstance 语义）
+    particle.lifetime = qMax(0.001, particle.lifetime * m_instance.lifetime);
+    particle.size *= m_instance.size;
+    particle.velocity *= static_cast<float>(m_instance.speed);
+    particle.turbulence *= static_cast<float>(m_instance.speed);
     // 有淡入的粒子出生时透明，避免第一帧闪一下
     for (const OperatorParam& op : m_operatorParams)
     {
@@ -375,7 +391,7 @@ bool ParticleSystem::animated() const
 {
     for (const format::ParticleEmitter& emitter : m_preset.emitters)
     {
-        if (emitter.rate > 0.0)
+        if (emitter.rate * m_instance.rate > 0.0)
         {
             return true;
         }

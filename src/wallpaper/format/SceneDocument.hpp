@@ -29,6 +29,8 @@
 #include <QVector2D>
 #include <QVector3D>
 
+#include "wallpaper/format/ParticleDocument.hpp"
+
 namespace my_dock::wallpaper::format
 {
 /**
@@ -102,8 +104,10 @@ struct SceneObject
     SceneObjectKind kind{SceneObjectKind::Unknown};  ///< 类型
     QString image;     ///< image 对象引用的模型 json（`models/xxx.json`）
     QString particle;  ///< particle 对象引用的粒子 preset（`particles/presets/xxx.json`）
-    QVector3D origin;  ///< 位置
-    QVector3D angles;  ///< 欧拉角（弧度）
+    /// 粒子实例覆盖：WE 只在粒子对象上用它，其它类型上出现时照样保留，下游只读粒子分支
+    ParticleInstanceOverride particleInstance;
+    QVector3D origin;                            ///< 位置
+    QVector3D angles;                            ///< 欧拉角（弧度）
     QVector3D scale{1.0F, 1.0F, 1.0F};           ///< 缩放
     QVector2D size;                              ///< 尺寸（像素），未给出为 0
     QColor color{Qt::white};                     ///< 颜色乘子

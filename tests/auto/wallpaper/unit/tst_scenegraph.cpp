@@ -411,12 +411,18 @@ void SceneGraphTest::build_loadsParticle()
     badPreset.id = 22;
     badPreset.particle = QStringLiteral("particles/bad.json");
     assets.put(QStringLiteral("particles/bad.json"), "{not json");
+    // instanceoverride：alpha 与对象自身透明度相乘，其余倍率原样传到图层
+    my_dock::wallpaper::format::SceneObject overridden = particle;
+    overridden.id = 23;
+    overridden.alpha = 0.5;
+    overridden.particleInstance.alpha = 0.82;
+    overridden.particleInstance.size = 5.0;
 
     SceneDocument document;
-    document.objects = {particle, missingPreset, badPreset};
+    document.objects = {particle, missingPreset, badPreset, overridden};
     const SceneGraph graph = scene::buildSceneGraph(document, assets.reader());
 
-    QCOMPARE(graph.layers.size(), qsizetype{1});
+    QCOMPARE(graph.layers.size(), qsizetype{2});
     const SceneLayer& layer = graph.layers.constFirst();
     QCOMPARE(layer.objectId, 20);
     QVERIFY(layer.particle != nullptr);
@@ -427,6 +433,13 @@ void SceneGraphTest::build_loadsParticle()
     QCOMPARE(graph.skipped.size(), qsizetype{2});
     QVERIFY(graph.skipped.at(0).contains(QStringLiteral("粒子 preset 缺失")));
     QVERIFY(graph.skipped.at(1).contains(QStringLiteral("粒子 preset 无法解析")));
+
+    const SceneLayer& overriddenLayer = graph.layers.at(1);
+    QCOMPARE(overriddenLayer.objectId, 23);
+    // 0.5（对象 alpha）× 0.82（instanceoverride.alpha）
+    QVERIFY(qFuzzyCompare(overriddenLayer.alpha, 0.41));
+    QCOMPARE(overriddenLayer.particleInstance.size, 5.0);
+    QCOMPARE(overriddenLayer.particleInstance.count, 1.0);
 }
 
 void SceneGraphTest::texturePath_resolvesNames()

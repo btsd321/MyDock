@@ -125,6 +125,9 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   `spritesheetsequences[0].frames`。模拟在 CPU：按 `rate` 生成、`lifetimerandom` 寿命、
   `movement` 重力与阻尼、`alphafade` 淡入淡出、`angularmovement` 角速度、
   `turbulentvelocityrandom` 湍流；固定种子可复现，`starttime` 预热让打开时空中已有粒子。
+  对象上的 `instanceoverride`（`count` / `rate` / `lifetime` / `size` / `speed` / `alpha`）按官方
+  `IParticleSystemInstance` 的语义当倍率用：分别乘粒子数上限、发射率、寿命、尺寸、初速度与图层
+  透明度，缺省 1.0 等于不改。
   每帧把粒子展开成四边形（位置 / 雪碧图 uv / 顶点色）写进预分配的顶点缓冲，用
   `particleProgram` 按材质混合模式绘制。只支持 `sprite` 渲染器；未知的发射器 / 初始化器 /
   算子逐条告警并按已实现部分绘制，粒子数超过模拟上限（2048）只画前 N 个并告警，
@@ -239,8 +242,11 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 - 多显示器下启动台所在屏幕与 WE 显示器键（`Monitor0` …）的对应关系依赖
   `monitorIndexAt()` 的枚举顺序，需在多屏机器上核对。
 - 场景渲染器执行图层上的 effect 链（`effects/*/effect.json` 的材质 pass、FBO 与纹理绑定），
-  但粒子、文字、光源、音频、全屏后处理层、puppet 与 SceneScript 仍不执行，画面与 WE 本体
-  不完全一致；单个 effect 规划或编译失败时只跳过该 effect。
+  但文字、光源、音频、全屏后处理层与 SceneScript 仍不执行，画面与 WE 本体不完全一致；
+  单个 effect 规划或编译失败时只跳过该 effect。
+- WE **内置** effect（`shake` / `waterwaves` / `waterripple` / `clouds` 这类）的着色器随 WE 本体
+  分发，不在这类壁纸包里；`effect.json` 的 `dependencies` 虽然列了 `shaders/effects/*.frag`，包里
+  实际没有，于是按「着色器缺失」跳过该 effect，图层退化为静态贴图（画面看起来不动）。
 - 内嵌视频缓存不随卸载清理（位于用户缓存目录）。
 - 静态图片在启动台里仍由 `LaunchPadBackdrop` 生成，`StaticImagePlayer` 目前只供工厂与用例使用。
 - 视频硬解与 GPU 缩放依赖 D3D11 视频处理器：远程会话、虚拟显示驱动或很老的 GPU 上可能创建

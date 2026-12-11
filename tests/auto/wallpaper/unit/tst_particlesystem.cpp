@@ -16,6 +16,7 @@
 #include "wallpaper/scene/ParticleSystem.hpp"
 
 using my_dock::wallpaper::format::parseParticlePreset;
+using my_dock::wallpaper::format::ParticleInstanceOverride;
 using my_dock::wallpaper::format::ParticlePreset;
 using my_dock::wallpaper::scene::ParticleState;
 using my_dock::wallpaper::scene::ParticleSystem;
@@ -84,6 +85,9 @@ private slots:
 
     /// @brief 未实现的发射器 / 算子 / 渲染器记入 unsupported，rate 为 0 不算动画。
     void simulate_reportsUnsupported();
+
+    /// @brief 实例覆盖倍率：count 乘上限，size / lifetime / speed 乘到粒子初值上。
+    void simulate_instanceOverride();
 };
 
 void ParticleSystemTest::simulate_prewarmSpawnsParticles()
@@ -92,7 +96,7 @@ void ParticleSystemTest::simulate_prewarmSpawnsParticles()
     const std::optional<ParticlePreset> preset =
         parseParticlePreset(presetJson(20, 10.0, 3.0), &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
-    ParticleSystem system(*preset, 1);
+    ParticleSystem system(*preset, {}, 1);
     QVERIFY(system.animated());
     QVERIFY(!system.particles().isEmpty());
     QVERIFY(system.particles().size() <= 20);
@@ -104,7 +108,7 @@ void ParticleSystemTest::simulate_capsAndRecycles()
     const std::optional<ParticlePreset> preset =
         parseParticlePreset(presetJson(3, 100.0, 0.0), &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
-    ParticleSystem system(*preset, 1);
+    ParticleSystem system(*preset, {}, 1);
 
     step(system, 2.0);
     QCOMPARE(system.particles().size(), qsizetype{3});
@@ -131,8 +135,8 @@ void ParticleSystemTest::simulate_deterministic()
     const std::optional<ParticlePreset> preset =
         parseParticlePreset(presetJson(20, 10.0, 1.0), &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
-    ParticleSystem first(*preset, 42);
-    ParticleSystem second(*preset, 42);
+    ParticleSystem first(*preset, {}, 42);
+    ParticleSystem second(*preset, {}, 42);
     step(first, 2.0);
     step(second, 2.0);
     QCOMPARE(first.particles().size(), second.particles().size());
@@ -154,7 +158,7 @@ void ParticleSystemTest::simulate_alphaFade()
     QString error;
     const std::optional<ParticlePreset> preset = parseParticlePreset(json, &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
-    ParticleSystem system(*preset, 1);
+    ParticleSystem system(*preset, {}, 1);
 
     step(system, 1.0);
     QCOMPARE(system.particles().size(), qsizetype{1});
@@ -179,13 +183,40 @@ void ParticleSystemTest::simulate_reportsUnsupported()
     QString error;
     const std::optional<ParticlePreset> preset = parseParticlePreset(json, &error);
     QVERIFY2(preset.has_value(), qPrintable(error));
-    ParticleSystem system(*preset, 3);
+    ParticleSystem system(*preset, {}, 3);
     QVERIFY(!system.animated());
     QVERIFY(system.unsupported().contains(QStringLiteral("boxrandom")));
     QVERIFY(system.unsupported().contains(QStringLiteral("turbulence")));
     QVERIFY(system.unsupported().contains(QStringLiteral("rope")));
     QVERIFY(!system.usesSpriteRenderer());
     QVERIFY(system.particles().isEmpty());
+}
+
+void ParticleSystemTest::simulate_instanceOverride()
+{
+    QString error;
+    // preset：上限 10、rate 100/s、寿命固定 4 s、初速度 y = -100，没有 sizerandom（基准尺寸 1
+    // 像素）
+    const std::optional<ParticlePreset> preset =
+        parseParticlePreset(presetJson(10, 100.0, 0.0), &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+
+    ParticleInstanceOverride instance;
+    instance.count = 2.0;
+    instance.lifetime = 2.0;
+    instance.size = 5.0;
+    instance.speed = 0.5;
+    ParticleSystem system(*preset, instance, 7);
+
+    // count 乘最大粒子数：10 -> 20
+    QCOMPARE(system.maxCount(), qint32{20});
+    // 只推进一个子步：新粒子在子步末尾生成，还没被 `movement` 的重力改过速度
+    system.advance(1.0 / 60.0);
+    QVERIFY(!system.particles().isEmpty());
+    const ParticleState& particle = system.particles().constFirst();
+    QCOMPARE(particle.size, 5.0);
+    QCOMPARE(particle.lifetime, 8.0);
+    QCOMPARE(particle.velocity.y(), -50.0F);
 }
 
 QTEST_GUILESS_MAIN(ParticleSystemTest)
