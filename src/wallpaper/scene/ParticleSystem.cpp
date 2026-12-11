@@ -319,6 +319,7 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
     // 生成位置：球内随机点，按 directions 逐轴缩放（`1 0.1 1` 这类 preset 用来压扁云团）
     const qreal distanceMin = qMax(0.0, emitter.distanceMin);
     const qreal distanceMax = qMax(distanceMin, emitter.distanceMax);
+    particle.frameSeed = uniform(0.0, 1.0);
     const qreal radius = uniform(distanceMin, distanceMax);
     const qreal theta = uniform(0.0, 6.283185307179586);
     const qreal phi = uniform(-1.0, 1.0);
