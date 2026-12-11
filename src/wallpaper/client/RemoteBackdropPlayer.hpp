@@ -68,6 +68,11 @@ public:
     bool start(const PlaybackSpec& spec, QString* error) override;
 
     /**
+     * @brief 把宿主链路的信号接到本播放器。
+     */
+    void connectLinkSignals();
+
+    /**
      * @brief 更新播放参数：帧尺寸变化时重建共享内存。
      * @param spec 播放参数。
      */
