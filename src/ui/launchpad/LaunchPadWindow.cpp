@@ -25,6 +25,7 @@
 #include <QCloseEvent>
 #include <QCursor>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QHideEvent>
 #include <QKeyEvent>
@@ -477,7 +478,14 @@ void LaunchPadWindow::prewarm()
     {
         attachWindowBackdrop();
     }
-    qCInfo(lcLaunchpad) << "launchpad prewarmed";
+    // 壁纸宿主同样要在这里预热：创建播放器、打开场景（含粒子 starttime 的逐帧预模拟）要几百
+    // 毫秒，留到第一次打开会全部顶在首帧前面。这里按当前屏幕尺寸起一次，随后立刻暂停出帧：
+    // 场景与共享纹理留在宿主里，真正打开时只下发一次 spec。
+    QElapsedTimer backdropTimer;
+    backdropTimer.start();
+    m_backdropPresenter.reload();
+    m_backdropPresenter.pausePlayback();
+    qCInfo(lcLaunchpad) << "launchpad prewarmed:" << backdropTimer.elapsed() << "ms";
 }
 
 bool LaunchPadWindow::attachWindowBackdrop()
