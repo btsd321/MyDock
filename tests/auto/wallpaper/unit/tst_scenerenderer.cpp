@@ -1787,6 +1787,29 @@ void SceneRendererTest::realSample_animationAcrossTime()
     // 同一 timeMs 必须逐像素一致：渲染侧按「场景时间 → 整数步数」推进粒子，回退重建后
     // 走的是同一串步，所以这里要求严格相等
     QCOMPARE(replayRatio, 0.0);
+    // 10 秒之后仍要推进：曾把「单次补步上限」错加在绝对目标步数上，导致播放到 10 秒后
+    // 粒子永久冻结（人物/effect 还在动，只有花瓣停住）。这里对比 12 s 与 13 s 两帧
+    const std::optional<QImage> lateA = renderer.render(target, 12000, &error);
+    const std::optional<QImage> lateB = renderer.render(target, 13000, &error);
+    QVERIFY2(lateA.has_value(), qPrintable(error));
+    QVERIFY2(lateB.has_value(), qPrintable(error));
+    const QImage lateAArgb = lateA->convertToFormat(QImage::Format_ARGB32);
+    const QImage lateBArgb = lateB->convertToFormat(QImage::Format_ARGB32);
+    qint64 lateDiffering = 0;
+    for (qint32 y = 0; y < target.height(); ++y)
+    {
+        const QRgb* rowA = reinterpret_cast<const QRgb*>(lateAArgb.constScanLine(y));
+        const QRgb* rowB = reinterpret_cast<const QRgb*>(lateBArgb.constScanLine(y));
+        for (qint32 x = 0; x < target.width(); ++x)
+        {
+            lateDiffering += rowA[x] != rowB[x] ? 1 : 0;
+        }
+    }
+    const qreal lateRatio =
+        static_cast<qreal>(lateDiffering) / (static_cast<qreal>(target.width()) * target.height());
+    qInfo().noquote() << "t=12000 与 t=13000 的差异像素比例" << lateRatio;
+    QVERIFY2(lateRatio > 0.005,
+             qPrintable(QStringLiteral("10 秒后粒子不再推进：%1").arg(lateRatio)));
     // 上限只用于「别把整幅换掉当动画」：本样本（神里樱花）的樱花粒子被实例倍率放大 5 倍、数量 ×2，
     // 5 个时刻里最大差异约 8.6%，按 15% 留余量
     QVERIFY2(maxRatio < 0.15,
