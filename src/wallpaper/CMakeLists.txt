@@ -189,6 +189,9 @@ mydock_add_module(
             scene/SceneGraph.hpp
             scene/SceneRenderer.cpp
             scene/SceneRendererOpen.cpp
+            scene/SceneRendererUpload.cpp
+            scene/SceneRendererPipelines.cpp
+            scene/SceneRendererEffects.cpp
             scene/SceneRendererImpl.hpp
             scene/detail/SceneRendererTypes.hpp
             scene/SceneRenderer.hpp
