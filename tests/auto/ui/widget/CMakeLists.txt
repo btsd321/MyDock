@@ -217,8 +217,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenterComposition.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -320,8 +321,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenterComposition.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -369,8 +371,9 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenterComposition.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
