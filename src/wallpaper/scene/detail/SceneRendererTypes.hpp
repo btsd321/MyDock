@@ -87,7 +87,8 @@ inline void setError(QString* error, const QString& message)
  *        （流向图、法线图读 `.rg`）；false 时按图像展开。
  * @return RGBA8；1 通道为 (r, r, r, 255)，2 通道按 dataChannels 为 (r, g, 0, 255) 或 (r, r, r, g)。
  */
-inline QByteArray expandToRgba(const QByteArray& pixels, QSize size, qint32 channels, bool dataChannels)
+inline QByteArray expandToRgba(const QByteArray& pixels, QSize size, qint32 channels,
+                               bool dataChannels)
 {
     const qsizetype count = static_cast<qsizetype>(size.width()) * size.height();
     QByteArray out(count * 4, Qt::Uninitialized);
@@ -326,7 +327,7 @@ const QStringList kIdentityMatrixUniforms{
  * @note 纹理分辨率由调用方按实际绑定的纹理写入。
  */
 inline void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, qreal frameSeconds,
-                         QSize targetSize, QByteArray* block)
+                                QSize targetSize, QByteArray* block)
 {
     const qreal seconds = static_cast<qreal>(qMax<qint64>(0, timeMs)) / 1000.0;
     writeWeUniformByName(program, QStringLiteral("g_Time"), {seconds}, block);
@@ -359,8 +360,8 @@ inline void writeEffectBuiltins(const WeProgram& program, qint64 timeMs, qreal f
  *       所以 `.z/.x` 必须是 ≤ 1 的「图像宽 / 纹理宽」。写成 `1/宽` 会把 UV 压到接近 0，
  *       采样恒为纹理角落（方向掩码的角落正好是中性值），shake / waterwaves 就一动不动。
  */
-inline void writeTextureResolution(const WeProgram& program, qint32 slot, QSize size, QSize imageSize,
-                            QByteArray* block)
+inline void writeTextureResolution(const WeProgram& program, qint32 slot, QSize size,
+                                   QSize imageSize, QByteArray* block)
 {
     const qreal width = qMax(1, size.width());
     const qreal height = qMax(1, size.height());
@@ -414,8 +415,9 @@ struct ParticleVertex
  *       帧号按行优先排列；四边形宽度 = size，高 = size × 单帧高宽比。
  */
 inline void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 frames,
-                        QSizeF frameSize, QSize textureSize, QSize imageSize,
-                        qreal sequenceMultiplier, bool randomFrame, const QColor& tint, qreal alpha)
+                               QSizeF frameSize, QSize textureSize, QSize imageSize,
+                               qreal sequenceMultiplier, bool randomFrame, const QColor& tint,
+                               qreal alpha)
 {
     // 单帧尺寸缺失时按「frames 帧横向平铺」处理，这样仍能逐帧取图，而不是整张图集贴一个粒子
     const bool tiled = frameSize.isValid() && !frameSize.isEmpty();
@@ -489,8 +491,8 @@ inline void appendParticleQuad(QByteArray* out, const ParticleState& particle, q
  * @param count float 个数。
  * @param block uniform 块。
  */
-inline void writeUniform(const rhi::ShaderProgram& program, const QString& name, const float* values,
-                  qint32 count, QByteArray* block)
+inline void writeUniform(const rhi::ShaderProgram& program, const QString& name,
+                         const float* values, qint32 count, QByteArray* block)
 {
     for (const rhi::UniformMember& member : program.uniforms)
     {

@@ -46,10 +46,8 @@
 #include "wallpaper/scene/PuppetAnimator.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
-#include "wallpaper/source/WallpaperProject.hpp"
-
-
 #include "wallpaper/scene/SceneRendererImpl.hpp"
+#include "wallpaper/source/WallpaperProject.hpp"
 
 namespace my_dock::wallpaper::scene
 {
