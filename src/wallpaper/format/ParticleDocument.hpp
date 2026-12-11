@@ -114,6 +114,24 @@ struct ParticlePreset
 std::optional<ParticlePreset> parseParticlePreset(const QByteArray& json, QString* error);
 
 /**
+ * @brief 雪碧图信息（`.tex-json` 的 `spritesheetsequences[0]`）。
+ */
+struct SpriteSheetInfo
+{
+    qint32 frames{1};       ///< 帧数（1 表示单帧，不播动画）
+    qreal frameRatio{1.0};  ///< 单帧的 高/宽，用于粒子四边形的长宽比；判断不出时为 1.0
+};
+
+/**
+ * @brief 解析 `.tex-json` 里的雪碧图信息。
+ * @param json `.tex-json` 文件字节。
+ * @return 帧数与单帧长宽比；`frames` 钳在 1..`kMaxTexImages`。`width` / `height` 是整张图尺寸，
+ *         WE 的图集按单行排列，因此单帧宽 = `width / frames`、单帧高 = `height`；
+ *         算出的比例超过 4:1 时视为多行方图集，回退成 1.0。
+ */
+SpriteSheetInfo parseSpriteSheetInfo(const QByteArray& json);
+
+/**
  * @brief 解析 `.tex-json` 侧写的雪碧图帧数。
  * @param json `.tex-json` 文件字节。
  * @return `spritesheetsequences[0].frames`（钳在 1..`kMaxTexImages`）；缺字段或结构不对时返回 1

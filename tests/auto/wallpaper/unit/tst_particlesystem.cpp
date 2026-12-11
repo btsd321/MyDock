@@ -18,6 +18,7 @@
 using my_dock::wallpaper::format::parseParticlePreset;
 using my_dock::wallpaper::format::ParticleInstanceOverride;
 using my_dock::wallpaper::format::ParticlePreset;
+using my_dock::wallpaper::scene::particleSpriteFrame;
 using my_dock::wallpaper::scene::ParticleState;
 using my_dock::wallpaper::scene::ParticleSystem;
 
@@ -88,6 +89,9 @@ private slots:
 
     /// @brief 实例覆盖倍率：count 乘上限，size / lifetime / speed 乘到粒子初值上。
     void simulate_instanceOverride();
+
+    /// @brief 雪碧图帧号按年龄推进，sequencemultiplier 决定循环次数。
+    void simulate_spriteFrameFollowsAge();
 };
 
 void ParticleSystemTest::simulate_prewarmSpawnsParticles()
@@ -217,6 +221,20 @@ void ParticleSystemTest::simulate_instanceOverride()
     QCOMPARE(particle.size, 5.0);
     QCOMPARE(particle.lifetime, 8.0);
     QCOMPARE(particle.velocity.y(), -50.0F);
+}
+
+void ParticleSystemTest::simulate_spriteFrameFollowsAge()
+{
+    // 5 帧、倍率 1：寿命走到 45% 时是第 2 帧，99% 时是最后一帧
+    QCOMPARE(particleSpriteFrame(0.0, 10.0, 5, 1.0), qint32{0});
+    QCOMPARE(particleSpriteFrame(4.5, 10.0, 5, 1.0), qint32{2});
+    QCOMPARE(particleSpriteFrame(9.9, 10.0, 5, 1.0), qint32{4});
+    // 倍率 3：整段动画在寿命里循环 3 次
+    QCOMPARE(particleSpriteFrame(1.5, 10.0, 5, 3.0), qint32{2});
+    QCOMPARE(particleSpriteFrame(9.9, 10.0, 5, 3.0), qint32{4});
+    // 单帧、寿命为 0 都退化为第 0 帧
+    QCOMPARE(particleSpriteFrame(1.0, 2.0, 1, 1.0), qint32{0});
+    QCOMPARE(particleSpriteFrame(1.0, 0.0, 5, 1.0), qint32{0});
 }
 
 QTEST_GUILESS_MAIN(ParticleSystemTest)

@@ -18,6 +18,8 @@
 
 using my_dock::wallpaper::format::kMaxTexImages;
 using my_dock::wallpaper::format::parseSpriteSheetFrames;
+using my_dock::wallpaper::format::parseSpriteSheetInfo;
+using my_dock::wallpaper::format::SpriteSheetInfo;
 
 using my_dock::wallpaper::format::kMaxParticleEmitters;
 using my_dock::wallpaper::format::kMaxParticleItems;
@@ -178,6 +180,21 @@ void ParticleDocumentTest::spriteFrames_readsAndClamps()
     QCOMPARE(parseSpriteSheetFrames(huge), kMaxTexImages);
     QCOMPARE(
         parseSpriteSheetFrames(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":0}]})")), 1);
+
+    // 单行图集 512x128、5 帧：单帧 102.4x128，高/宽 = 1.25
+    const SpriteSheetInfo sheet = parseSpriteSheetInfo(
+        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5,"width":512,"height":128}]})"));
+    QCOMPARE(sheet.frames, 5);
+    QVERIFY(qAbs(sheet.frameRatio - 1.25) < 0.001);
+    // 多行方图集按单行算会得到 16 这种离谱比例：回退成正方形
+    const SpriteSheetInfo multiRow = parseSpriteSheetInfo(
+        QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":16,"width":256,"height":256}]})"));
+    QCOMPARE(multiRow.frameRatio, 1.0);
+    // 缺尺寸信息时按正方形
+    const SpriteSheetInfo noSize =
+        parseSpriteSheetInfo(QByteArrayLiteral(R"({"spritesheetsequences":[{"frames":5}]})"));
+    QCOMPARE(noSize.frames, 5);
+    QCOMPARE(noSize.frameRatio, 1.0);
 }
 
 void ParticleDocumentTest::parse_defaultsRendererAndKeepsExtra()

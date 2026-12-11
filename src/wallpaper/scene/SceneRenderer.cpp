@@ -242,8 +242,8 @@ struct ParticleRuntime
     quint32 seed{0};                                       ///< 随机种子（同种子重建结果一致）
     rhi::ScopedHandle<rhi::BufferHandle> vertices;         ///< 顶点缓冲（容量按上限分配）
     qint32 vertexCount{0};                                 ///< 当前顶点数（6 的倍数）
-    qreal lastTimeMs{0.0};                                 ///< 上一次推进到的场景时间
-    bool advanced{false};                                  ///< 是否推进过（首帧不补时间）
+    qint32 prewarmSteps{0};                                ///< 构造预热走掉的步数
+    bool advanced{false};                                  ///< 是否推进过（首帧按绝对时间对齐）
 };
 
 /**
@@ -387,16 +387,21 @@ struct ParticleVertex
  * @param out 顶点字节（每个顶点 `kParticleVertexBytes` 字节）。
  * @param particle 粒子状态。
  * @param frames 雪碧图帧数（按帧号取 uv 子区间）。
+ * @param frameRatio 单帧的高/宽（WE 的四边形宽 = size，高 = size × 该比例）。
+ * @param sequenceMultiplier preset 的 `sequencemultiplier`（决定整段动画在寿命里循环几次）。
  * @param tint 图层颜色乘子。
  * @param alpha 图层透明度。
  */
 void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 frames,
-                        const QColor& tint, qreal alpha)
+                        qreal frameRatio, qreal sequenceMultiplier, const QColor& tint, qreal alpha)
 {
-    const float half = static_cast<float>(qMax(0.0, particle.size) * 0.5);
+    const float halfWidth = static_cast<float>(qMax(0.0, particle.size) * 0.5);
+    const float halfHeight =
+        static_cast<float>(qMax(0.0, particle.size) * 0.5 * qMax(0.01, frameRatio));
     const float cos = static_cast<float>(std::cos(particle.angle));
     const float sin = static_cast<float>(std::sin(particle.angle));
-    const qint32 frame = qBound(0, particle.frame, qMax(0, frames - 1));
+    const qint32 frame =
+        particleSpriteFrame(particle.age, particle.lifetime, frames, sequenceMultiplier);
     const float frameSpan = 1.0F / static_cast<float>(qMax(1, frames));
     const float u0 = static_cast<float>(frame) * frameSpan;
     const float u1 = u0 + frameSpan;
@@ -410,8 +415,8 @@ void appendParticleQuad(QByteArray* out, const ParticleState& particle, qint32 f
         static_cast<float>(particle.color.blueF()) * static_cast<float>(tint.blueF());
 
     const std::array<std::array<float, 2>, 4> corners{
-        std::array<float, 2>{-half, -half}, std::array<float, 2>{half, -half},
-        std::array<float, 2>{-half, half}, std::array<float, 2>{half, half}};
+        std::array<float, 2>{-halfWidth, -halfHeight}, std::array<float, 2>{halfWidth, -halfHeight},
+        std::array<float, 2>{-halfWidth, halfHeight}, std::array<float, 2>{halfWidth, halfHeight}};
     const std::array<std::array<float, 2>, 4> uvs{
         std::array<float, 2>{u0, 1.0F}, std::array<float, 2>{u1, 1.0F},
         std::array<float, 2>{u0, 0.0F}, std::array<float, 2>{u1, 0.0F}};
@@ -1517,8 +1522,8 @@ bool SceneRenderer::open(const SceneSource& source, RenderBackendPreference pref
             auto runtime = std::make_unique<ParticleRuntime>(ParticleRuntime{
                 ParticleSystem(*prepared.layer.particle, prepared.layer.particleInstance, seed),
                 prepared.layer.particle, prepared.layer.particleInstance, seed,
-                rhi::ScopedHandle<rhi::BufferHandle>{}, 0, 0.0, false});
-            runtime->system.setFrameCount(prepared.layer.spriteFrames);
+                rhi::ScopedHandle<rhi::BufferHandle>{}, 0, 0, false});
+            runtime->prewarmSteps = runtime->system.steps();
             if (!runtime->system.usesSpriteRenderer())
             {
                 qCWarning(lcSceneRenderer).noquote()
@@ -1826,44 +1831,35 @@ bool SceneRenderer::renderFrame(rhi::TargetHandle output, QSize outputSize,
         const qint32 key = static_cast<qint32>(layer.blend);
         if (prepared.particle != nullptr)
         {
-            // 粒子图层：推进模拟 → 生成四边形顶点 → 更新缓冲 → 按顶点缓冲绘制
+            // 粒子图层：按绝对步数推进模拟 → 生成四边形顶点 → 更新缓冲 → 按顶点缓冲绘制
             ParticleRuntime& runtime = *prepared.particle;
-            const qreal requestedMs = static_cast<qreal>(timeMs);
-            const qreal deltaMs =
-                requestedMs - (runtime.advanced ? runtime.lastTimeMs : requestedMs);
-            // 首帧、时间回退或跳变超过 1 秒：用同一种子从 0 重放到目标时刻，保证同一
-            // timeMs 渲染结果一致；正常播放只推进增量
-            if (!runtime.advanced || deltaMs < 0.0 || deltaMs > 1000.0)
+            // 目标步数只由场景时间决定：时间回退就重建后重放到同一总步数，正序推进只补差额，
+            // 两条路径执行的步序列完全相同，同一 timeMs 的渲染结果逐像素一致
+            constexpr qreal kParticleStepsPerSecond = 60.0;
+            // 单次最多补 10 秒的步数：时间跳得再远也不追，避免卡顿
+            constexpr qint32 kMaxParticleSteps = 600;
+            const qint64 elapsedSteps = static_cast<qint64>(
+                static_cast<qreal>(qMax<qint64>(0, timeMs)) * (kParticleStepsPerSecond / 1000.0));
+            const qint64 wantedSteps = qMin<qint64>(
+                kMaxParticleSteps, static_cast<qint64>(runtime.prewarmSteps) + elapsedSteps);
+            if (!runtime.advanced || wantedSteps < runtime.system.steps())
             {
                 runtime.system = ParticleSystem(*runtime.preset, runtime.instance, runtime.seed);
-                runtime.system.setFrameCount(layer.spriteFrames);
-                constexpr qreal kStepSeconds = 1.0 / 60.0;
-                // 重放上限：超过它就不再逐帧补，直接对齐到上限（视觉上花瓣早已稳住）
-                constexpr qreal kMaxReplaySeconds = 10.0;
-                const qreal target = qBound(0.0, requestedMs / 1000.0, kMaxReplaySeconds);
-                qreal elapsed = 0.0;
-                while (elapsed + kStepSeconds <= target)
-                {
-                    runtime.system.advance(kStepSeconds);
-                    elapsed += kStepSeconds;
-                }
-                if (target > elapsed)
-                {
-                    runtime.system.advance(target - elapsed);
-                }
             }
-            else
+            if (wantedSteps > runtime.system.steps())
             {
-                runtime.system.advance(deltaMs / 1000.0);
+                runtime.system.advanceSteps(
+                    static_cast<qint32>(wantedSteps - runtime.system.steps()));
             }
-            runtime.lastTimeMs = requestedMs;
             runtime.advanced = true;
             QByteArray vertices;
             vertices.reserve(runtime.system.particles().size() * 6 * rhi::kParticleVertexBytes);
             for (const ParticleState& particle : runtime.system.particles())
             {
-                appendParticleQuad(&vertices, particle, runtime.system.frameCount(), layer.color,
-                                   layer.alpha);
+                appendParticleQuad(
+                    &vertices, particle, layer.spriteFrames, layer.spriteFrameRatio,
+                    runtime.preset != nullptr ? runtime.preset->sequenceMultiplier : 1.0,
+                    layer.color, layer.alpha);
             }
             runtime.vertexCount = static_cast<qint32>(vertices.size() / rhi::kParticleVertexBytes);
             if (vertices.isEmpty())

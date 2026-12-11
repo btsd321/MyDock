@@ -57,7 +57,6 @@ struct ParticleState
     qreal angularVelocity{0.0};  ///< 角速度（弧度/秒）
     qreal alpha{1.0};            ///< 当前透明度 0..1（由 alphafade 算子算出）
     QColor color{Qt::white};     ///< 当前颜色
-    qint32 frame{0};             ///< 雪碧图帧号
 };
 
 /**
@@ -74,6 +73,23 @@ public:
      */
     explicit ParticleSystem(format::ParticlePreset preset,
                             format::ParticleInstanceOverride instance = {}, quint32 seed = 0);
+
+    /**
+     * @brief 按固定步长推进指定步数。
+     * @param steps 步数；0 或负数直接忽略。
+     * @note 渲染层用这个接口按「场景时间应走到第几步」推进，逐帧推进与整段重放走完全相同的步序列，
+     *       同一 timeMs 的结果逐像素一致。
+     */
+    void advanceSteps(qint32 steps);
+
+    /**
+     * @brief 已经推进的固定步数（含构造时的预热）。
+     * @return 步数。
+     */
+    qint32 steps() const
+    {
+        return m_steps;
+    }
 
     /**
      * @brief 推进模拟。
@@ -109,21 +125,6 @@ public:
     bool truncated() const
     {
         return m_simulatedMax < m_requestedMax;
-    }
-
-    /**
-     * @brief 雪碧图帧数（渲染层从 `.tex-json` 读到后设置）。
-     * @param frames 帧数；小于 1 按 1 处理。
-     */
-    void setFrameCount(qint32 frames);
-
-    /**
-     * @brief 雪碧图帧数（渲染层按帧号取 uv）。
-     * @return 帧数，至少 1。
-     */
-    qint32 frameCount() const
-    {
-        return m_frameCount;
     }
 
     /**
@@ -207,13 +208,26 @@ private:
     QList<qreal> m_spawnCredit;                   ///< 每个发射器累计的生成量（小数部分不丢）
     QList<qreal> m_rates;                         ///< 每个发射器每秒生成量（已乘实例倍率）
     qreal m_stepRemainder{0.0};                   ///< 不足一个固定步长的余量（留到下次推进）
+    qint32 m_steps{0};                            ///< 已推进的固定步数（含预热）
     QList<OperatorParam> m_operatorParams;        ///< 解析后的算子
     QStringList m_unsupported;                    ///< 未实现的名字
-    qint32 m_frameCount{1};                       ///< 雪碧图帧数
-    qint32 m_simulatedMax{0};                     ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
-    qint32 m_requestedMax{0};                     ///< 覆盖倍率作用后的最大粒子数（截断前）
-    std::mt19937 m_random;                        ///< 随机源（固定种子）
+
+    qint32 m_simulatedMax{0};  ///< 实际模拟上限（见 `kMaxSimulatedParticles`）
+    qint32 m_requestedMax{0};  ///< 覆盖倍率作用后的最大粒子数（截断前）
+    std::mt19937 m_random;     ///< 随机源（固定种子）
 };
+
+/**
+ * @brief 按 WE 的口径算出粒子某一时刻该显示雪碧图的哪一帧。
+ * @param age 粒子年龄（秒）。
+ * @param lifetime 寿命（秒）。
+ * @param frames 帧数。
+ * @param sequenceMultiplier preset 的 `sequencemultiplier`（让整段动画在寿命里循环几次）。
+ * @return 帧号 0..frames-1。
+ * @note WE 的粒子着色器用 `floor(frac(age / lifetime) * 有效帧数)` 取帧，有效帧数 =
+ *       帧数 × sequencemultiplier，超出后对帧数取模（所以会循环）。
+ */
+qint32 particleSpriteFrame(qreal age, qreal lifetime, qint32 frames, qreal sequenceMultiplier);
 
 /**
  * @brief 按 preset 预先算好的每发射器"每秒生成量"。

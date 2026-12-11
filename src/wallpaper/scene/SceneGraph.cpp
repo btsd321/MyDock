@@ -249,8 +249,12 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
             layer.particleInstance = object.particleInstance;
             layer.particle = std::make_shared<const format::ParticlePreset>(*preset);
             const std::optional<QByteArray> sheetBytes = reader(texture + QStringLiteral("-json"));
-            layer.spriteFrames =
-                sheetBytes.has_value() ? format::parseSpriteSheetFrames(*sheetBytes) : 1;
+            if (sheetBytes.has_value())
+            {
+                const format::SpriteSheetInfo sheet = format::parseSpriteSheetInfo(*sheetBytes);
+                layer.spriteFrames = sheet.frames;
+                layer.spriteFrameRatio = sheet.frameRatio;
+            }
             graph.layers.append(layer);
             continue;
         }

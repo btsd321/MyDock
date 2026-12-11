@@ -93,6 +93,19 @@ std::pair<qreal, qreal> scalarRange(const QVector3D& minValue, const QVector3D& 
 }
 }  // namespace
 
+qint32 particleSpriteFrame(qreal age, qreal lifetime, qint32 frames, qreal sequenceMultiplier)
+{
+    const qint32 frameCount = qMax(1, frames);
+    if (frameCount <= 1)
+    {
+        return 0;
+    }
+    const qreal progress = lifetime > 0.0 ? qBound(0.0, age / lifetime, 1.0) : 0.0;
+    const qreal cycles = qMax(1.0, static_cast<qreal>(frameCount) * sequenceMultiplier);
+    const qint32 stepped = static_cast<qint32>(progress * cycles);
+    return qBound(0, stepped % frameCount, frameCount - 1);
+}
+
 QList<qreal> particleEmitterRates(const format::ParticlePreset& preset)
 {
     QList<qreal> rates;
@@ -178,8 +191,8 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
             noteUnsupported(renderer);
         }
     }
-    // 预热：让打开时空中已经有粒子
-    advance(m_preset.startTime);
+    // 预热：让打开时空中已经有粒子（按整数步预热，重放时步数可精确复现）
+    advanceSteps(static_cast<qint32>(std::llround(qMax(0.0, m_preset.startTime) * 60.0)));
 }
 
 void ParticleSystem::advance(qreal seconds)
@@ -196,8 +209,17 @@ void ParticleSystem::advance(qreal seconds)
     }
 }
 
+void ParticleSystem::advanceSteps(qint32 steps)
+{
+    for (qint32 index = 0; index < steps; ++index)
+    {
+        step(kFixedStepSeconds);
+    }
+}
+
 void ParticleSystem::step(qreal step)
 {
+    ++m_steps;
     {
         // 先演化已有粒子，再生成新粒子：新粒子从 age 0 开始，不会在同一子步里被老化
         for (qsizetype index = 0; index < m_particles.size();)
@@ -383,16 +405,7 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
             particle.alpha = op.fadeIn > 0.0 ? 0.0 : 1.0;
         }
     }
-    if (m_frameCount > 1)
-    {
-        particle.frame = static_cast<qint32>(qFloor(unit() * m_frameCount));
-    }
     m_particles.append(particle);
-}
-
-void ParticleSystem::setFrameCount(qint32 frames)
-{
-    m_frameCount = qMax(1, frames);
 }
 
 bool ParticleSystem::animated() const
