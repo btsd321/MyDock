@@ -13,6 +13,7 @@
 
 namespace my_dock::wallpaper::media
 {
+Q_LOGGING_CATEGORY(lcVideoDecoder, "mydock.wallpaper.media")
 
 using namespace detail;
 

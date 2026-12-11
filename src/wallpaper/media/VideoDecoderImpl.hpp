@@ -43,6 +43,8 @@ extern "C"
 
 namespace my_dock::wallpaper::media
 {
+Q_DECLARE_LOGGING_CATEGORY(lcVideoDecoder)
+
 struct VideoDecoder::Impl
 {
     /// @brief 取帧结果。

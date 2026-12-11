@@ -9,11 +9,10 @@
  *       应优先把「硬解建链」抽成独立协作类。
  */
 #include "wallpaper/media/VideoDecoderImpl.hpp"
+#include "wallpaper/media/VideoDecoderSupport.hpp"
 
 namespace my_dock::wallpaper::media
 {
-#include "wallpaper/media/VideoDecoderSupport.hpp"
-
 using namespace detail;
 
 VideoDecoder::Impl::Fetch VideoDecoder::Impl::fetchFrame(QString* error)

@@ -53,7 +53,25 @@
 
 namespace my_dock::wallpaper::scene
 {
-using namespace detail;
+using detail::appendParticleQuad;
+using detail::EffectTargetKey;
+using detail::effectTargetSize;
+using detail::LayerDrawInput;
+using detail::MeshBuffers;
+using detail::ParticleRuntime;
+using detail::PipelineHandle;
+using detail::PooledTarget;
+using detail::PreparedEffect;
+using detail::PreparedEffectPass;
+using detail::PreparedLayer;
+using detail::TargetHandle;
+using detail::TextureAsset;
+using detail::TextureHandle;
+using detail::TextureOptions;
+using detail::UploadedImage;
+using detail::writeEffectBuiltins;
+using detail::writeTextureResolution;
+using detail::writeUniform;
 
 /**
  * @brief SceneRenderer 的内部状态。

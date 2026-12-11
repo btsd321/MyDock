@@ -12,6 +12,7 @@
 #include <QList>
 #include <QString>
 #include <QtGlobal>
+#include <array>
 #include <optional>
 
 namespace my_dock::wallpaper::scene::shaderdetail
