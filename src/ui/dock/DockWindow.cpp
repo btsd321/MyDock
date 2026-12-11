@@ -79,10 +79,11 @@ Q_LOGGING_CATEGORY(lcDock, "mydock.dock")
 
 namespace my_dock::ui
 {
-DockWindow::DockWindow(QWidget* parent)
-    : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
+/**
+ * @brief 建协作对象并接上它们的基础信号（工作区、拖放、帧节奏、宿主与热键）。
+ */
+void DockWindow::initControllers()
 {
-    initWindowFlags();
     // 工作区预留释放后统一重算屏幕几何：隐藏路径与设置路径共用这一个出口
     connect(&m_workArea, &DockWorkAreaController::released, this,
             &DockWindow::updateScreenGeometry);
@@ -131,24 +132,13 @@ DockWindow::DockWindow(QWidget* parent)
     connectHostSignals();
     m_hotkeys.reset(new win::GlobalHotkey(this));
     connect(m_hotkeys.data(), &win::GlobalHotkey::activated, this, &DockWindow::onHotkeyActivated);
+}
 
-    QString error;
-    if (!m_model.load(&error))
-    {
-        // 配置坏了也要让窗口起来：保留默认条目，只在日志里记录原因
-        qCWarning(lcDock) << "load dock config failed:" << error;
-    }
-
-    // 皮肤：先用配置里的标识与覆盖值应用一次，之后换肤 / 改透明度都走 skinChanged 信号。
-    // 放在 m_model.load() 之后：构造期还没有皮肤时布局用 DockLayout 的默认尺寸。
-    // applySkin() 内部已按皮肤内边距重算几何（含图标与背景预热），这里不再重复调用
-    const core::DockSettings& loaded = m_model.settings();
-    m_skinManager.apply(loaded.skin, loaded.cornerRadius, loaded.opacity);
-    connect(&m_skinManager, &render::SkinManager::skinChanged, this, &DockWindow::applySkin);
-    applySkin();
-
-    setWindowTitle(QStringLiteral("my_dock"));
-
+/**
+ * @brief 接上各控制器与定时器的信号：滑动、可见性、设置保存、提示、预览与启动台。
+ */
+void DockWindow::wireControllerSignals()
+{
     // 自动隐藏：离开后延迟隐藏，隐藏态轮询光标以唤出
     m_slide.setTargetObject(this);
     m_slide.setPropertyName("pos");
@@ -231,7 +221,13 @@ DockWindow::DockWindow(QWidget* parent)
     connect(&m_magnify, &MagnifyAnimator::updated, this, &DockWindow::updateMagnifyFrame);
     // 滑入动画结束后再放行放大：动画期间逐帧 setGeometry 会与位置动画抢同一个属性
     connect(&m_slide, &QPropertyAnimation::finished, this, &DockWindow::resumeMagnify);
+}
 
+/**
+ * @brief 建显示器变化信号与贴边唤出轮询（隐藏态唤出、离开即收起、全屏让位）。
+ */
+void DockWindow::initRevealTimer()
+{
     // 显示器增删或窗口跨屏时重新计算几何
     connect(qGuiApp, &QGuiApplication::screenAdded, this,
             [this](QScreen*)
@@ -305,6 +301,13 @@ DockWindow::DockWindow(QWidget* parent)
                     scheduleHide();
                 }
             });
+}
+
+/**
+ * @brief 按配置里的条目类型启动运行指示与回收站监听（没有对应条目就不占系统资源）。
+ */
+void DockWindow::startSystemMonitors()
+{
     // 运行指示：监听可切换窗口变化，驱动固定 App 条目的指示点绘制
     // %SystemRoot% 路径键：系统工具（notepad/mspaint）Win11 下进程在 WindowsApps，
     // 完整路径对不上；只对 %SystemRoot% 下的目标按文件名兜底，其他目录不做文件名匹配
@@ -342,6 +345,34 @@ DockWindow::DockWindow(QWidget* parent)
             qCWarning(lcDock) << "recycle bin monitor failed:" << monitorError;
         }
     }
+}
+
+DockWindow::DockWindow(QWidget* parent)
+    : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
+{
+    initWindowFlags();
+    initControllers();
+
+    QString error;
+    if (!m_model.load(&error))
+    {
+        // 配置坏了也要让窗口起来：保留默认条目，只在日志里记录原因
+        qCWarning(lcDock) << "load dock config failed:" << error;
+    }
+
+    // 皮肤：先用配置里的标识与覆盖值应用一次，之后换肤 / 改透明度都走 skinChanged 信号。
+    // 放在 m_model.load() 之后：构造期还没有皮肤时布局用 DockLayout 的默认尺寸。
+    // applySkin() 内部已按皮肤内边距重算几何（含图标与背景预热），这里不再重复调用
+    const core::DockSettings& loaded = m_model.settings();
+    m_skinManager.apply(loaded.skin, loaded.cornerRadius, loaded.opacity);
+    connect(&m_skinManager, &render::SkinManager::skinChanged, this, &DockWindow::applySkin);
+    applySkin();
+
+    setWindowTitle(QStringLiteral("my_dock"));
+
+    wireControllerSignals();
+    initRevealTimer();
+    startSystemMonitors();
 
     qCInfo(lcDock) << "dock window created, version" << core::appVersion() << "items"
                    << m_model.items().size() << "config" << m_model.filePath();

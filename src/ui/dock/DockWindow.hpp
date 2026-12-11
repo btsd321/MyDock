@@ -291,6 +291,26 @@ private:
     void initWindowFlags();
 
     /**
+     * @brief 建协作对象并接上它们的基础信号（工作区、拖放、帧节奏、宿主与热键）。
+     */
+    void initControllers();
+
+    /**
+     * @brief 接上各控制器与定时器的信号：滑动、可见性、设置保存、提示、预览与启动台。
+     */
+    void wireControllerSignals();
+
+    /**
+     * @brief 建显示器变化信号与贴边唤出轮询（隐藏态唤出、离开即收起、全屏让位）。
+     */
+    void initRevealTimer();
+
+    /**
+     * @brief 按配置里的条目类型启动运行指示与回收站监听。
+     */
+    void startSystemMonitors();
+
+    /**
      * @brief 收集当前条目里分隔符的下标。
      * @return 分隔符下标集合，供 DockLayout 按窄宽度算几何。
      * @note 条目增删与拖动排序都会改变下标，凡是重建布局或改条目之后都要重新下发。
