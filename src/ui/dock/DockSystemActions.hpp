@@ -6,20 +6,22 @@
  * 右键菜单的结构由 `DockMenuBuilder` 按 `DockAction` 动作表决定，本类只处理「动作被触发之后」
  * 的命令：
  * - 条目层面：打开命中条目（Folder 展开子菜单、回收站、电源、启动台、小部件各自分派）、
- *   自定义添加文件 / 文件夹、删除条目、增删 Folder 子条目，以及统一写回模型的出口；
+ *   自定义添加文件 / 文件夹、删除条目，以及统一写回模型的出口；
  * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写。
  *
- * 两族命令由协作者承担，本类为仍在调用的入口保留一行转发：
+ * 三族命令由协作者承担，本类为仍在调用的入口保留一行转发：
  * - 桌面图标的显隐（Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复）在
  *   `DockDesktopIconsController`；
- * - 电源动作、开机自启与 Windows 设置入口在 `DockPowerActions`。
+ * - 电源动作、开机自启与 Windows 设置入口在 `DockPowerActions`；
+ * - 文件夹条目的列表菜单（展开 / 收起、子条目增删改移与「打开文件位置」）在
+ *   `DockFolderMenuController`。
  *
  * 依赖与状态：
  * - 协作者全部由构造函数注入（模型、皮肤、图标加载器、桌面图标、回收站、启动台与可见性状态机），
- *   本类不创建全局对象、不取单例；两个协作者用这里的引用在本类里构造；
+ *   本类不创建全局对象、不取单例；三个协作者用这里的引用在本类里构造；
  * - 需要窗口配合的动作（落盘、重算几何、重绘、隐藏排队、放大归零、菜单图标等）经 `Callbacks` 注入；
  * - 本类自己持有设置对话框的打开标记；文件夹列表菜单的指针与对应条目 id 由 `DockWindow` 持有
- *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写。
+ *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写并转交给 `DockFolderMenuController`。
  *
  * @note 全部成员函数只在 GUI 线程调用：对话框、菜单、shell 与注册表操作都要求 GUI / STA 线程。
  * @warning 电源动作会真的让系统进入睡眠、注销、重启或关机，用例与本地调试不要走到那条路径。
@@ -37,6 +39,7 @@
 #include "core/DockItem.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/dock/DockDesktopIconsController.hpp"
+#include "ui/dock/DockFolderMenuController.hpp"
 #include "ui/dock/DockPowerActions.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
@@ -77,7 +80,8 @@ public:
      * @brief 构造注入的协作者：全部由 `DockWindow` 持有，本类只借用。
      *
      * @note `folderMenu` / `folderMenuId` 是 `DockWindow` 成员的引用：菜单指针与条目 id 的
-     *       读写集中在本类，但绘制、放大与自动隐藏判定也在窗口侧读它们，因此所有者仍是窗口。
+     *       读写集中在本类与 `DockFolderMenuController`，但绘制、放大与自动隐藏判定也在
+     *       窗口侧读它们，因此所有者仍是窗口。
      */
     struct Context
     {
@@ -97,6 +101,10 @@ public:
      * @brief 需要窗口配合执行的动作（本类不发信号，直接回调）。
      * @note `endPress` 与 `actionIcon` 只服务电源菜单，`setCallbacks()` 里转给
      *       `DockPowerActions`，其余命令不读它们。
+     * @note `scheduleHide` / `folderMenuPathsDropped` / `cursorOverDock` / `freezeMagnify` /
+     *       `resetMagnify` / `frameItemRect` / `itemIndexById` / `dockEdge` 只服务列表菜单，
+     *       与 `closeFolderMenu` 一起转给 `DockFolderMenuController`（`closeFolderMenu`
+     *       删除条目时仍由本类使用）。
      */
     struct Callbacks
     {
@@ -139,9 +147,10 @@ public:
     /**
      * @brief 注入窗口动作回调（构造后设置一次）。
      * @param callbacks 回调集合。
-     * @note 两个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
+     * @note 三个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
      *       电源动作处理器取 `endPress` / `scheduleHideUnlessUnderMouse` / `actionIcon` /
-     *       `showTransientHint`，都转发到窗口注入的同一批回调。
+     *       `showTransientHint`，文件夹列表菜单控制器取列表菜单用的那几条与 `openTarget`，
+     *       都转发到窗口注入的同一批回调。
      */
     void setCallbacks(Callbacks callbacks);
 
@@ -280,34 +289,6 @@ public:
      */
     void openTarget(const core::DockItem& item);
 
-    /**
-     * @brief 打开 / 收起 Folder 条目对应的列表菜单。
-     * @param item Folder 条目。
-     * @param index 条目在主列表中的下标，用于定位弹出锚点。
-     * @note 开关语义：该条目的菜单已经开着时再点一次 = 收起并退出「选择状态」。
-     * @note children 为空时退回打开 target（旧配置），空菜单则进入「添加子条目」。
-     */
-    void openFolderEntry(const core::DockItem& item, qsizetype index);
-
-    /**
-     * @brief 弹出「添加子条目」对话框，成功后写入 dock.json 并刷新。
-     * @param folderIndex Folder 条目在主列表中的下标；越界直接返回。
-     */
-    void addChildItem(qsizetype folderIndex);
-
-    /**
-     * @brief 弹出「删除子条目」子菜单，选中后写入 dock.json 并刷新。
-     * @param folderIndex Folder 条目在主列表中的下标；越界或没有子项时直接返回。
-     */
-    void removeChildItem(qsizetype folderIndex);
-
-    /**
-     * @brief 把某个 Folder 的最新子列表推给打开中的列表菜单。
-     * @param folderIndex Folder 在主列表中的下标。
-     * @note 菜单必须还属于这个 Folder（按 id 比对）：菜单打开期间顶层条目可能被插入 / 删除 / 重排。
-     */
-    void refreshFolderMenu(qsizetype folderIndex);
-
     // ---- 启动台与应用中心入口 ----
 
     /**
@@ -332,47 +313,28 @@ public:
      */
     void emptyRecycleBin();
 
-    // ---- 文件夹列表菜单回调 ----
+    // ---- 文件夹列表菜单（实现在 DockFolderMenuController，这里只转发仍在调用的入口） ----
 
     /**
-     * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
-     * @param active true 表示菜单刚展开，false 表示已收起。
-     * @note 进入：放大瞬间归零（图标位置固定、菜单锚点不漂）、取消待执行的隐藏、
-     *       通知可见性控制器「菜单开着不自动隐藏」。
-     * @note 退出：恢复自动隐藏；指针已不在 dock 上就重新排一次隐藏，放大强度留在 0，
-     *       等下一次鼠标移动重新拉起。
+     * @brief 打开 / 收起 Folder 条目对应的列表菜单。
+     * @param item Folder 条目。
+     * @param index 条目在主列表中的下标，用于定位弹出锚点。
+     * @note 开关语义：该条目的菜单已经开着时再点一次 = 收起并退出「选择状态」。
+     * @note children 为空时退回打开 target（旧配置），空菜单则进入「添加子条目」。
      */
-    void onFolderMenuStateChanged(bool active);
+    void openFolderEntry(const core::DockItem& item, qsizetype index);
 
     /**
-     * @brief 列表菜单「添加子条目…」：弹出子条目编辑器，保存后刷新菜单。
+     * @brief 弹出「添加子条目」对话框，成功后写入 dock.json 并刷新。
+     * @param folderIndex Folder 条目在主列表中的下标；越界直接返回。
      */
-    void onFolderMenuChildAdd();
+    void addChildItem(qsizetype folderIndex);
 
     /**
-     * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
-     * @param childId 子条目 id。
+     * @brief 弹出「删除子条目」子菜单，选中后写入 dock.json 并刷新。
+     * @param folderIndex Folder 条目在主列表中的下标；越界或没有子项时直接返回。
      */
-    void onFolderMenuChildEdit(const QString& childId);
-
-    /**
-     * @brief 列表菜单「删除子条目」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildRemove(const QString& childId);
-
-    /**
-     * @brief 列表菜单「上移 / 下移」。
-     * @param childId 子条目 id。
-     * @param delta -1 上移、+1 下移。
-     */
-    void onFolderMenuChildMove(const QString& childId, qint32 delta);
-
-    /**
-     * @brief 列表菜单「打开文件位置」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildReveal(const QString& childId);
+    void removeChildItem(qsizetype folderIndex);
 
     // ---- 桌面图标（实现在 DockDesktopIconsController，这里只转发仍在调用的入口） ----
 
@@ -401,17 +363,10 @@ public:
     bool restoreHiddenDesktopIcons(QStringView trigger);
 
 private:
-    /**
-     * @brief 按 id 在子条目列表里查下标。
-     * @param children 子条目列表。
-     * @param id 子条目 id；空串直接返回 -1。
-     * @return 下标；找不到返回 -1。
-     */
-    static qsizetype childIndexById(const QList<core::DockChildItem>& children, const QString& id);
-
     Context m_context;                                    ///< 构造注入的协作者
     DockPowerActions m_powerActions;                      ///< 电源动作、开机自启与系统设置入口
     DockDesktopIconsController m_desktopIconsController;  ///< 桌面图标的显隐命令
+    DockFolderMenuController m_folderMenuController;      ///< 文件夹条目的列表菜单
     Callbacks m_callbacks;                                ///< 窗口动作回调
     bool m_settingsDialogOpen{false};  ///< 设置窗口是否已经打开（全局热键会重入）
 };
