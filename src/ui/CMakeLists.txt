@@ -88,6 +88,7 @@ add_library(my_dock_ui STATIC
     launchpad/LaunchPadWindowIconWarm.cpp
     launchpad/detail/WindowPresentation.hpp
     launchpad/LaunchPadWindow.hpp
+    launchpad/LaunchPadWindow_p.hpp
     launchpad/LaunchPadWindowInteraction.cpp
     launchpad/LaunchPadWindowPaint.cpp
     launchpad/LaunchPadWindowActions.cpp

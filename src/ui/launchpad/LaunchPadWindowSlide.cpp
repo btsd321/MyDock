@@ -37,6 +37,7 @@
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 #include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "ui/launchpad/detail/WindowPresentation.hpp"
 #include "win/shell/ShellIcons.hpp"
@@ -51,7 +52,7 @@ using detail::windowPresentationEnabled;
 bool LaunchPadWindow::slideAnimationEnabled() const
 {
 #ifdef MYDOCK_TESTING
-    return m_testSlideAnimationEnabled;
+    return d->m_testSlideAnimationEnabled;
 #else
     return true;
 #endif
@@ -59,13 +60,13 @@ bool LaunchPadWindow::slideAnimationEnabled() const
 
 void LaunchPadWindow::startSlideAnimation(bool opening)
 {
-    if (!slideAnimationEnabled() || m_filtered.isEmpty())
+    if (!slideAnimationEnabled() || d->m_filtered.isEmpty())
     {
-        m_slidePhase = SlidePhase::Idle;
+        d->m_slidePhase = SlidePhase::Idle;
         return;
     }
 
-    const qsizetype count = m_filtered.size();
+    const qsizetype count = d->m_filtered.size();
     // 波浪只覆盖「实际用到的列区间」：最后一排不满、或过滤后只剩几列结果时，
     // 不从第 0 列 / 网格最后一列起算，否则开头或结尾会有一段「屏幕不动但仍在屏蔽输入」的空等。
     // 首列与跨度在这里拍快照：动画期间列数若被 resize / DPI 变化改掉，
@@ -74,95 +75,95 @@ void LaunchPadWindow::startSlideAnimation(bool opening)
     qint32 lastColumn = -1;
     // 行宽也在起播时快照：列号由「槽位 % 行宽」算出，逐帧用实时行宽会让同一格在 resize 后
     // 跳到别的波浪位置，与下面的跨度快照对不上
-    const qint32 layoutColumns = static_cast<qint32>(qMax<qsizetype>(1, m_flowColumns));
-    m_slideLayoutColumns = layoutColumns;
-    m_slideStartOpen.resize(count);
+    const qint32 layoutColumns = static_cast<qint32>(qMax<qsizetype>(1, d->m_flowColumns));
+    d->m_slideLayoutColumns = layoutColumns;
+    d->m_slideStartOpen.resize(count);
     for (qsizetype index = 0; index < count; ++index)
     {
-        m_slideStartOpen[index] = opening ? 0.0 : cellSlideVisibility(index);
+        d->m_slideStartOpen[index] = opening ? 0.0 : cellSlideVisibility(index);
         const qint32 column = columnOf(index, layoutColumns);
         firstColumn = (firstColumn < 0) ? column : qMin(firstColumn, column);
         lastColumn = qMax(lastColumn, column);
     }
-    m_slideFirstColumn = qMax<qint32>(0, firstColumn);
-    m_slideColumns = qMax<qint32>(1, lastColumn - m_slideFirstColumn + 1);
-    m_slidePhase = opening ? SlidePhase::Opening : SlidePhase::Closing;
-    m_slideElapsedMs = 0;
+    d->m_slideFirstColumn = qMax<qint32>(0, firstColumn);
+    d->m_slideColumns = qMax<qint32>(1, lastColumn - d->m_slideFirstColumn + 1);
+    d->m_slidePhase = opening ? SlidePhase::Opening : SlidePhase::Closing;
+    d->m_slideElapsedMs = 0;
     if (opening)
     {
         // 首帧还没画出来：此刻启动时钟会让动画在真正可见前就跑掉一截，
         // 用户看到的是「闪几下直接出现在终点」。等第一次 paintEvent 再起表
-        m_slidePending = true;
-        m_slideTimer.stop();
+        d->m_slidePending = true;
+        d->m_slideTimer.stop();
     }
     else
     {
         // 退场先于入场首帧开始时（打开后立刻关）标记必须清掉，
         // 否则下一次 paintEvent 会重启动画时钟、把退场波浪倒回去
-        m_slidePending = false;
-        m_slideClock.restart();
-        m_slideTimer.start();
+        d->m_slidePending = false;
+        d->m_slideClock.restart();
+        d->m_slideTimer.start();
     }
     update();
 }
 
 void LaunchPadWindow::advanceSlideAnimation()
 {
-    if (m_slidePhase == SlidePhase::Idle)
+    if (d->m_slidePhase == SlidePhase::Idle)
     {
-        m_slideTimer.stop();
+        d->m_slideTimer.stop();
         return;
     }
 
-    m_slideElapsedMs = m_slideClock.elapsed();
+    d->m_slideElapsedMs = d->m_slideClock.elapsed();
     // 总时长按起播时快照的横向跨度算，与逐列可见度同一份口径
-    const qint64 total = launcher::slideTotalMs(m_slideColumns);
-    if (m_slideElapsedMs >= total)
+    const qint64 total = launcher::slideTotalMs(d->m_slideColumns);
+    if (d->m_slideElapsedMs >= total)
     {
-        m_slideTimer.stop();
-        if (m_slidePhase == SlidePhase::Closing)
+        d->m_slideTimer.stop();
+        if (d->m_slidePhase == SlidePhase::Closing)
         {
             // 退场播完才真正关闭：closed() 只发一次，dock 此时才恢复自动隐藏
-            m_slidePhase = SlidePhase::Idle;
-            m_allowClose = true;
+            d->m_slidePhase = SlidePhase::Idle;
+            d->m_allowClose = true;
             update();
             close();
             return;
         }
-        m_slidePhase = SlidePhase::Idle;
-        m_slideElapsedMs = 0;
+        d->m_slidePhase = SlidePhase::Idle;
+        d->m_slideElapsedMs = 0;
     }
     update();
 }
 
 void LaunchPadWindow::stopSlideAnimation()
 {
-    m_slideTimer.stop();
-    m_slidePhase = SlidePhase::Idle;
-    m_slideElapsedMs = 0;
-    m_slidePending = false;
-    m_slideStartOpen.clear();
-    m_slideFirstColumn = 0;
-    m_slideColumns = 1;
-    m_slideLayoutColumns = 1;
-    m_allowClose = false;
+    d->m_slideTimer.stop();
+    d->m_slidePhase = SlidePhase::Idle;
+    d->m_slideElapsedMs = 0;
+    d->m_slidePending = false;
+    d->m_slideStartOpen.clear();
+    d->m_slideFirstColumn = 0;
+    d->m_slideColumns = 1;
+    d->m_slideLayoutColumns = 1;
+    d->m_allowClose = false;
 }
 
 qreal LaunchPadWindow::cellSlideVisibility(qsizetype index) const
 {
     // 纯计算在 launcher::LaunchPadSlide 里（逐列延迟、缓动、退场起点都在那一处）
     launcher::SlideWaveState state;
-    state.phase = m_slidePhase == SlidePhase::Opening   ? launcher::SlidePhase::Opening
-                  : m_slidePhase == SlidePhase::Closing ? launcher::SlidePhase::Closing
-                                                        : launcher::SlidePhase::Idle;
-    state.elapsedMs = m_slideElapsedMs;
+    state.phase = d->m_slidePhase == SlidePhase::Opening   ? launcher::SlidePhase::Opening
+                  : d->m_slidePhase == SlidePhase::Closing ? launcher::SlidePhase::Closing
+                                                           : launcher::SlidePhase::Idle;
+    state.elapsedMs = d->m_slideElapsedMs;
     // 跨度取起播时的快照（不是实时列数）：总时长与逐列延迟必须同一份口径
-    state.columns = m_slideColumns;
-    state.firstColumn = m_slideFirstColumn;
-    state.cellCount = m_filtered.size();
-    state.startOpen = m_slideStartOpen;
+    state.columns = d->m_slideColumns;
+    state.firstColumn = d->m_slideFirstColumn;
+    state.cellCount = d->m_filtered.size();
+    state.startOpen = d->m_slideStartOpen;
     // 波浪单位是「列」不是「条目下标」：槽位允许留空，列号必须由槽位算（见 columnOf）
-    return launcher::cellSlideVisibility(state, index, columnOf(index, m_slideLayoutColumns));
+    return launcher::cellSlideVisibility(state, index, columnOf(index, d->m_slideLayoutColumns));
 }
 
 QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
@@ -175,7 +176,7 @@ QPoint LaunchPadWindow::cellSlideOffset(qsizetype index) const
 
     // 从 dock 所在的边滑进来：底边 dock 从下方上滑，左边 dock 从左侧右滑
     const qreal hidden = 1.0 - visible;
-    switch (m_dockEdge)
+    switch (d->m_dockEdge)
     {
         case Qt::TopEdge:
             return QPoint(0, -qRound(hidden * height()));
