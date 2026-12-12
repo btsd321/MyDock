@@ -24,6 +24,7 @@
 #endif
 
 #include "wallpaper/common/render/rhi/RenderValidation.hpp"
+#include "wallpaper/common/render/vulkan/VkImportTargetFactory.hpp"
 #include "wallpaper/common/render/vulkan/VkRenderDevice.hpp"
 #include "wallpaper/common/render/vulkan/VulkanRenderDevice.hpp"
 #include "wallpaper/common/render/vulkan/detail/VkDeviceSupport.hpp"
@@ -254,6 +255,36 @@ rhi::PipelineHandle VkRenderDevice::createPipeline(const rhi::PipelineDesc& desc
     const quint32 id = nextId();
     m_pipelines.insert(id, object);
     return rhi::PipelineHandle{id};
+}
+
+/**
+ * @brief 用 D3D11 共享纹理（NT 句柄）创建可渲染目标。
+ * @param size 像素尺寸。
+ * @param format 像素格式；只支持 Bgra8（与 D3D11/DComp 共享纹理一致）。
+ * @param sharedHandle 共享纹理 NT 句柄；句柄归调用方所有，本目标不关闭它。
+ * @param error 失败原因，可为 nullptr。
+ * @return 句柄；设备未启用外部内存、导入失败或尺寸/格式非法时返回无效句柄。
+ * @note 导入图像会被转换为 SHADER_READ_ONLY_OPTIMAL（render pass 的初始布局），
+ *       只用于渲染；`readback()` 对它返回 false。
+ */
+rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFormat format,
+                                                       void* sharedHandle, QString* error)
+{
+    VkImportTargetFactory factory(*m_context);
+    VkImportTargetFactory::Request request;
+    request.size = size;
+    request.format = format;
+    request.sharedHandle = sharedHandle;
+    request.clearPass = m_clearPassBgra.get();
+    request.error = error;
+    const QSharedPointer<TargetObject> object = factory.create(request);
+    if (object.isNull())
+    {
+        return {};
+    }
+    const quint32 id = nextId();
+    m_targets.insert(id, object);
+    return rhi::TargetHandle{id};
 }
 
 void VkRenderDevice::destroy(rhi::TextureHandle handle)
@@ -987,191 +1018,6 @@ void VkRenderDevice::resetFrame()
     m_framePipelines.clear();
     m_frameBuffers.clear();
     m_recording = false;
-}
-
-/**
- * @brief 用 D3D11 共享纹理（NT 句柄）创建可渲染目标。
- * @param size 像素尺寸。
- * @param format 像素格式；只支持 Bgra8（与 D3D11/DComp 共享纹理一致）。
- * @param sharedHandle 共享纹理 NT 句柄；句柄归调用方所有，本目标不关闭它。
- * @param error 失败原因，可为 nullptr。
- * @return 句柄；设备未启用外部内存、导入失败或尺寸/格式非法时返回无效句柄。
- * @note 导入图像会被转换为 SHADER_READ_ONLY_OPTIMAL（render pass 的初始布局），
- *       只用于渲染；`readback()` 对它返回 false。
- */
-rhi::TargetHandle VkRenderDevice::createImportedTarget(QSize size, rhi::PixelFormat format,
-                                                       void* sharedHandle, QString* error)
-{
-    if (!rhi::validateRenderTarget(size, format, error))
-    {
-        return {};
-    }
-    if (format != rhi::PixelFormat::Bgra8)
-    {
-        setError(error, QStringLiteral("导入目标只支持 Bgra8"));
-        return {};
-    }
-    if (sharedHandle == nullptr)
-    {
-        setError(error, QStringLiteral("导入目标的共享句柄为空"));
-        return {};
-    }
-    if (!m_context->externalMemoryEnabled())
-    {
-        setError(error, QStringLiteral("Vulkan 设备未启用 Win32 外部内存扩展"));
-        return {};
-    }
-    const VolkDeviceTable& vk = m_context->vk();
-    const VkDevice device = m_context->device();
-    const VkFormat vkFormat = toVkFormat(format);
-
-    VkExternalMemoryImageCreateInfo externalInfo{};
-    externalInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
-    externalInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
-    VkImageCreateInfo imageInfo{};
-    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imageInfo.pNext = &externalInfo;
-    imageInfo.imageType = VK_IMAGE_TYPE_2D;
-    imageInfo.format = vkFormat;
-    imageInfo.extent = {static_cast<quint32>(size.width()), static_cast<quint32>(size.height()), 1};
-    imageInfo.mipLevels = 1;
-    imageInfo.arrayLayers = 1;
-    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkImage image = VK_NULL_HANDLE;
-    if (!checkResult(vk.vkCreateImage(device, &imageInfo, nullptr, &image), "vkCreateImage", error))
-    {
-        return {};
-    }
-
-    VkMemoryRequirements requirements{};
-    vk.vkGetImageMemoryRequirements(device, image, &requirements);
-    VkPhysicalDeviceMemoryProperties memoryProperties{};
-    vkGetPhysicalDeviceMemoryProperties(m_context->physicalDevice(), &memoryProperties);
-    // 导入的 D3D11 纹理必须落在设备本地内存：优先 DEVICE_LOCAL，没有匹配才退回第一个可用类型
-    quint32 memoryType = 0;
-    bool foundType = false;
-    for (quint32 index = 0; index < memoryProperties.memoryTypeCount; ++index)
-    {
-        if ((requirements.memoryTypeBits & (1U << index)) == 0U)
-        {
-            continue;
-        }
-        if (!foundType)
-        {
-            memoryType = index;
-            foundType = true;
-        }
-        if ((memoryProperties.memoryTypes[index].propertyFlags &
-             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0U)
-        {
-            memoryType = index;
-            break;
-        }
-    }
-    VkImportMemoryWin32HandleInfoKHR importInfo{};
-    importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR;
-    importInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
-    importInfo.handle = static_cast<HANDLE>(sharedHandle);
-    VkMemoryDedicatedAllocateInfo dedicated{};
-    dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
-    dedicated.pNext = &importInfo;
-    dedicated.image = image;
-    VkMemoryAllocateInfo allocateInfo{};
-    allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocateInfo.pNext = &dedicated;
-    allocateInfo.allocationSize = requirements.size;
-    allocateInfo.memoryTypeIndex = memoryType;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
-    if (!checkResult(vk.vkAllocateMemory(device, &allocateInfo, nullptr, &memory),
-                     "vkAllocateMemory（导入共享纹理）", error))
-    {
-        vk.vkDestroyImage(device, image, nullptr);
-        return {};
-    }
-    if (!checkResult(vk.vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory", error))
-    {
-        vk.vkFreeMemory(device, memory, nullptr);
-        vk.vkDestroyImage(device, image, nullptr);
-        return {};
-    }
-
-    // 导入的图像初始布局是 UNDEFINED：先转成「可被 render pass 以 SHADER_READ_ONLY_OPTIMAL
-    // 作为 initialLayout 加载」的布局，否则 clear=nullopt 的 load pass 会在未定义布局上开始
-    {
-        const VkCommandBuffer cmd = m_context->beginOneShot(error);
-        if (cmd == VK_NULL_HANDLE)
-        {
-            vk.vkFreeMemory(device, memory, nullptr);
-            vk.vkDestroyImage(device, image, nullptr);
-            return {};
-        }
-        LayoutTransition transition;
-        transition.image = image;
-        transition.from = VK_IMAGE_LAYOUT_UNDEFINED;
-        transition.to = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        transition.srcAccess = 0;
-        transition.dstAccess = VK_ACCESS_MEMORY_READ_BIT;
-        transition.srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-        transition.dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
-        recordTransition(vk, cmd, transition);
-        if (!m_context->endOneShot(cmd, error))
-        {
-            vk.vkFreeMemory(device, memory, nullptr);
-            vk.vkDestroyImage(device, image, nullptr);
-            return {};
-        }
-    }
-
-    VkImageViewCreateInfo viewInfo{};
-    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewInfo.image = image;
-    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = vkFormat;
-    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    VkImageView view = VK_NULL_HANDLE;
-    if (!checkResult(vk.vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView",
-                     error))
-    {
-        vk.vkFreeMemory(device, memory, nullptr);
-        vk.vkDestroyImage(device, image, nullptr);
-        return {};
-    }
-    VkFramebufferCreateInfo framebufferInfo{};
-    framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    framebufferInfo.renderPass = m_clearPassBgra.get();
-    framebufferInfo.attachmentCount = 1;
-    framebufferInfo.pAttachments = &view;
-    framebufferInfo.width = static_cast<quint32>(size.width());
-    framebufferInfo.height = static_cast<quint32>(size.height());
-    framebufferInfo.layers = 1;
-    VkFramebuffer framebuffer = VK_NULL_HANDLE;
-    if (!checkResult(vk.vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffer),
-                     "vkCreateFramebuffer", error))
-    {
-        vk.vkDestroyImageView(device, view, nullptr);
-        vk.vkFreeMemory(device, memory, nullptr);
-        vk.vkDestroyImage(device, image, nullptr);
-        return {};
-    }
-
-    auto object = QSharedPointer<TargetObject>::create();
-    object->imported.device = device;
-    object->imported.image = image;
-    object->imported.memory = memory;
-    object->imported.destroyImage = vk.vkDestroyImage;
-    object->imported.freeMemory = vk.vkFreeMemory;
-    object->view = DeviceObject<VkImageView>(device, vk.vkDestroyImageView, view);
-    object->framebuffer = DeviceObject<VkFramebuffer>(device, vk.vkDestroyFramebuffer, framebuffer);
-    object->size = size;
-    object->format = format;
-    const quint32 id = nextId();
-    m_targets.insert(id, object);
-    return rhi::TargetHandle{id};
 }
 
 }  // namespace my_dock::wallpaper::vulkan
