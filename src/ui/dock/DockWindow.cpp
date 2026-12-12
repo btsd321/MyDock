@@ -1,14 +1,15 @@
 /**
  * @file   DockWindow.cpp
- * @brief  Dock 主窗口：配置加载、皮肤与几何编排、显示隐藏状态机、自动隐藏与唤出。
+ * @brief  Dock 主窗口：配置加载、皮肤与几何编排、显示隐藏状态机、右键菜单外壳与命令转发。
  *
  * @details
  * 窗口在构造时加载配置并按条目数量算出宽度。一帧的绘制（背景、图标、悬停、运行点与拖入
- * 落点）交给协作类 `DockItemPainter`，悬停切换与预览条交给协作类 `DockHoverPreview`；本文件
- * 保留析构、窗口标志、皮肤应用、帧率与设置应用、绘制入口 `paintEvent()`、显隐状态迁移，
- * 以及悬停 / 预览几个入口到协作者的转发。事件、几何、拖放与系统动作分别在
- * `DockWindowEvents.cpp`、`DockWindowGeometry.cpp`、`DockWindowDrop.cpp` 与
- * `DockWindowSystem*.cpp` 里。
+ * 落点）交给协作类 `DockItemPainter`，悬停切换与预览条交给协作类 `DockHoverPreview`，
+ * 菜单与快捷键触发后的命令交给协作类 `DockSystemActions`；本文件保留析构、窗口标志、
+ * 皮肤应用、帧率与设置应用、绘制入口 `paintEvent()`、显隐状态迁移、右键菜单外壳
+ * （`contextMenuEvent()` 与 `buildContextMenu()`），以及把上述入口转给协作者的转发。
+ * 事件、几何、拖放与宿主分别在 `DockWindowEvents.cpp`、`DockWindowGeometry.cpp`、
+ * `DockWindowDrop.cpp` 与 `DockWindowHost.cpp` 里。
  *
  * @note
  * - 透明窗口依赖分层窗口（Qt 在 WA_TranslucentBackground 下自动处理），不要再用 Win32 直接改
@@ -62,7 +63,10 @@
 #include "ui/dialogs/FolderEditDialog.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"
 #include "ui/dock/DockItemPainter.hpp"
+#include "ui/dock/DockMenuBuilder.hpp"
+#include "ui/dock/DockSystemActions.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/ModalScope.hpp"
 #include "win/input/StartMenu.hpp"
 #include "win/shell/DesktopIcons.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -82,8 +86,120 @@ DockWindow::DockWindow(QWidget* parent)
       m_desktopIcons(sessionScopedDesktopIconsOps()),
       m_hoverPreview(m_thumbnail, m_tipTimer, m_previewTimer),
       m_itemPainter(DockItemPainter::Dependencies{m_model, m_layout, m_skinManager, m_skinPainter,
-                                                  m_iconCache, m_iconLoader, m_drop})
+                                                  m_iconCache, m_iconLoader, m_drop}),
+      m_systemActions(DockSystemActions::Context{m_model, *this, m_folderMenu, m_folderMenuId,
+                                                 m_visibility, m_skinManager, m_iconLoader,
+                                                 m_desktopIcons, m_recycleBin, m_launchPad})
 {
+    // 系统动作处理器要窗口配合的动作：全部以回调注入，命令实现仍留在 DockSystemActions
+    DockSystemActions::Callbacks actionCallbacks;
+    actionCallbacks.endPress = [this]()
+    {
+        endPress();
+    };
+    actionCallbacks.scheduleHide = [this]()
+    {
+        scheduleHide();
+    };
+    actionCallbacks.scheduleHideUnlessUnderMouse = [this]()
+    {
+        if (!underMouse())
+        {
+            scheduleHide();
+        }
+    };
+    actionCallbacks.saveItems = [this]()
+    {
+        saveItems();
+    };
+    actionCallbacks.updateScreenGeometry = [this]()
+    {
+        updateScreenGeometry();
+    };
+    actionCallbacks.warmIconCache = [this]()
+    {
+        warmIconCache();
+    };
+    actionCallbacks.applySettings = [this]()
+    {
+        applySettings();
+    };
+    actionCallbacks.applyFrameRate = [this](qint32 fps)
+    {
+        applyFrameRate(fps);
+    };
+    actionCallbacks.refreshWorkAreaReservation = [this]()
+    {
+        refreshWorkAreaReservation();
+    };
+    actionCallbacks.updateHover = [this](qsizetype index)
+    {
+        updateHover(index);
+    };
+    actionCallbacks.revealIfAutoHideTurnedOff = [this](bool autoHideBefore)
+    {
+        revealIfAutoHideTurnedOff(autoHideBefore);
+    };
+    actionCallbacks.scheduleSettingsSave = [this]()
+    {
+        scheduleSettingsSave();
+    };
+    actionCallbacks.registerGlobalHotkeys = [this]()
+    {
+        registerGlobalHotkeys();
+    };
+    actionCallbacks.releaseGlobalHotkeys = [this]()
+    {
+        m_hotkeys->unregisterAll();
+    };
+    actionCallbacks.actionIcon = [this](MenuAction action)
+    {
+        return actionIcon(action);
+    };
+    actionCallbacks.showOrCreateWidget = [this](widgets::WidgetType type, bool toggleVisibility)
+    {
+        return showOrCreateWidget(type, toggleVisibility);
+    };
+    actionCallbacks.showTransientHint = [this](const QString& text)
+    {
+        showTransientHint(text);
+    };
+    actionCallbacks.closeFolderMenu = [this]()
+    {
+        closeFolderMenu();
+    };
+    actionCallbacks.folderMenuPathsDropped = [this](const QStringList& paths)
+    {
+        onFolderMenuPathsDropped(paths);
+    };
+    actionCallbacks.cursorOverDock = [this]()
+    {
+        return cursorOverDock();
+    };
+    actionCallbacks.freezeMagnify = [this]()
+    {
+        freezeMagnify();
+    };
+    actionCallbacks.resetMagnify = [this]()
+    {
+        m_magnify.setAmount(0.0);
+        updateMagnifyFrame();
+    };
+    actionCallbacks.frameItemRect = [this](qsizetype index)
+    {
+        return dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index,
+                                   itemCount());
+    };
+    actionCallbacks.itemIndexById = [this](const QString& id)
+    {
+        return itemIndexById(id);
+    };
+    actionCallbacks.dockEdge = [this]()
+    {
+        return dockEdge();
+    };
+    m_systemActions.setCallbacks(std::move(actionCallbacks));
+
     initWindowFlags();
     initControllers();
 
@@ -665,6 +781,279 @@ void DockWindow::showHoverTip()
 }
 
 // ---- 小部件宿主与全局快捷键 ----
+// ---- 右键菜单：外壳与内容 ----
+
+namespace
+{
+/**
+ * @brief 把快捷键拼进菜单文案。
+ * @param text 动作文案。
+ * @param key 快捷键文本；空串表示不拼。
+ * @return `text` 或 `text (Ctrl+X)`。
+ * @note 只拼文案、不 setShortcut：序列已由 win::GlobalHotkey 全局注册。
+ */
+QString withHotkeySuffix(const QString& text, const QString& key)
+{
+    const QString trimmed = key.trimmed();
+    return trimmed.isEmpty() ? text : QStringLiteral("%1 (%2)").arg(text, trimmed);
+}
+}  // namespace
+
+void DockWindow::contextMenuEvent(QContextMenuEvent* event)
+{
+    // 菜单是独立弹窗，打开期间 mouse leave 会触发自动隐藏，导致菜单锚点错位
+    endPress();
+    ModalScope modal(m_visibility,
+                     [this]()
+                     {
+                         // 文件夹子菜单可能在 exec() 期间打开（点击「打开」创建），此时指针在
+                         // 菜单上、不在 dock 上：照常 scheduleHide 会让 dock 滑走而子菜单留在原地
+                         if (!underMouse() && m_folderMenu == nullptr)
+                         {
+                             scheduleHide();
+                         }
+                     });
+    cancelHide();
+
+    QMenu menu(this);
+    // 圆角与半透明面板要求弹出窗口无边框 + 分层窗口，外壳统一由 MenuTheme 设置：
+    // 不加这两个标志时 Windows 会用窗口底色填满圆角、alpha 也不参与合成
+    applyMenuChrome(menu);
+    // 菜单与 dock 同屏出现：样式表按当前皮肤生成；QMenu 没有 setIconSize()，
+    // 图标边长由样式表里的 `QMenu::icon{width/height}` 控制（见 MenuTheme）
+    menu.setStyleSheet(menuStyleSheet(m_skinManager.skin()));
+    menu.setMinimumWidth(menuMinimumWidth());
+    buildContextMenu(menu, dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+                                            event->pos(), itemCount(), isDragGeometry()));
+    // 子菜单是独立的 popup 顶层窗口，不会继承父菜单的窗口属性：
+    // 不逐个设置的话「添加图标 / 小部件」等子菜单会退回不透明窗口
+    for (QMenu* submenu : menu.findChildren<QMenu*>())
+    {
+        applyMenuChrome(*submenu);
+        submenu->setStyleSheet(menuStyleSheet(m_skinManager.skin()));
+        submenu->setMinimumWidth(menuMinimumWidth());
+    }
+    menu.exec(event->globalPos());
+}
+
+void DockWindow::buildContextMenu(QMenu& menu, qsizetype index)
+{
+    // 菜单结构由动作表决定（哪些动作、什么顺序、何时出现）；这里只提供
+    // 「文案 / 图标 / 点了做什么」三件事，以及求值可见性所需的事实快照
+    DockActionContext context;
+    if (index >= 0 && index < itemCount())
+    {
+        const core::DockItem& item = m_model.items().at(index);
+        context.item = &item;
+    }
+    context.recycleBinKnown = m_recycleBin.isKnown();
+    context.recycleBinFull = m_recycleBin.isFull();
+
+    const core::HotkeySettings& keys = m_model.settings().hotkeys;
+    DockActionRenderer renderer;
+    renderer.text = [&keys](DockActionId id)
+    {
+        switch (id)
+        {
+            case DockActionId::Open:
+                return tr("打开");
+            case DockActionId::AddIcon:
+                return tr("添加图标");
+            case DockActionId::AddCustomFile:
+                return tr("自定义添加");
+            case DockActionId::AddFolder:
+                return tr("添加文件夹");
+            case DockActionId::AppCenter:
+                return tr("应用中心");
+            case DockActionId::DeleteIcon:
+                return tr("删除图标");
+            case DockActionId::IconSettings:
+                return tr("图标设置");
+            case DockActionId::EmptyRecycleBin:
+                return tr("清空回收站");
+            case DockActionId::AddChildItem:
+                return tr("添加子条目…");
+            case DockActionId::RemoveChildItem:
+                return tr("删除子条目…");
+            case DockActionId::DockSettings:
+                // 快捷键只拼进文案，**不** setShortcut：同一序列已由 win::GlobalHotkey
+                // 全局注册，再挂 QShortcut 会让一次按键走两条路径、状态互相抵消
+                return withHotkeySuffix(tr("Dock设置"), keys.openSettings);
+            case DockActionId::HideDock:
+                return withHotkeySuffix(tr("隐藏Dock"), keys.toggleDock);
+            case DockActionId::LaunchPad:
+                return tr("打开启动台");
+            case DockActionId::Quit:
+                return tr("退出Dock");
+            case DockActionId::Count:
+                break;
+        }
+        return QString();
+    };
+    renderer.icon = [this](DockActionId id)
+    {
+        const MenuAction action = menuActionOf(id);
+        // Count 表示这一项没有专属图标（与原菜单一致：清空回收站 / 子条目操作都是纯文字）
+        return action == MenuAction::Count ? QIcon() : actionIcon(action);
+    };
+    renderer.trigger = [this, index](DockActionId id)
+    {
+        switch (id)
+        {
+            case DockActionId::Open:
+                m_systemActions.openItem(index);
+                break;
+            case DockActionId::AddCustomFile:
+                m_systemActions.addCustomIcon();
+                break;
+            case DockActionId::AddFolder:
+                m_systemActions.addFolderShortcut();
+                break;
+            case DockActionId::AppCenter:
+                m_systemActions.openAppCenter();
+                break;
+            case DockActionId::DeleteIcon:
+                m_systemActions.deleteItem(index);
+                break;
+            case DockActionId::IconSettings:
+                m_systemActions.openIconSettings(index);
+                break;
+            case DockActionId::EmptyRecycleBin:
+                m_systemActions.emptyRecycleBin();
+                break;
+            case DockActionId::AddChildItem:
+                m_systemActions.addChildItem(index);
+                break;
+            case DockActionId::RemoveChildItem:
+                m_systemActions.removeChildItem(index);
+                break;
+            case DockActionId::DockSettings:
+                m_systemActions.openDockSettings();
+                break;
+            case DockActionId::HideDock:
+                enterDoNotDisturb();
+                break;
+            case DockActionId::LaunchPad:
+                m_systemActions.openLaunchPad();
+                break;
+            case DockActionId::Quit:
+                close();
+                break;
+            case DockActionId::AddIcon:
+            case DockActionId::Count:
+                break;
+        }
+    };
+    buildDockMenu(menu, context, renderer);
+}
+
+MenuAction DockWindow::menuActionOf(DockActionId id) const
+{
+    switch (id)
+    {
+        case DockActionId::Open:
+            return MenuAction::Open;
+        case DockActionId::AddIcon:
+            return MenuAction::AddIcon;
+        case DockActionId::AddCustomFile:
+            return MenuAction::AddCustomFile;
+        case DockActionId::AddFolder:
+            return MenuAction::AddFolder;
+        case DockActionId::AppCenter:
+            return MenuAction::AppCenter;
+        case DockActionId::DeleteIcon:
+            return MenuAction::DeleteIcon;
+        case DockActionId::IconSettings:
+            return MenuAction::IconSettings;
+        case DockActionId::DockSettings:
+            return MenuAction::DockSettings;
+        case DockActionId::HideDock:
+            return MenuAction::HideDock;
+        case DockActionId::LaunchPad:
+            return MenuAction::LaunchPad;
+        case DockActionId::Quit:
+            return MenuAction::QuitDock;
+        case DockActionId::EmptyRecycleBin:
+        case DockActionId::AddChildItem:
+        case DockActionId::RemoveChildItem:
+        case DockActionId::Count:
+            // 这三项在原菜单里就没有图标，保持原样
+            return MenuAction::Count;
+    }
+    return MenuAction::Count;
+}
+
+QIcon DockWindow::actionIcon(MenuAction action) const
+{
+    return menuIcon(action, menuTextColor(m_skinManager.skin()), devicePixelRatioF());
+}
+
+// ---- 系统动作的命令入口：实现都在 DockSystemActions ----
+
+bool DockWindow::syncAutoStart(QString* error)
+{
+    return m_systemActions.syncAutoStart(error);
+}
+
+bool DockWindow::restoreHiddenDesktopIcons(QStringView trigger)
+{
+    return m_systemActions.restoreHiddenDesktopIcons(trigger);
+}
+
+bool DockWindow::applyDesktopIconsPreference(QStringView trigger)
+{
+    return m_systemActions.applyDesktopIconsPreference(trigger);
+}
+
+bool DockWindow::adoptInstallerOptions(QString* error)
+{
+    return m_systemActions.adoptInstallerOptions(error);
+}
+
+void DockWindow::openLaunchPadForDiagnostics()
+{
+    m_systemActions.openLaunchPadForDiagnostics();
+}
+
+void DockWindow::applyItems(QList<core::DockItem> items, bool iconsChanged)
+{
+    m_systemActions.applyItems(std::move(items), iconsChanged);
+}
+
+void DockWindow::launchItem(const core::DockItem& item, qsizetype index)
+{
+    m_systemActions.launchItem(item, index);
+}
+
+void DockWindow::openLaunchPad()
+{
+    m_systemActions.openLaunchPad();
+}
+
+void DockWindow::openAppCenterForLaunchPad()
+{
+    m_systemActions.openAppCenterForLaunchPad();
+}
+
+void DockWindow::openDockSettings()
+{
+    m_systemActions.openDockSettings();
+}
+
+void DockWindow::showPowerMenu()
+{
+    m_systemActions.showPowerMenu();
+}
+
+void DockWindow::openSystemSettings()
+{
+    m_systemActions.openSystemSettings();
+}
+
+void DockWindow::toggleDesktopIcons()
+{
+    m_systemActions.toggleDesktopIcons();
+}
 
 // ---- 皮肤应用与绘制 ----
 

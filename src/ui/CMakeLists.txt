@@ -26,6 +26,8 @@ add_library(my_dock_ui STATIC
     dock/DockItemPainter.hpp
     dock/DockMenuBuilder.cpp
     dock/DockMenuBuilder.hpp
+    dock/DockSystemActions.cpp
+    dock/DockSystemActions.hpp
     dock/DockVisibilityController.cpp
     dock/ModalScope.cpp
     dock/ModalScope.hpp
@@ -44,11 +46,6 @@ add_library(my_dock_ui STATIC
     dock/DockWindowDrop.cpp
     dock/DockWindowHost.cpp
     dock/DockWindowMagnify.cpp
-    dock/DockWindowMenu.cpp
-    dock/DockWindowSystem.cpp
-    dock/DockWindowFolderMenu.cpp
-    dock/DockWindowDesktopIcons.cpp
-    dock/DockWindowSystemActions.cpp
     dock/DropIndicatorPainter.cpp
     dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp

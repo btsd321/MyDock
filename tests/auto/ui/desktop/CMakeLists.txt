@@ -21,6 +21,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDropController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockSystemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowInit.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowGeometry.cpp
@@ -30,12 +31,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowDrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMagnify.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemPainter.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystem.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowFolderMenu.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowDesktopIcons.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DropIndicatorPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FrameTimingProbe.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp
