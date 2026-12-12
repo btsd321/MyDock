@@ -11,9 +11,9 @@
  */
 #pragma once
 
-#include "wallpaper/BackdropPlayer.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/client/WallpaperHostLink.hpp"
+#include "wallpaper/common/types/BackdropPlayer.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 namespace my_dock::wallpaper
 {

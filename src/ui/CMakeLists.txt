@@ -22,8 +22,20 @@ add_library(my_dock_ui STATIC
     dock/DockFramePacer.hpp
     dock/DockItemActions.cpp
     dock/DockItemActions.hpp
+    dock/DockItemPainter.cpp
+    dock/DockItemPainter.hpp
     dock/DockMenuBuilder.cpp
     dock/DockMenuBuilder.hpp
+    dock/DockDesktopIconsController.cpp
+    dock/DockDesktopIconsController.hpp
+    dock/DockPowerActions.cpp
+    dock/DockPowerActions.hpp
+    dock/DockFolderMenuController.cpp
+    dock/DockFolderMenuController.hpp
+    dock/DockSettingsDialogs.cpp
+    dock/DockSettingsDialogs.hpp
+    dock/DockSystemActions.cpp
+    dock/DockSystemActions.hpp
     dock/DockVisibilityController.cpp
     dock/ModalScope.cpp
     dock/ModalScope.hpp
@@ -33,13 +45,16 @@ add_library(my_dock_ui STATIC
     dock/DockWorkAreaController.cpp
     dock/DockWorkAreaController.hpp
     dock/DockWindow.cpp
+    dock/DockWindowInit.cpp
+    dock/DockWindowGeometry.cpp
+    dock/DockHoverPreview.cpp
+    dock/DockHoverPreview.hpp
+    dock/DockWindowEvents.cpp
     dock/DockWindow.hpp
+    dock/DockWindow_p.hpp
     dock/DockWindowDrop.cpp
     dock/DockWindowHost.cpp
     dock/DockWindowMagnify.cpp
-    dock/DockWindowMenu.cpp
-    dock/DockWindowPaint.cpp
-    dock/DockWindowSystem.cpp
     dock/DropIndicatorPainter.cpp
     dock/DropIndicatorPainter.hpp
     dock/ThumbnailView.cpp
@@ -65,7 +80,14 @@ add_library(my_dock_ui STATIC
     launchpad/BackdropPresenter.cpp
     launchpad/BackdropPresenter.hpp
     launchpad/LaunchPadWindow.cpp
+    launchpad/LaunchPadWindowSlide.cpp
+    launchpad/LaunchPadWindowBackdrop.cpp
+    launchpad/LaunchPadWindowEvents.cpp
+    launchpad/LaunchPadWindowLayout.cpp
+    launchpad/LaunchPadWindowIconWarm.cpp
+    launchpad/detail/WindowPresentation.hpp
     launchpad/LaunchPadWindow.hpp
+    launchpad/LaunchPadWindow_p.hpp
     launchpad/LaunchPadWindowInteraction.cpp
     launchpad/LaunchPadWindowPaint.cpp
     launchpad/LaunchPadWindowActions.cpp
@@ -137,6 +159,9 @@ target_link_libraries(my_dock_ui PUBLIC
     my_dock_launcher
     my_dock_win
     my_dock_widgets_proto
+    # 启动台背景：来源判定 / 值类型 / 播放器接口在 common，宿主监督与播放器实现在 client
+    my_dock_wallpaper_common
+    my_dock_wallpaper_client
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets

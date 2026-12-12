@@ -22,8 +22,8 @@
 #include <QtGlobal>
 
 #include "ipc/ProcessSupervisor.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
 #include "wallpaper/client/WallpaperHostLink.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
 
 namespace my_dock::wallpaper
 {

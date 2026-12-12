@@ -33,8 +33,11 @@
  * - 预览条自身接收鼠标（不再穿透），左键点中某个缩略图 → `activatePreviewWindow()`
  *   把对应窗口提到前台并收起预览，激活失败只记日志；
  * - 存续判定不用 dock 自己的 enter / leave：光标穿过图标与预览条之间那几像素间隙时，
- *   由保活带 `previewKeepAliveZone()`（纯几何在 `dock::previewKeepAliveZone`）兜住，
- *   存续轮询只在「既不在 dock 上、也不在保活带或预览条上」时才收起。
+ *   由保活带（纯几何在 `dock::previewKeepAliveZone`，持有与判定在 `DockHoverPreview`）兜住，
+ *   存续轮询只在「既不在 dock 上、也不在保活带或预览条上」时才收起；
+ * - 悬停下标仍是本类的成员（绘制路径直接读它），由 `DockHoverPreview` 经回调读写；预览锚点与
+ *   提示 / 轮询两个定时器的启停收在协作者里，本类只提供条目数据、布局几何、光标形状与重绘 /
+ *   自动隐藏动作，并在鼠标事件里驱动它。
  *
  * 悬停放大（与预览条共用 `dock::computeMagnifyLayout` 这套内核）：
  * - **变换 + 背景增长**：图标按倍率缩放、按位移平移，dock 条窗口每帧按
@@ -56,54 +59,28 @@
  */
 #pragma once
 
-#include <QHash>
 #include <QList>
 #include <QLoggingCategory>
 #include <QPoint>
-#include <QPointer>
-#include <QPropertyAnimation>
 #include <QRect>
-#include <QScopedPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
-#include <QTimer>
 #include <QWidget>
-#include <QtMath>
+#include <memory>
 
 #include "core/DockItem.hpp"
-#include "core/DockModel.hpp"
-#include "dock/DockLayout.hpp"
-#include "dock/MagnifyLayout.hpp"
-#include "render/SkinManager.hpp"
-#include "render/SkinPainter.hpp"
-#include "ui/common/FrameTimingProbe.hpp"
-#include "ui/common/IconWarmCache.hpp"
-#include "ui/common/MagnifyAnimator.hpp"
 #include "ui/common/MenuActionIcons.hpp"
-#include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dock/DockAction.hpp"
-#include "ui/dock/DockAppearanceSync.hpp"
-#include "ui/dock/DockDropController.hpp"
-#include "ui/dock/DockFramePacer.hpp"
-#include "ui/dock/DockVisibilityController.hpp"
-#include "ui/dock/DockWidgetHost.hpp"
-#include "ui/dock/DockWorkAreaController.hpp"
-#include "ui/dock/ThumbnailView.hpp"
-#include "ui/launchpad/LaunchPadController.hpp"
 #include "widgets/host/WidgetHostSupervisor.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 #include "win/input/GlobalHotkey.hpp"
-#include "win/input/RunningApps.hpp"
-#include "win/shell/DesktopIconsGuard.hpp"
-#include "win/shell/IconLoader.hpp"
-#include "win/shell/RecycleBin.hpp"
 
 class QMenu;
 class QScreen;
 class QPainter;
-/// dock 主窗口的日志分类（六个实现 TU 共用一份声明，定义在 DockWindow.cpp）。
+/// dock 主窗口的日志分类（多个实现 TU 共用一份声明，定义在 DockWindow.cpp）。
 Q_DECLARE_LOGGING_CATEGORY(lcDock)
 
 namespace my_dock::ui
@@ -116,19 +93,11 @@ class UrlDropHandler;
 namespace my_dock::ui
 {
 /**
- * @brief 本会话用的桌面图标操作集（真实桌面 + 按登录会话隔离的「由 dock 隐藏」标记）。
- * @return 标记值名带当前会话号的操作集；写标记时同时维护不带后缀的契约值，供卸载自定义动作读取。
- * @note 同用户的多个登录会话共用一份 HKCU，值名不带会话号时后启动的会话会清掉前一个会话的标记，
- *       前一个会话退出就不再恢复自己的桌面图标。取不到会话号时退回契约值（不做隔离）。
- *       只在 GUI 线程调用（桌面操作走 STA COM）。
- */
-win::DesktopIconsOps sessionScopedDesktopIconsOps();
-
-/**
  * @brief Dock 主窗口。
  *
  * 负责把 DockModel 的条目画出来，并把鼠标交互转成启动动作；
- * 配置读写与几何计算分别由 core::DockModel 与 dock::DockLayout 承担。
+ * 配置读写与几何计算分别由 core::DockModel 与 dock::DockLayout 承担，
+ * 菜单与其它用户命令触发后的处理由 DockSystemActions 承担。
  */
 class DockWindow : public QWidget
 {
@@ -156,6 +125,7 @@ public:
      *       照着删会误伤用户真实打开的自启动项。**不能放进构造函数**：桌面用例构造
      *       DockWindow 时会去改当前用户真实的注册表；用例也不应通过右键菜单 / `Alt+T`
      *       打开设置窗口来间接触发它（`openDockSettings()` 也会对账）。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool syncAutoStart(QString* error = nullptr);
 
@@ -176,6 +146,7 @@ public:
      *       接的 `QCoreApplication::aboutToQuit` 连接调用，兜住不经 closeEvent 的退出——
      *       本窗口自己不接这个信号。
      *       **不放进构造函数**：桌面用例构造 DockWindow 时不应去碰真实桌面。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool restoreHiddenDesktopIcons(QStringView trigger);
 
@@ -188,6 +159,7 @@ public:
      *       而 `restoreHiddenDesktopIcons("startup")` 已先清掉上次崩溃留下的残留标记。
      *       隐藏成功后照常写「由 dock 隐藏」标记，退出 / 注销时恢复图标；偏好本身不清除，
      *       所以下次启动还会隐藏。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool applyDesktopIconsPreference(QStringView trigger);
 
@@ -199,6 +171,7 @@ public:
      * @note 启动时必须在 `syncAutoStart()` 之前调用：否则对账会按配置里的旧值删掉安装器
      *       刚写的 Run 值。配置读失败时既不采纳也不删除注册表值。与 `syncAutoStart()`
      *       一样**不能放进构造函数**，用例构造 DockWindow 时不能读写当前用户的真实注册表。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool adoptInstallerOptions(QString* error = nullptr);
 
@@ -209,7 +182,7 @@ public slots:
      */
     void reveal();
 
-    /// 自测用：切换启动台（转发到私有实现 openLaunchPad()，它是打开/收起切换语义）。
+    /// 自测用：切换启动台（转发到 `DockSystemActions::openLaunchPad()`，它是打开/收起切换语义）。
     /// @note 只在 `MYDOCK_AUTOTEST_LAUNCHPAD_MS` 有值时由 main() 调用，不响应用户输入。
     void openLaunchPadForDiagnostics();
 
@@ -221,9 +194,10 @@ public slots:
 
 protected:
     /**
-     * @brief 绘制背景、图标与悬停高亮。
+     * @brief 绘制入口：记录帧节奏与耗时，再把一帧的绘制交给 `m_itemPainter`。
      * @param event 绘制事件，携带需要重绘的区域。
-     * @note 绘制路径保持无堆分配；图标来自 IconLoader 的内存缓存。
+     * @note 本函数只做帧计时、组装绘制快照与计时探针；背景、图标、悬停与落点由
+     *       `DockItemPainter` 画，虚函数必须留在窗口类里，因此不能整体搬走。
      */
     void paintEvent(QPaintEvent* event) override;
 
@@ -291,6 +265,26 @@ private:
     void initWindowFlags();
 
     /**
+     * @brief 建协作对象并接上它们的基础信号（工作区、拖放、帧节奏、宿主与热键）。
+     */
+    void initControllers();
+
+    /**
+     * @brief 接上各控制器与定时器的信号：滑动、可见性、设置保存、提示、预览与启动台。
+     */
+    void wireControllerSignals();
+
+    /**
+     * @brief 建显示器变化信号与贴边唤出轮询（隐藏态唤出、离开即收起、全屏让位）。
+     */
+    void initRevealTimer();
+
+    /**
+     * @brief 按配置里的条目类型启动运行指示与回收站监听。
+     */
+    void startSystemMonitors();
+
+    /**
      * @brief 收集当前条目里分隔符的下标。
      * @return 分隔符下标集合，供 DockLayout 按窄宽度算几何。
      * @note 条目增删与拖动排序都会改变下标，凡是重建布局或改条目之后都要重新下发。
@@ -328,103 +322,54 @@ private:
     void applyBackdrop();
 
     /**
-     * @brief 绘制单个图标（含悬停高亮、放大与间隔符）。
-     * @param painter 当前绘制上下文。
-     * @param index 条目下标。
-     * @note 放大倍率与位移来自本帧的 `m_frameLayout`（updateMagnifyFrame() 算好）；
-     *       绘制里只做一次 magnifiedItemRect 变换，不重算布局。
-     * @note 外部拖入时按 `m_drop.animation().offsets()` 沿主轴平移，实现「让位」动画；
-     *       偏移是预先算好的状态，绘制里不做布局重算。
-     */
-    void drawItem(QPainter& painter, qsizetype index);
-
-    /**
      * @brief 启动条目对应的目标。
      * @param item 待启动的条目。
+     * @param index 条目在主列表中的下标（Folder 展开时用作锚点）。
      * @note 本地路径走 `win::openPathPreferRunning()`（已在运行的应用先前置窗口再启动，
      *       失败时退回系统默认关联）；URI 类目标按原样交给 shell。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void launchItem(const core::DockItem& item, qsizetype index);
 
     /**
-     * @brief 打开 / 收起 Folder 条目对应的列表菜单。
-     * @param item Folder 条目。
-     * @param index 条目在主列表中的下标，用于定位弹出锚点。
-     * @note 开关语义：该条目的菜单已经开着时再点一次 = 收起并退出「选择状态」。
-     * @note 展开前会先冻结悬停放大，锚点取**静止版面**里的矩形——放大时窗口本身也变长，
-     *       只有几何真的收回来之后静止矩形才是可用的锚点。
-     * @note children 为空时退回打开 target（旧配置），空菜单则进入「添加子条目」。
-     */
-    void openFolderEntry(const core::DockItem& item, qsizetype index);
-
-    /**
-     * @brief 打开条目对应的目标：本地目标优先前置已运行的窗口，否则启动它。
-     * @param item 待打开的条目。
-     * @note 本地路径走 `win::openPathPreferRunning()`：命中已运行应用的窗口就前置；否则 shell
-     *       启动，再失败退回系统默认关联。前置被拒但启动成功的原因只记日志。
-     * @note 本地目标的启动与默认关联都失败时用 `showTransientHint()` 弹提示，否则用户看到的
-     *       就是「点了没反应」。
-     * @note URI 类目标（`shell:` / `ms-settings:` / URL）按原样交给系统按协议处理。
-     * @note 该函数不判断类型能力，调用方负责先查 ItemClassTraits。
-     */
-    void openTarget(const core::DockItem& item);
-
-    /**
      * @brief 切换悬停下标，并在变化时更新指针形状、预览条与（延迟显示的）提示文本。
      * @param index 新的悬停下标，-1 表示无。
-     * @note 提示框不在悬停切换的那一刻显示，而是交给 kTipDelayMs 的单次定时器，
-     *       避免扫过图标时反复创建 / 移动 tooltip 窗口（右侧停靠会因此掉帧）。
-     * @note 光标离开触发图标（index < 0 或切到不显示预览的条目）时，只要它还停在
-     *       预览保活带里就保留预览与存续轮询，否则用户穿过图标与预览条之间的间隙时
-     *       预览会立刻消失，永远点不到缩略图。
+     * @note 鼠标移动、离开窗口、拖入与设置变更都经这里；下标未变化时直接返回。
      */
     void updateHover(qsizetype index);
-
-    /**
-     * @brief 当前预览的保活带：覆盖「触发图标 → 间隙 → 预览条近边」的窄带（屏幕坐标）。
-     * @return 保活带矩形；预览不可见或没有记录锚点图标时返回空矩形。
-     * @note 几何由纯函数 dock::previewKeepAliveZone 计算，可无 GUI 单测。
-     * @note 保活带只覆盖间隙方向上的通道，**不含预览条整条宽度**：预览条通常比图标宽
-     *       一个数量级，一个装下两者的矩形会横向铺满整条 dock，光标沿同排移动就会被误判。
-     *       因此「光标是否还该保留预览」要同时看保活带与预览条自身矩形。
-     */
-    QRect previewKeepAliveZone() const;
 
     /**
      * @brief 光标是否还该保留预览（屏幕坐标）。
      * @return 预览可见，且光标落在保活带内或预览条自身上返回 true。
      * @note 进入预览条时 dock 会收到 leaveEvent、`underMouse()` 也会变成 false，
-     *       存续轮询只能靠它判断「用户还停在预览上」。
+     *       存续轮询与 leaveEvent 都靠它判断「用户还停在预览上」。
      */
     bool cursorOverPreview() const;
 
     /**
-     * @brief 收起预览条并停止存续轮询，同时清空记录下来的触发图标矩形。
-     */
-    void hidePreview();
-
-    /**
-     * @brief 轮询：只有当光标既不在 dock 上也不在保活带 / 预览条上时才收起预览。
+     * @brief 轮询预览存续（由预览存续定时器触发，实现在 DockHoverPreview）。
+     * @note 只有光标既不在 dock 上也不在保活带 / 预览条上时才收起预览并补排自动隐藏。
      */
     void pollPreviewHover();
 
     /**
-     * @brief 激活预览条里被点中的窗口，然后收起预览。
+     * @brief 激活预览条里被点中的窗口，然后收起预览（由 `ThumbnailView::slotActivated` 触发）。
      * @param handle 目标窗口句柄（HWND 的 quintptr 形式）。
-     * @note 激活失败只记 qCWarning 日志，预览照样收起：点过了就不该再挡在桌面上。
-     * @note 激活后清掉悬停残留并重排自动隐藏，避免 dock 挂在桌面上不走。
      */
     void activatePreviewWindow(quintptr handle);
 
     /**
-     * @brief 悬停停稳后显示图标名提示。
-     * @note 由 m_tipTimer 触发；拖拽中或右键菜单打开时不显示。
+     * @brief 悬停停稳后显示图标名提示（由提示延迟定时器触发，实现在 DockHoverPreview）。
+     * @note 拖拽中、外部拖入、右键菜单打开或设置里隐藏图标名时不显示。
      */
     void showHoverTip();
 
     /**
-     * @brief 为每个条目预生成悬停放大可能用到的全部尺寸位图。
-     * @note 在 updateScreenGeometry、applyItems 与 applySkin 时调用，保证 paintEvent 只做缓存查找。
+     * @brief 为每个条目预热悬停放大常用的尺寸档位。
+     * @note 档位由 `DockItemPainter::warmIconCache()` 按配置倍率等步长抽样生成，档位数有上限，
+     *       覆盖不到的中间尺寸首次悬停时按需解析一次。
+     * @note 在 updateScreenGeometry、applyItems 与 applySkin 时调用，保证绘制大多只做缓存查找。
+     * @note 尺寸区间裁剪与描边色记账也在绘制器里，本函数只补上窗口当前的像素比。
      */
     void warmIconCache();
 
@@ -452,6 +397,28 @@ private:
      *       几何变化只做 setGeometry + 背景预热 + update。
      */
     void updateMagnifyFrame();
+
+    /**
+     * @brief 把弹簧光标换算成内核输入（含过冲夹取与「无光标」判定）。
+     * @param count 条目数。
+     * @param maxScale 本帧实际倍率（1.0 表示不放大）。
+     */
+    void updateMagnifyCursorInput(qsizetype count, qreal maxScale);
+
+    /**
+     * @brief 计算静止条到屏幕可用区的主轴余量。
+     * @param horizontal 是否水平排布。
+     * @param rest 静止矩形。
+     */
+    void updateMagnifySlack(bool horizontal, const QRect& rest);
+
+    /**
+     * @brief 静止矩形按内核增长量扩张，并做兜底的屏幕夹取。
+     * @param rest 静止矩形。
+     * @param horizontal 是否水平排布。
+     * @return 放大后的窗口矩形（已夹进可用区）。
+     */
+    QRect magnifiedTargetRect(const QRect& rest, bool horizontal) const;
 
     /**
      * @brief 把弹簧平滑后的光标位置喂给放大动画器（换算到条内坐标）。
@@ -511,16 +478,9 @@ private:
     /**
      * @brief 弹出电源菜单（锁定 / 睡眠 / 注销 / 重启 / 关机）。
      * @note 重启与关机在真正执行前会二次确认。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void showPowerMenu();
-
-    /**
-     * @brief 执行应用中心电源条目指定的动作。
-     * @param target 稳定动作键：lock / sleep / signout / restart / shutdown。
-     * @param label 条目显示名，用于确认框与失败提示。
-     * @note 重启与关机执行前二次确认；未识别的 target 直接忽略。
-     */
-    void performPowerTarget(const QString& target, const QString& label);
 
     /**
      * @brief 把动作表里的动作映射到菜单图标的枚举。
@@ -528,38 +488,6 @@ private:
      * @return 对应的 `MenuAction`；没有独立图标的动作返回 `Count`（表示不画图标）。
      */
     MenuAction menuActionOf(DockActionId id) const;
-    /**
-     * @brief 直接打开命中的条目（不弹子 dock）。
-     * @param index 条目下标。
-     * @note Folder 条目走 `launchItem()` 的展开路径；回收站 / 电源 / 启动台沿用其原有分派。
-     */
-    void openItem(qsizetype index);
-
-    /**
-     * @brief 弹出文件选择框，把选中的 exe / lnk / 其他文件添加为 App 条目。
-     */
-    void addCustomIcon();
-
-    /**
-     * @brief 弹出 Qt 非原生的文件夹选择框，把选中的目录添加为文件夹快捷图标。
-     * @note 只记录目录路径（`ItemClass::Folder` + 空 children），点击时用资源管理器打开；
-     *       不扫描目录内容、不生成子条目。
-     */
-    void addFolderShortcut();
-
-    /**
-     * @brief 删除命中的条目（立即生效，不弹确认框）。
-     * @param index 条目下标。
-     * @note 只有 `isItemDeletable()` 为真的条目才会走到这里。
-     */
-    void deleteItem(qsizetype index);
-
-    /**
-     * @brief 判断条目是否允许从 dock 上删除。
-     * @param index 条目下标。
-     * @return 下标有效就返回 true（所有条目都可删）；越界返回 false。
-     */
-    bool isItemDeletable(qsizetype index) const;
 
     /**
      * @brief 把新的条目列表写回模型并刷新几何与图标缓存（增删改条目的统一出口）。
@@ -568,36 +496,15 @@ private:
      * @note 顺序固定为「setItems → 落盘 → 重算几何 → 预热图标 → 重绘」；抽成一处，
      *       避免新增动作时漏掉其中的某一步（漏 updateScreenGeometry 会留下错位，
      *       漏 warmIconCache 会在首帧按需解析一次图标）。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void applyItems(QList<core::DockItem> items, bool iconsChanged);
 
     /**
-     * @brief 弹出「图标设置」对话框，保存后写回 dock.json 并刷新图标。
-     * @param index 条目下标。
-     */
-    void openIconSettings(qsizetype index);
-
-    /**
      * @brief 弹出「Dock 设置」窗口；改动即时落盘并应用。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void openDockSettings();
-
-    /**
-     * @brief 把设置对话框写回的新设置应用到运行中的 dock。
-     * @param before 改动前的设置（用来判断「改了什么」并做回滚）。
-     * @param dialog 设置对话框（换肤后要同步它自己的配色、自启动失败要回填状态）。
-     * @note **前提**：调用方必须先把新设置写进模型（`m_model.setSettings(next)`），本函数再
-     *       读一次模型当作「改动后」；先调本函数会读到和 `before` 相同的内容而什么都不做。
-     * @note 自启动是唯一写注册表的一步，失败会把模型里的值回滚成改动前的，避免出现
-     *       「开关显示开启、注册表里没有」的假状态；失败时还会从设置对话框里弹一个模态警告。
-     * @note 除了那条提前返回，其余路径最后都会 `scheduleSettingsSave()` 安排延迟落盘。
-     */
-    void applyEditedSettings(const core::DockSettings& before, DockSettingsDialog& dialog);
-
-    /**
-     * @brief 打开应用中心（小部件应用 / 图标应用 / 系统应用 / 网址）。
-     */
-    void openAppCenter();
 
     /**
      * @brief 释放工作区预留（AppBar detach + 重算几何），不改隐藏状态。
@@ -677,18 +584,6 @@ private:
     QIcon actionIcon(MenuAction action) const;
 
     /**
-     * @brief 弹出「添加子条目」对话框，成功后写入 dock.json 并刷新。
-     * @param folderIndex Folder 条目在主列表中的下标。
-     */
-    void addChildItem(qsizetype folderIndex);
-
-    /**
-     * @brief 弹出「删除子条目」子菜单，选中后写入 dock.json 并刷新。
-     * @param folderIndex Folder 条目在主列表中的下标。
-     */
-    void removeChildItem(qsizetype folderIndex);
-
-    /**
      * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
      *
      * @details
@@ -699,19 +594,17 @@ private:
      *
      * @note 读盘发生在 GUI 线程，条目量大时会短暂占用事件循环；模型只服务应用中心的系统应用检索，
      *       启动台不经过 `LaunchPadModel`。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     void openLaunchPad();
 
     /**
      * @brief 打开应用中心并把选中的条目写进启动台（启动台的「添加图标」）。
-     * @note 与 openAppCenter() 共用同一个对话框，区别只在 itemChosen 的去向：
+     * @note 与「应用中心」共用同一个对话框，区别只在选中条目的去向：
      *       这里交给 LaunchPadController，不再往 dock 里加图标。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void openAppCenterForLaunchPad();
-    /**
-     * @brief 让系统弹确认框后清空回收站；结束后刷新空 / 满状态供右键菜单判断可用性。
-     */
-    void emptyRecycleBin();
 
     /**
      * @brief 运行中进程集合变化：重新计算哪些已固定条目在运行，并在变化时重绘。
@@ -784,54 +677,6 @@ private:
      *       会指错条目。
      */
     void onFolderMenuPathsDropped(const QStringList& paths);
-
-    /**
-     * @brief 列表菜单「添加子条目…」：弹出子条目编辑器，保存后刷新菜单。
-     */
-    void onFolderMenuChildAdd();
-
-    /**
-     * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
-     * @param active true 表示菜单刚展开，false 表示已收起。
-     * @note 进入：放大瞬间归零（图标位置固定、菜单锚点不漂）、取消待执行的隐藏、
-     *       通知可见性控制器「菜单开着不自动隐藏」。
-     *       退出：恢复自动隐藏与悬停放大，指针已不在 dock 上就重新排一次隐藏。
-     * @note 收起可能由菜单自身（Esc / 点外面 / 离开保活区）或本类（收起列表、隐藏 dock、
-     *       销毁窗口）触发，状态恢复只挂在这里，避免某条路径漏恢复。
-     */
-    void onFolderMenuStateChanged(bool active);
-
-    /**
-     * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildEdit(const QString& childId);
-
-    /**
-     * @brief 列表菜单「删除子条目」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildRemove(const QString& childId);
-
-    /**
-     * @brief 列表菜单「上移 / 下移」。
-     * @param childId 子条目 id。
-     * @param delta -1 上移、+1 下移。
-     */
-    void onFolderMenuChildMove(const QString& childId, qint32 delta);
-
-    /**
-     * @brief 列表菜单「打开文件位置」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildReveal(const QString& childId);
-
-    /**
-     * @brief 把某个 Folder 的最新子列表推给打开中的菜单。
-     * @param folderIndex Folder 在主列表中的下标。
-     * @note 子列表被删空时直接收起菜单：没有内容的菜单没有意义。
-     */
-    void refreshFolderMenu(qsizetype folderIndex);
 
     /**
      * @brief 关闭并销毁当前打开的文件夹子菜单。
@@ -995,19 +840,13 @@ private:
      *       （资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事。失败时只记 warning
      *       并给一条非模态提示，绝不 `value_or(true)` 之后盲目翻转。
      *       切换经 `m_desktopIcons`：隐藏成功写「由 dock 隐藏」标记，显示成功删标记。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     void toggleDesktopIcons();
 
     /**
-     * @brief 把 Alt+I 的当前选择写进设置并立即落盘。
-     * @param hidden true 表示 dock 运行期间隐藏桌面图标。
-     * @note 立即保存而不是走 `scheduleSettingsSave()`：退出 / 注销路径上事件循环可能
-     *       很快结束，防抖定时器来不及触发。Alt+I 是低频操作，多写一次配置的代价可以接受。
-     */
-    void updateDesktopIconsPreference(bool hidden);
-
-    /**
      * @brief 打开 Windows 设置（`ms-settings:`）。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     void openSystemSettings();
 
@@ -1126,116 +965,13 @@ protected:
      */
     void showDock();
 
-    core::DockModel m_model;    ///< 条目数据与配置路径
-    dock::DockLayout m_layout;  ///< 条目几何布局（尺寸参数来自当前皮肤）
-    /// 上一次应用皮肤时使用的版面参数：用于判断换肤是否需要重算几何
-    dock::DockLayout::Metrics m_layoutMetrics;
-    bool m_layoutMetricsValid{false};  ///< m_layoutMetrics 是否已填入有效值
-    /// 上一次应用版面时使用的停靠边：改「停靠位置」时必须重算几何，否则窗口留在旧边上
-    Qt::Edge m_layoutEdge{Qt::BottomEdge};
-    /// dock 所属屏幕：自动隐藏时窗口会滑到屏幕外（可能落到相邻屏），不能再用窗口屏幕反推
-    QPointer<QScreen> m_screen;
-    /// 皮肤加载失败只提示一次：applySkin() 每次设置变化都会跑，重复提示会刷屏
-    bool m_skinErrorShown{false};
-    /// 设置窗口是否已经打开：Alt+T 是全局热键，模态嵌套事件循环里仍会触发
-    bool m_settingsDialogOpen{false};
-
-    /// 上一次应用的「自动隐藏」取值：用它识别「由开切关」的那一刻
-    bool m_lastAutoHide{true};
-    /// 当前这次可见是否由贴边唤出：为真时贴边轮询负责「光标离开保持区就收起」；
-    /// 热键 / 菜单 / 二次启动唤出时为假，何时收起由用户的鼠标进出决定
-    bool m_edgeRevealed{false};
-    render::SkinManager m_skinManager;  ///< 当前皮肤与热加载（配色、内边距、运行点都从这里读）
-    render::SkinPainter m_skinPainter;  ///< 皮肤绘制器：背景位图缓存与各部件绘制
-    win::IconLoader m_iconLoader;       ///< shell 图标解析
-    /// 图标位图预热缓存（与启动台共用同一实现）：键规则、DPR 失效与负缓存都收在里
-    IconWarmCache m_iconCache;
-    DockWorkAreaController m_workArea;  ///< 工作区预留（仅在关闭自动隐藏时启用）
-    /// 桌面图标显隐与「由 dock 隐藏」标记：Alt+I 切换与退出 / 启动时的恢复都经过它
-    win::DesktopIconsGuard m_desktopIcons;
-    win::RecycleBinMonitor m_recycleBin;    ///< 回收站空 / 满监听，只在配置含回收站条目时启动
-    win::RunningAppsMonitor m_runningApps;  ///< 可切换窗口监听，驱动运行指示
-    ThumbnailView m_thumbnail;              ///< 悬停时显示的 DWM 窗口预览条
-    /// 触发当前预览的图标矩形（**屏幕坐标**），保活带的起点；预览未显示时为空。
-    /// 用屏幕坐标是因为预览条是独立顶层窗口，无法用 dock 的客户区坐标换算
-    QRect m_previewAnchor;
-    FolderMenu* m_folderMenu{nullptr};  ///< 当前展开的文件夹子 dock（nullptr 表示无）
-    /// 当前展开的 FolderMenu 对应的 Folder **条目 id**（空串表示没有打开）。
-    /// 不用下标：菜单打开期间 dock 顶层条目可能被插入 / 删除 / 重排，下标会指错条目
-    QString m_folderMenuId;
-    /// 启动台协调者：模型、窗口、后台索引与落盘的唯一所有者
-    LaunchPadController m_launchPad;
-    /// 是否已排过一次性启动台预热（每个 DockWindow 实例各自一次）
-    bool m_launchPadPrewarmScheduled{false};
-    QHash<QString, QString> m_targetKeys;  ///< target → 进程路径键缓存（.lnk 只解析一次）
-    QSet<QString> m_runningTargets;        ///< 当前处于运行中的条目 target
-    QString m_systemRootKey;               ///< %SystemRoot% 的路径键，用于系统工具的文件名兜底
-    qsizetype m_hoverIndex{-1};            ///< 当前悬停图标下标，-1 表示无
-    qint32 m_cursorMain{-1};               ///< 光标主轴坐标（窗口局部，拖拽落点用），-1 表示无
-    /// 悬停放大动画器：弹簧平滑光标位置与放大强度，updated() 每帧驱动 updateMagnifyFrame()
-    MagnifyAnimator m_magnify;
-    /// 放大内核的静态输入（逐条目宽度、间距、基准尺寸）：条目或版面变化时重建
-    dock::MagnifyInput m_magnifyInput;
-    /// 本帧放大结果（逐项倍率 / 位移 / 两端增长）：每帧复用同一份容器，绘制只读它
-    dock::MagnifyLayout m_frameLayout;
-    /// 本帧窗口相对静止矩形沿主轴移动的像素（= 起点侧增长量，取整后）：绘制与命中都要补上
-    qint32 m_frameLeadingShift{0};
-    /// 最近一次指针的**屏幕坐标**：放大光标按静止矩形换算，与「窗口变长后局部坐标漂移」
-    /// 彻底解耦（局部坐标会随 m_frameLeadingShift 变，用它反推峰值会偏一个 leading）
-    QPoint m_lastPointerGlobal;
-    /// m_lastPointerGlobal 是否有效（收到过 mouse move / enter）
-    bool m_magnifyPointerValid{false};
-    /// 外部拖入结束后延迟恢复放大：等让位偏移收敛、额外槽收回再放行
-    bool m_resumeMagnifyAfterDrop{false};
-    qsizetype m_pressIndex{-1};    ///< 左键按下时的图标下标，-1 表示未按下
-    QPoint m_pressPosition;        ///< 左键按下位置，用于拖拽阈值判定
-    bool m_dragging{false};        ///< 是否已进入拖拽排序
-    bool m_dragCommitting{false};  ///< 正在提交落位：此时 endPress 不清让位偏移
-    /// 拖动期间的目标落点（-1 表示无）。拖动中**不改数据顺序**，只按它在绘制里平移让位，
-    /// 松手才真正提交顺序
-    qsizetype m_dragTarget{-1};
-    /// 拖动期间光标在主轴上的位置，用于让被拖图标跟随手指
-    qint32 m_dragCursorMain{-1};
-    bool m_mouseGrabbed{false};  ///< 是否已 grabMouse（保证窗口外松手也能收到 release）
-
-    // ---- 外部文件拖入的状态与让位动画（绘制只读这些成员，不在 paintEvent 里算布局） ----
-    /// 外部拖放处理器：安装在本窗口上的事件过滤器，拖入状态 / 位置 / 路径都从它来
-    UrlDropHandler* m_dropHandler{nullptr};
-    /// 拖放落点（容器 / 插入位 / 指示器 / 多留的格）与让位动画（见 DockDropController.hpp）
-    DockDropController m_drop;
-
-    /// 帧节奏：合并重绘请求、下发帧间隔、按慢帧自动降档（见 DockFramePacer.hpp）
-    DockFramePacer m_frames;
-    QTimer m_tipTimer;  ///< 图标名提示框的延迟显示定时器（单次）
-    /// 预览条的存续轮询：鼠标从图标移到预览条上时 dock 会收到 leaveEvent，
-    /// 靠它判断「是否还停在 dock 或预览条范围内」，避免刚移过去预览就消失
-    QTimer m_previewTimer;
-    QTimer m_revealTimer;        ///< 贴边轮询：隐藏态唤出 + 贴边唤出的 dock 离开保持区后收起
-    QTimer m_settingsSaveTimer;  ///< 设置改动的防抖落盘定时器（单次）
-    QPropertyAnimation m_slide;  ///< 显示 / 隐藏的位移动画
-    QRect m_visibleRect;         ///< 完全显示时的窗口矩形
-    /// 摆放区域：可用区域按任务栏常态厚度让位后的矩形（决定 dock 能放到哪）
-    QRect m_screenArea;
-    /// 唤出条带所在的屏幕物理边界：与任务栏是否自动隐藏无关
-    QRect m_revealArea;
-    /// 自动隐藏状态机：隐藏态、免打扰、菜单打开、条目按下都在它里面
-    DockVisibilityController m_visibility;
-    qint32 m_warmedMinSize{-1};  ///< 上一次预热的图标尺寸下界（范围变化时清缓存）
-    qint32 m_warmedMaxSize{-1};  ///< 上一次预热的图标尺寸上界（范围变化时清缓存）
-    /// 上一次预热使用的图标描边色（换肤改文字色时要丢弃旧染色位图）
-    QRgb m_lastIconTint{0};
-    /// 帧计时探针：采样缓冲与批量日志输出都收在它内部
-    FrameTimingProbe m_frameProbe;
-
-    /// 全局快捷键注册器：构造时安装原生事件过滤器，首次显示后才注册具体组合
-    QScopedPointer<win::GlobalHotkey> m_hotkeys;
-
-    /// 外观转发记账：最近一次推给小部件宿主的皮肤与覆盖值（随后者一起析构）
-    DockAppearanceSync m_appearance;
-    /// 小部件宿主缓存与监督者；**必须声明在成员列表最后**：成员按逆序析构，
-    /// 它的析构会结束宿主进程并可能再发状态变化，此时上面所有成员（皮肤、模型、探针）
-    /// 必须仍然有效，否则会崩在 Release 的析构路径上
-    DockWidgetHost m_widgetHost;
+    ///
+    /// 实现细节：成员与协作对象全部收在同目录内部头 `DockWindow_p.hpp` 的 `DockWindow::Private`
+    /// 里， 本头文件只留窗口语义、公开入口与常量。改成员只需要改那个内部头，包含本头文件的翻译单元
+    /// 不必重新解析皮肤、宿主与 Win32 那些依赖；新增协作对象也不必往这里塞成员。
+    ///
+    class Private;
+    std::unique_ptr<Private> d;
 
     /// Dock 条与屏幕边缘的最小留白（逻辑像素）。
     static constexpr qint32 kScreenMargin = 32;
@@ -1245,15 +981,10 @@ protected:
     static constexpr qint32 kPreviewPollMs = 120;
     /// 悬停停稳到显示图标名提示的延迟（毫秒）：扫过图标时不弹提示。
     static constexpr qint32 kTipDelayMs = 350;
-    /// 提示框相对文字宽度的额外余量（边框 + 内边距，逻辑像素）。
-    /// 它决定右侧停靠时锚点左移多少：估小了提示框仍会压住图标与光标，
-    /// 掉帧会复现，因此宁可略大；换字体或系统缩放后要复核右侧边的帧计时。
-    static constexpr qint32 kTipPaddingEstimate = 28;
     /// 显示 / 隐藏位移动画时长（毫秒）。
     static constexpr qint32 kSlideDurationMs = 180;
     /// 贴边轮询间隔（毫秒）：隐藏态唤出与贴边唤出后的收起判定共用。
     static constexpr qint32 kRevealPollMs = 60;
-
     /// 背景位图沿主轴量化的步长（逻辑像素）：逐帧变长时按它复用缓存再拉伸绘制。
     /// 步长越小越平滑、缓存条目越多（缓存上限 32 条）；16px 时 3 个图标的全部增长
     /// 只占 8–12 条，不会触发整表清空，拉伸比例通常 < 5%。

@@ -111,8 +111,47 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
   这套节奏决策在 `media/VideoPacing`（纯逻辑，带单测）。
 - **场景**：先找作者内嵌的 MP4（项目里最大的 `.tex`，`TexFile::isVideoMp4`），写到
   `<CacheLocation>/wallpaper-video/`（内容哈希命名，最多保留 4 个），按视频播放；
-  没有内嵌视频才用 `SceneRenderer`。`isAnimated()` 为 false（没有 GIF 图层）时只渲染
-  一帧。渲染失败（设备丢失）时重建渲染器，最多 3 次，之后报 `backend_unavailable`。
+  没有内嵌视频才用 `SceneRenderer`。`isAnimated()` 为 false（GIF 图层、随 `g_Time` 变化的
+  effect、puppet 骨骼动画都没有）时只渲染一帧。渲染失败（设备丢失）时重建渲染器，最多 3 次，
+  之后报 `backend_unavailable`。
+- **puppet 骨骼动画**：模型 json 里的 `puppet` 指向 `models/*_puppet.mdl`（MDLV / MDLS / MDLA），
+  解析成顶点、索引、骨骼与动画后按网格绘制，顶点在着色器里按四骨加权蒙皮；
+  `animationlayers` 逐层叠加（`blend` 覆盖、`additive` 叠加相对 rest 的变化），
+  每帧的骨骼矩阵由 `scene/PuppetAnimator` 在 CPU 侧算出（rest 逆缓存、按模型复用）再上传。
+  不支持的模型版本、骨骼数超过着色器容量（64）、网格上传失败、或图层同时挂了 effect 时，
+  退回静态贴图并各记一条带对象 id 的告警。
+- **粒子**：`particle` 对象按 `particles/presets/*.json` 加载 preset（发射器 / 初始化器 /
+  算子 / 渲染器），材质给出雪碧图纹理，帧数取纹理旁的 `<纹理>.tex-json` 的
+  `spritesheetsequences[0].frames`。模拟在 CPU：按 `rate` 生成、`lifetimerandom` 寿命、
+  `movement` 重力与阻尼、`alphafade` 淡入淡出、`turbulentvelocityrandom` 湍流；
+  `angularmovement` 让角速度推进旋转、施加 `force` 角加速度、按 `drag` 让角速度指数衰减。
+  固定种子可复现，`starttime` 预热让打开时空中已有粒子。
+  对象上的 `instanceoverride`（`count` / `rate` / `lifetime` / `size` / `speed` / `alpha`）按官方
+  `IParticleSystemInstance` 的语义当倍率用：分别乘粒子数上限、发射率、寿命、尺寸、初速度与图层
+  透明度，缺省 1.0 等于不改。其中 `speed` 作用于所有速度类初值：线速度、角速度与初转角都乘它。
+  渲染口径对齐 WE 自带的粒子着色器（WE 安装目录 `assets/shaders/common_particles.h`、
+  `genericparticle.vert` / `.geom`）：粒子四边形**宽 = size、高 = size × 单帧高/宽**。
+  粒子的旋转是三维的：`rotationrandom` / `angularvelocityrandom` 的三个分量分别对应绕
+  X / Y / Z 轴，贴片的两个基向量由 `Rz(z) · Rx(x) · Ry(y)` 合成（与 WE 的
+  `ComputeParticleTangents()` 同构），因此绕 X 或 Y 倾斜时四边形的宽或高按 cos 收缩，
+  表现为花瓣在空间里翻面。
+  `sizerandom` 的值是四边形宽度的两倍，所以宽度 = 值 × `instanceoverride.size` / 2
+  （与 linux-wallpaperengine 的 `createSizeRandomInitializer` 一致，也和 WE 实拍逐处比对的
+  花瓣宽度吻合）；单帧尺寸取纹理旁 `.tex-json` 的 `spritesheetsequences[0]`，其中
+  `width` / `height` 是**单帧**像素尺寸而不是整图尺寸（例：`rosepetals` 单帧 102.5x128、整图
+  512x128；`leaves1` 单帧 85.33x102.4、整图 512x512 排成 6 列 x 5 行）。图集按
+  `纹理尺寸 / 单帧尺寸` 得到行列数，帧号行优先取 uv 子矩形，因此多行图集也能取对帧；
+  缺 `.tex-json` 时按 1 帧、整张纹理贴到四边形上。帧号按 `animationmode` 决定：
+  `randomframe`（WE 文档：Random frame）在出生时取一个随机帧并**整段寿命固定不变**；
+  `sequence` 按 `floor(frac(年龄 / 寿命) × 帧数 × sequencemultiplier) % 帧数` 播放，
+  即整段动画在寿命里循环若干次。
+  `movement` 算子没写 `gravity` 时按 WE 的默认零重力处理（只有显式给了重力才施加加速度）。
+  粒子按「场景时间 → 整数步数」推进（每步 1/60 秒），逐帧推进与时间回退重放走同一串步，
+  所以同一毫秒的渲染结果逐像素一致。
+  每帧把粒子展开成四边形（位置 / 雪碧图 uv / 顶点色）写进预分配的顶点缓冲，用
+  `particleProgram` 按材质混合模式绘制。只支持 `sprite` 渲染器；未知的发射器 / 初始化器 /
+  算子逐条告警并按已实现部分绘制，粒子数超过模拟上限（2048）只画前 N 个并告警，
+  非 sprite 渲染器整层跳过。
 - 暂停时停定时器与播放时钟；`updateSpec` 后补出一帧，暂停中或静态场景也能拿到新尺寸。
 
 ### 5.1 解码与缩放（硬解优先）
@@ -223,8 +262,13 @@ GPU 缩放需要 D3D11 视频处理器：没有可用设备时用例自动走软
 - 多显示器下启动台所在屏幕与 WE 显示器键（`Monitor0` …）的对应关系依赖
   `monitorIndexAt()` 的枚举顺序，需在多屏机器上核对。
 - 场景渲染器执行图层上的 effect 链（`effects/*/effect.json` 的材质 pass、FBO 与纹理绑定），
-  但粒子、文字、光源、音频、全屏后处理层、puppet 与 SceneScript 仍不执行，画面与 WE 本体
-  不完全一致；单个 effect 规划或编译失败时只跳过该 effect。
+  但文字、光源、音频、全屏后处理层与 SceneScript 仍不执行，画面与 WE 本体不完全一致；
+  单个 effect 规划或编译失败时只跳过该 effect。
+- WE **内置** effect（`shake` / `waterwaves` / `waterripple` / `clouds` 这类）的着色器与材质默认值
+  不在壁纸包里，而是从 WE 安装目录的 `assets/`（`weAssetsDir`，即
+  `assets/effects/<名字>/shaders/effects/<名字>.frag`）解析；装了 WE 的机器上通常都能取到。
+  取不到（没装 WE、`weAssetsDir` 为空或 assets 不完整）时该 effect 记一条「着色器缺失」并跳过，
+  图层退化为静态贴图。
 - 内嵌视频缓存不随卸载清理（位于用户缓存目录）。
 - 静态图片在启动台里仍由 `LaunchPadBackdrop` 生成，`StaticImagePlayer` 目前只供工厂与用例使用。
 - 视频硬解与 GPU 缩放依赖 D3D11 视频处理器：远程会话、虚拟显示驱动或很老的 GPU 上可能创建

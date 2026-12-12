@@ -32,7 +32,7 @@
 
 #include "ipc/SharedFrameBuffer.hpp"
 #include "ipc/SharedFrameLayout.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 // clang-format off
 #ifndef NOMINMAX

@@ -11,6 +11,7 @@ add_library(my_dock_testlib_ui STATIC
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetContextImpl.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetFactory.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+    ${CMAKE_SOURCE_DIR}/src/widgets/host/detail/WidgetStoreSupport.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
     ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetWindow.cpp
     ${CMAKE_SOURCE_DIR}/src/render/SkinJson.cpp

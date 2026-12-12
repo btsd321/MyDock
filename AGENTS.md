@@ -40,6 +40,9 @@ src/
 │                 天气与定位 WeatherClient / IpLocator）
 │          items/（8 个内置小部件）
 ├─ widgethost/ 宿主进程入口 main.cpp（产物 my_dock_widgets.exe）
+├─ wallpaper/  启动台背景：common/（通用层：值类型、协议、几何、来源判定、渲染抽象、着色器工具、
+│              FFmpeg 封装）、format/（PKG/TEX/JSON 解析）、source/（WE 配置发现）、
+│              media/（视频/音频解码）、scene/（场景图与渲染器）、client/（dock 侧 IPC 与播放器）
 ├─ ui/     界面层，按子域分四个目录：
 │          dock/（DockWindow 家族与动作表、可见性状态机、拖放 / 帧节奏 / 菜单外壳等协作对象、
 │                 小部件宿主缓存、ThumbnailView）
@@ -161,11 +164,22 @@ GUI 用例内部仍按 `MYDOCK_GUI_TESTS=1` 门控；`widget` 层的目标由 `m
 - 成员 `m_` 前缀，常量 `k` 前缀；不要定义命名空间级 `QString` 常量，改用返回 `QStringLiteral` 的函数。
 - 每个文件有中文 Doxygen 文件头，每个函数有中文注释；用户可见文本走 `tr()`。
 - 日志用 `QLoggingCategory`；耗时操作用 `QtConcurrent` / `QFutureWatcher`，不阻塞 GUI 线程。
-- **大文件先抽协作类，不要按 TU 切同一个类**：一个类一个文件对；文件过长时把可分离的职责
-  抽成独立类（各自 `.hpp` / `.cpp`，内部头用 `detail` 命名空间），而不是把同一个类的方法搬到
-  `XxxPaint.cpp` / `XxxLayout.cpp`。参考 Qt Creator（`texteditor.cpp` 14000+ 行但拆出去的是
-  `textdocumentlayout` 等独立类）、Krita（一文件一类 + 少量 `*_p.h`）与 qBittorrent。
-  确实无法抽类、只能按职责分文件的胶水代码，在文件头说明为什么。
+- **一个类一个文件对，按职责抽协作类，不要按 TU 切同一个类**：把可分离的职责抽成独立类
+  （各自 `.hpp` / `.cpp`），而不是把同一个类的方法搬到 `XxxPaint.cpp` / `XxxLayout.cpp`。
+  判据看**职责边界与公开面**，不设文件行数阈值——成熟 Qt 项目的主窗口实现文件普遍在
+  2000–4500 行（qBittorrent 2152、Krita 3479、Kdenlive 4471、Qt Creator 2324），它们靠的是
+  让公开面保持小而把功能外移，不是把窗口类压成几百行。
+- **窗口类（`QWidget` / `QDialog` 子类）额外允许两件事**，因为 `QWidget` 虚函数必须留在
+  窗口类、且窗口天然是装配者：
+  1. 实现可按职责分成 `XxxEvents.cpp` / `XxxGeometry.cpp` 等，但每片的文件头注释要写明这片
+     负责什么、边界在哪；虚函数覆盖一律留在主文件；
+  2. 成员与只服务实现的依赖头收进同名内部头 `Xxx_p.hpp` 的 `class Xxx::Private`（KDE 惯例），
+     公开头只留窗口语义、公开入口与常量。参考 `src/ui/dock/DockWindow.hpp` 与
+     `DockWindow_p.hpp`：内部头只被 `Xxx*.cpp` 与测试支撑头包含。
+- 内部实现头两类命名并存，按用途选：纯算法/辅助函数的用 `detail` 命名空间；类的 pimpl 用
+  `Xxx_p.hpp`。同一个类不要两种都用。
+- 新增协作类时，先把它的**接口**设计窄——接口与实现等宽的「浅模块」不值得抽，直接留在
+  原处并说明理由。
 - 格式与静态检查：
 
 ```powershell

@@ -122,106 +122,7 @@ bool RemoteBackdropPlayer::start(const PlaybackSpec& spec, QString* error)
     }
     m_started = true;
 
-    m_readyConnection =
-        QObject::connect(m_link, &WallpaperHostLink::ready, m_link,
-                         [this]()
-                         {
-                             if (m_failed || !m_reader.has_value())
-                             {
-                                 return;
-                             }
-                             // 重启后旧映射在对端已失效：换一块新的再 open
-                             if (m_opened)
-                             {
-                                 m_opened = false;
-                                 QString rebuildError;
-                                 if (!recreateSurface(m_reader->frameSize(), &rebuildError))
-                                 {
-                                     markFailed(rebuildError);
-                                     return;
-                                 }
-                             }
-                             sendOpen();
-                         });
-    m_gaveUpConnection = QObject::connect(m_link, &WallpaperHostLink::gaveUp, m_link,
-                                          [this](const QString& reason)
-                                          {
-                                              markFailed(reason);
-                                          });
-    m_firstFrameConnection = QObject::connect(m_link, &WallpaperHostLink::firstFrame, m_link,
-                                              [this](bool animated, const QString& backend)
-                                              {
-                                                  m_animated = animated;
-                                                  qCInfo(lcRemotePlayer).noquote()
-                                                      << "remote first frame, backend" << backend
-                                                      << "animated" << animated;
-                                              });
-    m_textureHandlesConnection =
-        QObject::connect(m_link, &WallpaperHostLink::textureHandles, m_link,
-                         [this](QSize frameSize, const QStringList& handles, qint32 generation)
-                         {
-                             const TextureHandlesCallback callback = m_textureHandlesCallback;
-                             if (callback)
-                             {
-                                 callback(frameSize, handles, generation);
-                             }
-                         });
-    m_frameTextureConnection = QObject::connect(m_link, &WallpaperHostLink::frameTexture, m_link,
-                                                [this](qint32 index, qint32 generation)
-                                                {
-                                                    const FrameTextureCallback callback =
-                                                        m_frameTextureCallback;
-                                                    if (callback)
-                                                    {
-                                                        callback(index, generation);
-                                                    }
-                                                });
-    m_frameReadyConnection = QObject::connect(m_link, &WallpaperHostLink::frameReady, m_link,
-                                              [this](quint64)
-                                              {
-                                                  // 只做「叫醒」：真正的取帧由回调方调用
-                                                  // takeFrame() 完成。宿主可能在 dock 忙于
-                                                  // 绘制时连发多条事件，这里不去重 —— takeFrame()
-                                                  // 本身只返回比上次更新的帧，
-                                                  // 重复唤醒的代价就是一次空检查。
-                                                  // 回调按值拷出来再调：回调方可能在回调里销毁本播放器（取帧时判定失败要回退到
-                                                  // 静态壁纸），此时成员 m_frameReadyCallback
-                                                  // 已被析构，不能再碰
-                                                  const FrameReadyCallback callback =
-                                                      m_frameReadyCallback;
-                                                  if (callback)
-                                                  {
-                                                      callback();
-                                                  }
-                                              });
-    m_errorConnection = QObject::connect(
-        m_link, &WallpaperHostLink::hostError, m_link,
-        [this](const QString& code, const QString& message, bool fatal)
-        {
-            qCWarning(lcRemotePlayer).noquote() << "wallpaper host error" << code << message;
-            if (fatal)
-            {
-                markFailed(QStringLiteral("%1：%2").arg(code, message));
-            }
-        });
-    m_requestConnection = QObject::connect(
-        m_link, &WallpaperHostLink::requestFailed, m_link,
-        [this](const QString& method, const QString& code, const QString& message)
-        {
-            const bool essential = method == wallpaperMethodName(WallpaperMethod::Open) ||
-                                   method == wallpaperMethodName(WallpaperMethod::UpdateSpec);
-            // 传输层失败（not_ready / io / timeout / disconnected）由监督者重启处理，
-            // 重启后 ready 会重发 open；这里用 ipc 层的命名常量，避免两端各抄一份字面量
-            const bool transport = code == ipc::errorNotReady() ||
-                                   code == ipc::errorDisconnected() ||
-                                   code == ipc::errorTimeout() || code == ipc::errorIo();
-            if (essential && !transport)
-            {
-                markFailed(QStringLiteral("%1 被拒绝：%2 %3").arg(method, code, message));
-                return;
-            }
-            qCDebug(lcRemotePlayer).noquote() << "request failed" << method << code << message;
-        });
+    connectLinkSignals();
 
     if (m_link->isReady())
     {
@@ -393,4 +294,113 @@ void RemoteBackdropPlayer::markFailed(const QString& reason)
     qCWarning(lcRemotePlayer).noquote() << "remote backdrop failed:" << m_failure;
     m_reader.reset();
 }
+
+/**
+ * @brief 把宿主链路的信号接到本播放器。
+ * @note ready 时补一次 open（重启后旧映射失效，要先重建 surface）；错误与失败统一走 markFailed。
+ */
+void RemoteBackdropPlayer::connectLinkSignals()
+{
+    m_readyConnection =
+        QObject::connect(m_link, &WallpaperHostLink::ready, m_link,
+                         [this]()
+                         {
+                             if (m_failed || !m_reader.has_value())
+                             {
+                                 return;
+                             }
+                             // 重启后旧映射在对端已失效：换一块新的再 open
+                             if (m_opened)
+                             {
+                                 m_opened = false;
+                                 QString rebuildError;
+                                 if (!recreateSurface(m_reader->frameSize(), &rebuildError))
+                                 {
+                                     markFailed(rebuildError);
+                                     return;
+                                 }
+                             }
+                             sendOpen();
+                         });
+    m_gaveUpConnection = QObject::connect(m_link, &WallpaperHostLink::gaveUp, m_link,
+                                          [this](const QString& reason)
+                                          {
+                                              markFailed(reason);
+                                          });
+    m_firstFrameConnection = QObject::connect(m_link, &WallpaperHostLink::firstFrame, m_link,
+                                              [this](bool animated, const QString& backend)
+                                              {
+                                                  m_animated = animated;
+                                                  qCInfo(lcRemotePlayer).noquote()
+                                                      << "remote first frame, backend" << backend
+                                                      << "animated" << animated;
+                                              });
+    m_textureHandlesConnection =
+        QObject::connect(m_link, &WallpaperHostLink::textureHandles, m_link,
+                         [this](QSize frameSize, const QStringList& handles, qint32 generation)
+                         {
+                             const TextureHandlesCallback callback = m_textureHandlesCallback;
+                             if (callback)
+                             {
+                                 callback(frameSize, handles, generation);
+                             }
+                         });
+    m_frameTextureConnection = QObject::connect(m_link, &WallpaperHostLink::frameTexture, m_link,
+                                                [this](qint32 index, qint32 generation)
+                                                {
+                                                    const FrameTextureCallback callback =
+                                                        m_frameTextureCallback;
+                                                    if (callback)
+                                                    {
+                                                        callback(index, generation);
+                                                    }
+                                                });
+    m_frameReadyConnection = QObject::connect(m_link, &WallpaperHostLink::frameReady, m_link,
+                                              [this](quint64)
+                                              {
+                                                  // 只做「叫醒」：真正的取帧由回调方调用
+                                                  // takeFrame() 完成。宿主可能在 dock 忙于
+                                                  // 绘制时连发多条事件，这里不去重 —— takeFrame()
+                                                  // 本身只返回比上次更新的帧，
+                                                  // 重复唤醒的代价就是一次空检查。
+                                                  // 回调按值拷出来再调：回调方可能在回调里销毁本播放器（取帧时判定失败要回退到
+                                                  // 静态壁纸），此时成员 m_frameReadyCallback
+                                                  // 已被析构，不能再碰
+                                                  const FrameReadyCallback callback =
+                                                      m_frameReadyCallback;
+                                                  if (callback)
+                                                  {
+                                                      callback();
+                                                  }
+                                              });
+    m_errorConnection = QObject::connect(
+        m_link, &WallpaperHostLink::hostError, m_link,
+        [this](const QString& code, const QString& message, bool fatal)
+        {
+            qCWarning(lcRemotePlayer).noquote() << "wallpaper host error" << code << message;
+            if (fatal)
+            {
+                markFailed(QStringLiteral("%1：%2").arg(code, message));
+            }
+        });
+    m_requestConnection = QObject::connect(
+        m_link, &WallpaperHostLink::requestFailed, m_link,
+        [this](const QString& method, const QString& code, const QString& message)
+        {
+            const bool essential = method == wallpaperMethodName(WallpaperMethod::Open) ||
+                                   method == wallpaperMethodName(WallpaperMethod::UpdateSpec);
+            // 传输层失败（not_ready / io / timeout / disconnected）由监督者重启处理，
+            // 重启后 ready 会重发 open；这里用 ipc 层的命名常量，避免两端各抄一份字面量
+            const bool transport = code == ipc::errorNotReady() ||
+                                   code == ipc::errorDisconnected() ||
+                                   code == ipc::errorTimeout() || code == ipc::errorIo();
+            if (essential && !transport)
+            {
+                markFailed(QStringLiteral("%1 被拒绝：%2 %3").arg(method, code, message));
+                return;
+            }
+            qCDebug(lcRemotePlayer).noquote() << "request failed" << method << code << message;
+        });
+}
+
 }  // namespace my_dock::wallpaper

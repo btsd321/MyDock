@@ -37,8 +37,8 @@
 #include <vector>
 
 #include "ipc/SharedFrameBuffer.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 #include "wallpaper/media/VideoDecoder.hpp"
 #include "wallpaper/media/VideoPacing.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
@@ -173,6 +173,13 @@ private:
                    QString* error);
 
     /**
+     * @brief 给渲染器设纹理解码上限：按「不降采样的输出尺寸」算，与模糊强度无关。
+     * @note 模糊强度改变的是输出帧尺寸；上限若跟着帧尺寸走，滑杆调小后场景会一直用旧的低
+     *       分辨率纹理（`SceneRenderer` 只在 `open()` 时解码），所以这里取 blur = 0 的帧尺寸。
+     */
+    void applySceneTextureLimit();
+
+    /**
      * @brief 按共享内存描述打开写端。
      * @param surface 共享内存描述。
      * @param error 失败原因。
@@ -205,6 +212,12 @@ private:
      * @return 已写进环（或本拍还没到下一帧）返回 true；不可用返回 false（调用方回退）。
      */
     bool produceToWindow(bool force, QString* error);
+
+    /**
+     * @brief 场景的窗口呈现：Vulkan 直接渲染进环纹理，不回读。
+     * @return 成功（含「本轮没有可写槽」）返回 true；渲染不可用返回 false，调用方回退像素路径。
+     */
+    bool produceSceneToRing();
 
     /**
      * @brief 视频：推进到当前播放时间，并只回读该显示的那一帧。
@@ -253,6 +266,9 @@ private:
     wallpaper::media::VideoDecoder m_decoder;    ///< 视频解码器
     BackdropTextureRing m_ring;                  ///< 窗口呈现方式下的共享纹理环
     bool m_ringProxiesReady{false};              ///< 环的代理纹理是否已在解码器设备上打开
+    bool m_sceneRingReady{false};                ///< 场景的外部输出目标是否已按当前环准备好
+    qint32 m_sceneRingGeneration{-1};            ///< 场景目标对应的环代号
+    bool m_sceneWindowDisabled{false};           ///< 场景窗口呈现失败过：本来源内回退像素路径
     wallpaper::scene::SceneRenderer m_renderer;  ///< 场景渲染器
     wallpaper::SceneSource m_sceneSource;        ///< 当前场景（设备丢失后重建渲染器用）
     qint32 m_rendererRebuilds{0};                ///< 当前场景已重建渲染器的次数

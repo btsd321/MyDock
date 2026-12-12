@@ -9,6 +9,13 @@
 
 namespace my_dock::ui
 {
+bool IconCacheKey::operator==(const IconCacheKey& other) const
+{
+    return itemClass == other.itemClass && logicalSize == other.logicalSize &&
+           dprHundred == other.dprHundred && tint == other.tint && target == other.target &&
+           iconPath == other.iconPath;
+}
+
 IconWarmCache::IconWarmCache(win::IconLoader& loader) : m_loader(loader)
 {
 }
@@ -18,15 +25,21 @@ void IconWarmCache::setEntryLimit(qsizetype limit)
     m_entryLimit = qMax<qsizetype>(0, limit);
 }
 
-QString IconWarmCache::cacheKey(const QString& target, const QString& iconPath, QRgb tint,
-                                core::ItemClass itemClass, qint32 logicalSize,
-                                qreal devicePixelRatio)
+IconCacheKey IconWarmCache::makeKey(const QString& target, const QString& iconPath,
+                                    core::ItemClass itemClass, qint32 logicalSize,
+                                    qreal devicePixelRatio, QRgb tint)
 {
+    IconCacheKey key;
+    // 只赋值不拼串：绘制路径每帧为每个条目查一次，字符串格式化会带来临时分配。
     // 染色进键：内置矢量图标按皮肤文字色染色，换肤后不能复用旧描边色的位图
-    return QStringLiteral("%1|%2|%3|%4|%5|%6")
-        .arg(QString::number(static_cast<qint32>(itemClass)), target, iconPath,
-             QString::number(logicalSize), QString::number(qRound(devicePixelRatio * 100.0)),
-             QString::number(tint));
+    key.target = target;
+    key.iconPath = iconPath;
+    key.itemClass = itemClass;
+    key.logicalSize = logicalSize;
+    // 像素比按百分之一取整，与 syncDevicePixelRatio 的档位一致
+    key.dprHundred = qRound(devicePixelRatio * 100.0);
+    key.tint = tint;
+    return key;
 }
 
 QPixmap IconWarmCache::pixmap(const QString& target, const QString& iconPath,
@@ -34,7 +47,7 @@ QPixmap IconWarmCache::pixmap(const QString& target, const QString& iconPath,
                               QRgb tint) const
 {
     return m_pixmaps.value(
-        cacheKey(target, iconPath, tint, itemClass, logicalSize, devicePixelRatio));
+        makeKey(target, iconPath, itemClass, logicalSize, devicePixelRatio, tint));
 }
 
 bool IconWarmCache::contains(const QString& target, const QString& iconPath,
@@ -42,13 +55,14 @@ bool IconWarmCache::contains(const QString& target, const QString& iconPath,
                              QRgb tint) const
 {
     return m_pixmaps.contains(
-        cacheKey(target, iconPath, tint, itemClass, logicalSize, devicePixelRatio));
+        makeKey(target, iconPath, itemClass, logicalSize, devicePixelRatio, tint));
 }
 
 bool IconWarmCache::warm(const QString& target, const QString& iconPath, core::ItemClass itemClass,
                          qint32 logicalSize, qreal devicePixelRatio, QRgb tint)
 {
-    const QString key = cacheKey(target, iconPath, tint, itemClass, logicalSize, devicePixelRatio);
+    const IconCacheKey key =
+        makeKey(target, iconPath, itemClass, logicalSize, devicePixelRatio, tint);
     // 已缓存（含失败）直接返回：重复预热不重复解析，也不该占用上限额度
     if (m_pixmaps.contains(key))
     {
@@ -94,16 +108,12 @@ qsizetype IconWarmCache::retainSizeRange(qint32 minSize, qint32 maxSize)
     {
         return 0;
     }
-    // 键规则见 cacheKey：class|target|iconPath|size|dpr|tint。
-    // 从尾部取（tint 最后、dpr 倒数第二、size 倒数第三）：target 可能是含分隔符的 URI
+    // 键里直接带尺寸：键是 POD，不需要再从字符串里解析
     qsizetype removed = 0;
     for (auto it = m_pixmaps.begin(); it != m_pixmaps.end();)
     {
-        const QStringList parts = it.key().split(QLatin1Char('|'));
-        bool ok = false;
-        const qint32 size = parts.size() >= 3 ? parts.at(parts.size() - 3).toInt(&ok) : -1;
-        // 键格式异常时不猜：保留条目（宁可多占一点内存，也不要误删有效位图）
-        if (ok && (size < minSize || size > maxSize))
+        const qint32 size = it.key().logicalSize;
+        if (size < minSize || size > maxSize)
         {
             it = m_pixmaps.erase(it);
             ++removed;

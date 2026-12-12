@@ -40,7 +40,7 @@
 
 #include "ipc/FrameCodec.hpp"
 #include "ipc/IpcMessage.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
 
 namespace my_dock::wallpaper
 {

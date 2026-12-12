@@ -8,7 +8,7 @@
  */
 #include <QTest>
 
-#include "wallpaper/BackdropGeometry.hpp"
+#include "wallpaper/common/geometry/BackdropGeometry.hpp"
 
 using my_dock::wallpaper::coverSourceRect;
 

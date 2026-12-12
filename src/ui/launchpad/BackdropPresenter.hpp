@@ -25,9 +25,9 @@
 #include "ui/launchpad/BackdropCompositor.hpp"
 #include "ui/launchpad/CompositionTicker.hpp"
 #include "ui/launchpad/LaunchPadBackdrop.hpp"
-#include "wallpaper/BackdropPlayer.hpp"
-#include "wallpaper/BackdropResolver.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
+#include "wallpaper/common/source/BackdropResolver.hpp"
+#include "wallpaper/common/types/BackdropPlayer.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 namespace my_dock::ui
 {

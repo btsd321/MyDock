@@ -14,7 +14,7 @@
 #include <QTest>
 #include <variant>
 
-#include "wallpaper/BackdropResolver.hpp"
+#include "wallpaper/common/source/BackdropResolver.hpp"
 
 using my_dock::wallpaper::BackdropPreference;
 using my_dock::wallpaper::BackdropProbes;

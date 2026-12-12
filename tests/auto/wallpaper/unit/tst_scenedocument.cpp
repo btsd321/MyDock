@@ -54,6 +54,9 @@ private slots:
     void parse_vectorForms_allAccepted();
     /// @brief 对象类型按键判定，效果链的 passes 按下标存放。
     void parse_objects_kindsAndEffects();
+
+    /// @brief instanceoverride 的 6 个倍率按数字或 `{user,value}` 两种形态读取。
+    void parse_particleInstanceOverride_readsFactors();
     /// @brief 字段类型错误取默认值，非对象元素跳过。
     void parse_wrongTypes_fallBackToDefaults();
     /// @brief 无效 JSON、根不是对象、超过大小与对象数上限都失败。
@@ -145,6 +148,10 @@ void SceneDocumentTest::parse_objects_kindsAndEffects()
     const SceneDocument document = parseOk(json, &ok);
     QVERIFY(ok);
     QCOMPARE(document.objects.size(), 6);
+    const auto& particle = document.objects.at(1);
+    QCOMPARE(particle.kind, SceneObjectKind::Particle);
+    QCOMPARE(particle.particle, QStringLiteral("particles/leaves.json"));
+    QVERIFY(!particle.extra.contains(QStringLiteral("particle")));
     const auto& image = document.objects.at(0);
     QCOMPARE(image.kind, SceneObjectKind::Image);
     QCOMPARE(image.id, 16);
@@ -169,6 +176,43 @@ void SceneDocumentTest::parse_objects_kindsAndEffects()
     QCOMPARE(document.objects.at(4).kind, SceneObjectKind::Light);
     QCOMPARE(document.objects.at(5).kind, SceneObjectKind::Unknown);
     QCOMPARE(document.objects.at(5).parent, -1);
+}
+
+void SceneDocumentTest::parse_particleInstanceOverride_readsFactors()
+{
+    const QByteArray json = R"({
+        "objects": [
+            {"id": 24, "particle": "particles/leaves5.json",
+             "instanceoverride": {"alpha": 0.82, "count": 2.0, "lifetime": 2.0,
+                                  "rate": 2.68, "size": 5.0, "speed": 1.12}},
+            {"id": 25, "particle": "p.json",
+             "instanceoverride": {"size": {"user": "size", "value": 3.0}}},
+            {"id": 26, "image": "models/1.json",
+             "instanceoverride": {"alpha": 2.0, "count": -3}},
+            {"id": 27, "particle": "p.json", "instanceoverride": "not-an-object"}
+        ]
+    })";
+    bool ok = false;
+    const SceneDocument document = parseOk(json, &ok);
+    QVERIFY(ok);
+    QCOMPARE(document.objects.size(), 4);
+    const auto& overridden = document.objects.at(0);
+    QCOMPARE(overridden.particleInstance.alpha, 0.82);
+    QCOMPARE(overridden.particleInstance.count, 2.0);
+    QCOMPARE(overridden.particleInstance.lifetime, 2.0);
+    QCOMPARE(overridden.particleInstance.rate, 2.68);
+    QCOMPARE(overridden.particleInstance.size, 5.0);
+    QCOMPARE(overridden.particleInstance.speed, 1.12);
+    QVERIFY(!overridden.extra.contains(QStringLiteral("instanceoverride")));
+    // `{user,value}` 形态同样读得到；其余键没写就保持 1.0
+    QCOMPARE(document.objects.at(1).particleInstance.size, 3.0);
+    QCOMPARE(document.objects.at(1).particleInstance.count, 1.0);
+    // 负倍率按 0、alpha 封顶到 1.0
+    QCOMPARE(document.objects.at(2).particleInstance.alpha, 1.0);
+    QCOMPARE(document.objects.at(2).particleInstance.count, 0.0);
+    // 不是对象时整块取默认值
+    QCOMPARE(document.objects.at(3).particleInstance.size, 1.0);
+    QCOMPARE(document.objects.at(3).particleInstance.alpha, 1.0);
 }
 
 void SceneDocumentTest::parse_wrongTypes_fallBackToDefaults()

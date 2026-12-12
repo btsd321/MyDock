@@ -14,7 +14,7 @@
 #include <QStringList>
 #include <QtGlobal>
 
-#include "wallpaper/WallpaperProtocol.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
 
 namespace my_dock::wallpaper
 {

@@ -10,7 +10,7 @@
 #include <QTest>
 #include <QtGlobal>
 
-#include "wallpaper/BackdropFrameRate.hpp"
+#include "wallpaper/common/geometry/BackdropFrameRate.hpp"
 
 using my_dock::wallpaper::chooseBackdropFps;
 using my_dock::wallpaper::kMinBackdropFps;

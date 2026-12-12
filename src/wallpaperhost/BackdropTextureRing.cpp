@@ -4,7 +4,7 @@
  */
 #include <QLoggingCategory>
 
-#include "wallpaper/BackdropGeometry.hpp"
+#include "wallpaper/common/geometry/BackdropGeometry.hpp"
 #include "wallpaperhost/BackdropTextureRing.hpp"
 
 // clang-format off
@@ -339,6 +339,44 @@ qint32 BackdropTextureRing::advance()
 qint32 BackdropTextureRing::currentIndex() const
 {
     return m_impl->index;
+}
+
+void BackdropTextureRing::publish(qint32 index)
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    {
+        return;
+    }
+    m_impl->index = index;
+}
+
+bool BackdropTextureRing::acquireForWrite(qint32 index)
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    {
+        return false;
+    }
+    Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+    if (FAILED(m_impl->textures[static_cast<size_t>(index)].As(&mutex)))
+    {
+        return false;
+    }
+    // WAIT_TIMEOUT 是成功码，只能用「是否 S_OK / WAIT_ABANDONED」判断拿没拿到锁
+    const HRESULT acquired = mutex->AcquireSync(0, 0);
+    return acquired == S_OK || acquired == WAIT_ABANDONED;
+}
+
+void BackdropTextureRing::releaseAfterWrite(qint32 index)
+{
+    if (index < 0 || index >= static_cast<qint32>(m_impl->textures.size()))
+    {
+        return;
+    }
+    Microsoft::WRL::ComPtr<IDXGIKeyedMutex> mutex;
+    if (SUCCEEDED(m_impl->textures[static_cast<size_t>(index)].As(&mutex)))
+    {
+        mutex->ReleaseSync(0);
+    }
 }
 
 std::vector<void*> BackdropTextureRing::duplicateHandlesInto(void* targetProcess) const

@@ -21,8 +21,8 @@
 #include <cstring>
 #include <optional>
 
-#include "wallpaper/scene/ShaderSource.hpp"
-#include "wallpaper/scene/WeShaderTranslator.hpp"
+#include "wallpaper/common/shader/ShaderSource.hpp"
+#include "wallpaper/common/shader/WeShaderTranslator.hpp"
 
 using my_dock::wallpaper::scene::expandIncludes;
 using my_dock::wallpaper::scene::IncludeResolver;
@@ -156,6 +156,8 @@ private slots:
     void translate_varyingUnion();
     /// @brief 引用 `g_Time` 的判定只看生效代码。
     void translate_usesTime();
+    /// @brief 与 GLSL 保留字同名的标识符被改名，兼容宏名不受影响。
+    void translate_renamesReservedIdentifiers();
     /// @brief 各种不受支持或超限的源码都失败。
     void translate_unsupported_fails();
     /// @brief uniform 写入：广播、矩阵列补齐、数组步长、整数取整与越界忽略。
@@ -457,6 +459,33 @@ void WeShaderTranslatorTest::translate_usesTime()
     QVERIFY2(inactive.has_value(), qPrintable(error));
     QVERIFY(!inactive->usesTime);
     QVERIFY(!inactive->program.fragmentGlsl.contains("g_Time"));
+}
+
+void WeShaderTranslatorTest::translate_renamesReservedIdentifiers()
+{
+    // 创意工坊作品里有把 `sample` 当局部变量名的写法（pulse 效果的内置着色器就是这样）：
+    // GLSL 450 里 `sample` 是插值限定符，不改名会让 glslang 直接报 unexpected SAMPLE
+    const QByteArray fragment = QByteArrayLiteral(
+        "uniform sampler2D g_Texture0;\n"
+        "varying vec2 v_TexCoord;\n"
+        "void main()\n"
+        "{\n"
+        "    vec4 sample = texSample2D(g_Texture0, v_TexCoord.xy);\n"
+        "    vec4 filter = sample;\n"
+        "    gl_FragColor = filter;\n"
+        "}\n");
+
+    QString error;
+    const std::optional<WeProgram> program =
+        translateWeShader(QStringLiteral("reserved"), minimalVertex(), fragment, {}, &error);
+    QVERIFY2(program.has_value(), qPrintable(error));
+    const QByteArray& glsl = program->program.fragmentGlsl;
+    QVERIFY(glsl.contains("vec4 mydock_sample"));
+    QVERIFY(glsl.contains("vec4 mydock_filter"));
+    QVERIFY(!glsl.contains(QByteArrayLiteral("vec4 sample ")));
+    QVERIFY(!glsl.contains(QByteArrayLiteral("vec4 filter ")));
+    // WE 兼容宏名不是保留字，不能被误改
+    QVERIFY(glsl.contains("texSample2D"));
 }
 
 void WeShaderTranslatorTest::translate_unsupported_fails()

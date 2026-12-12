@@ -17,18 +17,23 @@
 #include <QVector3D>
 #include <QVector4D>
 
+#include "MdlTestBytes.hpp"
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
-#include "wallpaper/scene/rhi/RenderTypes.hpp"
 
 using my_dock::wallpaper::format::SceneDocument;
 using my_dock::wallpaper::format::SceneObject;
 using my_dock::wallpaper::format::SceneObjectKind;
 using my_dock::wallpaper::format::TexFrame;
+using my_dock::wallpaper::format::testing::makeMdlBytes;
+using my_dock::wallpaper::format::testing::MdlSpec;
 using my_dock::wallpaper::rhi::BlendMode;
+using my_dock::wallpaper::rhi::kMaxTextureEdge;
 using my_dock::wallpaper::scene::AssetReader;
 using my_dock::wallpaper::scene::SceneGraph;
+using my_dock::wallpaper::scene::SceneLayer;
 
 namespace scene = my_dock::wallpaper::scene;
 
@@ -60,11 +65,17 @@ public:
      * @param name 资源名（模型 `models/<name>.json`、材质 `materials/<name>.json`、纹理
      * `<name>`）。
      * @param blending 材质混合模式原文。
+     * @param puppet 模型 json 里的 `puppet` 字段；空表示普通图片图层。
      */
-    void addLayer(const QString& name, const QString& blending)
+    void addLayer(const QString& name, const QString& blending, const QString& puppet = QString())
     {
-        m_files.insert(QStringLiteral("models/%1.json").arg(name),
-                       QStringLiteral(R"({"material":"materials/%1.json"})").arg(name).toUtf8());
+        QString model = QStringLiteral(R"({"material":"materials/%1.json"})").arg(name);
+        if (!puppet.isEmpty())
+        {
+            model.chop(1);  // 去掉结尾的 '}'
+            model += QStringLiteral(R"(,"puppet":"%1"})").arg(puppet);
+        }
+        m_files.insert(QStringLiteral("models/%1.json").arg(name), model.toUtf8());
         m_files.insert(
             QStringLiteral("materials/%1.json").arg(name),
             QStringLiteral(
@@ -177,11 +188,21 @@ private slots:
     /// @brief 粒子、文字、音频、光源、未识别对象、全屏层、渲染目标纹理与缺失模型都被跳过。
     void build_skipsUnsupportedObjects();
 
+    /// @brief 粒子对象：preset → 材质 → 纹理 → `.tex-json` 帧数，缺件时逐条记录跳过原因。
+    void build_loadsParticle();
+
     /// @brief 纹理名解析成资源路径。
     void texturePath_resolvesNames();
 
+    /// @brief 模型带 `puppet` 时加载骨骼动画模型；模型缺失或损坏时退回静态图层。
+    void build_loadsPuppet();
+    void build_puppetFailureFallsBackToStatic();
+
     /// @brief 等比铺满投影：宽场景投到方形目标时左右对称裁掉，y 轴翻转为向下。
     void coverProjection_cropsCentered();
+
+    /// @brief 纹理解码上限按 cover 缩放换算到场景坐标：宽高比不同时两轴都不小于输出帧。
+    void coverTextureLimit_scalesWithCover();
 
     /// @brief GIF 帧按时长首尾循环，过短的帧时长按下限计。
     void animationFrame_loops();
@@ -366,6 +387,61 @@ void SceneGraphTest::build_skipsUnsupportedObjects()
     QVERIFY(empty.layers.isEmpty());
 }
 
+void SceneGraphTest::build_loadsParticle()
+{
+    FakeAssets assets;
+    assets.put(QStringLiteral("particles/p.leaf.json"),
+               R"({"material":"materials/p.particle.json","maxcount":4,
+                   "emitter":[{"name":"sphererandom","rate":1}],
+                   "renderer":[{"name":"sprite"}]})");
+    assets.put(QStringLiteral("materials/p.particle.json"),
+               R"({"passes":[{"shader":"genericparticle","blending":"additive",
+                              "textures":["p"]}]})");
+    assets.put(QStringLiteral("materials/p.tex-json"),
+               R"({"spritesheetsequences":[{"frames":5}]})");
+
+    my_dock::wallpaper::format::SceneObject particle;
+    particle.id = 20;
+    particle.kind = my_dock::wallpaper::format::SceneObjectKind::Particle;
+    particle.particle = QStringLiteral("particles/p.leaf.json");
+    my_dock::wallpaper::format::SceneObject missingPreset = particle;
+    missingPreset.id = 21;
+    missingPreset.particle = QStringLiteral("particles/missing.json");
+    my_dock::wallpaper::format::SceneObject badPreset = particle;
+    badPreset.id = 22;
+    badPreset.particle = QStringLiteral("particles/bad.json");
+    assets.put(QStringLiteral("particles/bad.json"), "{not json");
+    // instanceoverride：alpha 与对象自身透明度相乘，其余倍率原样传到图层
+    my_dock::wallpaper::format::SceneObject overridden = particle;
+    overridden.id = 23;
+    overridden.alpha = 0.5;
+    overridden.particleInstance.alpha = 0.82;
+    overridden.particleInstance.size = 5.0;
+
+    SceneDocument document;
+    document.objects = {particle, missingPreset, badPreset, overridden};
+    const SceneGraph graph = scene::buildSceneGraph(document, assets.reader());
+
+    QCOMPARE(graph.layers.size(), qsizetype{2});
+    const SceneLayer& layer = graph.layers.constFirst();
+    QCOMPARE(layer.objectId, 20);
+    QVERIFY(layer.particle != nullptr);
+    QCOMPARE(layer.particle->maxCount, 4);
+    QCOMPARE(layer.texturePath, QStringLiteral("materials/p.tex"));
+    QCOMPARE(layer.spriteFrames, 5);
+    QCOMPARE(layer.blend, BlendMode::Additive);
+    QCOMPARE(graph.skipped.size(), qsizetype{2});
+    QVERIFY(graph.skipped.at(0).contains(QStringLiteral("粒子 preset 缺失")));
+    QVERIFY(graph.skipped.at(1).contains(QStringLiteral("粒子 preset 无法解析")));
+
+    const SceneLayer& overriddenLayer = graph.layers.at(1);
+    QCOMPARE(overriddenLayer.objectId, 23);
+    // 0.5（对象 alpha）× 0.82（instanceoverride.alpha）
+    QVERIFY(qFuzzyCompare(overriddenLayer.alpha, 0.41));
+    QCOMPARE(overriddenLayer.particleInstance.size, 5.0);
+    QCOMPARE(overriddenLayer.particleInstance.count, 1.0);
+}
+
 void SceneGraphTest::texturePath_resolvesNames()
 {
     QCOMPARE(scene::texturePathForName(QStringLiteral("1")), QStringLiteral("materials/1.tex"));
@@ -375,6 +451,45 @@ void SceneGraphTest::texturePath_resolvesNames()
              QStringLiteral("materials/x.TEX"));
     QVERIFY(scene::texturePathForName(QStringLiteral("_rt_FullFrameBuffer")).isEmpty());
     QVERIFY(scene::texturePathForName(QStringLiteral("  ")).isEmpty());
+}
+
+void SceneGraphTest::build_loadsPuppet()
+{
+    FakeAssets assets;
+    assets.addLayer(QStringLiteral("pup"), QStringLiteral("normal"),
+                    QStringLiteral("models/pup_puppet.mdl"));
+    assets.put(QStringLiteral("models/pup_puppet.mdl"), makeMdlBytes(MdlSpec{}));
+    SceneDocument document;
+    document.objects = {imageObject(1, QStringLiteral("pup"))};
+    const SceneGraph graph = scene::buildSceneGraph(document, assets.reader());
+    QCOMPARE(graph.layers.size(), qsizetype{1});
+    const scene::SceneLayer& layer = graph.layers.constFirst();
+    QVERIFY(layer.puppet != nullptr);
+    QCOMPARE(layer.puppet->vertices.size(), qsizetype{2});
+    QCOMPARE(layer.puppet->bones.size(), qsizetype{1});
+    QCOMPARE(layer.puppet->animations.size(), qsizetype{1});
+}
+
+void SceneGraphTest::build_puppetFailureFallsBackToStatic()
+{
+    // 模型引用的 puppet 文件不存在：图层本身仍要画出来（静态贴图），只是没有骨骼动画
+    FakeAssets missing;
+    missing.addLayer(QStringLiteral("pup"), QStringLiteral("normal"),
+                     QStringLiteral("models/nope_puppet.mdl"));
+    SceneDocument document;
+    document.objects = {imageObject(1, QStringLiteral("pup"))};
+    const SceneGraph graph = scene::buildSceneGraph(document, missing.reader());
+    QCOMPARE(graph.layers.size(), qsizetype{1});
+    QVERIFY(graph.layers.constFirst().puppet == nullptr);
+
+    // puppet 文件损坏：同样退回静态
+    FakeAssets broken;
+    broken.addLayer(QStringLiteral("pup"), QStringLiteral("normal"),
+                    QStringLiteral("models/pup_puppet.mdl"));
+    broken.put(QStringLiteral("models/pup_puppet.mdl"), QByteArrayLiteral("MDLV0023broken"));
+    const SceneGraph brokenGraph = scene::buildSceneGraph(document, broken.reader());
+    QCOMPARE(brokenGraph.layers.size(), qsizetype{1});
+    QVERIFY(brokenGraph.layers.constFirst().puppet == nullptr);
 }
 
 void SceneGraphTest::coverProjection_cropsCentered()
@@ -399,6 +514,24 @@ void SceneGraphTest::coverProjection_cropsCentered()
 
     QVERIFY(scene::coverProjection(QSizeF(), QSize(10, 10)).isIdentity());
     QVERIFY(scene::coverProjection(QSizeF(10.0, 10.0), QSize()).isIdentity());
+}
+
+void SceneGraphTest::coverTextureLimit_scalesWithCover()
+{
+    // 宽高比一致：上限不变
+    QCOMPARE(scene::coverTextureLimit(QSizeF(16.0, 9.0), QSize(2560, 1440)), QSize(2560, 1440));
+    // 4:3 的场景铺满 16:9 的输出：按宽度放大 1.6 倍，全屏图层的四边形是 2560×1920
+    QCOMPARE(scene::coverTextureLimit(QSizeF(1600.0, 1200.0), QSize(2560, 1440)),
+             QSize(2560, 1920));
+    // 窄场景铺到宽输出：按高度放大，宽度方向超出输出帧
+    QCOMPARE(scene::coverTextureLimit(QSizeF(200.0, 400.0), QSize(200, 100)), QSize(200, 400));
+    // 场景比输出还小（cover 仍会放大到铺满）：上限跟着换算，横向超出一倍
+    QCOMPARE(scene::coverTextureLimit(QSizeF(4.0, 2.0), QSize(100, 100)), QSize(200, 100));
+    QCOMPARE(scene::coverTextureLimit(QSizeF(1.0, 1.0), QSize(16384, 16384)),
+             QSize(kMaxTextureEdge, kMaxTextureEdge));
+    // 没有构图尺寸时无法换算，原样返回上限；上限为空时保持「不限制」
+    QCOMPARE(scene::coverTextureLimit(QSizeF(), QSize(10, 10)), QSize(10, 10));
+    QVERIFY(scene::coverTextureLimit(QSizeF(4.0, 4.0), QSize()).isEmpty());
 }
 
 void SceneGraphTest::animationFrame_loops()

@@ -27,10 +27,10 @@
 #include <optional>
 
 #include "ipc/SharedFrameBuffer.hpp"
-#include "wallpaper/BackdropPlayer.hpp"
-#include "wallpaper/WallpaperProtocol.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/client/WallpaperHostLink.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
+#include "wallpaper/common/types/BackdropPlayer.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 
 namespace my_dock::wallpaper
 {
@@ -66,6 +66,11 @@ public:
      * @return 帧尺寸无效、链路已放弃或共享内存创建失败返回 false。
      */
     bool start(const PlaybackSpec& spec, QString* error) override;
+
+    /**
+     * @brief 把宿主链路的信号接到本播放器。
+     */
+    void connectLinkSignals();
 
     /**
      * @brief 更新播放参数：帧尺寸变化时重建共享内存。

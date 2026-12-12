@@ -211,9 +211,14 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowSlide.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowEvents.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -309,9 +314,14 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowSlide.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowEvents.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -353,9 +363,14 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowSlide.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowEvents.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -452,4 +467,8 @@ foreach (_launchpad_target IN ITEMS tst_launchpadwindow tst_launchpaddynamicback
     get_filename_component(_mydock_qt_prefix "${Qt6Gui_DIR}/../.." ABSOLUTE)
     target_include_directories(${_launchpad_target} PRIVATE
         "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
+endforeach()
+# 启动台控制器 / 背景播放器会用到壁纸 client 的宿主监督与播放器实现（这些目标不链 my_dock_ui）
+foreach (_wallpaper_ui_target IN ITEMS tst_launchpadcontroller tst_launchpadwindow tst_launchpaddynamicbackdrop)
+    target_link_libraries(${_wallpaper_ui_target} PRIVATE my_dock_wallpaper_client)
 endforeach()

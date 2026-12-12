@@ -21,14 +21,21 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDropController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockMenuBuilder.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockDesktopIconsController.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockPowerActions.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockFolderMenuController.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockSettingsDialogs.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockSystemActions.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowInit.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowGeometry.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockHoverPreview.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowEvents.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWorkAreaController.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowDrop.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMagnify.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMenu.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowPaint.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystem.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DropIndicatorPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/FrameTimingProbe.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/IconWarmCache.cpp
@@ -52,9 +59,14 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/common/UrlDropHandler.hpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindow.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowSlide.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowBackdrop.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowEvents.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowLayout.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowIconWarm.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropPresenter.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
-            ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/BackdropCompositor.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/launchpad/CompositionTicker.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowInteraction.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadWindowPaint.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadBackdrop.cpp
@@ -77,6 +89,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostSupervisor.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetHostConnection.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetStore.cpp
+               ${CMAKE_SOURCE_DIR}/src/widgets/host/detail/WidgetStoreSupport.cpp
                ${CMAKE_SOURCE_DIR}/src/widgets/host/WidgetDataStorage.cpp
                ${CMAKE_SOURCE_DIR}/src/win/system/AppBar.cpp
                ${CMAKE_SOURCE_DIR}/src/win/shell/DesktopIcons.cpp
@@ -113,3 +126,5 @@ target_sources(tst_dockwindow PRIVATE
     ${CMAKE_SOURCE_DIR}/src/ui/launchpad/LaunchPadContentOverlay.cpp)
 target_include_directories(tst_dockwindow PRIVATE
     "${_mydock_qt_prefix}/include/Qt6/QtGui/${Qt6Gui_VERSION}/QtGui")
+# 启动台控制器会用到壁纸 client 的宿主监督与播放器实现（本目标不链 my_dock_ui）
+target_link_libraries(tst_dockwindow PRIVATE my_dock_wallpaper_client)

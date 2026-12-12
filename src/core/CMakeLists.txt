@@ -7,6 +7,8 @@ add_library(my_dock_core STATIC
     DockItem.cpp
     DockItem.hpp
     DockModel.cpp
+    detail/DockSettingsJson.cpp
+    detail/DockSettingsJson.hpp
     DockModel.hpp
     DockSettings.hpp
     DroppedPath.cpp

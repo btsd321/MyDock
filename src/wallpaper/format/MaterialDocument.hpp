@@ -29,6 +29,7 @@ namespace my_dock::wallpaper::format
 struct ModelDocument
 {
     QString material;         ///< 材质 json 路径
+    QString puppet;           ///< 骨骼动画文件（`models/*_puppet.mdl`）；空表示普通图片图层
     bool fullscreen{false};   ///< 是否全屏四边形
     bool passthrough{false};  ///< 是否直通（不参与合成）
     qint32 width{0};          ///< 宽（像素），0 表示跟随纹理

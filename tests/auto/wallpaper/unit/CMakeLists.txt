@@ -7,7 +7,7 @@ foreach(_wallpaper_test IN ITEMS backdropresolver wallpaperengineconfig wallpape
     mydock_add_test(
         NAME    ${_wallpaper_test}
         SOURCES tst_${_wallpaper_test}.cpp
-        LIBS    my_dock_wallpaper_client my_dock_wallpaper_source
+        LIBS    my_dock_wallpaper_common
         LABELS  unit
     )
 endforeach()
@@ -29,7 +29,24 @@ endforeach()
 # lz4 的导入目标只在 src/wallpaper 目录作用域可见，这里需要再查找一次。
 find_package(lz4 CONFIG REQUIRED)
 
-foreach(_format_test IN ITEMS lz4block pkgarchive texfile)
+# puppet 骨骼动画求值：纯 CPU（链接 scene 库取 Animator 与 format 类型），不需要图形设备。
+mydock_add_test(
+    NAME    particlesystem
+    SOURCES tst_particlesystem.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+mydock_add_test(
+    NAME    puppetanimator
+    SOURCES tst_puppetanimator.cpp
+    LIBS    my_dock_wallpaper_scene
+    LABELS  unit
+    TESTLIB OFF
+)
+
+foreach(_format_test IN ITEMS lz4block mdlfile pkgarchive texfile particledocument)
     mydock_add_test(
         NAME    ${_format_test}
         SOURCES tst_${_format_test}.cpp FormatTestBytes.hpp
@@ -50,20 +67,20 @@ mydock_add_test(
     LABELS  unit
 )
 
-# 帧率选择：chooseBackdropFps / refreshPeriodsFor 属于壁纸客户端库，纯算术。
+# 帧率选择：chooseBackdropFps / refreshPeriodsFor 属于壁纸通用层，纯算术。
 mydock_add_test(
     NAME    backdropframerate
     SOURCES tst_backdropframerate.cpp
-    LIBS    my_dock_wallpaper_client
+    LIBS    my_dock_wallpaper_common
     TESTLIB OFF
     LABELS  unit
 )
 
-# 铺满窗口的裁切几何：coverSourceRect 属于壁纸客户端库，纯算术。
+# 铺满窗口的裁切几何：coverSourceRect 属于壁纸通用层，纯算术。
 mydock_add_test(
     NAME    backdropgeometry
     SOURCES tst_backdropgeometry.cpp
-    LIBS    my_dock_wallpaper_client
+    LIBS    my_dock_wallpaper_common
     TESTLIB OFF
     LABELS  unit
 )
@@ -74,7 +91,7 @@ mydock_add_test(
     SOURCES tst_publishpacer.cpp
     MODULE_SRC ${CMAKE_SOURCE_DIR}/src/wallpaperhost/PublishPacer.cpp
     # PublishPacer 用 wallpaper::refreshPeriodsFor() 判「整数个刷新周期」，与 dock 侧同一份逻辑
-    LIBS    my_dock_wallpaper_client
+    LIBS    my_dock_wallpaper_common
     TESTLIB OFF
     LABELS  unit
 )
@@ -95,7 +112,7 @@ endforeach()
 mydock_add_test(
     NAME    renderdevice
     SOURCES tst_renderdevice.cpp
-    LIBS    my_dock_wallpaper_scene
+    LIBS    my_dock_wallpaper_render_vulkan my_dock_wallpaper_common
     LABELS  unit
     TESTLIB OFF
 )
@@ -111,7 +128,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    scenerenderer
     SOURCES tst_scenerenderer.cpp FormatTestBytes.hpp
-    LIBS    my_dock_wallpaper_scene lz4::lz4
+    LIBS    my_dock_wallpaper_scene lz4::lz4 d3d11 dxgi
     LABELS  unit
     TESTLIB OFF
 )
@@ -120,7 +137,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    shaderpreprocessor
     SOURCES tst_shaderpreprocessor.cpp
-    LIBS    my_dock_wallpaper_scene
+    LIBS    my_dock_wallpaper_common
     LABELS  unit
     TESTLIB OFF
 )
@@ -128,7 +145,7 @@ mydock_add_test(
 mydock_add_test(
     NAME    we_shadertranslator
     SOURCES tst_we_shadertranslator.cpp
-    LIBS    my_dock_wallpaper_scene
+    LIBS    my_dock_wallpaper_common
     LABELS  unit
     TESTLIB OFF
 )
@@ -147,6 +164,18 @@ mydock_add_test(
     NAME    backdropplayer
     SOURCES tst_backdropplayer.cpp
     LIBS    my_dock_wallpaper_client
+    LABELS  unit
+    TESTLIB OFF
+)
+
+# 阶段 0 实验：D3D11 共享纹理导入 Vulkan（Vulkan 场景直出方案的前提）。
+# 没有 Vulkan loader、D3D11 设备或驱动不支持导入时 QSKIP，不影响常规测试。
+find_package(VulkanHeaders CONFIG REQUIRED)
+find_package(volk CONFIG REQUIRED)
+mydock_add_test(
+    NAME    gpuinterop
+    SOURCES tst_gpuinterop.cpp
+    LIBS    volk::volk Vulkan::Headers d3d11 dxgi
     LABELS  unit
     TESTLIB OFF
 )

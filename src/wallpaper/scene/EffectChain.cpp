@@ -13,9 +13,9 @@
 #include <QSet>
 #include <cmath>
 
+#include "wallpaper/common/shader/ShaderSource.hpp"
 #include "wallpaper/format/MaterialDocument.hpp"
 #include "wallpaper/scene/EffectChain.hpp"
-#include "wallpaper/scene/ShaderSource.hpp"
 
 namespace my_dock::wallpaper::scene
 {

@@ -10,6 +10,8 @@
  * - 可见性按 parent 级联：父对象不可见时子对象也不绘制；
  * - 混合模式取材质第一个 pass 的 `blending`；
  * - 场景坐标以像素为单位、y 轴朝上（原点在构图左下角），与 WE 编辑器一致。
+ * 模型 json 的 `puppet` 字段引用骨骼动画模型（models/*_puppet.mdl），解析成功后挂在
+ * `SceneLayer::puppet` 上供渲染器做蒙皮；缺失或解析失败按普通图片图层绘制并记日志。
  * 粒子、文字、光源、音频与未识别对象跳过并记日志；全屏 / 直通模型（后处理层）与引用
  * `_rt_` 渲染目标纹理的材质跳过；对象上启用的 effect 原样带到 `SceneLayer::effects`，
  * 由渲染器规划执行。
@@ -27,20 +29,23 @@
 #include <QStringList>
 #include <QtGlobal>
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include <QMatrix4x4>
 
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
+#include "wallpaper/format/MdlFile.hpp"
+#include "wallpaper/format/ParticleDocument.hpp"
 #include "wallpaper/format/SceneDocument.hpp"
 #include "wallpaper/format/TexFile.hpp"
-#include "wallpaper/scene/rhi/RenderTypes.hpp"
 
 namespace my_dock::wallpaper::scene
 {
 /// GIF 帧的最短显示时长（毫秒）：时长为 0 或更短的帧按此时长播放。
 inline constexpr qreal kMinAnimationFrameMs = 20.0;
 
-/// 按包内相对路径读资源（模型 / 材质 / 纹理）的回调；找不到返回 nullopt。
+/// 按包内相对路径读资源（模型 / 材质 / 纹理 / puppet 模型）的回调；找不到返回 nullopt。
 using AssetReader = std::function<std::optional<QByteArray>(const QString& path)>;
 
 /**
@@ -56,7 +61,16 @@ struct SceneLayer
     QColor color{Qt::white};  ///< 颜色乘子（rgb）
     qreal alpha{1.0};         ///< 透明度 0..1
     rhi::BlendMode blend{rhi::BlendMode::Translucent};  ///< 混合模式
-    bool hasEffects{false};                             ///< 对象上是否挂了启用的 effect
+    /// 骨骼动画模型（`models/*_puppet.mdl`）；为空时按普通图片图层绘制
+    std::shared_ptr<const format::MdlFile> puppet;
+    /// 粒子 preset；为空时不是粒子图层（`texturePath` 此时指向雪碧图纹理）
+    std::shared_ptr<const format::ParticlePreset> particle;
+    format::ParticleInstanceOverride particleInstance;  ///< 粒子实例覆盖（仅粒子图层）
+    qint32 spriteFrames{1};  ///< 粒子雪碧图的帧数（来自 `.tex-json`，缺省 1 帧）
+    QSizeF spriteFrameSize;  ///< 粒子单帧的像素尺寸（来自 `.tex-json`，缺省为空）
+    QList<format::SceneAnimationLayer>
+        animationLayers;                 ///< 动画层（按文档顺序叠加，语义见 PuppetAnimator）
+    bool hasEffects{false};              ///< 对象上是否挂了启用的 effect
     QList<format::SceneEffect> effects;  ///< 对象上启用的 effect（按文档顺序），供渲染器规划执行
 };
 
@@ -98,8 +112,9 @@ QMatrix4x4 localTransform(const format::SceneObject& object);
 /**
  * @brief 组装场景图。
  * @param document 已解析的 scene.json。
- * @param reader 读模型 / 材质 json 的回调。
- * @return 场景图；单个对象的模型或材质缺失、解析失败只跳过该对象并记入 `skipped`。
+ * @param reader 读模型 / 材质 / 粒子 preset / 纹理 `.tex-json` / puppet 模型的回调。
+ * @return 场景图；单个对象的模型或材质缺失、解析失败只跳过该对象并记入 `skipped`；
+ *         模型声明的 puppet 缺失或解析失败时该图层仍保留（按静态贴图绘制），只记日志。
  */
 SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetReader& reader);
 
@@ -112,6 +127,19 @@ SceneGraph buildSceneGraph(const format::SceneDocument& document, const AssetRea
  *         任一尺寸为空时返回单位矩阵。
  */
 QMatrix4x4 coverProjection(const QSizeF& sceneSize, const QSize& targetSize);
+
+/**
+ * @brief 把输出尺寸的纹理上限换算成场景坐标下的上限。
+ * @param sceneSize 场景构图尺寸（像素）。
+ * @param limit 输出帧尺寸（像素）；空表示不限制。
+ * @return 铺满同一输出帧时，场景里全屏图层的四边形实际按 `limit * coverScale` 光栅化，
+ *         返回按该比例换算到场景坐标的尺寸（每边至少 1、至多 `rhi::kMaxTextureEdge`）；
+ *         宽高比一致时等于 `limit`，否则两轴都不小于 `limit`；`sceneSize` 或 `limit` 为空时
+ *         原样返回 `limit`。
+ * @note `coverProjection()` 等比放大后居中裁切，宽高比不同时裁切方向上的四边形比输出帧大，
+ *       纹理若只按输出帧尺寸准备，该方向上的采样密度会低于 1:1。
+ */
+QSize coverTextureLimit(const QSizeF& sceneSize, const QSize& limit);
 
 /**
  * @brief 按场景时间选 GIF 帧。

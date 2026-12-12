@@ -3,7 +3,7 @@
 
 cmake_minimum_required(VERSION 3.24...4.0)
 
-project(my_dock VERSION 0.3.1 LANGUAGES CXX)
+project(my_dock VERSION 0.4.0 LANGUAGES CXX)
 
 # 中文版 MSVC 下修正 Ninja 头文件依赖前缀，否则改头文件不会触发重编
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MsvcShowIncludes.cmake)
@@ -379,6 +379,7 @@ target_include_directories(my_dock_wallpaper PRIVATE
 target_link_libraries(my_dock_wallpaper PRIVATE
     my_dock_ipc
     my_dock_wallpaper_client
+    my_dock_wallpaper_common
     my_dock_wallpaper_source
     my_dock_wallpaper_media
     my_dock_wallpaper_scene

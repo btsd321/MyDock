@@ -20,9 +20,9 @@
 #include <cmath>
 #include <cstring>
 
+#include "wallpaper/common/media/FfmpegHandles.hpp"
+#include "wallpaper/common/media/FfmpegUtils.hpp"
 #include "wallpaper/media/AudioDecoder.hpp"
-#include "wallpaper/media/FfmpegHandles.hpp"
-#include "wallpaper/media/FfmpegUtils.hpp"
 
 extern "C"
 {

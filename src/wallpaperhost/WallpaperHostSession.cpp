@@ -19,9 +19,9 @@
 #include <variant>
 #include <vector>
 
-#include "wallpaper/WallpaperProtocol.hpp"
-#include "wallpaper/WallpaperTypes.hpp"
 #include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaper/common/protocol/WallpaperProtocol.hpp"
+#include "wallpaper/common/types/WallpaperTypes.hpp"
 #include "wallpaperhost/FrameProducer.hpp"
 // clang-format off
 #ifndef NOMINMAX

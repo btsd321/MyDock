@@ -21,6 +21,7 @@
 #include <variant>
 
 #include "wallpaper/client/WallpaperIpc.hpp"
+#include "wallpaper/common/geometry/BackdropGeometry.hpp"
 #include "wallpaperhost/EmbeddedVideo.hpp"
 #include "wallpaperhost/FrameProducer.hpp"
 
@@ -227,6 +228,8 @@ bool FrameProducer::openScene(const wallpaper::SceneSource& source,
         }
         qCWarning(lcFrameProducer).noquote() << "embedded video failed:" << *error;
     }
+    // 纹理只需覆盖输出尺寸：超过它的封装大图按比例缩小后解码，省解码时间与显存
+    applySceneTextureLimit();
     if (!m_renderer.open(source, m_spec.backend, error))
     {
         *code = wallpaper::WallpaperErrorCode::BackendUnavailable;
@@ -241,6 +244,13 @@ bool FrameProducer::openScene(const wallpaper::SceneSource& source,
     const std::optional<wallpaper::RenderBackendKind> kind = m_renderer.backend();
     m_backend = kind.has_value() ? wallpaper::renderBackendKindKey(*kind) : QString();
     return true;
+}
+
+void FrameProducer::applySceneTextureLimit()
+{
+    wallpaper::PlaybackSpec native = m_spec;
+    native.blur = 0;
+    m_renderer.setTextureSizeLimit(wallpaper::backdropFrameSize(native));
 }
 
 bool FrameProducer::openWriter(const wallpaper::SurfaceInfo& surface, QString* error)
@@ -316,6 +326,9 @@ void FrameProducer::closeSource()
     // 环里的共享纹理与 NT 句柄必须随来源一起释放，否则会一直钉住设备与显存
     m_ring.destroy();
     m_ringProxiesReady = false;
+    m_sceneRingReady = false;
+    m_sceneRingGeneration = -1;
+    m_sceneWindowDisabled = false;
     m_audio.stop();
     m_audioUnavailable = false;
     m_videoPath.clear();
@@ -340,6 +353,7 @@ std::optional<QImage> FrameProducer::nextSceneFrame(QString* error)
         qCWarning(lcFrameProducer).noquote()
             << "scene render failed, rebuilding renderer" << m_rendererRebuilds << ":" << *error;
         m_renderer = wallpaper::scene::SceneRenderer();
+        applySceneTextureLimit();
         if (!m_renderer.open(m_sceneSource, m_spec.backend, error))
         {
             continue;
@@ -357,8 +371,8 @@ qint64 FrameProducer::playedMs() const
 bool FrameProducer::canTick() const
 {
     // 窗口呈现写共享纹理环，不需要共享内存写端；像素路径仍然要有写端才能出帧
-    const bool windowMode =
-        m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    const bool windowMode = (m_mode == Mode::Video || m_mode == Mode::Scene) &&
+                            m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
     return m_mode != Mode::None && m_animated && !m_paused && (windowMode || m_writer.has_value());
 }
 
@@ -454,18 +468,23 @@ std::vector<void*> FrameProducer::textureHandles(void* targetProcess)
 
 void FrameProducer::syncPresentMode()
 {
-    // 只有视频 + 窗口呈现方式才用共享纹理环；其余情况把环放掉，别让它继续占着显存与 NT 句柄
-    if (m_spec.presentMode != wallpaper::BackdropPresentMode::Window || m_mode != Mode::Video)
+    // 视频与场景的窗口呈现方式都用共享纹理环；其余情况把环放掉，别让它继续占着显存与 NT 句柄
+    const bool windowCapable = (m_mode == Mode::Video || m_mode == Mode::Scene) &&
+                               m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    if (!windowCapable)
     {
         m_ring.destroy();
         m_ringProxiesReady = false;
+        m_sceneRingReady = false;
+        m_sceneRingGeneration = -1;
     }
 }
 
 bool FrameProducer::produceToWindow(bool force, QString* error)
 {
+    const bool sceneMode = m_mode == Mode::Scene;
     ID3D11Device* device = m_decoder.hardwareDevice();
-    if (device == nullptr)
+    if (!sceneMode && device == nullptr)
     {
         // 软解路径没有可共用的设备：回退像素路径
         return false;
@@ -479,9 +498,13 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     }
     if (m_ring.generation() != ringGenerationBefore)
     {
-        // 刚建好或刚重建：代理纹理随重建一起作废，必须在解码器设备上重新打开，
-        // 否则 beginWrite() 拿不到可写纹理，写入会一直失败
+        // 刚建好或刚重建：代理纹理与场景导入目标都随重建一起作废
         m_ringProxiesReady = false;
+        m_sceneRingReady = false;
+    }
+    if (sceneMode)
+    {
+        return produceSceneToRing();
     }
     if (!m_ringProxiesReady)
     {
@@ -530,10 +553,74 @@ bool FrameProducer::produceToWindow(bool force, QString* error)
     return true;
 }
 
+bool FrameProducer::produceSceneToRing()
+{
+    if (m_sceneWindowDisabled)
+    {
+        // 本来源内已经判定窗口呈现不可用：让调用方走像素路径
+        return false;
+    }
+    if (!m_sceneRingReady || m_sceneRingGeneration != m_ring.generation())
+    {
+        // 环刚建好/重建：把每张纹理的 NT 句柄交给渲染器导入成 Vulkan 目标
+        QList<void*> handles;
+        const qint32 count = m_ring.textureCount();
+        handles.reserve(count);
+        for (qint32 index = 0; index < count; ++index)
+        {
+            handles.append(m_ring.sharedHandle(index));
+        }
+        QString prepareError;
+        if (!m_renderer.prepareExternalTargets(handles, m_frameSize, &prepareError))
+        {
+            // 驱动不支持导入或句柄无效：错误留空，让 produce() 回退像素路径
+            qCWarning(lcFrameProducer).noquote()
+                << "produceToWindow: scene external targets unavailable:" << prepareError;
+            m_sceneWindowDisabled = true;
+            return false;
+        }
+        m_sceneRingReady = true;
+        m_sceneRingGeneration = m_ring.generation();
+        emit textureRingReady(m_ring.frameSize(), m_ring.generation());
+    }
+    const qint32 slot = wallpaper::nextRingIndex(m_ring.currentIndex(), m_ring.textureCount());
+    if (slot < 0)
+    {
+        return true;
+    }
+    if (!m_ring.acquireForWrite(slot))
+    {
+        // 对端正持有这一张：跳过本轮，下一拍再写
+        return true;
+    }
+    // Vulkan 直接渲染进这一张：完成即代表 GPU 写完，随后通知 dock 取用
+    QString renderError;
+    if (!m_renderer.renderToExternal(slot, playedMs(), &renderError))
+    {
+        m_ring.releaseAfterWrite(slot);
+        // 渲染失败（设备丢失等）不关掉整条壁纸：本来源内回退像素路径
+        qCWarning(lcFrameProducer).noquote()
+            << "produceToWindow: scene render failed, falling back to pixels:" << renderError;
+        m_sceneWindowDisabled = true;
+        m_sceneRingReady = false;
+        m_sceneRingGeneration = -1;
+        return false;
+    }
+    m_ring.releaseAfterWrite(slot);
+    m_ring.publish(slot);
+    emit frameTexture(slot, m_ring.generation());
+    if (!m_firstFrameSent)
+    {
+        m_firstFrameSent = true;
+        emit firstFrame(m_animated, m_backend);
+    }
+    return true;
+}
+
 bool FrameProducer::produce(bool force)
 {
-    const bool windowMode =
-        m_mode == Mode::Video && m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
+    const bool windowMode = (m_mode == Mode::Video || m_mode == Mode::Scene) &&
+                            m_spec.presentMode == wallpaper::BackdropPresentMode::Window;
     if (m_mode == Mode::None || (!windowMode && !m_writer.has_value()))
     {
         return false;
