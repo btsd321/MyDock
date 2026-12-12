@@ -29,21 +29,13 @@
 
 #include "wallpaper/common/render/rhi/RenderDevice.hpp"
 #include "wallpaper/common/render/vulkan/VkContext.hpp"
+#include "wallpaper/common/render/vulkan/VkFrameAllocator.hpp"
 #include "wallpaper/common/render/vulkan/VkHandles.hpp"
 #include "wallpaper/common/render/vulkan/VkPipelineBuilder.hpp"
 #include "wallpaper/common/render/vulkan/VkResources.hpp"
 
 namespace my_dock::wallpaper::vulkan
 {
-/**
- * @brief 一块 uniform 数据缓冲及其已用字节数。
- */
-struct UniformChunk
-{
-    AllocatedBuffer buffer;  ///< 主机可见、持久映射的 uniform 缓冲
-    VkDeviceSize used{0};    ///< 本帧已用字节数
-};
-
 /**
  * @brief Vulkan 渲染设备。
  */
@@ -284,32 +276,6 @@ private:
     bool ensureRecording(QString* error);
 
     /**
-     * @brief 在本帧 uniform 缓冲里分配一段空间并写入数据。
-     * @param bytes 数据。
-     * @param buffer 输出缓冲。
-     * @param offset 输出偏移。
-     * @param error 失败原因，可为 nullptr。
-     * @return 成功返回 true。
-     */
-    bool allocateUniform(const QByteArray& bytes, VkBuffer* buffer, VkDeviceSize* offset,
-                         QString* error);
-
-    /**
-     * @brief 从本帧描述符池分配一个描述符集。
-     * @param layout 描述符集布局。
-     * @param error 失败原因，可为 nullptr。
-     * @return 描述符集；失败返回 VK_NULL_HANDLE。
-     */
-    VkDescriptorSet allocateDescriptorSet(VkDescriptorSetLayout layout, QString* error);
-
-    /**
-     * @brief 创建一个描述符池并加入本设备的池列表。
-     * @param error 失败原因，可为 nullptr。
-     * @return 成功返回 true。
-     */
-    bool addDescriptorPool(QString* error);
-
-    /**
      * @brief 解析绘制要绑定的纹理槽。
      * @param call 绘制参数。
      * @param slotCount 管线的纹理槽数。
@@ -330,7 +296,9 @@ private:
      */
     void discardFrame();
 
-    std::unique_ptr<VkContext> m_context;        ///< 上下文（最后析构）
+    std::unique_ptr<VkContext> m_context;  ///< 上下文（最后析构）
+    /// 帧内 uniform 与描述符分配器：持有 `m_context` 的引用，必须在它之后声明
+    VkFrameAllocator m_frameAllocator{*m_context};
     DeviceObject<VkRenderPass> m_clearPass;      ///< loadOp = CLEAR 的 render pass（Rgba8）
     DeviceObject<VkRenderPass> m_loadPass;       ///< loadOp = LOAD 的 render pass（Rgba8）
     DeviceObject<VkRenderPass> m_clearPassBgra;  ///< 外部导入目标（Bgra8）的 CLEAR pass
@@ -344,17 +312,13 @@ private:
     QHash<quint32, QSharedPointer<BufferObject>> m_buffers;        ///< 顶点 / 索引缓冲表
     quint32 m_lastId{0};                                           ///< 上一个分配的资源 id
 
-    VkCommandBuffer m_frameCmd{VK_NULL_HANDLE};  ///< 本帧命令缓冲（常驻）
-    bool m_recording{false};                     ///< 本帧命令缓冲是否在录制
-    QSharedPointer<TargetObject> m_passTarget;   ///< 当前 pass 的目标；无 pass 为空
-    quint32 m_passTargetId{0};                   ///< 当前 pass 的目标 id
-    // 元素只能移动不能拷贝（持有 Vulkan 对象），QList 的隐式共享要求可拷贝，这里用 std::vector
-    std::vector<UniformChunk> m_uniformChunks;                      ///< uniform 分块缓冲
-    std::vector<DeviceObject<VkDescriptorPool>> m_descriptorPools;  ///< 描述符池
-    qsizetype m_currentPool{0};                                     ///< 本帧正在使用的池下标
-    QList<QSharedPointer<TextureObject>> m_frameTextures;           ///< 本帧引用的纹理
-    QList<QSharedPointer<TargetObject>> m_frameTargets;             ///< 本帧引用的目标
-    QList<QSharedPointer<PipelineObject>> m_framePipelines;         ///< 本帧引用的管线
-    QList<QSharedPointer<BufferObject>> m_frameBuffers;             ///< 本帧引用的缓冲
+    VkCommandBuffer m_frameCmd{VK_NULL_HANDLE};              ///< 本帧命令缓冲（常驻）
+    bool m_recording{false};                                 ///< 本帧命令缓冲是否在录制
+    QSharedPointer<TargetObject> m_passTarget;               ///< 当前 pass 的目标；无 pass 为空
+    quint32 m_passTargetId{0};                               ///< 当前 pass 的目标 id
+    QList<QSharedPointer<TextureObject>> m_frameTextures;    ///< 本帧引用的纹理
+    QList<QSharedPointer<TargetObject>> m_frameTargets;      ///< 本帧引用的目标
+    QList<QSharedPointer<PipelineObject>> m_framePipelines;  ///< 本帧引用的管线
+    QList<QSharedPointer<BufferObject>> m_frameBuffers;      ///< 本帧引用的缓冲
 };
 }  // namespace my_dock::wallpaper::vulkan

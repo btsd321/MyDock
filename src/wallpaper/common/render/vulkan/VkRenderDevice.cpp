@@ -4,11 +4,11 @@
  *
  * @details
  * 全部方法在本文件里，按「生命周期 → 资源创建 → 渲染通道 → 内部工具」的顺序分节。
- * 两处与后端细节打交道的公共工具在 `detail/VkDeviceSupport.hpp`。
+ * 两块职责已抽成协作类：帧内 uniform 与描述符分配在 `VkFrameAllocator`，D3D11 共享纹理导入在
+ * `VkImportTargetFactory`；与后端细节打交道的公共工具在 `detail/VkDeviceSupport.hpp`。
  *
- * @note 设备状态（命令缓冲、render pass、纹理 / 目标 / 管线 / 缓冲表、本帧 uniform 分块与
- *       描述符池、帧内强引用）全部由本类持有；这些路径共享同一份状态，拆成多个类会把状态
- *       复制多份，因此留在同一个类里。
+ * @note 留下的设备状态（命令缓冲、render pass、纹理 / 目标 / 管线 / 缓冲表、帧内强引用）
+ *       被本文件的多条路径共享，拆成多个类会把同一份状态复制多份，因此仍在同一个类里。
  */
 #include <QLoggingCategory>
 #include <array>
@@ -539,12 +539,14 @@ bool VkRenderDevice::prepareDraw(const rhi::DrawCall& call, DrawResources* out)
         return false;
     }
     if (out->pipeline->uniformBlockBytes > 0 &&
-        !allocateUniform(call.uniformData, &out->uniformBuffer, &out->uniformOffset, &error))
+        !m_frameAllocator.allocateUniform(call.uniformData, &out->uniformBuffer,
+                                          &out->uniformOffset, &error))
     {
         qCWarning(lcVkDevice).noquote() << "draw：" << error;
         return false;
     }
-    out->descriptorSet = allocateDescriptorSet(out->pipeline->setLayout.get(), &error);
+    out->descriptorSet =
+        m_frameAllocator.allocateDescriptorSet(out->pipeline->setLayout.get(), &error);
     if (out->descriptorSet == VK_NULL_HANDLE)
     {
         qCWarning(lcVkDevice).noquote() << "draw：" << error;
@@ -876,101 +878,6 @@ bool VkRenderDevice::ensureRecording(QString* error)
     return true;
 }
 
-bool VkRenderDevice::allocateUniform(const QByteArray& bytes, VkBuffer* buffer,
-                                     VkDeviceSize* offset, QString* error)
-{
-    const VkDeviceSize size = static_cast<VkDeviceSize>(bytes.size());
-    const VkDeviceSize align =
-        qMax<VkDeviceSize>(1, m_context->limits().minUniformBufferOffsetAlignment);
-    UniformChunk* chosen = nullptr;
-    VkDeviceSize start = 0;
-    for (UniformChunk& chunk : m_uniformChunks)
-    {
-        const VkDeviceSize candidate = alignUp(chunk.used, align);
-        if (candidate + size <= chunk.buffer.size())
-        {
-            chosen = &chunk;
-            start = candidate;
-            break;
-        }
-    }
-    if (chosen == nullptr)
-    {
-        std::optional<AllocatedBuffer> created =
-            createHostBuffer(*m_context, qMax(kUniformChunkBytes, size),
-                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, false, error);
-        if (!created.has_value())
-        {
-            return false;
-        }
-        m_uniformChunks.push_back(UniformChunk{std::move(*created), 0});
-        chosen = &m_uniformChunks.back();
-        start = 0;
-    }
-    std::memcpy(static_cast<char*>(chosen->buffer.mapped()) + start, bytes.constData(),
-                static_cast<size_t>(size));
-    // 内存可能不是主机一致的：写完立即 flush
-    vmaFlushAllocation(m_context->allocator(), chosen->buffer.allocation(), start, size);
-    chosen->used = start + size;
-    *buffer = chosen->buffer.buffer();
-    *offset = start;
-    return true;
-}
-
-VkDescriptorSet VkRenderDevice::allocateDescriptorSet(VkDescriptorSetLayout layout, QString* error)
-{
-    for (;;)
-    {
-        if (m_currentPool >= static_cast<qsizetype>(m_descriptorPools.size()) &&
-            !addDescriptorPool(error))
-        {
-            return VK_NULL_HANDLE;
-        }
-        VkDescriptorSetAllocateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        info.descriptorPool = m_descriptorPools.at(static_cast<size_t>(m_currentPool)).get();
-        info.descriptorSetCount = 1;
-        info.pSetLayouts = &layout;
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        const VkResult result =
-            m_context->vk().vkAllocateDescriptorSets(m_context->device(), &info, &set);
-        if (result == VK_SUCCESS)
-        {
-            return set;
-        }
-        if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL)
-        {
-            checkResult(result, "vkAllocateDescriptorSets", error);
-            return VK_NULL_HANDLE;
-        }
-        // 当前池用尽：换下一个池（必要时新建）
-        ++m_currentPool;
-    }
-}
-
-bool VkRenderDevice::addDescriptorPool(QString* error)
-{
-    const std::array<VkDescriptorPoolSize, 2> sizes{
-        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSetsPerPool},
-        VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                             kSetsPerPool * static_cast<quint32>(rhi::kMaxTextureSlots)}};
-    VkDescriptorPoolCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    info.maxSets = kSetsPerPool;
-    info.poolSizeCount = static_cast<quint32>(sizes.size());
-    info.pPoolSizes = sizes.data();
-    VkDescriptorPool pool = VK_NULL_HANDLE;
-    if (!checkResult(
-            m_context->vk().vkCreateDescriptorPool(m_context->device(), &info, nullptr, &pool),
-            "vkCreateDescriptorPool", error))
-    {
-        return false;
-    }
-    m_descriptorPools.emplace_back(m_context->device(), m_context->vk().vkDestroyDescriptorPool,
-                                   pool);
-    return true;
-}
-
 bool VkRenderDevice::resolveTextures(const rhi::DrawCall& call, qint32 slotCount,
                                      QList<QSharedPointer<TextureObject>>* textures,
                                      QString* error) const
@@ -1004,15 +911,7 @@ bool VkRenderDevice::resolveTextures(const rhi::DrawCall& call, qint32 slotCount
 
 void VkRenderDevice::resetFrame()
 {
-    for (UniformChunk& chunk : m_uniformChunks)
-    {
-        chunk.used = 0;
-    }
-    for (const DeviceObject<VkDescriptorPool>& pool : m_descriptorPools)
-    {
-        m_context->vk().vkResetDescriptorPool(m_context->device(), pool.get(), 0);
-    }
-    m_currentPool = 0;
+    m_frameAllocator.reset();
     m_frameTextures.clear();
     m_frameTargets.clear();
     m_framePipelines.clear();
