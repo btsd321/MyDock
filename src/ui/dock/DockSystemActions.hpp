@@ -1,7 +1,7 @@
 /**
  * @file   DockSystemActions.hpp
  * @brief  Dock 的系统动作处理：条目打开 / 添加 /
- * 删除、应用中心与设置窗口、电源、自启与桌面图标开关。
+ * 删除、应用中心与设置窗口、电源与开机自启。
  *
  * @details
  * 右键菜单的结构由 `DockMenuBuilder` 按 `DockAction` 动作表决定，本类只处理「动作被触发之后」
@@ -9,12 +9,14 @@
  * - 条目层面：打开命中条目（Folder 展开子菜单、回收站、电源、启动台、小部件各自分派）、
  *   自定义添加文件 / 文件夹、删除条目、增删 Folder 子条目，以及统一写回模型的出口；
  * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写、电源菜单与单个电源动作、Windows 设置；
- * - 开机自启：注册表对账，以及 MSI 安装向导一次性选项的采纳；
- * - 桌面图标：Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复。
+ * - 开机自启：注册表对账，以及 MSI 安装向导一次性选项的采纳。
+ *
+ * 桌面图标的显隐（Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复）由协作者
+ * `DockDesktopIconsController` 承担，本类只为仍在调用的入口保留一行转发。
  *
  * 依赖与状态：
  * - 协作者全部由构造函数注入（模型、皮肤、图标加载器、桌面图标、回收站、启动台与可见性状态机），
- *   本类不创建全局对象、不取单例；
+ *   本类不创建全局对象、不取单例；桌面图标控制器用其中两项在本类里构造；
  * - 需要窗口配合的动作（落盘、重算几何、重绘、隐藏排队、放大归零、菜单图标等）经 `Callbacks` 注入；
  * - 本类自己持有设置对话框的打开标记；文件夹列表菜单的指针与对应条目 id 由 `DockWindow` 持有
  *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写。
@@ -34,8 +36,8 @@
 
 #include "core/DockItem.hpp"
 #include "ui/common/MenuActionIcons.hpp"
+#include "ui/dock/DockDesktopIconsController.hpp"
 #include "widgets/host/WidgetTypes.hpp"
-#include "win/shell/DesktopIconsGuard.hpp"
 
 class QWidget;
 
@@ -52,6 +54,7 @@ class SkinManager;
 
 namespace my_dock::win
 {
+class DesktopIconsGuard;
 class IconLoader;
 class RecycleBinMonitor;
 }  // namespace my_dock::win
@@ -62,15 +65,6 @@ class DockSettingsDialog;
 class DockVisibilityController;
 class FolderMenu;
 class LaunchPadController;
-
-/**
- * @brief 本会话用的桌面图标操作集（真实桌面 + 按登录会话隔离的「由 dock 隐藏」标记）。
- * @return 标记值名带当前会话号的操作集；写标记时同时维护不带后缀的契约值，供卸载自定义动作读取。
- * @note 同用户的多个登录会话共用一份 HKCU，值名不带会话号时后启动的会话会清掉前一个会话的标记，
- *       前一个会话退出就不再恢复自己的桌面图标。取不到会话号时退回契约值（不做隔离）。
- *       只在 GUI 线程调用（桌面操作走 STA COM）。
- */
-win::DesktopIconsOps sessionScopedDesktopIconsOps();
 
 /**
  * @brief dock 的系统动作处理器。
@@ -93,7 +87,7 @@ public:
         DockVisibilityController& visibility;  ///< 自动隐藏状态机：模态占用与延迟隐藏
         render::SkinManager& skin;             ///< 当前皮肤与可用皮肤列表
         win::IconLoader& icons;                ///< shell 图标解析（对话框预览与列表菜单）
-        win::DesktopIconsGuard& desktopIcons;  ///< 桌面图标显隐与「由 dock 隐藏」标记
+        win::DesktopIconsGuard& desktopIcons;  ///< 桌面图标的显隐与标记（交给桌面图标控制器）
         win::RecycleBinMonitor& recycleBin;    ///< 回收站空 / 满状态
         LaunchPadController& launchPad;        ///< 启动台的打开 / 收起与条目写入
     };
@@ -142,6 +136,7 @@ public:
     /**
      * @brief 注入窗口动作回调（构造后设置一次）。
      * @param callbacks 回调集合。
+     * @note 桌面图标控制器的提示回调随之接上，仍走同一个 `showTransientHint`。
      */
     void setCallbacks(Callbacks callbacks);
 
@@ -374,7 +369,7 @@ public:
      */
     void onFolderMenuChildReveal(const QString& childId);
 
-    // ---- 桌面图标 ----
+    // ---- 桌面图标（实现在 DockDesktopIconsController，这里只转发仍在调用的入口） ----
 
     /**
      * @brief 读取桌面图标当前状态并取反（Alt+I）。
@@ -382,13 +377,6 @@ public:
      *       （资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事，失败时只提示不动作。
      */
     void toggleDesktopIcons();
-
-    /**
-     * @brief 把 Alt+I 的当前选择写进设置并立即落盘。
-     * @param hidden true 表示 dock 运行期间隐藏桌面图标。
-     * @note 立即保存而不是延迟落盘：退出 / 注销路径上事件循环可能很快结束。
-     */
-    void updateDesktopIconsPreference(bool hidden);
 
     /**
      * @brief 启动时按持久化的 Alt+I 偏好恢复桌面图标的隐藏状态。
@@ -416,8 +404,9 @@ private:
      */
     static qsizetype childIndexById(const QList<core::DockChildItem>& children, const QString& id);
 
-    Context m_context;                 ///< 构造注入的协作者
-    Callbacks m_callbacks;             ///< 窗口动作回调
+    Context m_context;                                    ///< 构造注入的协作者
+    DockDesktopIconsController m_desktopIconsController;  ///< 桌面图标的显隐命令
+    Callbacks m_callbacks;                                ///< 窗口动作回调
     bool m_settingsDialogOpen{false};  ///< 设置窗口是否已经打开（全局热键会重入）
 };
 }  // namespace my_dock::ui

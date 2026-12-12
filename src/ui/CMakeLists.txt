@@ -26,6 +26,8 @@ add_library(my_dock_ui STATIC
     dock/DockItemPainter.hpp
     dock/DockMenuBuilder.cpp
     dock/DockMenuBuilder.hpp
+    dock/DockDesktopIconsController.cpp
+    dock/DockDesktopIconsController.hpp
     dock/DockSystemActions.cpp
     dock/DockSystemActions.hpp
     dock/DockVisibilityController.cpp

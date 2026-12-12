@@ -62,6 +62,7 @@
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"
+#include "ui/dock/DockDesktopIconsController.hpp"
 #include "ui/dock/DockItemPainter.hpp"
 #include "ui/dock/DockMenuBuilder.hpp"
 #include "ui/dock/DockSystemActions.hpp"
