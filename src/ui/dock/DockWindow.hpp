@@ -87,6 +87,7 @@
 #include "ui/dock/DockAppearanceSync.hpp"
 #include "ui/dock/DockDropController.hpp"
 #include "ui/dock/DockFramePacer.hpp"
+#include "ui/dock/DockSystemActions.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
 #include "ui/dock/DockWorkAreaController.hpp"
@@ -116,19 +117,11 @@ class UrlDropHandler;
 namespace my_dock::ui
 {
 /**
- * @brief 本会话用的桌面图标操作集（真实桌面 + 按登录会话隔离的「由 dock 隐藏」标记）。
- * @return 标记值名带当前会话号的操作集；写标记时同时维护不带后缀的契约值，供卸载自定义动作读取。
- * @note 同用户的多个登录会话共用一份 HKCU，值名不带会话号时后启动的会话会清掉前一个会话的标记，
- *       前一个会话退出就不再恢复自己的桌面图标。取不到会话号时退回契约值（不做隔离）。
- *       只在 GUI 线程调用（桌面操作走 STA COM）。
- */
-win::DesktopIconsOps sessionScopedDesktopIconsOps();
-
-/**
  * @brief Dock 主窗口。
  *
  * 负责把 DockModel 的条目画出来，并把鼠标交互转成启动动作；
- * 配置读写与几何计算分别由 core::DockModel 与 dock::DockLayout 承担。
+ * 配置读写与几何计算分别由 core::DockModel 与 dock::DockLayout 承担，
+ * 菜单与其它用户命令触发后的处理由 DockSystemActions 承担。
  */
 class DockWindow : public QWidget
 {
@@ -156,6 +149,7 @@ public:
      *       照着删会误伤用户真实打开的自启动项。**不能放进构造函数**：桌面用例构造
      *       DockWindow 时会去改当前用户真实的注册表；用例也不应通过右键菜单 / `Alt+T`
      *       打开设置窗口来间接触发它（`openDockSettings()` 也会对账）。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool syncAutoStart(QString* error = nullptr);
 
@@ -176,6 +170,7 @@ public:
      *       接的 `QCoreApplication::aboutToQuit` 连接调用，兜住不经 closeEvent 的退出——
      *       本窗口自己不接这个信号。
      *       **不放进构造函数**：桌面用例构造 DockWindow 时不应去碰真实桌面。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool restoreHiddenDesktopIcons(QStringView trigger);
 
@@ -188,6 +183,7 @@ public:
      *       而 `restoreHiddenDesktopIcons("startup")` 已先清掉上次崩溃留下的残留标记。
      *       隐藏成功后照常写「由 dock 隐藏」标记，退出 / 注销时恢复图标；偏好本身不清除，
      *       所以下次启动还会隐藏。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool applyDesktopIconsPreference(QStringView trigger);
 
@@ -199,6 +195,7 @@ public:
      * @note 启动时必须在 `syncAutoStart()` 之前调用：否则对账会按配置里的旧值删掉安装器
      *       刚写的 Run 值。配置读失败时既不采纳也不删除注册表值。与 `syncAutoStart()`
      *       一样**不能放进构造函数**，用例构造 DockWindow 时不能读写当前用户的真实注册表。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     bool adoptInstallerOptions(QString* error = nullptr);
 
@@ -209,7 +206,7 @@ public slots:
      */
     void reveal();
 
-    /// 自测用：切换启动台（转发到私有实现 openLaunchPad()，它是打开/收起切换语义）。
+    /// 自测用：切换启动台（转发到 `DockSystemActions::openLaunchPad()`，它是打开/收起切换语义）。
     /// @note 只在 `MYDOCK_AUTOTEST_LAUNCHPAD_MS` 有值时由 main() 调用，不响应用户输入。
     void openLaunchPadForDiagnostics();
 
@@ -361,33 +358,12 @@ private:
     /**
      * @brief 启动条目对应的目标。
      * @param item 待启动的条目。
+     * @param index 条目在主列表中的下标（Folder 展开时用作锚点）。
      * @note 本地路径走 `win::openPathPreferRunning()`（已在运行的应用先前置窗口再启动，
      *       失败时退回系统默认关联）；URI 类目标按原样交给 shell。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void launchItem(const core::DockItem& item, qsizetype index);
-
-    /**
-     * @brief 打开 / 收起 Folder 条目对应的列表菜单。
-     * @param item Folder 条目。
-     * @param index 条目在主列表中的下标，用于定位弹出锚点。
-     * @note 开关语义：该条目的菜单已经开着时再点一次 = 收起并退出「选择状态」。
-     * @note 展开前会先冻结悬停放大，锚点取**静止版面**里的矩形——放大时窗口本身也变长，
-     *       只有几何真的收回来之后静止矩形才是可用的锚点。
-     * @note children 为空时退回打开 target（旧配置），空菜单则进入「添加子条目」。
-     */
-    void openFolderEntry(const core::DockItem& item, qsizetype index);
-
-    /**
-     * @brief 打开条目对应的目标：本地目标优先前置已运行的窗口，否则启动它。
-     * @param item 待打开的条目。
-     * @note 本地路径走 `win::openPathPreferRunning()`：命中已运行应用的窗口就前置；否则 shell
-     *       启动，再失败退回系统默认关联。前置被拒但启动成功的原因只记日志。
-     * @note 本地目标的启动与默认关联都失败时用 `showTransientHint()` 弹提示，否则用户看到的
-     *       就是「点了没反应」。
-     * @note URI 类目标（`shell:` / `ms-settings:` / URL）按原样交给系统按协议处理。
-     * @note 该函数不判断类型能力，调用方负责先查 ItemClassTraits。
-     */
-    void openTarget(const core::DockItem& item);
 
     /**
      * @brief 切换悬停下标，并在变化时更新指针形状、预览条与（延迟显示的）提示文本。
@@ -553,16 +529,9 @@ private:
     /**
      * @brief 弹出电源菜单（锁定 / 睡眠 / 注销 / 重启 / 关机）。
      * @note 重启与关机在真正执行前会二次确认。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void showPowerMenu();
-
-    /**
-     * @brief 执行应用中心电源条目指定的动作。
-     * @param target 稳定动作键：lock / sleep / signout / restart / shutdown。
-     * @param label 条目显示名，用于确认框与失败提示。
-     * @note 重启与关机执行前二次确认；未识别的 target 直接忽略。
-     */
-    void performPowerTarget(const QString& target, const QString& label);
 
     /**
      * @brief 把动作表里的动作映射到菜单图标的枚举。
@@ -570,38 +539,6 @@ private:
      * @return 对应的 `MenuAction`；没有独立图标的动作返回 `Count`（表示不画图标）。
      */
     MenuAction menuActionOf(DockActionId id) const;
-    /**
-     * @brief 直接打开命中的条目（不弹子 dock）。
-     * @param index 条目下标。
-     * @note Folder 条目走 `launchItem()` 的展开路径；回收站 / 电源 / 启动台沿用其原有分派。
-     */
-    void openItem(qsizetype index);
-
-    /**
-     * @brief 弹出文件选择框，把选中的 exe / lnk / 其他文件添加为 App 条目。
-     */
-    void addCustomIcon();
-
-    /**
-     * @brief 弹出 Qt 非原生的文件夹选择框，把选中的目录添加为文件夹快捷图标。
-     * @note 只记录目录路径（`ItemClass::Folder` + 空 children），点击时用资源管理器打开；
-     *       不扫描目录内容、不生成子条目。
-     */
-    void addFolderShortcut();
-
-    /**
-     * @brief 删除命中的条目（立即生效，不弹确认框）。
-     * @param index 条目下标。
-     * @note 只有 `isItemDeletable()` 为真的条目才会走到这里。
-     */
-    void deleteItem(qsizetype index);
-
-    /**
-     * @brief 判断条目是否允许从 dock 上删除。
-     * @param index 条目下标。
-     * @return 下标有效就返回 true（所有条目都可删）；越界返回 false。
-     */
-    bool isItemDeletable(qsizetype index) const;
 
     /**
      * @brief 把新的条目列表写回模型并刷新几何与图标缓存（增删改条目的统一出口）。
@@ -610,36 +547,15 @@ private:
      * @note 顺序固定为「setItems → 落盘 → 重算几何 → 预热图标 → 重绘」；抽成一处，
      *       避免新增动作时漏掉其中的某一步（漏 updateScreenGeometry 会留下错位，
      *       漏 warmIconCache 会在首帧按需解析一次图标）。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void applyItems(QList<core::DockItem> items, bool iconsChanged);
 
     /**
-     * @brief 弹出「图标设置」对话框，保存后写回 dock.json 并刷新图标。
-     * @param index 条目下标。
-     */
-    void openIconSettings(qsizetype index);
-
-    /**
      * @brief 弹出「Dock 设置」窗口；改动即时落盘并应用。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void openDockSettings();
-
-    /**
-     * @brief 把设置对话框写回的新设置应用到运行中的 dock。
-     * @param before 改动前的设置（用来判断「改了什么」并做回滚）。
-     * @param dialog 设置对话框（换肤后要同步它自己的配色、自启动失败要回填状态）。
-     * @note **前提**：调用方必须先把新设置写进模型（`m_model.setSettings(next)`），本函数再
-     *       读一次模型当作「改动后」；先调本函数会读到和 `before` 相同的内容而什么都不做。
-     * @note 自启动是唯一写注册表的一步，失败会把模型里的值回滚成改动前的，避免出现
-     *       「开关显示开启、注册表里没有」的假状态；失败时还会从设置对话框里弹一个模态警告。
-     * @note 除了那条提前返回，其余路径最后都会 `scheduleSettingsSave()` 安排延迟落盘。
-     */
-    void applyEditedSettings(const core::DockSettings& before, DockSettingsDialog& dialog);
-
-    /**
-     * @brief 打开应用中心（小部件应用 / 图标应用 / 系统应用 / 网址）。
-     */
-    void openAppCenter();
 
     /**
      * @brief 释放工作区预留（AppBar detach + 重算几何），不改隐藏状态。
@@ -719,18 +635,6 @@ private:
     QIcon actionIcon(MenuAction action) const;
 
     /**
-     * @brief 弹出「添加子条目」对话框，成功后写入 dock.json 并刷新。
-     * @param folderIndex Folder 条目在主列表中的下标。
-     */
-    void addChildItem(qsizetype folderIndex);
-
-    /**
-     * @brief 弹出「删除子条目」子菜单，选中后写入 dock.json 并刷新。
-     * @param folderIndex Folder 条目在主列表中的下标。
-     */
-    void removeChildItem(qsizetype folderIndex);
-
-    /**
      * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
      *
      * @details
@@ -741,19 +645,17 @@ private:
      *
      * @note 读盘发生在 GUI 线程，条目量大时会短暂占用事件循环；模型只服务应用中心的系统应用检索，
      *       启动台不经过 `LaunchPadModel`。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     void openLaunchPad();
 
     /**
      * @brief 打开应用中心并把选中的条目写进启动台（启动台的「添加图标」）。
-     * @note 与 openAppCenter() 共用同一个对话框，区别只在 itemChosen 的去向：
+     * @note 与「应用中心」共用同一个对话框，区别只在选中条目的去向：
      *       这里交给 LaunchPadController，不再往 dock 里加图标。
+     * @note 命令处理在 `DockSystemActions` 里，这里只做转发。
      */
     void openAppCenterForLaunchPad();
-    /**
-     * @brief 让系统弹确认框后清空回收站；结束后刷新空 / 满状态供右键菜单判断可用性。
-     */
-    void emptyRecycleBin();
 
     /**
      * @brief 运行中进程集合变化：重新计算哪些已固定条目在运行，并在变化时重绘。
@@ -826,54 +728,6 @@ private:
      *       会指错条目。
      */
     void onFolderMenuPathsDropped(const QStringList& paths);
-
-    /**
-     * @brief 列表菜单「添加子条目…」：弹出子条目编辑器，保存后刷新菜单。
-     */
-    void onFolderMenuChildAdd();
-
-    /**
-     * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
-     * @param active true 表示菜单刚展开，false 表示已收起。
-     * @note 进入：放大瞬间归零（图标位置固定、菜单锚点不漂）、取消待执行的隐藏、
-     *       通知可见性控制器「菜单开着不自动隐藏」。
-     *       退出：恢复自动隐藏与悬停放大，指针已不在 dock 上就重新排一次隐藏。
-     * @note 收起可能由菜单自身（Esc / 点外面 / 离开保活区）或本类（收起列表、隐藏 dock、
-     *       销毁窗口）触发，状态恢复只挂在这里，避免某条路径漏恢复。
-     */
-    void onFolderMenuStateChanged(bool active);
-
-    /**
-     * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildEdit(const QString& childId);
-
-    /**
-     * @brief 列表菜单「删除子条目」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildRemove(const QString& childId);
-
-    /**
-     * @brief 列表菜单「上移 / 下移」。
-     * @param childId 子条目 id。
-     * @param delta -1 上移、+1 下移。
-     */
-    void onFolderMenuChildMove(const QString& childId, qint32 delta);
-
-    /**
-     * @brief 列表菜单「打开文件位置」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildReveal(const QString& childId);
-
-    /**
-     * @brief 把某个 Folder 的最新子列表推给打开中的菜单。
-     * @param folderIndex Folder 在主列表中的下标。
-     * @note 子列表被删空时直接收起菜单：没有内容的菜单没有意义。
-     */
-    void refreshFolderMenu(qsizetype folderIndex);
 
     /**
      * @brief 关闭并销毁当前打开的文件夹子菜单。
@@ -1037,19 +891,13 @@ private:
      *       （资源管理器未运行 / COM 不可用），与「当前是隐藏的」是两件事。失败时只记 warning
      *       并给一条非模态提示，绝不 `value_or(true)` 之后盲目翻转。
      *       切换经 `m_desktopIcons`：隐藏成功写「由 dock 隐藏」标记，显示成功删标记。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     void toggleDesktopIcons();
 
     /**
-     * @brief 把 Alt+I 的当前选择写进设置并立即落盘。
-     * @param hidden true 表示 dock 运行期间隐藏桌面图标。
-     * @note 立即保存而不是走 `scheduleSettingsSave()`：退出 / 注销路径上事件循环可能
-     *       很快结束，防抖定时器来不及触发。Alt+I 是低频操作，多写一次配置的代价可以接受。
-     */
-    void updateDesktopIconsPreference(bool hidden);
-
-    /**
      * @brief 打开 Windows 设置（`ms-settings:`）。
+     * @note 实现在 `DockSystemActions` 里，这里只做转发。
      */
     void openSystemSettings();
 
@@ -1179,8 +1027,6 @@ protected:
     QPointer<QScreen> m_screen;
     /// 皮肤加载失败只提示一次：applySkin() 每次设置变化都会跑，重复提示会刷屏
     bool m_skinErrorShown{false};
-    /// 设置窗口是否已经打开：Alt+T 是全局热键，模态嵌套事件循环里仍会触发
-    bool m_settingsDialogOpen{false};
 
     /// 上一次应用的「自动隐藏」取值：用它识别「由开切关」的那一刻
     bool m_lastAutoHide{true};
@@ -1274,6 +1120,8 @@ protected:
 
     /// 外观转发记账：最近一次推给小部件宿主的皮肤与覆盖值（随后者一起析构）
     DockAppearanceSync m_appearance;
+    /// 系统动作处理器：菜单与快捷键触发后的命令都在它里面；依赖与回调在构造时注入
+    DockSystemActions m_systemActions;
     /// 小部件宿主缓存与监督者；**必须声明在成员列表最后**：成员按逆序析构，
     /// 它的析构会结束宿主进程并可能再发状态变化，此时上面所有成员（皮肤、模型、探针）
     /// 必须仍然有效，否则会崩在 Release 的析构路径上
