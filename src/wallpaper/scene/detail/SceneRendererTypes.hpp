@@ -420,8 +420,24 @@ inline void appendParticleQuad(QByteArray* out, const ParticleState& particle, q
     const float halfWidth = static_cast<float>(qMax(0.0, particle.size) * 0.5);
     const float halfHeight =
         static_cast<float>(qMax(0.0, particle.size) * 0.5 * qMax(0.01, frameRatio));
-    const float cos = static_cast<float>(std::cos(particle.angle));
-    const float sin = static_cast<float>(std::sin(particle.angle));
+    /**
+     * @brief 由三维旋转合成的贴片基向量（WE 的 `ComputeParticleTangents()`）。
+     * @note 顺序是 `Rz(z) * Rx(x) * Ry(y)`：先绕 Y（偏航）、再绕 X（俯仰）、最后绕
+     * Z（画面内旋转）。 绕 X / Y 时基向量会倾斜出 Z 分量，正交投影回画面后贴片的宽或高按 cos 收缩，
+     *       视觉上就是花瓣在空间里翻面。
+     */
+    const float cosX = static_cast<float>(std::cos(particle.rotation.x()));
+    const float sinX = static_cast<float>(std::sin(particle.rotation.x()));
+    const float cosY = static_cast<float>(std::cos(particle.rotation.y()));
+    const float sinY = static_cast<float>(std::sin(particle.rotation.y()));
+    const float cosZ = static_cast<float>(std::cos(particle.rotation.z()));
+    const float sinZ = static_cast<float>(std::sin(particle.rotation.z()));
+    // Rz(z) * Rx(x) * Ry(y) 的第一、二列即贴片的 right / up 基向量（第三列是法线，
+    // 正交投影下用不到）。推导：先 Ry 再 Rx 得 [[cosY,0,sinY],[sinX*sinY,cosX,-sinX*cosY],
+    // [-cosX*sinY,sinX,cosX*cosY]]，再左乘 Rz 取前两列。
+    const std::array<float, 3> right{cosZ * cosY - sinZ * sinX * sinY,
+                                     sinZ * cosY + cosZ * sinX * sinY, -cosX * sinY};
+    const std::array<float, 3> up{-sinZ * cosX, cosZ * cosX, sinX};
     const qint32 frameIndex =
         randomFrame
             ? qBound(0, static_cast<qint32>(particle.frameSeed * frames), qMax(0, frames - 1))
@@ -461,8 +477,12 @@ inline void appendParticleQuad(QByteArray* out, const ParticleState& particle, q
     {
         const std::array<float, 2>& corner = corners.at(static_cast<size_t>(index));
         const std::array<float, 2>& uv = uvs.at(static_cast<size_t>(index));
-        const ParticleVertex vertex{particle.position.x() + corner[0] * cos - corner[1] * sin,
-                                    particle.position.y() + corner[0] * sin + corner[1] * cos,
+        // 四角 = 中心 + right × 横向半宽 + up × 纵向半高（角点的符号已按 y 向下折进来，
+        // 因此这里与 WE 的 `- up * (v-0.5)` 等价，全零旋转时退化回原来的二维旋转）
+        const float offsetX = right.at(0) * corner.at(0) + up.at(0) * corner.at(1);
+        const float offsetY = right.at(1) * corner.at(0) + up.at(1) * corner.at(1);
+        const ParticleVertex vertex{static_cast<float>(particle.position.x()) + offsetX,
+                                    static_cast<float>(particle.position.y()) + offsetY,
                                     uv[0],
                                     uv[1],
                                     red,

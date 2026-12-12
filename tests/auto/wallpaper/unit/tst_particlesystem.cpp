@@ -10,10 +10,14 @@
 #include <QObject>
 #include <QString>
 #include <QTest>
+#include <cmath>
+#include <limits>
 #include <optional>
 
+#include "wallpaper/common/render/rhi/RenderTypes.hpp"
 #include "wallpaper/format/ParticleDocument.hpp"
 #include "wallpaper/scene/ParticleSystem.hpp"
+#include "wallpaper/scene/detail/SceneRendererTypes.hpp"
 
 using my_dock::wallpaper::format::parseParticlePreset;
 using my_dock::wallpaper::format::ParticleInstanceOverride;
@@ -98,6 +102,18 @@ private slots:
 
     /// @brief movement 没写 gravity 时保持匀速（WE 的默认零重力）。
     void simulate_movementWithoutGravity_keepsVelocity();
+
+    /// @brief `rotationrandom` 的三轴各自独立随机，不会被压缩到单一轴。
+    void simulate_rotationRandom_isThreeAxis();
+
+    /// @brief `angularvelocityrandom` 的三轴各自独立随机，`exponent` 偏置生效。
+    void simulate_angularVelocityRandom_isThreeAxis();
+
+    /// @brief `angularmovement` 施加角加速度并让角速度按 drag 衰减。
+    void simulate_angularMovement_appliesForceAndDrag();
+
+    /// @brief 顶点四角按三维旋转收缩：rotX 压高度、rotY 压宽度、rotZ 只转不缩。
+    void render_quadShrinksOnTiltedRotation();
 };
 
 void ParticleSystemTest::simulate_prewarmSpawnsParticles()
@@ -285,6 +301,223 @@ void ParticleSystemTest::simulate_movementWithoutGravity_keepsVelocity()
     // 零重力：速度不变，位置匀速移动（preset 给的是 y = -100 像素/秒）
     QCOMPARE(system.particles().constFirst().velocity.y(), velocityBefore);
     QCOMPARE(velocityBefore, -100.0);
+}
+
+void ParticleSystemTest::simulate_rotationRandom_isThreeAxis()
+{
+    QString error;
+    // 与壁纸 leaves5 同构：三轴范围都是 0..2π，因此每个轴都应取到各自独立的随机值。
+    const std::optional<ParticlePreset> preset = parseParticlePreset(
+        presetJson(
+            64, 120.0, 0.0,
+            QByteArrayLiteral(", \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 9, "
+                              "\"max\": 9}, {\"name\": \"rotationrandom\", \"max\": "
+                              "\"6.283 6.283 6.283\"}]")),
+        &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, {}, 7);
+    system.advanceSteps(1);
+    QVERIFY(!system.particles().isEmpty());
+
+    bool xVaries = false;
+    bool yVaries = false;
+    bool zVaries = false;
+    for (const ParticleState& particle : system.particles())
+    {
+        QVERIFY(std::isfinite(particle.rotation.x()));
+        QVERIFY(std::isfinite(particle.rotation.y()));
+        QVERIFY(std::isfinite(particle.rotation.z()));
+        QVERIFY(particle.rotation.x() >= 0.0F && particle.rotation.x() <= 6.2832F);
+        QVERIFY(particle.rotation.y() >= 0.0F && particle.rotation.y() <= 6.2832F);
+        QVERIFY(particle.rotation.z() >= 0.0F && particle.rotation.z() <= 6.2832F);
+        xVaries = xVaries || particle.rotation.x() > 0.0F;
+        yVaries = yVaries || particle.rotation.y() > 0.0F;
+        zVaries = zVaries || particle.rotation.z() > 0.0F;
+    }
+    // 三个轴都取到了非零值：证明三轴各自独立随机，而不是只有 Z
+    QVERIFY2(xVaries, "rotationrandom 的 X 轴应取到非零值");
+    QVERIFY2(yVaries, "rotationrandom 的 Y 轴应取到非零值");
+    QVERIFY2(zVaries, "rotationrandom 的 Z 轴应取到非零值");
+
+    // 三轴若来自同一个标量（把一次抽样写进三个分量），各轴取值会处处相等；
+    // 这里要求至少有一个粒子的三轴两两不同，才算真的逐轴独立
+    bool pairwiseDistinct = false;
+    for (const ParticleState& particle : system.particles())
+    {
+        const QVector3D& r = particle.rotation;
+        pairwiseDistinct =
+            pairwiseDistinct || (qAbs(r.x() - r.y()) > 0.01F && qAbs(r.y() - r.z()) > 0.01F &&
+                                 qAbs(r.x() - r.z()) > 0.01F);
+    }
+    QVERIFY2(pairwiseDistinct, "至少应有一个粒子的三轴初角两两不同");
+}
+
+void ParticleSystemTest::simulate_angularVelocityRandom_isThreeAxis()
+{
+    QString error;
+    // 三轴范围 -5..5，exponent 默认 1（均匀分布）
+    const std::optional<ParticlePreset> preset = parseParticlePreset(
+        presetJson(
+            64, 120.0, 0.0,
+            QByteArrayLiteral(", \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 9, "
+                              "\"max\": 9}, {\"name\": \"angularvelocityrandom\", \"min\": "
+                              "\"-5 -5 -5\", \"max\": \"5 5 5\"}]")),
+        &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, {}, 9);
+    system.advanceSteps(1);
+    QVERIFY(!system.particles().isEmpty());
+
+    bool xNonZero = false;
+    bool yNonZero = false;
+    bool zNonZero = false;
+    for (const ParticleState& particle : system.particles())
+    {
+        const QVector3D& velocity = particle.angularVelocity;
+        QVERIFY(std::isfinite(velocity.x()));
+        QVERIFY(std::isfinite(velocity.y()));
+        QVERIFY(std::isfinite(velocity.z()));
+        QVERIFY(velocity.x() >= -5.0F && velocity.x() <= 5.0F);
+        QVERIFY(velocity.y() >= -5.0F && velocity.y() <= 5.0F);
+        QVERIFY(velocity.z() >= -5.0F && velocity.z() <= 5.0F);
+        xNonZero = xNonZero || std::abs(velocity.x()) > 0.01F;
+        yNonZero = yNonZero || std::abs(velocity.y()) > 0.01F;
+        zNonZero = zNonZero || std::abs(velocity.z()) > 0.01F;
+    }
+    QVERIFY2(xNonZero, "angularvelocityrandom 的 X 轴应有非零角速度");
+    QVERIFY2(yNonZero, "angularvelocityrandom 的 Y 轴应有非零角速度");
+    QVERIFY2(zNonZero, "angularvelocityrandom 的 Z 轴应有非零角速度");
+
+    bool pairwiseDistinct = false;
+    for (const ParticleState& particle : system.particles())
+    {
+        const QVector3D& v = particle.angularVelocity;
+        pairwiseDistinct =
+            pairwiseDistinct || (qAbs(v.x() - v.y()) > 0.01F && qAbs(v.y() - v.z()) > 0.01F &&
+                                 qAbs(v.x() - v.z()) > 0.01F);
+    }
+    QVERIFY2(pairwiseDistinct, "至少应有一个粒子的三轴角速度两两不同");
+
+    // 大 exponent 把随机值推向区间下限：三轴范围 4..5、exponent 8 时理论均值 4 + 1/9 ≈ 4.11。
+    // 每秒生成 240 颗、推进 60 步（1 秒）拿到数百个样本，均值才有判别力
+    const std::optional<ParticlePreset> biased = parseParticlePreset(
+        presetJson(512, 240.0, 0.0,
+                   QByteArrayLiteral(", \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": "
+                                     "9, \"max\": 9}, {\"name\": \"angularvelocityrandom\", "
+                                     "\"min\": \"4 4 4\", \"max\": \"5 5 5\", "
+                                     "\"exponent\": 8}]")),
+        &error);
+    QVERIFY2(biased.has_value(), qPrintable(error));
+    ParticleSystem biasedSystem(*biased, {}, 13);
+    biasedSystem.advanceSteps(60);
+    QVERIFY(biasedSystem.particles().size() >= 200);
+    qreal sum = 0.0;
+    for (const ParticleState& particle : biasedSystem.particles())
+    {
+        QVERIFY(particle.angularVelocity.x() >= 4.0F && particle.angularVelocity.x() <= 5.0F);
+        sum += particle.angularVelocity.x();
+    }
+    const qreal mean = sum / static_cast<qreal>(biasedSystem.particles().size());
+    QVERIFY2(mean < 4.35, "exponent 大于 1 时应让取值偏向区间下限");
+}
+
+void ParticleSystemTest::simulate_angularMovement_appliesForceAndDrag()
+{
+    QString error;
+    // 初角速度在 X 轴为 2 弧度/秒；force 只作用在 Y 轴、drag 让角速度指数衰减。
+    // 这样两个轴各自验证一条独立路径：X 轴只看初速度推进 + 阻尼，Y 轴只看 force 累积。
+    const std::optional<ParticlePreset> preset = parseParticlePreset(
+        presetJson(
+            2, 60.0, 0.0,
+            QByteArrayLiteral(", \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": 9, "
+                              "\"max\": 9}, {\"name\": \"angularvelocityrandom\", \"min\": "
+                              "\"2 0 0\", \"max\": \"2 0 0\"}], \"operator\": "
+                              "[{\"name\": \"angularmovement\", \"force\": \"0 4 0\", "
+                              "\"drag\": 1}]")),
+        &error);
+    QVERIFY2(preset.has_value(), qPrintable(error));
+    ParticleSystem system(*preset, {}, 3);
+    system.advanceSteps(1);
+    QCOMPARE(system.particles().size(), qsizetype{1});
+
+    const qreal rotationBefore = system.particles().constFirst().rotation.x();
+    const qreal velocityBefore = system.particles().constFirst().angularVelocity.x();
+    QCOMPARE(velocityBefore, 2.0);
+    // force 只作用在 Y 轴，起始 Y 角速度是 0
+    QCOMPARE(system.particles().constFirst().angularVelocity.y(), 0.0);
+
+    system.advanceSteps(60);
+    const ParticleState& after = system.particles().constFirst();
+    // X 轴：初角速度把旋转累加，drag 让角速度衰减但保持同号
+    QVERIFY2(after.rotation.x() > rotationBefore, "角速度应累加进旋转");
+    QVERIFY2(after.angularVelocity.x() < velocityBefore, "正 drag 应让角速度衰减");
+    QVERIFY(after.angularVelocity.x() > 0.0F);
+    // Y 轴：force 让角速度从 0 涨起来，并且旋转随之变化
+    QVERIFY2(after.angularVelocity.y() > 0.0F, "force 应让该轴角速度从 0 增大");
+    QVERIFY2(after.rotation.y() > 0.0F, "force 应让该轴旋转随之累积");
+    // force 不应串到没有施加的 Z 轴
+    QCOMPARE(after.angularVelocity.z(), 0.0F);
+    QCOMPARE(after.rotation.z(), 0.0F);
+}
+
+void ParticleSystemTest::render_quadShrinksOnTiltedRotation()
+{
+    // 直接验证顶点生成：纯 Z 旋转不改变包围盒尺寸，绕 X / Y 倾斜则对应方向的跨度按 cos 收缩。
+    // 这是「花瓣在空间里翻面」的可观测判据。
+    const QSize texture(64, 64);
+    const auto boundsFor = [&](const QVector3D& rotation, bool* ok)
+    {
+        ParticleState particle;
+        particle.position = QVector3D(100.0F, 100.0F, 0.0F);
+        particle.size = 40.0;
+        particle.rotation = rotation;
+        particle.color = QColor(Qt::white);
+        QByteArray vertices;
+        my_dock::wallpaper::scene::detail::appendParticleQuad(&vertices, particle, 1,
+                                                              QSizeF(64.0, 64.0), texture, texture,
+                                                              1.0, false, QColor(Qt::white), 1.0);
+        *ok = vertices.size() == 6 * my_dock::wallpaper::rhi::kParticleVertexBytes;
+        float minX = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float minY = std::numeric_limits<float>::max();
+        float maxY = std::numeric_limits<float>::lowest();
+        for (qsizetype offset = 0; offset < vertices.size();
+             offset += my_dock::wallpaper::rhi::kParticleVertexBytes)
+        {
+            const auto* vertex =
+                reinterpret_cast<const my_dock::wallpaper::scene::detail::ParticleVertex*>(
+                    vertices.constData() + offset);
+            minX = std::min(minX, vertex->x);
+            maxX = std::max(maxX, vertex->x);
+            minY = std::min(minY, vertex->y);
+            maxY = std::max(maxY, vertex->y);
+        }
+        return QSizeF(maxX - minX, maxY - minY);
+    };
+
+    bool ok = false;
+    const QSizeF flat = boundsFor(QVector3D(0.0F, 0.0F, 0.0F), &ok);
+    QVERIFY(ok);
+    QVERIFY(qAbs(flat.width() - 40.0) < 0.01);
+    QVERIFY(qAbs(flat.height() - 40.0) < 0.01);
+
+    // 只绕 Z 转 90°：仍是 40x40（只转不缩）
+    const QSizeF spun = boundsFor(QVector3D(0.0F, 0.0F, 1.5707963F), &ok);
+    QVERIFY(ok);
+    QVERIFY(qAbs(spun.width() - 40.0) < 0.01);
+    QVERIFY(qAbs(spun.height() - 40.0) < 0.01);
+
+    // 绕 X 倾斜 60°：高度按 cos(60°) = 0.5 收缩，宽度不变
+    const QSizeF tiltedX = boundsFor(QVector3D(1.0471976F, 0.0F, 0.0F), &ok);
+    QVERIFY(ok);
+    QVERIFY2(qAbs(tiltedX.width() - 40.0) < 0.05, "绕 X 倾斜不应改变宽度");
+    QVERIFY2(qAbs(tiltedX.height() - 20.0) < 0.05, "绕 X 倾斜 60 度后高度应为一半");
+
+    // 绕 Y 倾斜 60°：宽度按 cos 收缩，高度不变
+    const QSizeF tiltedY = boundsFor(QVector3D(0.0F, 1.0471976F, 0.0F), &ok);
+    QVERIFY(ok);
+    QVERIFY2(qAbs(tiltedY.width() - 20.0) < 0.05, "绕 Y 倾斜 60 度后宽度应为一半");
+    QVERIFY2(qAbs(tiltedY.height() - 40.0) < 0.05, "绕 Y 倾斜不应改变高度");
 }
 
 QTEST_GUILESS_MAIN(ParticleSystemTest)

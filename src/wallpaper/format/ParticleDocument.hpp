@@ -75,8 +75,8 @@ struct ParticleOperator
 /**
  * @brief 粒子实例覆盖（场景对象上的 `instanceoverride`）：乘到 preset 对应参数上的倍率。
  * @note 语义与 WE 的 `IParticleSystemInstance` 一致：每个因子都乘到初始化器 / 算子上，1.0 表示
- *       该项不改。`count` 乘粒子数上限，`rate` 乘每秒生成量，`lifetime` / `size` / `speed` 分别
- *       乘寿命、尺寸与初速度，`alpha` 乘整体透明度。
+ *       该项不改。`count` 乘粒子数上限，`rate` 乘每秒生成量，`lifetime` 乘寿命，`size` 乘尺寸，
+ *       `speed` 乘初速度（线速度、角速度与初转角都乘它），`alpha` 乘整体透明度。
  */
 struct ParticleInstanceOverride
 {
