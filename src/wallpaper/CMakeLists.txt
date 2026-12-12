@@ -190,6 +190,8 @@ mydock_add_module(
             scene/SceneRenderer.cpp
             scene/SceneRendererOpen.cpp
             scene/SceneRendererUpload.cpp
+            scene/SceneTextureUploader.cpp
+            scene/SceneTextureUploader.hpp
             scene/SceneRendererPipelines.cpp
             scene/SceneRendererEffects.cpp
             scene/SceneRendererImpl.hpp
