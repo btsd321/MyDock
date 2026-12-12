@@ -37,6 +37,7 @@
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 #include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "ui/launchpad/detail/WindowPresentation.hpp"
 #include "win/shell/ShellIcons.hpp"
@@ -58,12 +59,12 @@ bool LaunchPadWindow::usesWindowPresentation() const
 void LaunchPadWindow::retryAttachWindowBackdrop()
 {
     constexpr qint32 kMaxAttachAttempts = 20;
-    if (m_backdropAttachAttempts >= kMaxAttachAttempts)
+    if (d->m_backdropAttachAttempts >= kMaxAttachAttempts)
     {
         qCWarning(lcLaunchpad) << "windowsdcomp visual unavailable, backdrop stays on pixels";
         return;
     }
-    ++m_backdropAttachAttempts;
+    ++d->m_backdropAttachAttempts;
     QTimer::singleShot(50, this,
                        [this]()
                        {
@@ -90,8 +91,8 @@ void LaunchPadWindow::prewarm()
     // 场景与共享纹理留在宿主里，真正打开时只下发一次 spec。
     QElapsedTimer backdropTimer;
     backdropTimer.start();
-    m_backdropPresenter.reload();
-    m_backdropPresenter.pausePlayback();
+    d->m_backdropPresenter.reload();
+    d->m_backdropPresenter.pausePlayback();
     qCInfo(lcLaunchpad) << "launchpad prewarmed:" << backdropTimer.elapsed() << "ms";
 }
 
@@ -116,14 +117,14 @@ bool LaunchPadWindow::attachWindowBackdrop()
         retryAttachWindowBackdrop();
         return false;
     }
-    m_backdropAttachAttempts = 0;
+    d->m_backdropAttachAttempts = 0;
     // 每次调用都重新绑定：插件每次 createBackgroundVisual() 都会新建一个 visual 并挂在
     // UI visual 之下，因此不存在「同一个 visual 重复绑定」，指针每次都不一样。
     // 重绑时 attachToVisual() 会用最近一次交付的共享纹理句柄重开，画面不会停在旧 visual 上
-    const bool ok = m_backdropPresenter.attachCompositor(visual, device, composition);
+    const bool ok = d->m_backdropPresenter.attachCompositor(visual, device, composition);
     // 绑定成功才让宿主按共享纹理环交付（spec 的 Window 呈现方式）：失败时宿主继续交像素帧，
     // paintContent 仍能把视频画出来，背景不会是空的
-    m_backdropPresenter.setPreferWindowPresentation(ok);
+    d->m_backdropPresenter.setPreferWindowPresentation(ok);
     qCInfo(lcLaunchpad) << "window backdrop attached" << ok;
     applyBackdropOpacity();
     return ok;
@@ -137,8 +138,8 @@ void LaunchPadWindow::applyWindowBlurBackdrop()
     // 「没有可用背景帧」= 动态背景还没出首帧且没有静态位图与纯色
     const bool solid =
         settings().backgroundSource == launcher::LaunchPadBackgroundSource::SolidColor;
-    const bool wantBlur = !solid && m_backdropPresenter.frame().isNull() &&
-                          m_backdropPresenter.staticBackdrop().isNull() &&
+    const bool wantBlur = !solid && d->m_backdropPresenter.frame().isNull() &&
+                          d->m_backdropPresenter.staticBackdrop().isNull() &&
                           settings().backgroundBlur > 0;
     if (!win::setWindowBlurBehind(static_cast<quintptr>(winId()), wantBlur) && wantBlur)
     {

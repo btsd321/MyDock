@@ -54,6 +54,7 @@
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 #include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "win/shell/ShellIcons.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -68,11 +69,15 @@ namespace my_dock::ui
 {
 using detail::windowPresentationEnabled;
 
-LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache(m_iconLoader)
+LaunchPadWindow::Private::Private() : m_iconCache(m_iconLoader)
+{
+}
+
+LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
 {
     initWindowFlags();
     // 分批预热的硬上界：达到上限后 warm() 返回 false，本轮立即结束
-    m_iconCache.setEntryLimit(kMaxIconCacheEntries);
+    d->m_iconCache.setEntryLimit(kMaxIconCacheEntries);
 
     // 背景取景：尺寸 / 像素比 / 设置 / 入场状态 / 重绘都由窗口注入，窗口只在回调里刷新自己
     BackdropPresenter::Callbacks backdropCallbacks;
@@ -90,7 +95,7 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     };
     backdropCallbacks.openingAnimation = [this]()
     {
-        return m_slidePhase == SlidePhase::Opening;
+        return d->m_slidePhase == SlidePhase::Opening;
     };
     backdropCallbacks.repaint = [this]()
     {
@@ -114,12 +119,12 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
     {
         return isVisible();
     };
-    m_backdropPresenter.setCallbacks(std::move(backdropCallbacks));
+    d->m_backdropPresenter.setCallbacks(std::move(backdropCallbacks));
 
     // 背景 / 图标刷新去抖：滑杆连续拖动只解码最后一次，避免几十次全屏解码排队
-    m_backgroundRefreshTimer.setSingleShot(true);
-    m_backgroundRefreshTimer.setInterval(kBackgroundRefreshDelayMs);
-    connect(&m_backgroundRefreshTimer, &QTimer::timeout, this,
+    d->m_backgroundRefreshTimer.setSingleShot(true);
+    d->m_backgroundRefreshTimer.setInterval(kBackgroundRefreshDelayMs);
+    connect(&d->m_backgroundRefreshTimer, &QTimer::timeout, this,
             [this]()
             {
                 // 窗口不可见时不做读盘：隐藏期间没人看背景，下次 showEvent 会重新排一次
@@ -127,7 +132,7 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
                 {
                     return;
                 }
-                m_backdropPresenter.reload();
+                d->m_backdropPresenter.reload();
                 scheduleIconWarm();
                 applyWindowBlurBackdrop();
                 update();
@@ -137,31 +142,32 @@ LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), m_iconCache
 
     // 外部拖入：accept/ignore、只接本地文件、Copy 语义都由公共处理器保证；
     // 本窗口只接三件事——位置（更新虚线占位）、状态（压掉悬停/选中/角标）、松手（发 entriesDropped）
-    m_dropHandler = std::make_unique<UrlDropHandler>(this);
-    connect(m_dropHandler.get(), &UrlDropHandler::dragMoved, this,
+    d->m_dropHandler = std::make_unique<UrlDropHandler>(this);
+    connect(d->m_dropHandler.get(), &UrlDropHandler::dragMoved, this,
             [this](const QPoint& globalPosition)
             {
                 onExternalDragMoved(globalPosition);
             });
-    connect(m_dropHandler.get(), &UrlDropHandler::dragActiveChanged, this,
+    connect(d->m_dropHandler.get(), &UrlDropHandler::dragActiveChanged, this,
             [this](bool active)
             {
                 onExternalDragActiveChanged(active);
             });
-    connect(m_dropHandler.get(), &UrlDropHandler::pathsDropped, this,
+    connect(d->m_dropHandler.get(), &UrlDropHandler::pathsDropped, this,
             [this](const QStringList& paths, const QPoint& globalPosition)
             {
                 onExternalPathsDropped(paths, globalPosition);
             });
 
     // 让位动画：默认 16ms 推进一帧（setRenderFps() 会按绘制帧率改步进），只在进度没到 0 / 1 时运行
-    m_dropAnimationTimer.setInterval(kDropAnimationFrameMs);
-    connect(&m_dropAnimationTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceDropAnimation);
+    d->m_dropAnimationTimer.setInterval(kDropAnimationFrameMs);
+    connect(&d->m_dropAnimationTimer, &QTimer::timeout, this,
+            &LaunchPadWindow::advanceDropAnimation);
     // 30fps 的 CoarseTimer 会被 Windows 量化成 ~46.9ms（~21fps），动画必须用精确定时器
-    m_slideTimer.setTimerType(Qt::PreciseTimer);
-    m_dropAnimationTimer.setTimerType(Qt::PreciseTimer);
-    m_slideTimer.setInterval(kSlideFrameMs);
-    connect(&m_slideTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceSlideAnimation);
+    d->m_slideTimer.setTimerType(Qt::PreciseTimer);
+    d->m_dropAnimationTimer.setTimerType(Qt::PreciseTimer);
+    d->m_slideTimer.setInterval(kSlideFrameMs);
+    connect(&d->m_slideTimer, &QTimer::timeout, this, &LaunchPadWindow::advanceSlideAnimation);
 
     updateLayout();
 }
@@ -184,15 +190,15 @@ void LaunchPadWindow::initWindowFlags()
     // Qt 只画内容层（图标网格、滚动条）
     if (windowPresentationEnabled())
     {
-        m_contentOverlay = new LaunchPadContentOverlay(this);
-        m_contentOverlay->setGeometry(rect());
-        m_contentOverlay->show();
+        d->m_contentOverlay = new LaunchPadContentOverlay(this);
+        d->m_contentOverlay->setGeometry(rect());
+        d->m_contentOverlay->show();
     }
 }
 
 void LaunchPadWindow::setSource(launcher::LaunchPadSource* source)
 {
-    m_source = source;
+    d->m_source = source;
     // 设置（放置区域、图标尺寸）可能随数据源变化：先重算布局，再按新索引重建视图
     updateLayout();
     refresh();
@@ -201,19 +207,19 @@ void LaunchPadWindow::setSource(launcher::LaunchPadSource* source)
 
 launcher::LaunchPadSource* LaunchPadWindow::source() const
 {
-    return m_source;
+    return d->m_source;
 }
 
 qsizetype LaunchPadWindow::itemCount() const
 {
-    return m_filtered.size();
+    return d->m_filtered.size();
 }
 
 void LaunchPadWindow::setSkin(const render::SkinSpec& skin)
 {
     // 换肤会改虚线颜色与透明度：网格缓存必须重画
     invalidateDragGridCache();
-    m_skin = skin;
+    d->m_skin = skin;
 
     update();
 }
@@ -221,7 +227,7 @@ void LaunchPadWindow::setSkin(const render::SkinSpec& skin)
 void LaunchPadWindow::showOnCursorScreen()
 {
     // 退场动画中再次打开：取消待关闭，重新播入场，而不是让窗口继续滑走
-    if (m_slidePhase == SlidePhase::Closing)
+    if (d->m_slidePhase == SlidePhase::Closing)
     {
         stopSlideAnimation();
     }
@@ -234,8 +240,8 @@ void LaunchPadWindow::showOnCursorScreen()
 void LaunchPadWindow::refresh()
 {
     // refresh() 是「重新打开 / 换设置」的入口：回到顶部再排版
-    m_scrollOffset = 0;
-    m_wheelRemainder = 0;
+    d->m_scrollOffset = 0;
+    d->m_wheelRemainder = 0;
     // 条目集合会被重建：外部拖入的占位下标按旧列表算的，必须作废，否则会画到错误的格子上
     resetDropPreview();
     // 设置面板改图标大小等只会走 refresh()：版面参数（格子尺寸、网格原点、实际图标边长）
@@ -258,12 +264,12 @@ void LaunchPadWindow::applyBackdropOpacity()
         qBound<qint32>(launcher::kMinBackgroundOpacity, settings().backgroundOpacity,
                        launcher::kMaxBackgroundOpacity);
     qreal opacity = qreal(percent) / qreal(launcher::kMaxBackgroundOpacity);
-    m_backdropPresenter.setBackdropOpacity(opacity);
+    d->m_backdropPresenter.setBackdropOpacity(opacity);
 }
 
 void LaunchPadWindow::setDockEdge(Qt::Edge edge)
 {
-    m_dockEdge = edge;
+    d->m_dockEdge = edge;
 }
 
 void LaunchPadWindow::setRenderFps(qint32 fps)
@@ -271,64 +277,65 @@ void LaunchPadWindow::setRenderFps(qint32 fps)
     // 档位表与吸附规则由 core 统一维护：手改配置的越界值也收敛到 30/60/90/120
     const qint32 snapped = core::snapRenderFps(fps);
     const qint32 intervalMs = qMax<qint32>(1, 1000 / snapped);
-    m_slideTimer.setInterval(intervalMs);
-    m_dropAnimationTimer.setInterval(intervalMs);
+    d->m_slideTimer.setInterval(intervalMs);
+    d->m_dropAnimationTimer.setInterval(intervalMs);
     // 动态背景帧率不超过绘制帧率，也不超过默认上限（全屏视频按 30fps 足够，省 CPU / GPU）
-    m_backdropPresenter.setMaxFps(qMin<qint32>(snapped, wallpaper::kDefaultBackdropMaxFps));
+    d->m_backdropPresenter.setMaxFps(qMin<qint32>(snapped, wallpaper::kDefaultBackdropMaxFps));
 }
 
 void LaunchPadWindow::setBackdropPlayerFactory(BackdropPlayerFactory factory)
 {
-    m_backdropPresenter.setPlayerFactory(std::move(factory));
+    d->m_backdropPresenter.setPlayerFactory(std::move(factory));
     // 换了创建函数：旧播放器与失败记录都作废，下次刷新背景时按新函数重建
-    m_backdropPresenter.stop();
+    d->m_backdropPresenter.stop();
 }
 
 void LaunchPadWindow::applyFilter(const QString& query)
 {
-    m_filtered = m_source != nullptr ? m_source->filter(query) : QList<launcher::LaunchEntry>();
+    d->m_filtered =
+        d->m_source != nullptr ? d->m_source->filter(query) : QList<launcher::LaunchEntry>();
     // 空态文案要区分「一条都没有」与「过滤后没结果」：这里算一次缓存，
     // 绘制路径每帧只读这个布尔值（等价于 entries().isEmpty()，但不做列表复制）
-    m_sourceHasEntries = m_source != nullptr && !m_source->entries().isEmpty();
+    d->m_sourceHasEntries = d->m_source != nullptr && !d->m_source->entries().isEmpty();
     // 过滤后条目集合完全变了：选中项与悬停项都回到起点
-    m_selected = -1;
-    m_hoverIndex = -1;
+    d->m_selected = -1;
+    d->m_hoverIndex = -1;
     // 条目数变了，每行列数与内容总高都要重算（水平居中按实际用到的列数算）。
     // 这里不清零滚动偏移：删除 / 拖动排序后用户还想停在原处，只有 refresh() 会回到顶部
     updateLayout();
     // updateLayout 只在尺寸合法时改 m_gridOrigin；这里再兜一次顶部起点，
     // 保证「新一批条目从最上面开始看」
-    if (m_gridArea.isValid())
+    if (d->m_gridArea.isValid())
     {
-        m_gridOrigin.setY(m_gridArea.top() - m_scrollOffset);
+        d->m_gridOrigin.setY(d->m_gridArea.top() - d->m_scrollOffset);
     }
     // 批量编辑态保留：过滤结果变化不该把用户刚进入的批量模式踢出去
     scheduleIconWarm();
     update();
-    qCDebug(lcLaunchpad) << "filter" << query << "->" << m_filtered.size() << "items";
+    qCDebug(lcLaunchpad) << "filter" << query << "->" << d->m_filtered.size() << "items";
 }
 
 void LaunchPadWindow::setSelection(qsizetype index)
 {
-    if (m_filtered.isEmpty())
+    if (d->m_filtered.isEmpty())
     {
-        m_selected = -1;
+        d->m_selected = -1;
         return;
     }
 
-    m_selected = qBound<qsizetype>(0, index, m_filtered.size() - 1);
+    d->m_selected = qBound<qsizetype>(0, index, d->m_filtered.size() - 1);
 
     // 滚动到可见：选中项在放置区域之上/之下时，把视角挪过去，键盘导航才不会「选中了但看不见」
-    const QRect cell = flowCellRect(m_selected);
-    if (cell.isValid() && !m_gridArea.isEmpty())
+    const QRect cell = flowCellRect(d->m_selected);
+    if (cell.isValid() && !d->m_gridArea.isEmpty())
     {
-        if (cell.top() < m_gridArea.top())
+        if (cell.top() < d->m_gridArea.top())
         {
-            setScrollOffset(m_scrollOffset - (m_gridArea.top() - cell.top()));
+            setScrollOffset(d->m_scrollOffset - (d->m_gridArea.top() - cell.top()));
         }
-        else if (cell.bottom() > m_gridArea.bottom())
+        else if (cell.bottom() > d->m_gridArea.bottom())
         {
-            setScrollOffset(m_scrollOffset + (cell.bottom() - m_gridArea.bottom()));
+            setScrollOffset(d->m_scrollOffset + (cell.bottom() - d->m_gridArea.bottom()));
         }
     }
     update();
@@ -336,14 +343,14 @@ void LaunchPadWindow::setSelection(qsizetype index)
 
 void LaunchPadWindow::moveSelection(qsizetype rowDelta, qsizetype columnDelta)
 {
-    const qsizetype total = m_filtered.size();
+    const qsizetype total = d->m_filtered.size();
     if (total <= 0)
     {
-        m_selected = -1;
+        d->m_selected = -1;
         return;
     }
 
-    if (m_selected < 0)
+    if (d->m_selected < 0)
     {
         // 还没选中任何条目：从第一个条目开始
         setSelection(0);
@@ -354,7 +361,7 @@ void LaunchPadWindow::moveSelection(qsizetype rowDelta, qsizetype columnDelta)
     {
         // 左右按线性下标移动：行末右 = 下一行首格，行首左 = 上一行末格；
         // 越过第一个 / 最后一个条目就停住不动
-        const qsizetype target = m_selected + (columnDelta > 0 ? 1 : -1);
+        const qsizetype target = d->m_selected + (columnDelta > 0 ? 1 : -1);
         if (target >= 0 && target < total)
         {
             setSelection(target);
@@ -369,10 +376,10 @@ void LaunchPadWindow::moveSelection(qsizetype rowDelta, qsizetype columnDelta)
 
     // 上下按「槽位」整行移动（槽位可能不连续，不能用列表下标加列数）：
     // 目标槽位 = 当前槽位 ± 列数，再找回占用该槽位的条目
-    const qint32 currentSlot = slotOf(m_selected);
+    const qint32 currentSlot = slotOf(d->m_selected);
     const qint32 wantedSlot =
         currentSlot +
-        static_cast<qint32>(rowDelta) * static_cast<qint32>(qMax<qsizetype>(1, m_flowColumns));
+        static_cast<qint32>(rowDelta) * static_cast<qint32>(qMax<qsizetype>(1, d->m_flowColumns));
     if (wantedSlot < 0)
     {
         return;
@@ -389,13 +396,13 @@ void LaunchPadWindow::moveSelection(qsizetype rowDelta, qsizetype columnDelta)
 
 void LaunchPadWindow::activateSelection(bool allowDefault)
 {
-    if (m_filtered.isEmpty())
+    if (d->m_filtered.isEmpty())
     {
         return;  // 空结果：Enter / 空格都不做任何事
     }
-    if (m_selected >= 0 && m_selected < m_filtered.size())
+    if (d->m_selected >= 0 && d->m_selected < d->m_filtered.size())
     {
-        activateEntry(m_selected);
+        activateEntry(d->m_selected);
         return;
     }
     if (!allowDefault)
@@ -409,18 +416,18 @@ void LaunchPadWindow::activateSelection(bool allowDefault)
 
 void LaunchPadWindow::activateEntry(qsizetype index)
 {
-    if (index < 0 || index >= m_filtered.size())
+    if (index < 0 || index >= d->m_filtered.size())
     {
         return;
     }
     // 启动逻辑与右键菜单的「打开」共用一份实现（记录启动次数 → 打开 → 发 entryLaunched → 收起）
-    launchEntry(m_filtered.at(index));
+    launchEntry(d->m_filtered.at(index));
 }
 void LaunchPadWindow::scheduleBackgroundRefresh()
 {
     // 去抖：每次请求都重启同一个单次定时器。滑杆连续拖动会连发几十次 settingsEdited，
     // 只有最后一次（松手前的最终值）会真正解码壁纸，不会排队几十次全屏解码
-    m_backgroundRefreshTimer.start();
+    d->m_backgroundRefreshTimer.start();
 }
 
 }  // namespace my_dock::ui

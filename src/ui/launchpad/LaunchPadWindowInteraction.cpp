@@ -20,6 +20,7 @@
 #include "launcher/LaunchPadGrid.hpp"
 #include "ui/common/UrlDropHandler.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 
 namespace my_dock::ui
 {
@@ -55,10 +56,10 @@ void LaunchPadWindow::keyPressEvent(QKeyEvent* event)
             return;
         case Qt::Key_PageDown:
             // 单页布局没有"页"：PageDown / PageUp 按一屏滚动
-            setScrollOffset(m_scrollOffset + qMax<qint32>(1, m_gridArea.height()));
+            setScrollOffset(d->m_scrollOffset + qMax<qint32>(1, d->m_gridArea.height()));
             return;
         case Qt::Key_PageUp:
-            setScrollOffset(m_scrollOffset - qMax<qint32>(1, m_gridArea.height()));
+            setScrollOffset(d->m_scrollOffset - qMax<qint32>(1, d->m_gridArea.height()));
             return;
         case Qt::Key_Down:
             moveSelection(1, 0);
@@ -97,13 +98,13 @@ void LaunchPadWindow::mousePressEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton)
     {
         const qsizetype index = indexAt(event->position().toPoint());
-        m_pressOnBlank = index < 0;
+        d->m_pressOnBlank = index < 0;
         if (index >= 0)
         {
-            m_dragFrom = index;
-            m_dragPressPos = event->position().toPoint();
-            m_dragActive = false;
-            m_dragTarget = index;
+            d->m_dragFrom = index;
+            d->m_dragPressPos = event->position().toPoint();
+            d->m_dragActive = false;
+            d->m_dragTarget = index;
         }
     }
     QWidget::mousePressEvent(event);
@@ -111,31 +112,32 @@ void LaunchPadWindow::mousePressEvent(QMouseEvent* event)
 
 void LaunchPadWindow::mouseMoveEvent(QMouseEvent* event)
 {
-    m_cursorPos = event->position().toPoint();
-    const qsizetype globalIndex = indexAt(m_cursorPos);
+    d->m_cursorPos = event->position().toPoint();
+    const qsizetype globalIndex = indexAt(d->m_cursorPos);
     // 单页布局下「页内下标」就是全局下标，命中结果可以直接当悬停下标用
     const qsizetype hovered = globalIndex;
 
     // 拖动排序：超过系统拖动阈值才算拖动，避免点击时轻微抖动被当成拖动
-    if ((event->buttons() & Qt::LeftButton) && m_dragFrom >= 0)
+    if ((event->buttons() & Qt::LeftButton) && d->m_dragFrom >= 0)
     {
-        if (!m_dragActive && (event->position().toPoint() - m_dragPressPos).manhattanLength() >=
-                                 QGuiApplication::styleHints()->startDragDistance())
+        if (!d->m_dragActive &&
+            (event->position().toPoint() - d->m_dragPressPos).manhattanLength() >=
+                QGuiApplication::styleHints()->startDragDistance())
         {
-            m_dragActive = true;
+            d->m_dragActive = true;
             setCursor(Qt::ClosedHandCursor);
             // 进入拖动这一刻虚线网格才出现：必须把整个网格区域重画一次，
             // 之后每帧才只重画脏区（否则虚线只在第一个脏区里出现，看起来像残缺）
-            m_lastDragDirtyRect = QRect();
+            d->m_lastDragDirtyRect = QRect();
             invalidateDragGridCache();
-            update(m_gridArea);
+            update(d->m_gridArea);
             repaintDragArea();
         }
-        if (m_dragActive)
+        if (d->m_dragActive)
         {
             // 落点按「图标中心」判定（不是光标）：抓边角拖动时两者能差半格，
             // 用光标会出现"图标看着在目标格上、松手却落回原格"
-            m_dragTarget = dropSlotAt(dragCenter());
+            d->m_dragTarget = dropSlotAt(dragCenter());
             // 只重画被拖图标走过的地方与目标格：整窗重绘壁纸 + 全部图标就是卡顿的来源
             repaintDragArea();
         }
@@ -143,9 +145,9 @@ void LaunchPadWindow::mouseMoveEvent(QMouseEvent* event)
         return;
     }
 
-    if (hovered != m_hoverIndex)
+    if (hovered != d->m_hoverIndex)
     {
-        m_hoverIndex = hovered;
+        d->m_hoverIndex = hovered;
         if (hovered >= 0)
         {
             setCursor(Qt::PointingHandCursor);
@@ -169,17 +171,17 @@ void LaunchPadWindow::mouseReleaseEvent(QMouseEvent* event)
     if (event->button() == Qt::LeftButton)
     {
         const QPoint position = event->position().toPoint();
-        const bool wasDragging = m_dragActive;
-        const qsizetype dragFrom = m_dragFrom;
+        const bool wasDragging = d->m_dragActive;
+        const qsizetype dragFrom = d->m_dragFrom;
 
         // 松手坐标才是最终位置：先刷新光标，再按它推导的图标中心判定落点
         // （鼠标事件可能被压缩，最后一次 move 的坐标不一定等于 release 坐标）
-        m_cursorPos = position;
+        d->m_cursorPos = position;
         // 落点按图标中心算，必须在复位拖动状态之前取
         const QPoint dropCenter = wasDragging ? dragCenter() : QPoint();
-        m_dragActive = false;
-        m_dragFrom = -1;
-        m_dragTarget = -1;
+        d->m_dragActive = false;
+        d->m_dragFrom = -1;
+        d->m_dragTarget = -1;
         unsetCursor();
         if (wasDragging)
         {
@@ -211,14 +213,15 @@ void LaunchPadWindow::mouseReleaseEvent(QMouseEvent* event)
         // 右键菜单刚收起时的那次点击也不算（否则点菜单项会把启动台连带关掉）
         // 弹出菜单还在（或刚收起）时的那次点击不算点空白：否则点菜单项会把启动台一起关掉
         const bool blankClickGuardActive =
-            m_blankClickGuard.isValid() && m_blankClickGuard.elapsed() < m_blankClickSuppressMs;
-        if (!m_pressOnBlank || QApplication::activePopupWidget() != nullptr ||
+            d->m_blankClickGuard.isValid() &&
+            d->m_blankClickGuard.elapsed() < d->m_blankClickSuppressMs;
+        if (!d->m_pressOnBlank || QApplication::activePopupWidget() != nullptr ||
             blankClickGuardActive)
         {
             return;
         }
         // 点在空白处：编辑态退出编辑（角标随之消失），普通态直接关闭启动台
-        if (m_batchEditing)
+        if (d->m_batchEditing)
         {
             setBatchEditing(false);
             return;
@@ -230,9 +233,9 @@ void LaunchPadWindow::mouseReleaseEvent(QMouseEvent* event)
 
 void LaunchPadWindow::leaveEvent(QEvent* event)
 {
-    if (m_hoverIndex >= 0)
+    if (d->m_hoverIndex >= 0)
     {
-        m_hoverIndex = -1;
+        d->m_hoverIndex = -1;
         unsetCursor();
         update();
     }
@@ -246,7 +249,7 @@ void LaunchPadWindow::wheelEvent(QWheelEvent* event)
         event->ignore();
         return;
     }
-    if (m_maxScroll <= 0)
+    if (d->m_maxScroll <= 0)
     {
         QWidget::wheelEvent(event);
         return;
@@ -261,10 +264,10 @@ void LaunchPadWindow::wheelEvent(QWheelEvent* event)
     }
     else
     {
-        m_wheelRemainder += event->angleDelta().y();
-        const qint32 steps = m_wheelRemainder / kWheelStepUnit;
-        m_wheelRemainder -= steps * kWheelStepUnit;
-        deltaPixels = steps * qMax<qint32>(1, m_cellSize.height());
+        d->m_wheelRemainder += event->angleDelta().y();
+        const qint32 steps = d->m_wheelRemainder / kWheelStepUnit;
+        d->m_wheelRemainder -= steps * kWheelStepUnit;
+        deltaPixels = steps * qMax<qint32>(1, d->m_cellSize.height());
     }
     if (deltaPixels == 0)
     {
@@ -272,7 +275,7 @@ void LaunchPadWindow::wheelEvent(QWheelEvent* event)
         event->accept();
         return;
     }
-    setScrollOffset(m_scrollOffset - deltaPixels);
+    setScrollOffset(d->m_scrollOffset - deltaPixels);
     event->accept();
 }
 
@@ -282,19 +285,20 @@ QRect LaunchPadWindow::drawnCellRect(qsizetype index) const
     QRect cell = flowCellRect(index);
     // 外部拖入的让位：插入位及其之后的条目在「原位 → 下一格」之间按动画进度移动。
     // 逐格平移（而不是按偏移量整体平移）才能在跨行时也保持流式网格的排布
-    if (m_dropInsertion >= 0 && m_dropProgress > 0.0 &&
-        index >= static_cast<qsizetype>(m_dropInsertion))
+    if (d->m_dropInsertion >= 0 && d->m_dropProgress > 0.0 &&
+        index >= static_cast<qsizetype>(d->m_dropInsertion))
     {
         cell = interpolatedCellRect(cell, dropPreviewCellRect(static_cast<qint32>(index) + 1),
-                                    launcher::easeOutCubic(m_dropProgress));
+                                    launcher::easeOutCubic(d->m_dropProgress));
     }
-    if (m_dragActive && index == m_dragFrom && !cell.isEmpty())
+    if (d->m_dragActive && index == d->m_dragFrom && !cell.isEmpty())
     {
-        cell.translate(m_cursorPos - m_dragPressPos);
+        cell.translate(d->m_cursorPos - d->m_dragPressPos);
     }
     // 入场 / 退场：整格按 dock 边滑入滑出；叠加在让位与拖动之后，三者不会同时出现
     // 拖动 / 外部拖入期间不叠加波浪偏移：两者都从 drawnCellRect 派生，叠在一起会错位
-    if (m_slidePhase != SlidePhase::Idle && !m_dragActive && m_dropInsertion < 0 && !cell.isEmpty())
+    if (d->m_slidePhase != SlidePhase::Idle && !d->m_dragActive && d->m_dropInsertion < 0 &&
+        !cell.isEmpty())
     {
         cell.translate(cellSlideOffset(index));
     }
@@ -303,12 +307,12 @@ QRect LaunchPadWindow::drawnCellRect(qsizetype index) const
 
 qint32 LaunchPadWindow::slotOf(qsizetype index) const
 {
-    if (index < 0 || index >= m_filtered.size())
+    if (index < 0 || index >= d->m_filtered.size())
     {
         return -1;
     }
     // 数据层给了网格槽位就用它（允许空洞）；没给（例如测试里的假数据源）就按顺序紧排
-    const qint32 slot = m_filtered.at(index).slot;
+    const qint32 slot = d->m_filtered.at(index).slot;
     return slot >= 0 ? slot : static_cast<qint32>(index);
 }
 
@@ -331,7 +335,7 @@ qint32 LaunchPadWindow::labelExtent() const
 
 QRect LaunchPadWindow::flowCellRect(qsizetype index) const
 {
-    if (index < 0 || m_flowColumns < 1 || m_cellSize.width() <= 0)
+    if (index < 0 || d->m_flowColumns < 1 || d->m_cellSize.width() <= 0)
     {
         return {};
     }
@@ -342,102 +346,102 @@ QRect LaunchPadWindow::flowCellRect(qsizetype index) const
     {
         return {};
     }
-    const launcher::LaunchPadGrid grid{m_cellSize, m_gridOrigin,
-                                       static_cast<qsizetype>(m_flowColumns)};
+    const launcher::LaunchPadGrid grid{d->m_cellSize, d->m_gridOrigin,
+                                       static_cast<qsizetype>(d->m_flowColumns)};
     return launcher::cellRectForSlot(grid, slot);
 }
 
 QPoint LaunchPadWindow::dragCenter() const
 {
-    if (!m_dragActive || m_dragFrom < 0)
+    if (!d->m_dragActive || d->m_dragFrom < 0)
     {
         return {};
     }
     // 被拖图标画在「原格 + 光标位移」处，它的中心就是判定落点的依据
-    const QRect cell = drawnCellRect(m_dragFrom);
+    const QRect cell = drawnCellRect(d->m_dragFrom);
     return cell.isValid() ? cell.center() : QPoint();
 }
 
 qint32 LaunchPadWindow::dropSlotAt(const QPoint& position) const
 {
-    if (m_filtered.isEmpty())
+    if (d->m_filtered.isEmpty())
     {
         return -1;
     }
     // 判定规则在 launcher::LaunchPadGrid 里（纯几何，可无 GUI 单测）；
     // 已占槽位用缓存列表，不在每次拖动帧里扫一遍条目
-    const launcher::LaunchPadGrid grid{m_cellSize, m_gridOrigin,
-                                       static_cast<qsizetype>(m_flowColumns)};
-    return launcher::dropSlotFor(grid, m_gridArea, position, m_occupiedSlots);
+    const launcher::LaunchPadGrid grid{d->m_cellSize, d->m_gridOrigin,
+                                       static_cast<qsizetype>(d->m_flowColumns)};
+    return launcher::dropSlotFor(grid, d->m_gridArea, position, d->m_occupiedSlots);
 }
 
 qint32 LaunchPadWindow::insertionIndexAt(const QPoint& position) const
 {
-    if (m_filtered.isEmpty() || m_cellSize.width() <= 0 || m_cellSize.height() <= 0 ||
-        m_flowColumns < 1)
+    if (d->m_filtered.isEmpty() || d->m_cellSize.width() <= 0 || d->m_cellSize.height() <= 0 ||
+        d->m_flowColumns < 1)
     {
         return 0;
     }
     // 判定规则在 launcher::insertionIndexFor() 里（纯几何，可无 GUI 单测）；
     // 已占槽位用缓存列表，不在每次拖动帧里扫一遍条目
-    const launcher::LaunchPadGrid grid{m_cellSize, m_gridOrigin,
-                                       static_cast<qsizetype>(m_flowColumns)};
-    return launcher::insertionIndexFor(grid, position, m_occupiedSlots);
+    const launcher::LaunchPadGrid grid{d->m_cellSize, d->m_gridOrigin,
+                                       static_cast<qsizetype>(d->m_flowColumns)};
+    return launcher::insertionIndexFor(grid, position, d->m_occupiedSlots);
 }
 
 QRect LaunchPadWindow::dropPreviewCellRect(qint32 insertion) const
 {
-    if (m_cellSize.width() <= 0 || m_cellSize.height() <= 0 || m_flowColumns < 1)
+    if (d->m_cellSize.width() <= 0 || d->m_cellSize.height() <= 0 || d->m_flowColumns < 1)
     {
         return {};
     }
-    if (insertion >= 0 && insertion < static_cast<qint32>(m_filtered.size()))
+    if (insertion >= 0 && insertion < static_cast<qint32>(d->m_filtered.size()))
     {
         // 插入位落在某个条目上：占位格就是它的格子，它连同其后的条目整体后移
         return flowCellRect(insertion);
     }
-    if (insertion != static_cast<qint32>(m_filtered.size()))
+    if (insertion != static_cast<qint32>(d->m_filtered.size()))
     {
         return {};
     }
     // 追加到末尾：占位落在「最后一个条目的下一格」；空列表就是第 0 格
     qint32 slot = 0;
-    if (!m_filtered.isEmpty())
+    if (!d->m_filtered.isEmpty())
     {
-        const qint32 lastSlot = slotOf(m_filtered.size() - 1);
+        const qint32 lastSlot = slotOf(d->m_filtered.size() - 1);
         if (lastSlot < 0)
         {
             return {};
         }
         slot = lastSlot + 1;
     }
-    const launcher::LaunchPadGrid grid{m_cellSize, m_gridOrigin,
-                                       static_cast<qsizetype>(m_flowColumns)};
+    const launcher::LaunchPadGrid grid{d->m_cellSize, d->m_gridOrigin,
+                                       static_cast<qsizetype>(d->m_flowColumns)};
     return launcher::cellRectForSlot(grid, slot);
 }
 
 void LaunchPadWindow::drawDropPlaceholder(QPainter& painter)
 {
-    if (m_dropInsertion < 0 || m_dropProgress <= 0.0)
+    if (d->m_dropInsertion < 0 || d->m_dropProgress <= 0.0)
     {
         return;
     }
-    const QRect cell = dropPreviewCellRect(m_dropInsertion);
+    const QRect cell = dropPreviewCellRect(d->m_dropInsertion);
     if (cell.isEmpty())
     {
         return;
     }
     // 占位格按动画进度淡入：一层很淡的 accent 底 + 虚线边框，浅色壁纸上也能看清落点。
     // 只用画笔画刷，不分配位图、不做 IO（paintEvent 每帧都会走到这里）
-    const qreal eased = launcher::easeOutCubic(m_dropProgress);
+    const qreal eased = launcher::easeOutCubic(d->m_dropProgress);
     const QColor accent =
-        m_skin.colors.selection.isValid() ? m_skin.colors.selection : QColor(120, 160, 255);
+        d->m_skin.colors.selection.isValid() ? d->m_skin.colors.selection : QColor(120, 160, 255);
     QColor fill = accent;
     fill.setAlpha(qRound(64.0 * eased));
-    fill = render::blendedOpacity(fill, m_skin.opacity);
+    fill = render::blendedOpacity(fill, d->m_skin.opacity);
     QColor border = accent;
     border.setAlpha(qRound(210.0 * eased));
-    border = render::blendedOpacity(border, m_skin.opacity);
+    border = render::blendedOpacity(border, d->m_skin.opacity);
 
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
@@ -452,17 +456,17 @@ void LaunchPadWindow::drawDropPlaceholder(QPainter& painter)
 void LaunchPadWindow::onExternalDragMoved(const QPoint& globalPosition)
 {
     const qint32 insertion = insertionIndexAt(mapFromGlobal(globalPosition));
-    if (insertion == m_dropInsertion)
+    if (insertion == d->m_dropInsertion)
     {
         // 同一格内的移动不必重启动画：否则拖动过程中会一直从 0 重新播放，反而更晃
         return;
     }
-    m_dropInsertion = insertion;
-    m_dropExpanding = true;
+    d->m_dropInsertion = insertion;
+    d->m_dropExpanding = true;
     // 预览多占一格：内容高度 / 滚动范围要跟着加一行，被让位的末行与末尾占位格才在
     // 可绘制、可滚动范围内（松手 / 拖离时由 resetDropPreview() 恢复）
     updateContentExtent();
-    if (m_dropProgress <= 0.0)
+    if (d->m_dropProgress <= 0.0)
     {
         // 从「没有占位」进入：让位动画从 0 长到 1
         startDropAnimation();
@@ -477,16 +481,16 @@ void LaunchPadWindow::onExternalDragActiveChanged(bool active)
     if (active)
     {
         // 拖外部文件时用户只关心落点：悬停高亮、选中高亮与批量编辑角标全部让位
-        m_hoverIndex = -1;
-        m_selected = -1;
-        if (m_batchEditing)
+        d->m_hoverIndex = -1;
+        d->m_selected = -1;
+        if (d->m_batchEditing)
         {
             setBatchEditing(false);
         }
         setCursor(Qt::DragCopyCursor);
         // 上一次拖拽可能还在收回途中：重新拖入时让动画从这个进度继续展开，不闪回 0
-        m_dropExpanding = true;
-        if (m_dropInsertion >= 0 && m_dropProgress < 1.0)
+        d->m_dropExpanding = true;
+        if (d->m_dropInsertion >= 0 && d->m_dropProgress < 1.0)
         {
             startDropAnimation();
         }
@@ -495,12 +499,12 @@ void LaunchPadWindow::onExternalDragActiveChanged(bool active)
     }
 
     unsetCursor();
-    m_dropExpanding = false;
-    if (m_dropInsertion < 0)
+    d->m_dropExpanding = false;
+    if (d->m_dropInsertion < 0)
     {
         // 没有占位可收：确保定时器不再空转
-        m_dropAnimationTimer.stop();
-        m_dropProgress = 0.0;
+        d->m_dropAnimationTimer.stop();
+        d->m_dropProgress = 0.0;
         update();
         return;
     }
@@ -521,54 +525,54 @@ void LaunchPadWindow::onExternalPathsDropped(const QStringList& paths, const QPo
 
 void LaunchPadWindow::resetDropPreview()
 {
-    if (m_dropInsertion < 0)
+    if (d->m_dropInsertion < 0)
     {
         // 没有预览态：只确保定时器不空转（避免 refresh / hide 反复重算内容高度）
-        m_dropAnimationTimer.stop();
-        m_dropProgress = 0.0;
-        m_dropExpanding = false;
-        m_dropLastTickMs = 0;
+        d->m_dropAnimationTimer.stop();
+        d->m_dropProgress = 0.0;
+        d->m_dropExpanding = false;
+        d->m_dropLastTickMs = 0;
         return;
     }
-    m_dropAnimationTimer.stop();
-    m_dropInsertion = -1;
-    m_dropProgress = 0.0;
-    m_dropExpanding = false;
-    m_dropLastTickMs = 0;
+    d->m_dropAnimationTimer.stop();
+    d->m_dropInsertion = -1;
+    d->m_dropProgress = 0.0;
+    d->m_dropExpanding = false;
+    d->m_dropLastTickMs = 0;
     // 预览多占的那一格要还回去：内容高度、滚动范围与滚动条都回到真实条目数
     updateContentExtent();
 }
 
 void LaunchPadWindow::startDropAnimation()
 {
-    if (m_dropAnimationTimer.isActive())
+    if (d->m_dropAnimationTimer.isActive())
     {
         // 已经在跑：不重置时钟，否则连续的 start 会把时间基准反复归零、动画几乎不前进
         return;
     }
-    m_dropAnimationClock.restart();
-    m_dropLastTickMs = 0;
-    m_dropAnimationTimer.start();
+    d->m_dropAnimationClock.restart();
+    d->m_dropLastTickMs = 0;
+    d->m_dropAnimationTimer.start();
 }
 
 void LaunchPadWindow::advanceDropAnimation()
 {
-    const qint64 now = m_dropAnimationClock.elapsed();
-    const qint64 elapsedMs = qMax<qint64>(0, now - m_dropLastTickMs);
-    m_dropLastTickMs = now;
+    const qint64 now = d->m_dropAnimationClock.elapsed();
+    const qint64 elapsedMs = qMax<qint64>(0, now - d->m_dropLastTickMs);
+    d->m_dropLastTickMs = now;
     // 按实际经过时间推进：掉一帧不会让动画走走停停，总时长仍然接近 kDropShiftDurationMs
     const qreal step = static_cast<qreal>(elapsedMs) / static_cast<qreal>(kDropShiftDurationMs);
-    const bool expanding = m_dropExpanding;
-    m_dropProgress = qBound<qreal>(0.0, m_dropProgress + (expanding ? step : -step), 1.0);
+    const bool expanding = d->m_dropExpanding;
+    d->m_dropProgress = qBound<qreal>(0.0, d->m_dropProgress + (expanding ? step : -step), 1.0);
 
-    if ((expanding && m_dropProgress >= 1.0) || (!expanding && m_dropProgress <= 0.0))
+    if ((expanding && d->m_dropProgress >= 1.0) || (!expanding && d->m_dropProgress <= 0.0))
     {
-        m_dropAnimationTimer.stop();
+        d->m_dropAnimationTimer.stop();
         if (!expanding)
         {
             // 收回完成：占位下标真正清空，内容高度回到真实条目数；滚动条可能随之消失，
             // 动画已经结束，这里整窗重绘一次不算每帧成本
-            m_dropInsertion = -1;
+            d->m_dropInsertion = -1;
             updateContentExtent();
             update();
             return;
@@ -580,14 +584,14 @@ void LaunchPadWindow::advanceDropAnimation()
 
 void LaunchPadWindow::setScrollOffset(qint32 offset)
 {
-    const qint32 clamped = qBound<qint32>(0, offset, m_maxScroll);
-    if (clamped == m_scrollOffset)
+    const qint32 clamped = qBound<qint32>(0, offset, d->m_maxScroll);
+    if (clamped == d->m_scrollOffset)
     {
         return;
     }
-    m_scrollOffset = clamped;
+    d->m_scrollOffset = clamped;
     // 排版原点随滚动量整体上移，命中测试与绘制都从它派生，因此只改这一个值
-    m_gridOrigin.setY(m_gridArea.top() - m_scrollOffset);
+    d->m_gridOrigin.setY(d->m_gridArea.top() - d->m_scrollOffset);
     invalidateDragGridCache();
     update();
 }
@@ -600,33 +604,33 @@ qsizetype LaunchPadWindow::indexAt(const QPoint& position) const
         return -1;
     }
     // 槽位可以不连续：按「槽位 → 下标」缓存查表，命中不再扫全表
-    const auto found = m_slotToIndex.constFind(slot);
-    return found == m_slotToIndex.constEnd() ? -1 : found.value();
+    const auto found = d->m_slotToIndex.constFind(slot);
+    return found == d->m_slotToIndex.constEnd() ? -1 : found.value();
 }
 
 qint32 LaunchPadWindow::slotAtPosition(const QPoint& position) const
 {
-    if (m_cellSize.width() <= 0 || m_cellSize.height() <= 0 || m_flowColumns < 1)
+    if (d->m_cellSize.width() <= 0 || d->m_cellSize.height() <= 0 || d->m_flowColumns < 1)
     {
         return -1;
     }
-    if (!m_gridArea.contains(position))
+    if (!d->m_gridArea.contains(position))
     {
         return -1;
     }
-    const qint32 relativeX = position.x() - m_gridOrigin.x();
-    const qint32 relativeY = position.y() - m_gridOrigin.y();
+    const qint32 relativeX = position.x() - d->m_gridOrigin.x();
+    const qint32 relativeY = position.y() - d->m_gridOrigin.y();
     if (relativeX < 0 || relativeY < 0)
     {
         return -1;
     }
-    const qsizetype column = relativeX / m_cellSize.width();
-    const qsizetype row = relativeY / m_cellSize.height();
-    if (column >= m_flowColumns)
+    const qsizetype column = relativeX / d->m_cellSize.width();
+    const qsizetype row = relativeY / d->m_cellSize.height();
+    if (column >= d->m_flowColumns)
     {
         return -1;
     }
-    return static_cast<qint32>(row * m_flowColumns + column);
+    return static_cast<qint32>(row * d->m_flowColumns + column);
 }
 
 }  // namespace my_dock::ui

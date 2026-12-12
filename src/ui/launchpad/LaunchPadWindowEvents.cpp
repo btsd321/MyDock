@@ -37,6 +37,7 @@
 #include "launcher/LaunchPadLayout.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 #include "ui/launchpad/PlatformNativeBridge.hpp"
 #include "ui/launchpad/detail/WindowPresentation.hpp"
 #include "win/shell/ShellIcons.hpp"
@@ -72,57 +73,57 @@ void LaunchPadWindow::showEvent(QShowEvent* event)
     }
 
     // 动态背景：恢复出帧并开始轮询；上次的最后一帧仍在，入场期间先显示它
-    m_backdropPresenter.startPlayback();
+    d->m_backdropPresenter.startPlayback();
 
     // 入场波浪：按 dock 所在边整体滑入，格子按「列」依次起步（同一列的图标同时出现）
     stopSlideAnimation();
     startSlideAnimation(true);
 
-    qCInfo(lcLaunchpad) << "launchpad shown: items" << m_filtered.size();
+    qCInfo(lcLaunchpad) << "launchpad shown: items" << d->m_filtered.size();
 }
 
 void LaunchPadWindow::hideEvent(QHideEvent* event)
 {
     QWidget::hideEvent(event);
     // 拖动中被 hide / close / refresh 打断时状态会残留：清掉，避免下次打开还挂着"拿着图标"的样子
-    m_dragActive = false;
-    m_dragFrom = -1;
-    m_dragTarget = -1;
+    d->m_dragActive = false;
+    d->m_dragFrom = -1;
+    d->m_dragTarget = -1;
     unsetCursor();
     // 外部拖入的占位与让位动画同样不能跨次残留：下次打开从「没有占位」开始
     resetDropPreview();
     // 下次打开不应该还停在批量编辑态：角标是「当前正在编辑」的信号，隐藏即结束编辑
-    if (m_batchEditing)
+    if (d->m_batchEditing)
     {
         setBatchEditing(false);
     }
     stopSlideAnimation();
     // 隐藏期间没人看背景：让辅助进程停止出帧，dock 也不再轮询
-    m_backdropPresenter.pausePlayback();
+    d->m_backdropPresenter.pausePlayback();
 }
 
 void LaunchPadWindow::closeEvent(QCloseEvent* event)
 {
     // 只是隐藏自己：Qt 不把 Qt::Tool 窗口算作「最后一个窗口」，进程不会因此退出；
     // 这里也不主动 quit()，否则 dock 会被一起退掉
-    if (m_allowClose)
+    if (d->m_allowClose)
     {
         QWidget::closeEvent(event);
         qCInfo(lcLaunchpad) << "launchpad closed";
         emit closed();
         return;
     }
-    if (m_slidePhase == SlidePhase::Closing)
+    if (d->m_slidePhase == SlidePhase::Closing)
     {
         // 退场动画进行中重复 close：等这一遍播完
         event->ignore();
         return;
     }
-    if (slideAnimationEnabled() && !m_filtered.isEmpty())
+    if (slideAnimationEnabled() && !d->m_filtered.isEmpty())
     {
         // 先反向播放滑出，动画结束再真正 close（closed() 只发一次）
         event->ignore();
-        m_allowClose = false;
+        d->m_allowClose = false;
         startSlideAnimation(false);
         return;
     }
@@ -143,7 +144,7 @@ void LaunchPadWindow::closeWithoutSlide()
     // 先停表复位——退场进行中残留的 Closing 相位会让 closeEvent 忽略这次关闭；
     // 再打开「已放行」标记，让 closeEvent 走真正的关闭分支（closed() 只发一次）
     stopSlideAnimation();
-    m_allowClose = true;
+    d->m_allowClose = true;
     close();
     // close() 会同步走完 hideEvent → stopSlideAnimation()，放行标记不会留到下一次打开
 }
@@ -151,9 +152,9 @@ void LaunchPadWindow::closeWithoutSlide()
 void LaunchPadWindow::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    if (m_contentOverlay != nullptr)
+    if (d->m_contentOverlay != nullptr)
     {
-        m_contentOverlay->setGeometry(rect());
+        d->m_contentOverlay->setGeometry(rect());
     }
     // resizeEvent 内只做纯计算：重算几何 + 请求一次去抖刷新。
     // 读盘解码壁纸、解析 shell 图标都可能耗时几十毫秒，放在这里会让缩放卡顿
@@ -163,7 +164,7 @@ void LaunchPadWindow::resizeEvent(QResizeEvent* event)
 
 bool LaunchPadWindow::slideAnimationBlocksInput() const
 {
-    return m_slidePhase != SlidePhase::Idle;
+    return d->m_slidePhase != SlidePhase::Idle;
 }
 
 }  // namespace my_dock::ui

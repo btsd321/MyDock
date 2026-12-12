@@ -21,7 +21,10 @@
 #error "LaunchPadWindowTestApi 只在测试目标里用：请通过 mydock_add_test(...) 编译"
 #endif
 
+// 用例要观察成员状态（`d->m_*`），必须有 `LaunchPadWindow::Private` 的完整定义；
+// 这是内部头 `LaunchPadWindow_p.hpp` 在生产代码之外的唯一包含方。
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 #include "ui/launchpad/StubLaunchPadSource.hpp"
 
 namespace my_dock::ui
@@ -41,12 +44,12 @@ struct LaunchPadWindowTestApi
      */
     static void setEntries(LaunchPadWindow& window, const QList<launcher::LaunchEntry>& entries)
     {
-        if (window.m_testSource == nullptr)
+        if (window.d->m_testSource == nullptr)
         {
-            window.m_testSource = std::make_unique<StubLaunchPadSource>();
+            window.d->m_testSource = std::make_unique<StubLaunchPadSource>();
         }
-        static_cast<StubLaunchPadSource*>(window.m_testSource.get())->setEntries(entries);
-        window.setSource(window.m_testSource.get());
+        static_cast<StubLaunchPadSource*>(window.d->m_testSource.get())->setEntries(entries);
+        window.setSource(window.d->m_testSource.get());
     }
 
     /**
@@ -60,20 +63,20 @@ struct LaunchPadWindowTestApi
      */
     static void setSettings(LaunchPadWindow& window, const launcher::LaunchPadSettings& settings)
     {
-        if (window.m_source != nullptr && window.m_source != window.m_testSource.get())
+        if (window.d->m_source != nullptr && window.d->m_source != window.d->m_testSource.get())
         {
             qCWarning(lcLaunchpad)
                 << "setSettingsForTesting ignored: window is bound to another source";
             return;
         }
-        if (window.m_testSource == nullptr)
+        if (window.d->m_testSource == nullptr)
         {
-            window.m_testSource = std::make_unique<StubLaunchPadSource>();
+            window.d->m_testSource = std::make_unique<StubLaunchPadSource>();
         }
-        static_cast<StubLaunchPadSource*>(window.m_testSource.get())->setSettings(settings);
-        if (window.m_source == nullptr)
+        static_cast<StubLaunchPadSource*>(window.d->m_testSource.get())->setSettings(settings);
+        if (window.d->m_source == nullptr)
         {
-            window.setSource(window.m_testSource.get());
+            window.setSource(window.d->m_testSource.get());
         }
     }
 
@@ -105,8 +108,8 @@ struct LaunchPadWindowTestApi
      */
     static void suppressBlankClick(LaunchPadWindow& window, qint64 milliseconds)
     {
-        window.m_blankClickSuppressMs = milliseconds;
-        window.m_blankClickGuard.restart();
+        window.d->m_blankClickSuppressMs = milliseconds;
+        window.d->m_blankClickGuard.restart();
     }
 
     // ---- 状态观察 ----
@@ -114,25 +117,25 @@ struct LaunchPadWindowTestApi
     /// @brief 选中项在过滤结果里的下标（没有选中为 -1）。
     static qsizetype selectedIndex(const LaunchPadWindow& window)
     {
-        return window.m_selected;
+        return window.d->m_selected;
     }
 
     /// @brief 当前是否处于批量编辑模式。
     static bool isBatchEditing(const LaunchPadWindow& window)
     {
-        return window.m_batchEditing;
+        return window.d->m_batchEditing;
     }
 
     /// @brief 当前滚动偏移。
     static qint32 scrollOffset(const LaunchPadWindow& window)
     {
-        return window.m_scrollOffset;
+        return window.d->m_scrollOffset;
     }
 
     /// @brief 最大滚动偏移。
     static qint32 maxScroll(const LaunchPadWindow& window)
     {
-        return window.m_maxScroll;
+        return window.d->m_maxScroll;
     }
 
     /**
@@ -148,43 +151,43 @@ struct LaunchPadWindowTestApi
     /// @brief 当前每行列数。
     static qsizetype gridColumns(const LaunchPadWindow& window)
     {
-        return window.m_flowColumns;
+        return window.d->m_flowColumns;
     }
 
     /// @brief 当前放置区矩形（窗口坐标）。
     static QRect gridArea(const LaunchPadWindow& window)
     {
-        return window.m_gridArea;
+        return window.d->m_gridArea;
     }
 
     /// @brief 滚动条矩形（窗口坐标）。
     static QRect scrollBarRect(const LaunchPadWindow& window)
     {
-        return window.m_scrollBarRect;
+        return window.d->m_scrollBarRect;
     }
 
     /// @brief 最近一次绘制壁纸时叠加的不透明度（-1 表示最近一次绘制没有壁纸）。
     static qint32 lastPaintedBackgroundOpacity(const LaunchPadWindow& window)
     {
-        return window.m_lastPaintedBackgroundOpacity;
+        return window.d->m_lastPaintedBackgroundOpacity;
     }
 
     /// @brief 背景真正重新生成过几次。
     static qint32 backgroundReloadCount(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.reloadCount();
+        return window.d->m_backdropPresenter.reloadCount();
     }
 
     /// @brief 当前背景位图的缓存键（没有位图时为空串）。
     static QString backgroundKey(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.staticBackdrop().key();
+        return window.d->m_backdropPresenter.staticBackdrop().key();
     }
 
     /// @brief 当前纯色背景颜色（不是纯色来源时无效）。
     static QColor solidBackdropColor(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.solidColor();
+        return window.d->m_backdropPresenter.solidColor();
     }
 
     // ---- 动态背景 ----
@@ -196,43 +199,43 @@ struct LaunchPadWindowTestApi
      */
     static void setBackdropProbes(LaunchPadWindow& window, wallpaper::BackdropProbes probes)
     {
-        window.m_backdropPresenter.probes() = std::move(probes);
+        window.d->m_backdropPresenter.probes() = std::move(probes);
     }
 
     /// @brief 当前动态背景帧（首帧到达前与静态背景时为空图）。
     static QImage backdropFrame(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.frame();
+        return window.d->m_backdropPresenter.frame();
     }
 
     /// @brief 是否有动态背景播放器在工作。
     static bool hasBackdropPlayer(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.hasPlayer();
+        return window.d->m_backdropPresenter.hasPlayer();
     }
 
     /// @brief 动态背景帧轮询定时器是否在运行。
     static bool framePollActive(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.framePollActive();
+        return window.d->m_backdropPresenter.framePollActive();
     }
 
     /// @brief 动态背景帧率上限。
     static qint32 backdropMaxFps(const LaunchPadWindow& window)
     {
-        return window.m_backdropPresenter.maxFps();
+        return window.d->m_backdropPresenter.maxFps();
     }
 
     /// @brief 立即执行一次帧轮询（不等定时器）。
     static void pollBackdropFrame(LaunchPadWindow& window)
     {
-        window.m_backdropPresenter.pollFrame();
+        window.d->m_backdropPresenter.pollFrame();
     }
 
     /// @brief 立即执行一次背景刷新（不等去抖定时器）。
     static void reloadBackground(LaunchPadWindow& window)
     {
-        window.m_backdropPresenter.reload();
+        window.d->m_backdropPresenter.reload();
     }
 
     // ---- 几何与命中 ----
@@ -299,19 +302,19 @@ struct LaunchPadWindowTestApi
     {
         // 网格整体在可用区居中，条目不满一页时左上角一定是空白；
         // 先试这个点，命中不到（极端布局：网格铺满）再按 8px 步长扫描整个网格区
-        const QPoint preferred = window.m_gridArea.topLeft() + QPoint(2, 2);
+        const QPoint preferred = window.d->m_gridArea.topLeft() + QPoint(2, 2);
         const auto isEmptyAt = [&window](const QPoint& candidate)
         {
             return window.indexAt(candidate) < 0 && window.badgeAt(candidate).globalIndex < 0;
         };
-        if (window.m_gridArea.contains(preferred) && isEmptyAt(preferred))
+        if (window.d->m_gridArea.contains(preferred) && isEmptyAt(preferred))
         {
             return preferred;
         }
 
-        for (qint32 y = window.m_gridArea.top(); y <= window.m_gridArea.bottom(); y += 8)
+        for (qint32 y = window.d->m_gridArea.top(); y <= window.d->m_gridArea.bottom(); y += 8)
         {
-            for (qint32 x = window.m_gridArea.left(); x <= window.m_gridArea.right(); x += 8)
+            for (qint32 x = window.d->m_gridArea.left(); x <= window.d->m_gridArea.right(); x += 8)
             {
                 const QPoint candidate(x, y);
                 if (isEmptyAt(candidate))
@@ -320,7 +323,7 @@ struct LaunchPadWindowTestApi
                 }
             }
         }
-        return window.m_gridArea.center();
+        return window.d->m_gridArea.center();
     }
 
     // ---- 外部拖入 ----
@@ -328,20 +331,21 @@ struct LaunchPadWindowTestApi
     /// @brief 当前插入下标（-1 表示没有拖入）。
     static qint32 dropInsertionIndex(const LaunchPadWindow& window)
     {
-        return window.m_dropInsertion;
+        return window.d->m_dropInsertion;
     }
 
     /// @brief 让位动画的进度 0..1。
     static qreal dropAnimationProgress(const LaunchPadWindow& window)
     {
-        return window.m_dropProgress;
+        return window.d->m_dropProgress;
     }
 
     /// @brief 占位格矩形（没有拖入时为空）。
     static QRect dropPreviewCellRect(const LaunchPadWindow& window)
     {
-        return window.m_dropInsertion >= 0 ? window.dropPreviewCellRect(window.m_dropInsertion)
-                                           : QRect();
+        return window.d->m_dropInsertion >= 0
+                   ? window.dropPreviewCellRect(window.d->m_dropInsertion)
+                   : QRect();
     }
 
     /**
@@ -367,7 +371,7 @@ struct LaunchPadWindowTestApi
     static qint32 animationFrameInterval(const LaunchPadWindow& window)
     {
         // 两个定时器由 setRenderFps() 一起改；返回入场定时器的值即可
-        return window.m_slideTimer.interval();
+        return window.d->m_slideTimer.interval();
     }
 
     /**
@@ -377,13 +381,13 @@ struct LaunchPadWindowTestApi
      */
     static void setSlideAnimationEnabled(LaunchPadWindow& window, bool enabled)
     {
-        window.m_testSlideAnimationEnabled = enabled;
+        window.d->m_testSlideAnimationEnabled = enabled;
     }
 
     /// @brief 当前是否在播放入场 / 退场动画。
     static bool slideAnimationActive(const LaunchPadWindow& window)
     {
-        return window.m_slidePhase != launcher::SlidePhase::Idle;
+        return window.d->m_slidePhase != launcher::SlidePhase::Idle;
     }
 
     /**
@@ -404,7 +408,7 @@ struct LaunchPadWindowTestApi
      */
     static void setSlideElapsed(LaunchPadWindow& window, qint64 ms)
     {
-        window.m_slideElapsedMs = ms;
+        window.d->m_slideElapsedMs = ms;
         window.update();
     }
 

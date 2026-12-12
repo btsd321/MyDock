@@ -41,6 +41,7 @@
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/common/MenuTheme.hpp"
 #include "ui/launchpad/LaunchPadWindow.hpp"
+#include "ui/launchpad/LaunchPadWindow_p.hpp"
 #include "win/shell/AppLaunch.hpp"
 
 namespace my_dock::ui
@@ -167,8 +168,8 @@ void LaunchPadWindow::contextMenuEvent(QContextMenuEvent* event)
     // 否则点「设置面板 / 批量编辑 / 添加图标」会把启动台一起关掉
     // 菜单关闭时那次点击的按下/松开可能被系统转投到本窗口空白处，从而被当成「点空白关闭」。
     // exec() 期间菜单持有鼠标抓取，转投事件只会在这里之后到达，所以从这里开始计时
-    m_blankClickGuard.restart();
-    m_blankClickSuppressMs = kBlankClickSuppressAfterMenuMs;
+    d->m_blankClickGuard.restart();
+    d->m_blankClickSuppressMs = kBlankClickSuppressAfterMenuMs;
 }
 
 QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
@@ -177,7 +178,7 @@ QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
     // 放在这里而不是 contextMenuEvent 里，用例就可以直接用
     // LaunchPadWindowTestApi::createContextMenu(window, -1) 覆盖这条规则，不必真的 exec()
     // 一个会阻塞事件循环的菜单
-    const bool blankArea = globalIndex < 0 || globalIndex >= m_filtered.size();
+    const bool blankArea = globalIndex < 0 || globalIndex >= d->m_filtered.size();
     if (blankArea)
     {
         setBatchEditing(false);
@@ -186,7 +187,7 @@ QMenu* LaunchPadWindow::createContextMenu(qsizetype globalIndex)
     auto* menu = new QMenu(this);
     // 圆角 + 半透明面板要求弹出窗口无边框 + 分层窗口，外壳统一由 MenuTheme 设置
     applyMenuChrome(*menu);
-    menu->setStyleSheet(menuStyleSheet(m_skin));
+    menu->setStyleSheet(menuStyleSheet(d->m_skin));
     menu->setMinimumWidth(menuMinimumWidth());
 
     if (blankArea)
@@ -205,7 +206,7 @@ void LaunchPadWindow::buildBlankMenu(QMenu& menu)
     const qreal dpr = devicePixelRatioF();
 
     QAction* settingsAction =
-        menu.addAction(menuActionIcon(m_skin, MenuAction::DockSettings, dpr), tr("设置面板"));
+        menu.addAction(menuActionIcon(d->m_skin, MenuAction::DockSettings, dpr), tr("设置面板"));
     connect(settingsAction, &QAction::triggered, this,
             [this]()
             {
@@ -217,12 +218,12 @@ void LaunchPadWindow::buildBlankMenu(QMenu& menu)
     connect(batchAction, &QAction::triggered, this,
             [this]()
             {
-                setBatchEditing(!m_batchEditing);
+                setBatchEditing(!d->m_batchEditing);
             });
 
     // 「添加图标」直接发信号：具体弹文件选择还是应用中心由上层决定，窗口层不猜
     QAction* addAction =
-        menu.addAction(menuActionIcon(m_skin, MenuAction::AddIcon, dpr), tr("添加图标"));
+        menu.addAction(menuActionIcon(d->m_skin, MenuAction::AddIcon, dpr), tr("添加图标"));
     connect(addAction, &QAction::triggered, this,
             [this]()
             {
@@ -235,9 +236,10 @@ void LaunchPadWindow::buildEntryMenu(QMenu& menu, qsizetype globalIndex)
     const qreal dpr = devicePixelRatioF();
     // 按值复制条目：菜单 exec() 期间条目列表可能被上层换掉（刷新索引、删除条目），
     // 捕获全局下标会在回调时越界，捕获副本则始终指向用户右键的那一条
-    const launcher::LaunchEntry entry = m_filtered.at(globalIndex);
+    const launcher::LaunchEntry entry = d->m_filtered.at(globalIndex);
 
-    QAction* openAction = menu.addAction(menuActionIcon(m_skin, MenuAction::Open, dpr), tr("打开"));
+    QAction* openAction =
+        menu.addAction(menuActionIcon(d->m_skin, MenuAction::Open, dpr), tr("打开"));
     connect(openAction, &QAction::triggered, this,
             [this, entry]()
             {
@@ -255,7 +257,7 @@ void LaunchPadWindow::buildEntryMenu(QMenu& menu, qsizetype globalIndex)
             });
 
     QAction* iconSettingsAction =
-        menu.addAction(menuActionIcon(m_skin, MenuAction::IconSettings, dpr), tr("图标设置"));
+        menu.addAction(menuActionIcon(d->m_skin, MenuAction::IconSettings, dpr), tr("图标设置"));
     connect(iconSettingsAction, &QAction::triggered, this,
             [this, entry]()
             {
@@ -266,7 +268,7 @@ void LaunchPadWindow::buildEntryMenu(QMenu& menu, qsizetype globalIndex)
 
     // 删除只发信号：确认框由上层弹（窗口层弹框会在启动台全屏窗口上多一层焦点问题）
     QAction* deleteAction =
-        menu.addAction(menuActionIcon(m_skin, MenuAction::DeleteIcon, dpr), tr("删除图标"));
+        menu.addAction(menuActionIcon(d->m_skin, MenuAction::DeleteIcon, dpr), tr("删除图标"));
     connect(deleteAction, &QAction::triggered, this,
             [this, entry]()
             {
@@ -276,13 +278,13 @@ void LaunchPadWindow::buildEntryMenu(QMenu& menu, qsizetype globalIndex)
 
 void LaunchPadWindow::setBatchEditing(bool enabled)
 {
-    if (m_batchEditing == enabled)
+    if (d->m_batchEditing == enabled)
     {
         return;
     }
-    m_batchEditing = enabled;
+    d->m_batchEditing = enabled;
     // 角标区域是新增的命中区，切换时先清掉悬停高亮，避免旧高亮留在已消失的角标旁边
-    m_hoverIndex = -1;
+    d->m_hoverIndex = -1;
     update();
     qCDebug(lcLaunchpad) << "batch editing" << enabled;
 }
@@ -338,7 +340,7 @@ QRect LaunchPadWindow::badgeRect(qsizetype pageLocalIndex, BadgeKind kind) const
 
 void LaunchPadWindow::drawBadges(QPainter& painter, qsizetype pageLocalIndex)
 {
-    if (!m_batchEditing)
+    if (!d->m_batchEditing)
     {
         return;
     }
@@ -346,23 +348,23 @@ void LaunchPadWindow::drawBadges(QPainter& painter, qsizetype pageLocalIndex)
     const QRect editRect = badgeRect(pageLocalIndex, BadgeKind::Edit);
     // 角标属于格子的一部分：由 drawCell() 在网格裁剪的绘制上下文里调用，
     // 因此角标随格子一起绘制 / 一起裁剪，不会浮在原地
-    paintBadge(painter, deleteRect, true, m_skin);
-    paintBadge(painter, editRect, false, m_skin);
+    paintBadge(painter, deleteRect, true, d->m_skin);
+    paintBadge(painter, editRect, false, d->m_skin);
 }
 
 LaunchPadWindow::BadgeHit LaunchPadWindow::badgeAt(const QPoint& position) const
 {
-    if (!m_batchEditing)
+    if (!d->m_batchEditing)
     {
         return {};
     }
-    if (!m_gridArea.contains(position))
+    if (!d->m_gridArea.contains(position))
     {
         return {};
     }
 
     // 单页布局：条目下标即页内下标，不需要「页起点 + 页内下标」的换算
-    const qsizetype count = m_filtered.size();
+    const qsizetype count = d->m_filtered.size();
     for (qsizetype local = 0; local < count; ++local)
     {
         if (badgeRect(local, BadgeKind::Delete).contains(position))
@@ -380,13 +382,14 @@ LaunchPadWindow::BadgeHit LaunchPadWindow::badgeAt(const QPoint& position) const
 bool LaunchPadWindow::activateBadgeAt(const QPoint& position)
 {
     const BadgeHit hit = badgeAt(position);
-    if (hit.globalIndex < 0 || hit.globalIndex >= m_filtered.size() || hit.kind == BadgeKind::None)
+    if (hit.globalIndex < 0 || hit.globalIndex >= d->m_filtered.size() ||
+        hit.kind == BadgeKind::None)
     {
         return false;
     }
 
     // 命中角标就只发信号：不启动条目、不关窗口，用户还能继续批量删下一张
-    const launcher::LaunchEntry entry = m_filtered.at(hit.globalIndex);
+    const launcher::LaunchEntry entry = d->m_filtered.at(hit.globalIndex);
     if (hit.kind == BadgeKind::Delete)
     {
         emit entryDeleteRequested(entry);
@@ -401,9 +404,9 @@ bool LaunchPadWindow::activateBadgeAt(const QPoint& position)
 void LaunchPadWindow::launchEntry(const launcher::LaunchEntry& entry)
 {
     // 先记录启动次数再打开：即使打开失败，也保留用户的操作意图用于「常用优先」排序
-    if (m_source != nullptr)
+    if (d->m_source != nullptr)
     {
-        m_source->recordLaunch(entry.id);
+        d->m_source->recordLaunch(entry.id);
     }
 
     // 统一入口：本地目标先前置已运行窗口、再启动（含默认关联兜底）；
