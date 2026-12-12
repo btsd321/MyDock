@@ -64,19 +64,12 @@
  */
 #pragma once
 
-#include <QColor>
-#include <QElapsedTimer>
-#include <QImage>
 #include <QList>
 #include <QLoggingCategory>
-#include <QMetaType>
-#include <QPixmap>
 #include <QPoint>
 #include <QRect>
-#include <QSize>
 #include <QString>
 #include <QStringList>
-#include <QTimer>
 #include <QWidget>
 #include <functional>
 #include <memory>
@@ -84,17 +77,8 @@
 #include "launcher/LaunchPadModel.hpp"
 #include "launcher/LaunchPadSlide.hpp"
 #include "render/Skin.hpp"
-#include "render/SkinLoader.hpp"
-#include "ui/common/IconWarmCache.hpp"
-#include "ui/common/UrlDropHandler.hpp"
-#include "ui/launchpad/BackdropCompositor.hpp"
-#include "ui/launchpad/BackdropPresenter.hpp"
-#include "ui/launchpad/LaunchPadBackdrop.hpp"
-#include "ui/launchpad/LaunchPadContentOverlay.hpp"
-#include "wallpaper/common/source/BackdropResolver.hpp"
 #include "wallpaper/common/types/BackdropPlayer.hpp"
 #include "wallpaper/common/types/WallpaperTypes.hpp"
-#include "win/shell/IconLoader.hpp"
 
 class QCloseEvent;
 class QContextMenuEvent;
@@ -846,8 +830,7 @@ private:
 
     ///
     /// 实现细节：成员收在同目录内部头 `LaunchPadWindow_p.hpp` 的 `LaunchPadWindow::Private` 里，
-    /// 本头文件只留窗口语义、公开入口、嵌套类型与常量。改成员只需要改那个内部头，包含本头文件
-    /// 的翻译单元不必重新解析数据源、壁纸演示器与 Win32 那些依赖。
+    /// 本头文件只留窗口语义、公开入口、嵌套类型与常量。改成员只需要改那个内部头，不必动公开面。
     ///
     class Private;
     std::unique_ptr<Private> d;

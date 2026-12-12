@@ -69,12 +69,11 @@ namespace my_dock::ui
 {
 using detail::windowPresentationEnabled;
 
-LaunchPadWindow::Private::Private(LaunchPadWindow* owner) : q(owner), m_iconCache(m_iconLoader)
+LaunchPadWindow::Private::Private() : m_iconCache(m_iconLoader)
 {
 }
 
-LaunchPadWindow::LaunchPadWindow(QWidget* parent)
-    : QWidget(parent), d(std::make_unique<Private>(this))
+LaunchPadWindow::LaunchPadWindow(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>())
 {
     initWindowFlags();
     // 分批预热的硬上界：达到上限后 warm() 返回 false，本轮立即结束

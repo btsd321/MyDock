@@ -20,6 +20,22 @@
 
 #include "ui/launchpad/LaunchPadWindow.hpp"
 
+// 成员用到的完整类型：内部头自己把它们引进来，不依赖公开头的传递包含
+#include <QElapsedTimer>
+#include <QImage>
+#include <QPixmap>
+#include <QTimer>
+
+#include "render/SkinLoader.hpp"
+#include "ui/common/IconWarmCache.hpp"
+#include "ui/common/UrlDropHandler.hpp"
+#include "ui/launchpad/BackdropCompositor.hpp"
+#include "ui/launchpad/BackdropPresenter.hpp"
+#include "ui/launchpad/LaunchPadBackdrop.hpp"
+#include "ui/launchpad/LaunchPadContentOverlay.hpp"
+#include "wallpaper/common/source/BackdropResolver.hpp"
+#include "win/shell/IconLoader.hpp"
+
 namespace my_dock::ui
 {
 
@@ -31,11 +47,8 @@ class LaunchPadWindow::Private
 public:
     /**
      * @brief 构造：只初始化需要依赖的成员，其余按默认值构造。
-     * @param owner 宿主窗口，协作对象的回调需要它。
      */
-    explicit Private(LaunchPadWindow* owner);
-
-    LaunchPadWindow* const q;  ///< 宿主窗口（非拥有）
+    Private();
 
     launcher::LaunchPadSource* m_source{nullptr};  ///< 数据源；不拥有所有权
 #if defined(MYDOCK_TESTING)
@@ -43,7 +56,7 @@ public:
     std::unique_ptr<launcher::LaunchPadSource> m_testSource;
     /// 最近一次绘制壁纸时叠加的不透明度（仅测试目标读；-1 表示最近一次绘制没有壁纸）
     qint32 m_lastPaintedBackgroundOpacity{-1};
-#endif  // MYDOCK_TESTING
+#endif                             // MYDOCK_TESTING
     win::IconLoader m_iconLoader;  ///< shell 图标解析与按尺寸缓存
     /// 图标位图缓存（条目 id × 边长 × 像素比）；值为空位图表示解析失败（负缓存）
     IconWarmCache m_iconCache;
@@ -60,11 +73,11 @@ public:
     QHash<qint32, qsizetype> m_slotToIndex;
     /// 已被占用的槽位，升序；拖入落点计算直接用它，不再逐次扫描条目
     QList<qint32> m_occupiedSlots;
-    qint32 m_maxSlot{-1};  ///< 最大已占槽位；内容高度按它算（-1 表示没有条目）
+    qint32 m_maxSlot{-1};         ///< 最大已占槽位；内容高度按它算（-1 表示没有条目）
     qsizetype m_warmCursor{0};    ///< 分帧预热游标：下一个待预热的条目下标
     bool m_warmScheduled{false};  ///< 是否已经排入下一批预热，避免重复排队
-    qsizetype m_selected{-1};    ///< 选中项在过滤结果中的下标，-1 表示无
-    qsizetype m_hoverIndex{-1};  ///< 悬停项在过滤结果中的下标，-1 表示无
+    qsizetype m_selected{-1};     ///< 选中项在过滤结果中的下标，-1 表示无
+    qsizetype m_hoverIndex{-1};   ///< 悬停项在过滤结果中的下标，-1 表示无
     /// 是否处于批量编辑模式：图标右上角画 ✕ / ✎ 角标，角标优先于图标本体命中
     bool m_batchEditing{false};
     /// 数据源的全量索引是否非空：决定空态文案是「右键空白处添加图标」还是「没有匹配的应用」
@@ -120,7 +133,9 @@ public:
     /// 入场等待首帧：窗口还没画出来时不推进动画时钟（退场 / 停表时必须清掉）
     bool m_slidePending{false};
     Qt::Edge m_dockEdge{Qt::BottomEdge};  ///< dock 停靠边，决定滑动方向
+#ifdef MYDOCK_TESTING
     bool m_testSlideAnimationEnabled{false};  ///< 测试里显式打开波浪动画
+#endif
     /// 按下时是否落在空白处：只有空白按下、空白松开才算「点空白」
     /// （在图标上按下、滑到空白处松手不该把整个启动台关掉）
     bool m_pressOnBlank{false};
