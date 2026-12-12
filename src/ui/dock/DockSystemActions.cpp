@@ -722,15 +722,6 @@ void DockSystemActions::removeChildItem(qsizetype folderIndex)
     m_folderMenuController.removeChildItem(folderIndex);
 }
 
-/**
- * @brief 把某个 Folder 的最新子列表推给打开中的列表菜单。
- * @param folderIndex Folder 在主列表中的下标。
- */
-void DockSystemActions::refreshFolderMenu(qsizetype folderIndex)
-{
-    m_folderMenuController.refreshFolderMenu(folderIndex);
-}
-
 // ---- 启动台与应用中心入口 ----
 
 void DockSystemActions::openLaunchPad()
@@ -791,63 +782,6 @@ void DockSystemActions::emptyRecycleBin()
         qCInfo(lcDock) << "empty recycle bin not completed:" << error;
     }
     m_context.recycleBin.refresh();
-}
-
-// ---- 文件夹列表菜单回调 ----
-// 实现都在 DockFolderMenuController；这里只转发列表菜单自己触发的入口
-
-/**
- * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
- * @param active true 表示菜单刚展开，false 表示已收起。
- */
-void DockSystemActions::onFolderMenuStateChanged(bool active)
-{
-    m_folderMenuController.onFolderMenuStateChanged(active);
-}
-
-/**
- * @brief 列表菜单「添加子条目…」：弹出子条目编辑器，保存后刷新菜单。
- */
-void DockSystemActions::onFolderMenuChildAdd()
-{
-    m_folderMenuController.onFolderMenuChildAdd();
-}
-
-/**
- * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
- * @param childId 子条目 id。
- */
-void DockSystemActions::onFolderMenuChildEdit(const QString& childId)
-{
-    m_folderMenuController.onFolderMenuChildEdit(childId);
-}
-
-/**
- * @brief 列表菜单「删除子条目」。
- * @param childId 子条目 id。
- */
-void DockSystemActions::onFolderMenuChildRemove(const QString& childId)
-{
-    m_folderMenuController.onFolderMenuChildRemove(childId);
-}
-
-/**
- * @brief 列表菜单「上移 / 下移」。
- * @param childId 子条目 id。
- * @param delta -1 上移、+1 下移。
- */
-void DockSystemActions::onFolderMenuChildMove(const QString& childId, qint32 delta)
-{
-    m_folderMenuController.onFolderMenuChildMove(childId, delta);
-}
-
-/**
- * @brief 列表菜单「打开文件位置」。
- * @param childId 子条目 id。
- */
-void DockSystemActions::onFolderMenuChildReveal(const QString& childId)
-{
-    m_folderMenuController.onFolderMenuChildReveal(childId);
 }
 
 // ---- 桌面图标 ----

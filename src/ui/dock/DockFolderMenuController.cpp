@@ -138,8 +138,8 @@ void DockFolderMenuController::openFolderEntry(const core::DockItem& item, qsize
     // 子菜单跟随当前皮肤（面板配色由主 dock 传入，未传时用内置 Default）
     m_context.folderMenu->setSkin(m_context.skin.skin());
     // 子菜单打开期间抑制自动隐藏（与 contextMenuEvent 路径一致）：
-    // 这一步改由 openAt() 的 stateChanged(true) 在槽里做，见 onFolderMenuStateChanged()
-    // 拖入菜单的路径只负责交回来：写 DockModel 的地方仍然只有本类
+    // 这一步由 openAt() 的 stateChanged(true) 在槽里做，见 onFolderMenuStateChanged()
+    // 拖入菜单的路径只把路径交回来：追加子项与落盘在 DockWindow::onFolderMenuPathsDropped()
     QObject::connect(m_context.folderMenu, &FolderMenu::childPathsDropped, &m_context.window,
                      [this](const QStringList& paths)
                      {

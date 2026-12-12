@@ -3,22 +3,27 @@
  * @brief  文件夹条目的列表菜单：展开 / 收起、子条目增删改移与「打开文件位置」。
  *
  * @details
- * Folder 条目（`core::ItemClass::Folder`）点开后是一个独立顶层窗口 `FolderMenu`，本类负责它的
- * 整个生命周期与全部写模型的路径：
+ * Folder 条目（`core::ItemClass::Folder`）点开后是一个独立顶层窗口 `FolderMenu`。本类负责列表菜单
+ * 的打开与子条目的增删改移；菜单对象本身归 `DockWindow` 所有，收起与拖放写入都由窗口完成：
  * - 展开 / 收起：再点一次同一个条目即收起（开关语义）；菜单归属按**条目 id** 记账，因为菜单
- *   打开期间 dock 顶层条目可能被插入 / 删除 / 重排，下标会指错条目；
+ *   打开期间 dock 顶层条目可能被插入 / 删除 / 重排，下标会指错条目。收起经注入的
+ *   `closeFolderMenu` 回调交给 `DockWindow::closeFolderMenu()`（`dismiss()` + `deleteLater()`
+ *   并置空）；打开另一个 Folder 前会先收起并销毁上一个菜单实例；
  * - 子条目命令：添加、编辑、删除、上移 / 下移与「打开文件位置」，写完模型后把最新子列表推回
  *   菜单，保证菜单上显示的内容与配置一致；
  * - 选择状态：菜单的 `stateChanged` 驱动放大冻结、取消待执行的隐藏与自动隐藏占用，收起时
- *   恢复自动隐藏。
+ *   恢复自动隐藏；
+ * - 拖入路径：菜单只把路径交回来，追加子项与落盘发生在
+ *   `DockWindow::onFolderMenuPathsDropped()`，之后由窗口把新子列表推回菜单。
  *
  * 依赖与状态：
  * - 条目与设置的数据源、宿主窗口、自动隐藏状态机、当前皮肤与图标解析由构造函数注入，本类
  *   不创建全局对象、不取单例；
  * - 列表菜单指针（`FolderMenu*`）与它对应的条目 id 由 `DockWindow` 持有：绘制、放大与自动
  *   隐藏判定也要读它们，因此本类以引用读写窗口的成员，而不是自己持有；
- * - 需要窗口配合的动作（冻结 / 复位放大、取本帧条目矩形、收起菜单、落盘、非模态提示等）
- *   经 `Callbacks` 注入，本类不直接依赖 `DockWindow`。
+ * - 需要窗口与既有命令配合的动作（收起菜单、落盘、按状态机排延迟隐藏、冻结 / 复位放大、取
+ *   本帧条目矩形、当前停靠边、按条目 id 查下标、光标是否压在 dock 上、把拖入路径交回窗口，
+ *   以及 children 为空时打开 target）经 `Callbacks` 注入，本类不直接依赖 `DockWindow`。
  *
  * @note 全部方法只在 GUI 线程调用：弹出菜单、对话框与子菜单 `exec()` 都要求 GUI 线程。
  * @warning children 为空的 Folder 不建菜单：有 target 时退回打开 target，没有则直接进入
@@ -80,8 +85,8 @@ public:
 
     /**
      * @brief 需要窗口与既有命令配合执行的动作（本类不发信号，直接回调）。
-     * @note `openTarget` 是「空 children Folder 退回打开 target」的出口，实现仍在
-     *       `DockSystemActions`：打开目标与图标缓存的逻辑不随本次搬迁移动。
+     * @note `openTarget` 是 children 为空的 Folder 退回打开 target 的出口，实现仍在
+     *       `DockSystemActions`；其余字段都转发到窗口注入的同一条实现。
      */
     struct Callbacks
     {

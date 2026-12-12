@@ -336,53 +336,6 @@ public:
      */
     void removeChildItem(qsizetype folderIndex);
 
-    /**
-     * @brief 把某个 Folder 的最新子列表推给打开中的列表菜单。
-     * @param folderIndex Folder 在主列表中的下标。
-     * @note 菜单必须还属于这个 Folder（按 id 比对）：菜单打开期间顶层条目可能被插入 / 删除 / 重排。
-     */
-    void refreshFolderMenu(qsizetype folderIndex);
-
-    /**
-     * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
-     * @param active true 表示菜单刚展开，false 表示已收起。
-     * @note 进入：放大瞬间归零（图标位置固定、菜单锚点不漂）、取消待执行的隐藏、
-     *       通知可见性控制器「菜单开着不自动隐藏」。
-     * @note 退出：恢复自动隐藏；指针已不在 dock 上就重新排一次隐藏，放大强度留在 0，
-     *       等下一次鼠标移动重新拉起。
-     */
-    void onFolderMenuStateChanged(bool active);
-
-    /**
-     * @brief 列表菜单「添加子条目…」：弹出子条目编辑器，保存后刷新菜单。
-     */
-    void onFolderMenuChildAdd();
-
-    /**
-     * @brief 列表菜单「图标设置…」：按子条目 id 打开子条目编辑器。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildEdit(const QString& childId);
-
-    /**
-     * @brief 列表菜单「删除子条目」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildRemove(const QString& childId);
-
-    /**
-     * @brief 列表菜单「上移 / 下移」。
-     * @param childId 子条目 id。
-     * @param delta -1 上移、+1 下移。
-     */
-    void onFolderMenuChildMove(const QString& childId, qint32 delta);
-
-    /**
-     * @brief 列表菜单「打开文件位置」。
-     * @param childId 子条目 id。
-     */
-    void onFolderMenuChildReveal(const QString& childId);
-
     // ---- 桌面图标（实现在 DockDesktopIconsController，这里只转发仍在调用的入口） ----
 
     /**
