@@ -8,30 +8,29 @@
  * DockDropController。这些依赖全部在构造时注入，本类既不创建也不拥有它们；本类自己
  * 只持有「图标预热档位」这类只属于绘制的状态。
  *
- * 每帧的可变输入（窗口矩形、悬停 / 拖动下标、本帧放大结果、运行态查询）由
+ * 每帧的可变输入（窗口矩形、悬停 / 拖动下标、本帧放大结果、逐条目运行态）由
  * `DockWindow::paintEvent()` 装进 FrameState 传进来，本类不反查窗口、不读定时器。
  *
  * @note
  * - 只在 GUI 线程使用：内部状态与缓存都没有加锁。
- * - 绘制路径禁止读图、分配画布与格式化字符串：背景位图与图标位图都由窗口在绘制之外
- *   预热（`DockWindow::warmBackgroundForFrame()` / `warmIconCache()`）。
+ * - 绘制路径不分配画布、不格式化字符串：背景位图与图标位图都由窗口在绘制之外预热
+ *   （`DockWindow::warmBackgroundForFrame()` / `warmIconCache()`）。
  *
  * @warning 本类不做布局重算：静止矩形、放大变换与让位偏移都必须是调用方算好的值。
  */
 #pragma once
 
+#include <QList>
 #include <QPoint>
 #include <QRect>
 #include <QRgb>
 #include <Qt>
 #include <QtGlobal>
-#include <functional>
 
 class QPainter;
 
 namespace my_dock::core
 {
-struct DockItem;
 class DockModel;
 }  // namespace my_dock::core
 
@@ -80,6 +79,7 @@ public:
     /**
      * @brief 每帧的绘制输入快照。
      * @note 字段都由窗口在 `paintEvent()` 里填入；本类不写它们，也不持有窗口指针。
+     * @note 运行态是**按条目快照下来的布尔值**，不是回调：绘制期间不再反查窗口状态。
      */
     struct FrameState
     {
@@ -95,9 +95,9 @@ public:
         qint32 dragCursorMain{-1};      ///< 拖动时光标在主轴上的位置，-1 表示无
         qint32 frameLeadingShift{0};    ///< 本帧窗口相对静止矩形沿主轴的位移
         qreal slotStride{0.0};          ///< 一格沿主轴的步进，拖入占位块定位用
-        /// 条目是否处于运行中（运行指示点用）：由窗口的条目模型与窗口监听决定，绘制层只读；
-        /// 未设置时按「全部未运行」绘制
-        std::function<bool(const core::DockItem&)> isItemRunning;
+        /// 逐条目的运行态快照（下标与条目一一对应，已折算「是否显示运行点」开关），
+        /// 决定是否画运行指示点；关闭运行指示时全为 false
+        QList<bool> runningFlags;
     };
 
     /**
@@ -117,9 +117,11 @@ public:
     void paint(QPainter& painter, const dock::MagnifyLayout& magnify, const FrameState& frame);
 
     /**
-     * @brief 为每个条目预生成悬停放大可能用到的尺寸位图。
+     * @brief 为每个条目预热悬停放大常用的尺寸档位。
      * @param devicePixelRatio 当前设备像素比；档位变化时先清掉旧像素比的位图。
-     * @note 只在绘制之外调用（几何 / 条目 / 皮肤变化后），保证绘制路径只做缓存查找。
+     * @note 只在绘制之外调用（几何 / 条目 / 皮肤变化后），保证绘制路径大多只做缓存查找。
+     * @note 档位按 `dock::warmIconSizes` 等步长抽样、档位数有上限（不是逐像素铺满整个放大
+     *       区间）：覆盖不到的中间尺寸首次悬停时按需解析一次并写入缓存。
      * @note 已缓存的档位再次调用只是一次哈希查找；档位范围与描边色变化时会裁剪或清空缓存。
      */
     void warmIconCache(qreal devicePixelRatio);

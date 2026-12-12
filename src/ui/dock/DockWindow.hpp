@@ -434,10 +434,11 @@ private:
     void showHoverTip();
 
     /**
-     * @brief 为每个条目预生成悬停放大可能用到的全部尺寸位图。
-     * @note 在 updateScreenGeometry、applyItems 与 applySkin 时调用，保证 paintEvent 只做缓存查找。
-     * @note 档位上限、尺寸区间裁剪与描边色记账都由 `DockItemPainter::warmIconCache()` 负责，
-     *       本函数只补上窗口当前的像素比。
+     * @brief 为每个条目预热悬停放大常用的尺寸档位。
+     * @note 档位由 `DockItemPainter::warmIconCache()` 按配置倍率等步长抽样生成，档位数有上限，
+     *       覆盖不到的中间尺寸首次悬停时按需解析一次。
+     * @note 在 updateScreenGeometry、applyItems 与 applySkin 时调用，保证绘制大多只做缓存查找。
+     * @note 尺寸区间裁剪与描边色记账也在绘制器里，本函数只补上窗口当前的像素比。
      */
     void warmIconCache();
 
@@ -1266,6 +1267,9 @@ protected:
     /// 条目绘制协作对象：背景、图标、悬停高亮、运行点与拖入落点提示都在它里面。
     /// 依赖（模型、版面、皮肤、图标缓存、拖放落点）在构造时注入，那些成员都声明在它之前
     DockItemPainter m_itemPainter;
+    /// 复用的每帧绘制快照：`paintEvent()` 每帧重填全部字段，运行态数组借此保住容量，
+    /// 不至于每帧为它分配一次堆内存
+    DockItemPainter::FrameState m_frameState;
     /// 小部件宿主缓存与监督者；**必须声明在成员列表最后**：成员按逆序析构，
     /// 它的析构会结束宿主进程并可能再发状态变化，此时上面所有成员（皮肤、模型、探针）
     /// 必须仍然有效，否则会崩在 Release 的析构路径上

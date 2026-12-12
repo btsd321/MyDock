@@ -6,8 +6,9 @@
  * 绘制顺序固定为「背景 → 全部条目 → 拖入落点提示」：拖动中的条目最后画，才能压在
  * 被让位的邻居之上。条目矩形、放大变换与让位偏移都由调用方算好，本文件只读快照。
  *
- * @warning 每帧调用：只贴缓存位图与预格式化字符串，禁止在绘制路径里读图、分配画布或
- *          格式化字符串。唯一例外是帧率自适应降档的日志（在窗口侧，且很罕见）。
+ * @warning 每帧调用：绘制只贴缓存位图，不做布局重算、不格式化字符串。唯一的例外是
+ *          图标尺寸没被预热覆盖时的一次按需解析（见 `drawItem()`），它只在某个尺寸首次
+ *          出现时发生；背景与其它尺寸的图标都必须由窗口在绘制之外预热。
  */
 
 #include <QList>
@@ -164,20 +165,21 @@ void DockItemPainter::drawItem(QPainter& painter, qsizetype index,
     }
 
     // 贴预热好的位图：QIcon::paint 每帧都会重新缩放源图，是绘制耗时的主要来源。
-    // 未命中时调用 pixmap() 写入缓存再贴图（首次鼠标悬停只发生一次），保证图标不缺失
+    // 缓存键是 POD，绘制路径只为查询拷贝两个 QString 引用，不拼字符串
     const qreal dpr = painter.device()->devicePixelRatioF();
     // 内置矢量图标（电源 / 设置等）按皮肤文字色染色，浅色皮肤上才是深色描边
     const QRgb tint = menuTextColor(m_skinManager.skin()).rgba();
     QPixmap pixmap =
         m_iconCache.pixmap(item.target, item.iconPath, item.itemClass, scaledSize, dpr, tint);
-    if (pixmap.isNull() &&
-        !m_iconCache.contains(item.target, item.iconPath, item.itemClass, scaledSize, dpr, tint))
+    if (pixmap.isNull())
     {
-        // 预热没覆盖到的尺寸（例如悬停中途改了图标边长）：补一次并写入缓存；
-        // 解析失败也会留下负缓存，后续帧不会重复打 shell
-        m_iconCache.warm(item.target, item.iconPath, item.itemClass, scaledSize, dpr, tint);
-        pixmap =
-            m_iconCache.pixmap(item.target, item.iconPath, item.itemClass, scaledSize, dpr, tint);
+        // 未缓存或上次解析失败：warm() 对已缓存的键（含失败）直接返回 true，不会重复打 shell；
+        // 预热没覆盖到的尺寸（例如悬停中途改了图标边长）在这里补一次并写入缓存
+        if (m_iconCache.warm(item.target, item.iconPath, item.itemClass, scaledSize, dpr, tint))
+        {
+            pixmap = m_iconCache.pixmap(item.target, item.iconPath, item.itemClass, scaledSize, dpr,
+                                        tint);
+        }
     }
     if (pixmap.isNull())
     {
@@ -194,8 +196,10 @@ void DockItemPainter::drawItem(QPainter& painter, qsizetype index,
         painter.drawPixmap(topLeft, pixmap);
     }
 
-    // 运行指示点：只给已固定的 App 条目在交叉轴的屏幕外侧画一个小圆点（样式取自皮肤）
-    if (m_model.settings().showRunDot && frame.isItemRunning && frame.isItemRunning(item))
+    // 运行指示点：只给已固定的 App 条目在交叉轴的屏幕外侧画一个小圆点（样式取自皮肤）。
+    // 运行态是窗口在组装快照时按条目查好的布尔值（已含「是否显示运行点」的开关），
+    // 绘制期间不再反查运行集合
+    if (index < frame.runningFlags.size() && frame.runningFlags.at(index))
     {
         // 几何与绘制都用绘制器手里那一份皮肤，避免两处各自取 spec 后不一致
         const render::SkinSpec& skin = m_skinPainter.skin();

@@ -663,8 +663,9 @@ void DockWindow::paintEvent(QPaintEvent* event)
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
-        // 本帧的绘制输入：几何、悬停 / 拖动状态与放大结果都是快照，绘制器不反查窗口
-        DockItemPainter::FrameState frame;
+        // 本帧的绘制输入：几何与悬停 / 拖动状态都填进复用同一份缓冲的快照，
+        // 绘制器只读它，不反查窗口
+        DockItemPainter::FrameState& frame = m_frameState;
         const QRect frameRect = rect();
         const bool horizontal = m_layout.orientation() == Qt::Horizontal;
         frame.frameRect = frameRect;
@@ -680,16 +681,20 @@ void DockWindow::paintEvent(QPaintEvent* event)
         frame.dragCursorMain = m_dragCursorMain;
         frame.frameLeadingShift = m_frameLeadingShift;
         frame.slotStride = dropSlotStride();
-        frame.isItemRunning = [this](const core::DockItem& item)
+        // 运行态按条目快照成布尔数组：绘制期间不再回调窗口，也不重复查运行集合；
+        // 不画运行点时整体填 false，绘制器按「全部未运行」处理
+        const bool showRunDot = m_model.settings().showRunDot;
+        frame.runningFlags.resize(frame.itemCount);
+        for (qsizetype index = 0; index < frame.itemCount; ++index)
         {
-            return isItemRunning(item);
-        };
+            frame.runningFlags[index] = showRunDot && isItemRunning(m_model.items().at(index));
+        }
         m_itemPainter.paint(painter, m_frameLayout, frame);
     }
 
     // 帧率自适应：只在让位动画期间采样，连续超预算时 notePaintCost() 会降一档
     notePaintCost(static_cast<qint32>(frameClock.nsecsElapsed() / 1000000));
-    // 采样写入探针的预分配缓冲：绘制路径内零分配、零 IO，批量输出在定时器里完成
+    // 采样写入探针的预分配缓冲：这次调用本身不分配、不写 IO，批量输出在定时器里完成
     m_frameProbe.endFrame();
 }
 
