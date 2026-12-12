@@ -3,10 +3,11 @@
  * @brief  Dock 主窗口：配置加载、皮肤与几何编排、显示隐藏状态机、自动隐藏与唤出。
  *
  * @details
- * 窗口在构造时加载配置并按条目数量算出宽度；绘制、事件、几何、预览、拖放与系统动作分别在
- * `DockWindowPaint.cpp`、`DockWindowEvents.cpp`、`DockWindowGeometry.cpp`、
- * `DockWindowPreview.cpp`、`DockWindowDrop.cpp` 与 `DockWindowSystem*.cpp` 里，本文件只保留
- * 析构、窗口标志、帧率与设置应用、以及显隐状态迁移。
+ * 窗口在构造时加载配置并按条目数量算出宽度；一帧的绘制（背景、图标、悬停、运行点与拖入
+ * 落点）交给协作类 `DockItemPainter`，本文件保留析构、窗口标志、皮肤应用、帧率与设置应用、
+ * 绘制入口 `paintEvent()` 以及显隐状态迁移；事件、几何、预览、拖放与系统动作分别在
+ * `DockWindowEvents.cpp`、`DockWindowGeometry.cpp`、`DockWindowPreview.cpp`、
+ * `DockWindowDrop.cpp` 与 `DockWindowSystem*.cpp` 里。
  *
  * @note
  * - 透明窗口依赖分层窗口（Qt 在 WA_TranslucentBackground 下自动处理），不要再用 Win32 直接改
@@ -20,6 +21,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QEasingCurve>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -58,6 +60,7 @@
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"
+#include "ui/dock/DockItemPainter.hpp"
 #include "ui/dock/DockWindow.hpp"
 #include "win/input/StartMenu.hpp"
 #include "win/shell/DesktopIcons.hpp"
@@ -73,7 +76,11 @@ namespace my_dock::ui
 {
 
 DockWindow::DockWindow(QWidget* parent)
-    : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
+    : QWidget(parent),
+      m_iconCache(m_iconLoader),
+      m_desktopIcons(sessionScopedDesktopIconsOps()),
+      m_itemPainter(DockItemPainter::Dependencies{m_model, m_layout, m_skinManager, m_skinPainter,
+                                                  m_iconCache, m_iconLoader, m_drop})
 {
     initWindowFlags();
     initControllers();
@@ -519,5 +526,178 @@ void DockWindow::showDock()
 }
 
 // ---- 小部件宿主与全局快捷键 ----
+
+// ---- 皮肤应用与绘制 ----
+
+void DockWindow::applySkin()
+{
+    const render::SkinSpec& skin = m_skinManager.skin();
+
+    // 换皮肤必然换缓存键：setSkin() 同时清空背景与运行点图片缓存
+    m_skinPainter.setSkin(skin);
+
+    // 版面参数：用户在 Dock 设置里的选择优先，皮肤只提供交叉轴内边距与默认值
+    const core::DockSettings& settings = m_model.settings();
+    dock::DockLayout::Metrics metrics;
+    metrics.iconSize = settings.iconSize;
+    // -1 表示跟随皮肤（皮肤里给的是设计值，用户没改过就沿用）
+    metrics.spacing = settings.iconSpacing >= 0 ? settings.iconSpacing : skin.metrics.iconSpacing;
+    metrics.horizontalPadding =
+        settings.mainAxisPadding >= 0 ? settings.mainAxisPadding : skin.metrics.mainAxisPadding;
+    metrics.verticalPadding = skin.metrics.crossAxisPadding;
+    metrics.magnifyScale = 1.0 + static_cast<qreal>(settings.magnifyPercent) / 100.0;
+    m_layout = dock::DockLayout(metrics);
+    m_layout.setOrientation(dock::DockLayout::orientationFor(dockEdge()));
+    // 分隔符比图标窄：哪些下标是分隔符要告诉布局，否则它按整格宽度算几何
+    m_layout.setDividerIndexes(dividerIndexes());
+
+    // 预览条与启动台跟随换色
+    m_thumbnail.setSkin(skin);
+    m_launchPad.setSkin(skin);
+    m_launchPad.setDockEdge(dockEdge());
+
+    // 文件夹子菜单可能正开着：只换配色，不打断用户的菜单操作
+    if (m_folderMenu != nullptr)
+    {
+        m_folderMenu->setSkin(skin);
+    }
+
+    // 亚克力只在窗口可见时设置：winId() 会强制创建原生窗口
+    if (isVisible())
+    {
+        applyBackdrop();
+    }
+
+    // 版面参数（图标边长 / 间距 / 两侧内边距 / 放大倍率 / 停靠边）没变时不必重算几何：
+    // 透明度档位与纯配色热加载都走这条便宜路径。停靠边必须纳入比较，否则在设置里改
+    // 「停靠位置」只会换布局方向、窗口还留在旧的屏幕边上；放大倍率也要比，否则
+    // 新的放大档位没有预热，首次悬停会在绘制路径里解析图标
+    const bool layoutUnchanged =
+        m_layoutMetricsValid && m_layoutMetrics.iconSize == metrics.iconSize &&
+        m_layoutMetrics.spacing == metrics.spacing &&
+        m_layoutMetrics.horizontalPadding == metrics.horizontalPadding &&
+        m_layoutMetrics.verticalPadding == metrics.verticalPadding &&
+        qFuzzyCompare(m_layoutMetrics.magnifyScale, metrics.magnifyScale) &&
+        m_layoutEdge == dockEdge();
+    // m_layoutMetrics 只用于「版面是否变化」的比较：m_layout 上面已经换成新参数，
+    // 预热读的是 m_layout::contentHeight()，不会再用到上一版内边距
+    m_layoutMetrics = metrics;
+    m_layoutMetricsValid = true;
+    m_layoutEdge = dockEdge();
+    if (layoutUnchanged)
+    {
+        // setSkin() 已清空背景缓存：在绘制路径之外重新合成一次（按量化长度，
+        // 与逐帧增长的绘制路径同一口径），再按当前放大强度重算本帧布局
+        warmBackgroundForFrame(m_visibleRect.isEmpty() ? rect() : m_visibleRect);
+        updateMagnifyFrame();
+    }
+    else
+    {
+        // 内边距变了，窗口尺寸与图标矩形都要重算（内部会预热图标与背景位图）
+        updateScreenGeometry();
+    }
+    // 皮肤转发给宿主：小部件窗口由宿主进程创建，dock 只负责把「哪套皮肤 + 用户覆盖值」告诉它
+    pushSkinToHost();
+    update();
+    // 皮肤加载失败会被 SkinManager 静默退回 Default：这里补一条一次性提示，
+    // 否则用户只会看到「换了皮肤没反应」，日志里才有原因
+    const QString skinError = m_skinManager.lastError();
+    if (!skinError.isEmpty() && !m_skinErrorShown)
+    {
+        m_skinErrorShown = true;
+        showTransientHint(tr("皮肤加载失败：%1，已退回默认皮肤").arg(skinError));
+    }
+}
+
+QSet<qsizetype> DockWindow::dividerIndexes() const
+{
+    QSet<qsizetype> indexes;
+    const QList<core::DockItem>& items = m_model.items();
+    for (qsizetype index = 0; index < items.size(); ++index)
+    {
+        if (core::traitsOf(items.at(index).itemClass).paintsAsDivider)
+        {
+            indexes.insert(index);
+        }
+    }
+    return indexes;
+}
+
+void DockWindow::applyBackdrop()
+{
+    if (!isVisible())
+    {
+        return;
+    }
+
+    const qintptr handle = static_cast<qintptr>(winId());
+    // 亚克力是可选效果：enableAcrylic() 内部按系统能力依次尝试 DWM 系统背景与
+    // SetWindowCompositionAttribute 回退，失败返回 false 时静默退回纯色半透明
+    if (m_skinManager.skin().backdrop == render::BackdropKind::Acrylic)
+    {
+        if (!win::WindowBackdrop::enableAcrylic(handle))
+        {
+            qCInfo(lcDock) << "acrylic backdrop unavailable, falling back to skin colors";
+        }
+        return;
+    }
+    win::WindowBackdrop::disable(handle);
+}
+
+void DockWindow::paintEvent(QPaintEvent* event)
+{
+    Q_UNUSED(event)  // 透明窗口每次整块重绘，忽略局部区域
+
+    // 帧节奏的起点：requestFrameRepaint() 按「距上一帧多久」决定下一帧何时画
+    m_frames.markPainted();
+
+    // 帧成本只喂给帧率自适应：读一次单调时钟即可，不分配、不格式化
+    QElapsedTimer frameClock;
+    frameClock.start();
+
+    // 下面这套探针只在 mydock.paint 调试日志开启时才记录与输出，平时不做任何格式化
+    m_frameProbe.beginFrame();
+
+    {
+        // 独立作用域：QPainter 析构（end）也计入本帧耗时
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        // 本帧的绘制输入：几何、悬停 / 拖动状态与放大结果都是快照，绘制器不反查窗口
+        DockItemPainter::FrameState frame;
+        const QRect frameRect = rect();
+        const bool horizontal = m_layout.orientation() == Qt::Horizontal;
+        frame.frameRect = frameRect;
+        frame.quantizedMainLength =
+            quantizedBackgroundLength(horizontal ? frameRect.width() : frameRect.height());
+        frame.edge = dockEdge();
+        frame.devicePixelRatio = devicePixelRatioF();
+        frame.itemCount = itemCount();
+        frame.hoverIndex = m_hoverIndex;
+        frame.dragging = m_dragging;
+        frame.pressIndex = m_pressIndex;
+        frame.pressPosition = m_pressPosition;
+        frame.dragCursorMain = m_dragCursorMain;
+        frame.frameLeadingShift = m_frameLeadingShift;
+        frame.slotStride = dropSlotStride();
+        frame.isItemRunning = [this](const core::DockItem& item)
+        {
+            return isItemRunning(item);
+        };
+        m_itemPainter.paint(painter, m_frameLayout, frame);
+    }
+
+    // 帧率自适应：只在让位动画期间采样，连续超预算时 notePaintCost() 会降一档
+    notePaintCost(static_cast<qint32>(frameClock.nsecsElapsed() / 1000000));
+    // 采样写入探针的预分配缓冲：绘制路径内零分配、零 IO，批量输出在定时器里完成
+    m_frameProbe.endFrame();
+}
+
+void DockWindow::warmIconCache()
+{
+    // 预热只碰图标位图缓存与图标解析器，这两份状态和预热档位都由绘制器持有，
+    // 这里只补上窗口当前的像素比
+    m_itemPainter.warmIconCache(devicePixelRatioF());
+}
 
 }  // namespace my_dock::ui

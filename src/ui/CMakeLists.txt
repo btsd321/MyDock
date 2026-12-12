@@ -22,6 +22,8 @@ add_library(my_dock_ui STATIC
     dock/DockFramePacer.hpp
     dock/DockItemActions.cpp
     dock/DockItemActions.hpp
+    dock/DockItemPainter.cpp
+    dock/DockItemPainter.hpp
     dock/DockMenuBuilder.cpp
     dock/DockMenuBuilder.hpp
     dock/DockVisibilityController.cpp
@@ -42,7 +44,6 @@ add_library(my_dock_ui STATIC
     dock/DockWindowHost.cpp
     dock/DockWindowMagnify.cpp
     dock/DockWindowMenu.cpp
-    dock/DockWindowPaint.cpp
     dock/DockWindowSystem.cpp
     dock/DockWindowFolderMenu.cpp
     dock/DockWindowDesktopIcons.cpp
