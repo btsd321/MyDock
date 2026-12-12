@@ -31,7 +31,7 @@ mydock_add_test(
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowHost.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMagnify.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowMenu.cpp
-               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowPaint.cpp
+               ${CMAKE_SOURCE_DIR}/src/ui/dock/DockItemPainter.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowSystem.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowFolderMenu.cpp
                ${CMAKE_SOURCE_DIR}/src/ui/dock/DockWindowDesktopIcons.cpp
