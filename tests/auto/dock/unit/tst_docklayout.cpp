@@ -921,7 +921,7 @@ void DockLayoutTest::runDotRect_sitsOnScreenOuterSide()
 
     const Qt::Edge dockEdge = static_cast<Qt::Edge>(edge);
     const my_dock::dock::DockLayout layout = layoutForEdge(dockEdge);
-    // 生产路径传的是放大后的矩形（见 DockWindowPaint::drawItem）
+    // 生产路径传的是放大后的矩形（见 DockItemPainter::drawItem）
     const QRect scaled = layout.scaledIconRect(1, 3, 60);
     const QRect dot = layout.runDotRect(scaled, dockEdge, 4, 6);
     QCOMPARE(dot, expected);
