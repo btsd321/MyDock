@@ -1,6 +1,7 @@
 /**
  * @file   DockSystemActions.hpp
- * @brief  Dock 的系统动作处理：条目打开 / 添加 / 删除、应用中心与设置窗口、电源、自启与桌面图标开关。
+ * @brief  Dock 的系统动作处理：条目打开 / 添加 /
+ * 删除、应用中心与设置窗口、电源、自启与桌面图标开关。
  *
  * @details
  * 右键菜单的结构由 `DockMenuBuilder` 按 `DockAction` 动作表决定，本类只处理「动作被触发之后」
@@ -85,16 +86,16 @@ public:
      */
     struct Context
     {
-        core::DockModel& model;                 ///< 条目与设置的数据源
-        QWidget& window;                        ///< 宿主窗口：对话框父窗口、坐标换算与重绘
-        FolderMenu*& folderMenu;                ///< 当前展开的文件夹列表菜单
-        QString& folderMenuId;                  ///< 列表菜单对应的 Folder 条目 id（空串表示没有）
-        DockVisibilityController& visibility;   ///< 自动隐藏状态机：模态占用与延迟隐藏
-        render::SkinManager& skin;              ///< 当前皮肤与可用皮肤列表
-        win::IconLoader& icons;                 ///< shell 图标解析（对话框预览与列表菜单）
-        win::DesktopIconsGuard& desktopIcons;   ///< 桌面图标显隐与「由 dock 隐藏」标记
-        win::RecycleBinMonitor& recycleBin;     ///< 回收站空 / 满状态
-        LaunchPadController& launchPad;         ///< 启动台的打开 / 收起与条目写入
+        core::DockModel& model;                ///< 条目与设置的数据源
+        QWidget& window;                       ///< 宿主窗口：对话框父窗口、坐标换算与重绘
+        FolderMenu*& folderMenu;               ///< 当前展开的文件夹列表菜单
+        QString& folderMenuId;                 ///< 列表菜单对应的 Folder 条目 id（空串表示没有）
+        DockVisibilityController& visibility;  ///< 自动隐藏状态机：模态占用与延迟隐藏
+        render::SkinManager& skin;             ///< 当前皮肤与可用皮肤列表
+        win::IconLoader& icons;                ///< shell 图标解析（对话框预览与列表菜单）
+        win::DesktopIconsGuard& desktopIcons;  ///< 桌面图标显隐与「由 dock 隐藏」标记
+        win::RecycleBinMonitor& recycleBin;    ///< 回收站空 / 满状态
+        LaunchPadController& launchPad;        ///< 启动台的打开 / 收起与条目写入
     };
 
     /**
@@ -102,31 +103,31 @@ public:
      */
     struct Callbacks
     {
-        std::function<void()> endPress;                                  ///< 结束按下 / 拖拽状态
-        std::function<void()> scheduleHide;                              ///< 按状态机排一次延迟隐藏
-        std::function<void()> scheduleHideUnlessUnderMouse;              ///< 光标不在窗口上时排隐藏
-        std::function<void()> saveItems;                                 ///< 把当前条目写回配置
-        std::function<void()> updateScreenGeometry;                      ///< 按条目数与屏幕重算几何
-        std::function<void()> warmIconCache;                             ///< 预热图标位图缓存
-        std::function<void()> applySettings;                             ///< 应用布局 / 行为 / 帧率设置
-        std::function<void(qint32)> applyFrameRate;                      ///< 只应用绘制帧率
-        std::function<void()> refreshWorkAreaReservation;                ///< 重算工作区预留（AppBar）
-        std::function<void(qsizetype)> updateHover;                      ///< 切换悬停下标（-1 收起）
-        std::function<void(bool)> revealIfAutoHideTurnedOff;             ///< 关掉自动隐藏时唤出
-        std::function<void()> scheduleSettingsSave;                      ///< 延迟落盘设置
-        std::function<void()> registerGlobalHotkeys;                     ///< 重新注册全局热键
-        std::function<void()> releaseGlobalHotkeys;                      ///< 释放全部全局热键
-        std::function<QIcon(MenuAction)> actionIcon;                     ///< 菜单动作图标（已染色）
+        std::function<void()> endPress;                       ///< 结束按下 / 拖拽状态
+        std::function<void()> scheduleHide;                   ///< 按状态机排一次延迟隐藏
+        std::function<void()> scheduleHideUnlessUnderMouse;   ///< 光标不在窗口上时排隐藏
+        std::function<void()> saveItems;                      ///< 把当前条目写回配置
+        std::function<void()> updateScreenGeometry;           ///< 按条目数与屏幕重算几何
+        std::function<void()> warmIconCache;                  ///< 预热图标位图缓存
+        std::function<void()> applySettings;                  ///< 应用布局 / 行为 / 帧率设置
+        std::function<void(qint32)> applyFrameRate;           ///< 只应用绘制帧率
+        std::function<void()> refreshWorkAreaReservation;     ///< 重算工作区预留（AppBar）
+        std::function<void(qsizetype)> updateHover;           ///< 切换悬停下标（-1 收起）
+        std::function<void(bool)> revealIfAutoHideTurnedOff;  ///< 关掉自动隐藏时唤出
+        std::function<void()> scheduleSettingsSave;           ///< 延迟落盘设置
+        std::function<void()> registerGlobalHotkeys;          ///< 重新注册全局热键
+        std::function<void()> releaseGlobalHotkeys;           ///< 释放全部全局热键
+        std::function<QIcon(MenuAction)> actionIcon;          ///< 菜单动作图标（已染色）
         std::function<bool(widgets::WidgetType, bool)> showOrCreateWidget;  ///< 小部件显隐 / 新建
-        std::function<void(const QString&)> showTransientHint;           ///< 弹一条非模态提示
-        std::function<void()> closeFolderMenu;                           ///< 收起并销毁列表菜单
+        std::function<void(const QString&)> showTransientHint;              ///< 弹一条非模态提示
+        std::function<void()> closeFolderMenu;                              ///< 收起并销毁列表菜单
         std::function<void(const QStringList&)> folderMenuPathsDropped;  ///< 列表菜单收到拖入路径
         std::function<bool()> cursorOverDock;                            ///< 光标是否压在 dock 上
         std::function<void()> freezeMagnify;                             ///< 放大强度立刻归零
         std::function<void()> resetMagnify;                              ///< 放大归零后重算本帧版面
-        std::function<QRect(qsizetype)> frameItemRect;                   ///< 本帧条目矩形（窗口局部）
-        std::function<qsizetype(const QString&)> itemIndexById;          ///< 按条目 id 查下标
-        std::function<Qt::Edge()> dockEdge;                              ///< 当前停靠边
+        std::function<QRect(qsizetype)> frameItemRect;           ///< 本帧条目矩形（窗口局部）
+        std::function<qsizetype(const QString&)> itemIndexById;  ///< 按条目 id 查下标
+        std::function<Qt::Edge()> dockEdge;                      ///< 当前停靠边
     };
 
     /**

@@ -153,41 +153,40 @@ void DockSystemActions::openAppCenter()
     // 对话框保持打开：用户可以连续添加多个图标；每次选择立即写入配置并应用
     AppCenterDialog dialog(m_context.skin.skin(), &m_context.window);
     QObject::connect(&dialog, &AppCenterDialog::itemChosen, &m_context.window,
-            [this](const core::DockItem& item)
-            {
-                QList<core::DockItem> items = m_context.model.items();
-                items.append(item);
-                applyItems(std::move(items), true);
-                qCInfo(lcDock) << "app center added:" << item.name << item.target;
-            });
+                     [this](const core::DockItem& item)
+                     {
+                         QList<core::DockItem> items = m_context.model.items();
+                         items.append(item);
+                         applyItems(std::move(items), true);
+                         qCInfo(lcDock) << "app center added:" << item.name << item.target;
+                     });
     // 小部件应用的落点是桌面：直接让宿主建窗口，不往 dock 里塞条目
-    QObject::connect(&dialog, &AppCenterDialog::widgetChosen, &m_context.window,
-            [this, &dialog](const QString& widgetType)
+    QObject::connect(
+        &dialog, &AppCenterDialog::widgetChosen, &m_context.window,
+        [this, &dialog](const QString& widgetType)
+        {
+            widgets::WidgetType type = widgets::WidgetType::Clock;
+            if (!widgets::parseWidgetType(widgetType, &type))
             {
-                widgets::WidgetType type = widgets::WidgetType::Clock;
-                if (!widgets::parseWidgetType(widgetType, &type))
-                {
-                    qCWarning(lcDock) << "app center: unknown widget type" << widgetType;
-                    return;
-                }
-                // 内置小部件默认单实例：已存在就复用并显示，不再新建
-                if (m_callbacks.showOrCreateWidget(type, false))
-                {
-                    m_callbacks.showTransientHint(
-                        dockTr("「%1」已在桌面，已为你显示")
-                            .arg(widgets::widgetTypeDisplayName(type)));
-                }
-                else
-                {
-                    // 先给可见提示，失败时 commandFailed 会再报一次
-                    m_callbacks.showTransientHint(
-                        dockTr("正在添加「%1」小部件…").arg(widgetType));
-                    qCInfo(lcDock) << "app center: requested widget" << widgetType;
-                }
-                // 应用中心是置顶模态框：新窗口的「短暂浮前」会被它盖住。关掉对话框，
-                // 用户才能立刻看到新增的小部件，而不是以为点了没反应
-                dialog.accept();
-            });
+                qCWarning(lcDock) << "app center: unknown widget type" << widgetType;
+                return;
+            }
+            // 内置小部件默认单实例：已存在就复用并显示，不再新建
+            if (m_callbacks.showOrCreateWidget(type, false))
+            {
+                m_callbacks.showTransientHint(
+                    dockTr("「%1」已在桌面，已为你显示").arg(widgets::widgetTypeDisplayName(type)));
+            }
+            else
+            {
+                // 先给可见提示，失败时 commandFailed 会再报一次
+                m_callbacks.showTransientHint(dockTr("正在添加「%1」小部件…").arg(widgetType));
+                qCInfo(lcDock) << "app center: requested widget" << widgetType;
+            }
+            // 应用中心是置顶模态框：新窗口的「短暂浮前」会被它盖住。关掉对话框，
+            // 用户才能立刻看到新增的小部件，而不是以为点了没反应
+            dialog.accept();
+        });
     dialog.exec();
 }
 
@@ -271,15 +270,14 @@ void DockSystemActions::openDockSettings()
     }
 
     QObject::connect(&dialog, &DockSettingsDialog::settingsEdited, &m_context.window,
-            // dialog 的生命周期覆盖这些连接，按引用捕获即可
-            [this, &dialog](const core::DockSettings& next)
-            {
-                // 快捷键也归对话框自己管（「快捷键」页就是编辑器），整份写回即可，
-                // 不再像以前那样从模型里把 hotkeys 覆盖回去
-                const core::DockSettings before = m_context.model.settings();
-                m_context.model.setSettings(next);
-                applyEditedSettings(before, dialog);
-            });
+                     // dialog 的生命周期覆盖这些连接，按引用捕获即可
+                     [this, &dialog](const core::DockSettings& next)
+                     {
+                         // 快捷键由对话框自己管理（「快捷键」页就是编辑器），因此整份写回模型
+                         const core::DockSettings before = m_context.model.settings();
+                         m_context.model.setSettings(next);
+                         applyEditedSettings(before, dialog);
+                     });
     // 编辑期间先释放全部全局热键：这些组合注册着的时候，RegisterHotKey 属于全局抢占，
     // 用户想把 Alt+D 之类录进设置窗口的 QKeySequenceEdit 时按键会被系统直接送进 dock
     // （编辑框收不到，甚至会真的触发一次 dock 动作）。释放后编辑框才能正常录入
@@ -506,10 +504,9 @@ void DockSystemActions::performPowerTarget(const QString& target, const QString&
     bool proceed = true;
     if (action == win::PowerAction::Restart || action == win::PowerAction::Shutdown)
     {
-        proceed = QMessageBox::question(&m_context.window, dockTr("确认"),
-                                        dockTr("确定要%1吗？").arg(label),
-                                        QMessageBox::Yes | QMessageBox::No,
-                                        QMessageBox::No) == QMessageBox::Yes;
+        proceed = QMessageBox::question(
+                      &m_context.window, dockTr("确认"), dockTr("确定要%1吗？").arg(label),
+                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
     }
 
     if (proceed)
@@ -557,8 +554,8 @@ bool DockSystemActions::adoptInstallerOptions(QString* error)
     // 安装向导的选择以一次性注册表值交接：先写进 dock.json 再对账，Run 值才不会被误删。
     // 配置读失败时 adoptInstallerAutoStart() 不采纳也不删值，留给下次成功加载后再处理
     QString adoptError;
-    switch (win::adoptInstallerAutoStart(m_context.model, win::InstallerOptionsTarget{},
-                                         &adoptError))
+    switch (
+        win::adoptInstallerAutoStart(m_context.model, win::InstallerOptionsTarget{}, &adoptError))
     {
         case win::InstallerAdoptResult::NotPresent:
         case win::InstallerAdoptResult::Adopted:
@@ -595,9 +592,9 @@ void DockSystemActions::openItem(qsizetype index)
 void DockSystemActions::addCustomIcon()
 {
     const QString startDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-    const QString path = QFileDialog::getOpenFileName(&m_context.window,
-                                                     dockTr("选择要添加到 Dock 的程序"), startDir,
-                                                     dockTr("程序 (*.exe *.EXE *.lnk *.LNK);;所有文件 (*.*)"));
+    const QString path = QFileDialog::getOpenFileName(
+        &m_context.window, dockTr("选择要添加到 Dock 的程序"), startDir,
+        dockTr("程序 (*.exe *.EXE *.lnk *.LNK);;所有文件 (*.*)"));
     if (path.isEmpty())
     {
         return;
@@ -704,9 +701,8 @@ void DockSystemActions::deleteItem(qsizetype index)
     applyItems(std::move(items), true);
     qCInfo(lcDock) << "item deleted:" << item.name;
     // 删除是即时生效的：给一条短暂提示，否则「点了没反应」和「删掉了」在视觉上一样
-    m_callbacks.showTransientHint(restoredDefaults
-                                      ? dockTr("已删除最后一项，已恢复默认图标")
-                                      : dockTr("已从 Dock 删除「%1」").arg(item.name));
+    m_callbacks.showTransientHint(restoredDefaults ? dockTr("已删除最后一项，已恢复默认图标")
+                                                   : dockTr("已从 Dock 删除「%1」").arg(item.name));
 }
 
 void DockSystemActions::applyItems(QList<core::DockItem> items, bool iconsChanged)
@@ -883,24 +879,48 @@ void DockSystemActions::openFolderEntry(const core::DockItem& item, qsizetype in
     // 这一步改由 openAt() 的 stateChanged(true) 在槽里做，见 onFolderMenuStateChanged()
     // 拖入菜单的路径只负责交回来：写 DockModel 的地方仍然只有本类
     QObject::connect(m_context.folderMenu, &FolderMenu::childPathsDropped, &m_context.window,
-            [this](const QStringList& paths) { m_callbacks.folderMenuPathsDropped(paths); });
+                     [this](const QStringList& paths)
+                     {
+                         m_callbacks.folderMenuPathsDropped(paths);
+                     });
     QObject::connect(m_context.folderMenu, &FolderMenu::closeRequested, &m_context.window,
-            [this]() { m_callbacks.closeFolderMenu(); });
+                     [this]()
+                     {
+                         m_callbacks.closeFolderMenu();
+                     });
     // 「选择状态」由菜单自己的开合信号驱动：进入 / 退出各只有一处，
     // 收起路径再多（Esc / 点外面 / 离开保活区 / 收起列表 / 隐藏 dock）也不会漏恢复
     QObject::connect(m_context.folderMenu, &FolderMenu::stateChanged, &m_context.window,
-            [this](bool active) { onFolderMenuStateChanged(active); });
+                     [this](bool active)
+                     {
+                         onFolderMenuStateChanged(active);
+                     });
     // 右键菜单的动作同样只发信号：增删改与落盘都在本类里做
     QObject::connect(m_context.folderMenu, &FolderMenu::childEditRequested, &m_context.window,
-            [this](const QString& childId) { onFolderMenuChildEdit(childId); });
+                     [this](const QString& childId)
+                     {
+                         onFolderMenuChildEdit(childId);
+                     });
     QObject::connect(m_context.folderMenu, &FolderMenu::childRemoveRequested, &m_context.window,
-            [this](const QString& childId) { onFolderMenuChildRemove(childId); });
+                     [this](const QString& childId)
+                     {
+                         onFolderMenuChildRemove(childId);
+                     });
     QObject::connect(m_context.folderMenu, &FolderMenu::childMoveRequested, &m_context.window,
-            [this](const QString& childId, qint32 delta) { onFolderMenuChildMove(childId, delta); });
+                     [this](const QString& childId, qint32 delta)
+                     {
+                         onFolderMenuChildMove(childId, delta);
+                     });
     QObject::connect(m_context.folderMenu, &FolderMenu::childRevealRequested, &m_context.window,
-            [this](const QString& childId) { onFolderMenuChildReveal(childId); });
+                     [this](const QString& childId)
+                     {
+                         onFolderMenuChildReveal(childId);
+                     });
     QObject::connect(m_context.folderMenu, &FolderMenu::childAddRequested, &m_context.window,
-            [this]() { onFolderMenuChildAdd(); });
+                     [this]()
+                     {
+                         onFolderMenuChildAdd();
+                     });
     // 一次显示多少个图标来自 Dock 设置（默认 5，1–20），超出部分在菜单里滚动
     m_context.folderMenu->setMaxVisibleItems(m_context.model.settings().folderMenuVisibleItems);
     // 弹出方向由 dock 停靠边推导：底边向上、顶边向下、左边向右、右边向左。
@@ -934,8 +954,7 @@ void DockSystemActions::addChildItem(qsizetype folderIndex)
     m_context.window.update();
     // 列表菜单可能正开着这个 Folder：把新子项推给它，否则旧列表还能点到缺项的条目
     refreshFolderMenu(folderIndex);
-    qCInfo(lcDock) << "child item added to folder" << items.at(folderIndex).id << ":"
-                   << child.name;
+    qCInfo(lcDock) << "child item added to folder" << items.at(folderIndex).id << ":" << child.name;
 }
 
 void DockSystemActions::removeChildItem(qsizetype folderIndex)
@@ -958,22 +977,23 @@ void DockSystemActions::removeChildItem(qsizetype folderIndex)
         const QString label =
             child.itemClass == core::ItemClass::Separator ? dockTr("— 分隔线 —") : child.name;
         QAction* action = submenu.addAction(label);
-        QObject::connect(action, &QAction::triggered, &m_context.window,
-                [this, folderIndex, i]()
+        QObject::connect(
+            action, &QAction::triggered, &m_context.window,
+            [this, folderIndex, i]()
+            {
+                QList<core::DockItem> items = m_context.model.items();
+                if (folderIndex < items.size() && i < items[folderIndex].children.size())
                 {
-                    QList<core::DockItem> items = m_context.model.items();
-                    if (folderIndex < items.size() && i < items[folderIndex].children.size())
-                    {
-                        const QString childName = items[folderIndex].children.at(i).name;
-                        items[folderIndex].children.removeAt(i);
-                        m_context.model.setItems(items);
-                        m_callbacks.saveItems();
-                        m_context.window.update();
-                        // 列表菜单可能正开着这个 Folder：推新子项（删空时菜单会自己收起）
-                        refreshFolderMenu(folderIndex);
-                        qCInfo(lcDock) << "child item removed:" << childName;
-                    }
-                });
+                    const QString childName = items[folderIndex].children.at(i).name;
+                    items[folderIndex].children.removeAt(i);
+                    m_context.model.setItems(items);
+                    m_callbacks.saveItems();
+                    m_context.window.update();
+                    // 列表菜单可能正开着这个 Folder：推新子项（删空时菜单会自己收起）
+                    refreshFolderMenu(folderIndex);
+                    qCInfo(lcDock) << "child item removed:" << childName;
+                }
+            });
     }
     submenu.exec(QCursor::pos());
 }
@@ -1024,22 +1044,23 @@ void DockSystemActions::openAppCenterForLaunchPad()
     // 对话框保持打开，用户可以连续添加多个；每次选择立即落盘并刷新启动台
     AppCenterDialog dialog(m_context.skin.skin(), &m_context.window);
     QObject::connect(&dialog, &AppCenterDialog::itemChosen, &m_context.window,
-            [this](const core::DockItem& item)
-            {
-                // 分隔符 / 内建功能没有可启动目标，加进启动台也点不开：给一条提示而不是静默丢弃
-                if (!m_context.launchPad.addFromDockItem(item))
-                {
-                    m_callbacks.showTransientHint(
-                        dockTr("「%1」没有可启动目标，不能加入启动台").arg(item.name));
-                }
-            });
+                     [this](const core::DockItem& item)
+                     {
+                         // 分隔符 /
+                         // 内建功能没有可启动目标，加进启动台也点不开：给一条提示而不是静默丢弃
+                         if (!m_context.launchPad.addFromDockItem(item))
+                         {
+                             m_callbacks.showTransientHint(
+                                 dockTr("「%1」没有可启动目标，不能加入启动台").arg(item.name));
+                         }
+                     });
     // 小部件是桌面窗口，不是可启动条目：从启动台入口进来时直接说明，不静默忽略
-    QObject::connect(&dialog, &AppCenterDialog::widgetChosen, &m_context.window,
-            [this](const QString&)
-            {
-                m_callbacks.showTransientHint(
-                    dockTr("小部件不能加入启动台，请从 dock 的添加菜单添加"));
-            });
+    QObject::connect(
+        &dialog, &AppCenterDialog::widgetChosen, &m_context.window,
+        [this](const QString&)
+        {
+            m_callbacks.showTransientHint(dockTr("小部件不能加入启动台，请从 dock 的添加菜单添加"));
+        });
     dialog.exec();
 }
 
@@ -1099,9 +1120,8 @@ void DockSystemActions::onFolderMenuChildEdit(const QString& childId)
 {
     const qsizetype folderIndex = m_callbacks.itemIndexById(m_context.folderMenuId);
     const qsizetype childIndex =
-        folderIndex >= 0
-            ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
-            : -1;
+        folderIndex >= 0 ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
+                         : -1;
     if (folderIndex < 0 || childIndex < 0)
     {
         m_callbacks.closeFolderMenu();
@@ -1132,9 +1152,8 @@ void DockSystemActions::onFolderMenuChildRemove(const QString& childId)
 {
     const qsizetype folderIndex = m_callbacks.itemIndexById(m_context.folderMenuId);
     const qsizetype childIndex =
-        folderIndex >= 0
-            ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
-            : -1;
+        folderIndex >= 0 ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
+                         : -1;
     if (folderIndex < 0 || childIndex < 0)
     {
         m_callbacks.closeFolderMenu();
@@ -1154,9 +1173,8 @@ void DockSystemActions::onFolderMenuChildMove(const QString& childId, qint32 del
 {
     const qsizetype folderIndex = m_callbacks.itemIndexById(m_context.folderMenuId);
     const qsizetype childIndex =
-        folderIndex >= 0
-            ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
-            : -1;
+        folderIndex >= 0 ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
+                         : -1;
     QList<core::DockItem> items = m_context.model.items();
     if (folderIndex < 0 || childIndex < 0)
     {
@@ -1179,9 +1197,8 @@ void DockSystemActions::onFolderMenuChildReveal(const QString& childId)
 {
     const qsizetype folderIndex = m_callbacks.itemIndexById(m_context.folderMenuId);
     const qsizetype childIndex =
-        folderIndex >= 0
-            ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
-            : -1;
+        folderIndex >= 0 ? childIndexById(m_context.model.items().at(folderIndex).children, childId)
+                         : -1;
     if (folderIndex < 0 || childIndex < 0)
     {
         return;
@@ -1208,8 +1225,8 @@ void DockSystemActions::toggleDesktopIcons()
         m_callbacks.showTransientHint(dockTr("读取桌面图标状态失败：%1").arg(error));
         return;
     }
-    const win::DesktopIconsSetResult result = m_context.desktopIcons.setVisible(!visible.value(),
-                                                                              &error);
+    const win::DesktopIconsSetResult result =
+        m_context.desktopIcons.setVisible(!visible.value(), &error);
     if (result == win::DesktopIconsSetResult::Failed)
     {
         qCWarning(lcDock).noquote() << "toggle desktop icons failed:" << error;
