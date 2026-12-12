@@ -35,8 +35,9 @@
  * - 存续判定不用 dock 自己的 enter / leave：光标穿过图标与预览条之间那几像素间隙时，
  *   由保活带（纯几何在 `dock::previewKeepAliveZone`，持有与判定在 `DockHoverPreview`）兜住，
  *   存续轮询只在「既不在 dock 上、也不在保活带或预览条上」时才收起；
- * - 悬停下标、预览锚点与两个定时器的启停都收在 `DockHoverPreview` 里，本类只提供条目数据、
- *   布局几何与光标形状，并在鼠标事件里驱动它。
+ * - 悬停下标仍是本类的成员（绘制路径直接读它），由 `DockHoverPreview` 经回调读写；预览锚点与
+ *   提示 / 轮询两个定时器的启停收在协作者里，本类只提供条目数据、布局几何、光标形状与重绘 /
+ *   自动隐藏动作，并在鼠标事件里驱动它。
  *
  * 悬停放大（与预览条共用 `dock::computeMagnifyLayout` 这套内核）：
  * - **变换 + 背景增长**：图标按倍率缩放、按位移平移，dock 条窗口每帧按
@@ -1232,8 +1233,8 @@ protected:
     /// 预览条的存续轮询：鼠标从图标移到预览条上时 dock 会收到 leaveEvent，
     /// 靠它判断「是否还停在 dock 或预览条范围内」，避免刚移过去预览就消失
     QTimer m_previewTimer;
-    /// 悬停状态与预览条：悬停下标与预览锚点由它持有，提示 / 轮询两个定时器由它启停
-    /// （判定见 DockHoverPreview.hpp）。
+    /// 悬停状态与预览条：预览锚点由它持有，悬停下标经回调读写本类的 m_hoverIndex，
+    /// 提示 / 轮询两个定时器由它启停（判定见 DockHoverPreview.hpp）。
     DockHoverPreview m_hoverPreview;
     QTimer m_revealTimer;        ///< 贴边轮询：隐藏态唤出 + 贴边唤出的 dock 离开保持区后收起
     QTimer m_settingsSaveTimer;  ///< 设置改动的防抖落盘定时器（单次）
