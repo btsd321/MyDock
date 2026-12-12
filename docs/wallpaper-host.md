@@ -123,13 +123,18 @@ dock → 辅助进程（请求，立即回响应，实际结果由事件给出�
 - **粒子**：`particle` 对象按 `particles/presets/*.json` 加载 preset（发射器 / 初始化器 /
   算子 / 渲染器），材质给出雪碧图纹理，帧数取纹理旁的 `<纹理>.tex-json` 的
   `spritesheetsequences[0].frames`。模拟在 CPU：按 `rate` 生成、`lifetimerandom` 寿命、
-  `movement` 重力与阻尼、`alphafade` 淡入淡出、`angularmovement` 角速度、
-  `turbulentvelocityrandom` 湍流；固定种子可复现，`starttime` 预热让打开时空中已有粒子。
+  `movement` 重力与阻尼、`alphafade` 淡入淡出、`turbulentvelocityrandom` 湍流；
+  `angularmovement` 让角速度推进旋转、施加 `force` 角加速度、按 `drag` 让角速度指数衰减。
+  固定种子可复现，`starttime` 预热让打开时空中已有粒子。
   对象上的 `instanceoverride`（`count` / `rate` / `lifetime` / `size` / `speed` / `alpha`）按官方
   `IParticleSystemInstance` 的语义当倍率用：分别乘粒子数上限、发射率、寿命、尺寸、初速度与图层
-  透明度，缺省 1.0 等于不改。
+  透明度，缺省 1.0 等于不改。其中 `speed` 作用于所有速度类初值：线速度、角速度与初转角都乘它。
   渲染口径对齐 WE 自带的粒子着色器（WE 安装目录 `assets/shaders/common_particles.h`、
   `genericparticle.vert` / `.geom`）：粒子四边形**宽 = size、高 = size × 单帧高/宽**。
+  粒子的旋转是三维的：`rotationrandom` / `angularvelocityrandom` 的三个分量分别对应绕
+  X / Y / Z 轴，贴片的两个基向量由 `Rz(z) · Rx(x) · Ry(y)` 合成（与 WE 的
+  `ComputeParticleTangents()` 同构），因此绕 X 或 Y 倾斜时四边形的宽或高按 cos 收缩，
+  表现为花瓣在空间里翻面。
   `sizerandom` 的值是四边形宽度的两倍，所以宽度 = 值 × `instanceoverride.size` / 2
   （与 linux-wallpaperengine 的 `createSizeRandomInitializer` 一致，也和 WE 实拍逐处比对的
   花瓣宽度吻合）；单帧尺寸取纹理旁 `.tex-json` 的 `spritesheetsequences[0]`，其中
