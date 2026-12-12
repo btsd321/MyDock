@@ -26,6 +26,7 @@
 
 #include "dock/MagnifyFrame.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/DockWindow_p.hpp"
 #include "win/shell/DesktopIconsGuard.hpp"
 
 namespace my_dock::ui
@@ -46,7 +47,7 @@ struct DockWindowTestApi
      */
     static void setHostAutoStart(DockWindow& window, bool enable)
     {
-        window.m_widgetHost.setAutoStart(enable);
+        window.d->m_widgetHost.setAutoStart(enable);
     }
 
     /**
@@ -57,7 +58,7 @@ struct DockWindowTestApi
      */
     static void setDesktopIconsOps(DockWindow& window, win::DesktopIconsOps ops)
     {
-        window.m_desktopIcons = win::DesktopIconsGuard(std::move(ops));
+        window.d->m_desktopIcons = win::DesktopIconsGuard(std::move(ops));
     }
 
     /**
@@ -96,7 +97,7 @@ struct DockWindowTestApi
      */
     static void setItems(DockWindow& window, const QList<core::DockItem>& items)
     {
-        window.m_model.setItems(items);
+        window.d->m_model.setItems(items);
         window.updateScreenGeometry();
         window.warmIconCache();
         window.update();
@@ -109,7 +110,7 @@ struct DockWindowTestApi
      */
     static QList<core::DockItem> items(const DockWindow& window)
     {
-        return window.m_model.items();
+        return window.d->m_model.items();
     }
 
     /**
@@ -119,7 +120,7 @@ struct DockWindowTestApi
      */
     static void setSettings(DockWindow& window, const core::DockSettings& settings)
     {
-        window.m_model.setSettings(settings);
+        window.d->m_model.setSettings(settings);
         window.applySettings();
     }
 
@@ -130,7 +131,7 @@ struct DockWindowTestApi
      */
     static core::DockSettings settings(const DockWindow& window)
     {
-        return window.m_model.settings();
+        return window.d->m_model.settings();
     }
 
     // ---- 几何与命中 ----
@@ -144,7 +145,7 @@ struct DockWindowTestApi
      */
     static QRect iconRect(const DockWindow& window, qsizetype index)
     {
-        return window.m_layout.iconRect(index, window.itemCount());
+        return window.d->m_layout.iconRect(index, window.itemCount());
     }
 
     /**
@@ -155,8 +156,9 @@ struct DockWindowTestApi
      */
     static qsizetype hitIndex(const DockWindow& window, const QPoint& localPosition)
     {
-        return dock::hitIndexAt(window.m_layout, window.m_frameLayout, window.m_frameLeadingShift,
-                                localPosition, window.itemCount(), window.isDragGeometry());
+        return dock::hitIndexAt(window.d->m_layout, window.d->m_frameLayout,
+                                window.d->m_frameLeadingShift, localPosition, window.itemCount(),
+                                window.isDragGeometry());
     }
 
     /**
@@ -167,14 +169,14 @@ struct DockWindowTestApi
      */
     static QRect frameItemRect(const DockWindow& window, qsizetype index)
     {
-        return dock::frameItemRect(window.m_layout, window.m_frameLayout,
-                                   window.m_frameLeadingShift, index, window.itemCount());
+        return dock::frameItemRect(window.d->m_layout, window.d->m_frameLayout,
+                                   window.d->m_frameLeadingShift, index, window.itemCount());
     }
 
     /// @brief 当前按下的条目下标（-1 表示无）。
     static qsizetype pressedIndex(const DockWindow& window)
     {
-        return window.m_pressIndex;
+        return window.d->m_pressIndex;
     }
 
     // ---- 帧布局（统一放大内核的输出） ----
@@ -182,31 +184,31 @@ struct DockWindowTestApi
     /// @brief 本帧逐条目视觉倍率。
     static QList<qreal> frameScales(const DockWindow& window)
     {
-        return window.m_frameLayout.scales;
+        return window.d->m_frameLayout.scales;
     }
 
     /// @brief 本帧实际生效的最大倍率（被屏幕余量压过之后的值）。
     static qreal frameMaxScale(const DockWindow& window)
     {
-        return window.m_frameLayout.effectiveMaxScale;
+        return window.d->m_frameLayout.effectiveMaxScale;
     }
 
     /// @brief 本帧起点侧增长量（逻辑像素）。
     static qreal frameLeadingGrowth(const DockWindow& window)
     {
-        return window.m_frameLayout.leadingGrowth;
+        return window.d->m_frameLayout.leadingGrowth;
     }
 
     /// @brief 本帧终点侧增长量（逻辑像素）。
     static qreal frameTrailingGrowth(const DockWindow& window)
     {
-        return window.m_frameLayout.trailingGrowth;
+        return window.d->m_frameLayout.trailingGrowth;
     }
 
     /// @brief 放大动画器（只读）：断言 amount 的收敛、初始值与被拖拽压住的行为。
     static const MagnifyAnimator& animator(const DockWindow& window)
     {
-        return window.m_magnify;
+        return window.d->m_magnify;
     }
 
     /**
@@ -218,9 +220,9 @@ struct DockWindowTestApi
      */
     static void forceMagnifyCursor(DockWindow& window, qreal cursor)
     {
-        window.m_magnifyPointerValid = true;
-        window.m_magnify.setActive(false);
-        window.m_magnify.snapTo(cursor, 1.0);
+        window.d->m_magnifyPointerValid = true;
+        window.d->m_magnify.setActive(false);
+        window.d->m_magnify.snapTo(cursor, 1.0);
         window.updateMagnifyFrame();
     }
 
@@ -229,37 +231,37 @@ struct DockWindowTestApi
     /// @brief 外部拖拽是否正压在窗口上。
     static bool externalDragActive(const DockWindow& window)
     {
-        return window.m_drop.externalDragActive();
+        return window.d->m_drop.externalDragActive();
     }
 
     /// @brief 当前插入下标（0..条目数）；不在插入模式时返回 -1。
     static qsizetype externalDropInsertIndex(const DockWindow& window)
     {
-        return window.m_drop.insertMode() ? window.m_drop.insertIndex() : -1;
+        return window.d->m_drop.insertMode() ? window.d->m_drop.insertIndex() : -1;
     }
 
     /// @brief 落点所在的 Folder 下标（-1 表示不是文件夹落点）。
     static qsizetype externalDropFolderIndex(const DockWindow& window)
     {
-        return window.m_drop.folderIndex();
+        return window.d->m_drop.folderIndex();
     }
 
     /// @brief 落点所在的启动台图标下标（-1 表示不是启动台落点）。
     static qsizetype externalDropLaunchPadIndex(const DockWindow& window)
     {
-        return window.m_drop.launchpadIndex();
+        return window.d->m_drop.launchpadIndex();
     }
 
     /// @brief 落点提示（插入位虚框 / 容器高亮）是否可见。
     static bool externalDropIndicatorActive(const DockWindow& window)
     {
-        return window.m_drop.indicatorActive();
+        return window.d->m_drop.indicatorActive();
     }
 
     /// @brief 占位块的展开进度 0..1。
     static qreal externalDropOpen(const DockWindow& window)
     {
-        return window.m_drop.animation().open();
+        return window.d->m_drop.animation().open();
     }
 
     /**
@@ -270,7 +272,7 @@ struct DockWindowTestApi
      */
     static qreal externalDropOffset(const DockWindow& window, qsizetype index)
     {
-        const QList<qreal>& offsets = window.m_drop.animation().offsets();
+        const QList<qreal>& offsets = window.d->m_drop.animation().offsets();
         return (index >= 0 && index < offsets.size()) ? offsets.at(index) : 0.0;
     }
 
@@ -283,7 +285,7 @@ struct DockWindowTestApi
     /// @brief 让位动画定时器的间隔（毫秒）。
     static qint32 dropAnimationInterval(const DockWindow& window)
     {
-        return window.m_drop.animation().timer().interval();
+        return window.d->m_drop.animation().timer().interval();
     }
 
     // ---- 可见性与帧节奏 ----
@@ -291,13 +293,13 @@ struct DockWindowTestApi
     /// @brief 窗口当前是否处于隐藏（自动隐藏 / 用户隐藏）状态。
     static bool dockHidden(const DockWindow& window)
     {
-        return window.m_visibility.isHidden();
+        return window.d->m_visibility.isHidden();
     }
 
     /// @brief 触发一次隐藏（等价于自动隐藏到边缘）。
     static void hideDock(DockWindow& window)
     {
-        window.m_visibility.setUserHidden(false);
+        window.d->m_visibility.setUserHidden(false);
         window.hideDock();
     }
 
@@ -316,7 +318,7 @@ struct DockWindowTestApi
     /// @brief 当前生效的渲染帧率（帧率自适应降档后的值）。
     static qint32 effectiveRenderFps(const DockWindow& window)
     {
-        return window.m_frames.effectiveFps();
+        return window.d->m_frames.effectiveFps();
     }
 
     /**
@@ -327,7 +329,7 @@ struct DockWindowTestApi
      */
     static void notePaintCost(DockWindow& window, qint32 costMs)
     {
-        window.m_frames.notePaintCost(costMs, true);
+        window.d->m_frames.notePaintCost(costMs, true);
     }
 
     // ---- 皮肤转发 ----
@@ -335,25 +337,25 @@ struct DockWindowTestApi
     /// @brief 最近一次转发给宿主的皮肤标识。
     static QString lastSkinPushId(const DockWindow& window)
     {
-        return window.m_appearance.lastSkinId();
+        return window.d->m_appearance.lastSkinId();
     }
 
     /// @brief 最近一次转发给宿主的圆角覆盖值。
     static qint32 lastSkinPushCornerRadius(const DockWindow& window)
     {
-        return window.m_appearance.lastSkinCornerRadius();
+        return window.d->m_appearance.lastSkinCornerRadius();
     }
 
     /// @brief 最近一次转发给宿主的不透明度覆盖值。
     static qint32 lastSkinPushOpacity(const DockWindow& window)
     {
-        return window.m_appearance.lastSkinOpacity();
+        return window.d->m_appearance.lastSkinOpacity();
     }
 
     /// @brief 皮肤转发的累计次数（构造期至少一次）。
     static qint32 skinPushCount(const DockWindow& window)
     {
-        return window.m_appearance.pushCount();
+        return window.d->m_appearance.pushCount();
     }
 
     // ---- 菜单 ----

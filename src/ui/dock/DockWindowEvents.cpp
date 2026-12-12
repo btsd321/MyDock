@@ -49,6 +49,7 @@
 #include "ui/dialogs/FolderEditDialog.hpp"
 #include "ui/dialogs/IconSettingsDialog.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/DockWindow_p.hpp"
 #include "win/input/StartMenu.hpp"
 #include "win/shell/DesktopIcons.hpp"
 #include "win/shell/Shortcut.hpp"
@@ -76,17 +77,17 @@ void DockWindow::mousePressEvent(QMouseEvent* event)
     {
         // 命中用**变换后**的矩形：放大后视觉中心与尺寸都变了，静止矩形会把点击判给邻居
         const qsizetype index =
-            dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+            dock::hitIndexAt(d->m_layout, d->m_frameLayout, d->m_frameLeadingShift,
                              event->position().toPoint(), itemCount(), isDragGeometry());
         // 分隔符也允许按住拖动：它同样参与排序，不能成为拖不动的死块
         if (index >= 0 && index < itemCount())
         {
-            m_pressIndex = index;
-            m_pressPosition = event->position().toPoint();
-            m_dragging = false;
+            d->m_pressIndex = index;
+            d->m_pressPosition = event->position().toPoint();
+            d->m_dragging = false;
             // 抓取鼠标：拖到窗口外松手时仍能收到 release，避免状态卡死
             grabMouse();
-            m_mouseGrabbed = true;
+            d->m_mouseGrabbed = true;
         }
     }
     QWidget::mousePressEvent(event);
@@ -98,45 +99,45 @@ void DockWindow::mouseMoveEvent(QMouseEvent* event)
     cancelHide();
     const QPoint localPosition = event->position().toPoint();
     // 放大与拖拽落点都按主轴计算：水平 dock 取 x，竖直 dock 取 y
-    m_cursorMain = m_layout.mainAxis(localPosition);
+    d->m_cursorMain = d->m_layout.mainAxis(localPosition);
     // 放大用指针的**屏幕坐标**：窗口悬停变长后局部坐标会整体漂移，用它反推峰值会偏一个
     // leading，并与绘制 / 命中的坐标系不一致（见 magnifyCursorValue）
-    m_lastPointerGlobal = mapToGlobal(localPosition);
-    m_magnifyPointerValid = true;
-    updateHover(dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, localPosition,
-                                 itemCount(), isDragGeometry()));
+    d->m_lastPointerGlobal = mapToGlobal(localPosition);
+    d->m_magnifyPointerValid = true;
+    updateHover(dock::hitIndexAt(d->m_layout, d->m_frameLayout, d->m_frameLeadingShift,
+                                 localPosition, itemCount(), isDragGeometry()));
     if (!magnifyBlocked())
     {
         // 逐帧跟随光标：弹簧平滑后的位置喂给放大内核，相邻图标的倍率因此连续变化。
         // 顺便把强度拉满：拖拽 / 滑入结束后的第一次移动就能把放大状态自愈回来
         updateMagnifyCursor();
-        m_magnify.setAmount(1.0);
+        d->m_magnify.setAmount(1.0);
     }
 
-    if ((event->buttons() & Qt::LeftButton) && m_pressIndex >= 0)
+    if ((event->buttons() & Qt::LeftButton) && d->m_pressIndex >= 0)
     {
         const QPoint current = event->position().toPoint();
-        if (!m_dragging && (current - m_pressPosition).manhattanLength() >=
-                               QGuiApplication::styleHints()->startDragDistance())
+        if (!d->m_dragging && (current - d->m_pressPosition).manhattanLength() >=
+                                  QGuiApplication::styleHints()->startDragDistance())
         {
-            m_dragging = true;
-            m_dragTarget = m_pressIndex;
-            m_dragCursorMain = m_cursorMain;
+            d->m_dragging = true;
+            d->m_dragTarget = d->m_pressIndex;
+            d->m_dragCursorMain = d->m_cursorMain;
             // 拖拽期间不放大：让位平移与放大位移叠加会让被拖图标与邻居一起错位
             freezeMagnify();
             beginDragShift();
         }
-        if (m_dragging)
+        if (d->m_dragging)
         {
             // 拖动期间只记落点、不改数据顺序：绘制层按落点把邻居缓动到新格子，
             // 松手时（mouseReleaseEvent）才真正 moveItem + 落盘
-            const qsizetype target = m_layout.nearestIndex(m_cursorMain, count);
-            if (target >= 0 && target != m_dragTarget)
+            const qsizetype target = d->m_layout.nearestIndex(d->m_cursorMain, count);
+            if (target >= 0 && target != d->m_dragTarget)
             {
-                m_dragTarget = target;
+                d->m_dragTarget = target;
                 refreshDragOffsetTargets();
             }
-            m_dragCursorMain = m_cursorMain;
+            d->m_dragCursorMain = d->m_cursorMain;
         }
     }
 
@@ -153,9 +154,9 @@ void DockWindow::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    const bool wasDragging = m_dragging;
-    const qsizetype dragFrom = m_pressIndex;
-    const qsizetype dragTarget = m_dragTarget;
+    const bool wasDragging = d->m_dragging;
+    const qsizetype dragFrom = d->m_pressIndex;
+    const qsizetype dragTarget = d->m_dragTarget;
 
     if (wasDragging)
     {
@@ -169,11 +170,11 @@ void DockWindow::mouseReleaseEvent(QMouseEvent* event)
 
     const qsizetype count = itemCount();
     const qsizetype index =
-        dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift, event->position().toPoint(),
-                         itemCount(), isDragGeometry());
+        dock::hitIndexAt(d->m_layout, d->m_frameLayout, d->m_frameLeadingShift,
+                         event->position().toPoint(), itemCount(), isDragGeometry());
     if (index >= 0 && index < count)
     {
-        const core::DockItem& item = m_model.items().at(index);
+        const core::DockItem& item = d->m_model.items().at(index);
         if (core::traitsOf(item.itemClass).launchable)
         {
             launchItem(item, index);
@@ -184,17 +185,17 @@ void DockWindow::mouseReleaseEvent(QMouseEvent* event)
 void DockWindow::leaveEvent(QEvent* event)
 {
     // 未进入拖拽就离开窗口：取消按下状态，否则会一直阻止自动隐藏
-    if (!m_dragging)
+    if (!d->m_dragging)
     {
         endPress();
     }
 
-    m_cursorMain = -1;
-    m_tipTimer.stop();
+    d->m_cursorMain = -1;
+    d->m_tipTimer.stop();
     // 离开即把放大强度收到 0：弹簧负责过渡，窗口随之缩回静止矩形。
     // 放大用的**指针位置保留**：清掉它会让内核立刻回全 1 / 零增长，
     // 而 amount 弹簧还在衰减，收缩就变成一帧瞬跳
-    m_magnify.setAmount(0.0);
+    d->m_magnify.setAmount(0.0);
     updateHover(-1);
     // 不在这里直接 hide：光标可能是移向预览条，交给轮询判断「是否离开 dock 与保活带」
     update();
@@ -209,14 +210,14 @@ void DockWindow::leaveEvent(QEvent* event)
     // 贴边唤出的 dock：光标只是离开了窗口矩形、但仍贴在唤出条带里（dock 停在任务栏上方时
     // 很常见）属于「还在要 dock」，此时不排隐藏，由贴边轮询在光标真正离开保持区后安排收起。
     // 热键 / 菜单唤出的 dock 仍按离开即排隐藏处理，否则它会一直钉在桌面上
-    if (m_edgeRevealed &&
-        dock::AutoHide::isInKeepAliveZone(QCursor::pos(), m_visibleRect, m_revealArea, dockEdge()))
+    if (d->m_edgeRevealed && dock::AutoHide::isInKeepAliveZone(QCursor::pos(), d->m_visibleRect,
+                                                               d->m_revealArea, dockEdge()))
     {
         cancelHide();
         return;
     }
     // 文件夹子菜单打开时不调 scheduleHide（指针移入子菜单会触发 leaveEvent）
-    if (m_folderMenu == nullptr)
+    if (d->m_folderMenu == nullptr)
     {
         scheduleHide();
     }
@@ -234,16 +235,16 @@ void DockWindow::enterEvent(QEnterEvent* event)
     if (!magnifyBlocked())
     {
         const QPoint local = event->position().toPoint();
-        m_lastPointerGlobal = mapToGlobal(local);
-        m_magnifyPointerValid = true;
-        m_cursorMain = m_layout.mainAxis(local);
-        const qreal cursor =
-            dock::magnifyCursorValue(m_layout, itemCount(), m_visibleRect, m_lastPointerGlobal);
+        d->m_lastPointerGlobal = mapToGlobal(local);
+        d->m_magnifyPointerValid = true;
+        d->m_cursorMain = d->m_layout.mainAxis(local);
+        const qreal cursor = dock::magnifyCursorValue(d->m_layout, itemCount(), d->m_visibleRect,
+                                                      d->m_lastPointerGlobal);
         if (cursor >= 0.0)
         {
-            m_magnify.snapTo(cursor, m_magnify.amount());
+            d->m_magnify.snapTo(cursor, d->m_magnify.amount());
         }
-        m_magnify.setAmount(1.0);
+        d->m_magnify.setAmount(1.0);
     }
     QWidget::enterEvent(event);
 }
@@ -261,19 +262,19 @@ void DockWindow::showEvent(QShowEvent* event)
     // 延后一点做，先保证 dock 自己先画出来；之后每次打开都不必再付这些初始化成本。
     // 是否排过是每个 DockWindow 实例的一次性状态，不能放函数内 static：测试里每个用例
     // 新建实例，进程级标记会让后续实例静默跳过预热
-    if (!m_launchPadPrewarmScheduled)
+    if (!d->m_launchPadPrewarmScheduled)
     {
-        m_launchPadPrewarmScheduled = true;
+        d->m_launchPadPrewarmScheduled = true;
         QTimer::singleShot(1200, this,
                            [this]()
                            {
                                // 用户在延时内已经按 Alt+Q 打开了启动台：预热会直接落到可见窗口上，
                                // 跳过这一次（打开路径已经付过初始化成本）
-                               if (m_launchPad.isActive())
+                               if (d->m_launchPad.isActive())
                                {
                                    return;
                                }
-                               m_launchPad.prewarm();
+                               d->m_launchPad.prewarm();
                            });
     }
 
@@ -289,7 +290,7 @@ void DockWindow::showEvent(QShowEvent* event)
     // 首次显示时 devicePixelRatioF() 才确定：按真实 DPR 预热背景位图，
     // 否则第一帧会在 paintEvent 里合成。亚克力同样要等窗口可见后才能设置，
     // 因此放在这里而不是 showEvent 末尾（后面的 AppBar 分支可能提前 return）
-    m_skinPainter.prewarmBackground(rect(), dockEdge(), devicePixelRatioF());
+    d->m_skinPainter.prewarmBackground(rect(), dockEdge(), devicePixelRatioF());
     applyBackdrop();
 
     // 自动隐藏模式不占用工作区，否则隐藏后仍会留下一条无法使用的空白
@@ -298,17 +299,17 @@ void DockWindow::showEvent(QShowEvent* event)
 
 void DockWindow::closeEvent(QCloseEvent* event)
 {
-    m_workArea.release();
+    d->m_workArea.release();
 
     // 契约 §10.4 的卸载顺序：先放开全局热键（系统级资源，进程退出前就该还回去），
     // 再让宿主正常退出（发 host.shutdown，异步；2 秒内没退出由监督者 kill），
     // 然后落盘 dock.json，最后结束事件循环。
     // shutdownHost() 立即返回、不阻塞 GUI：它的等待由监督者内部的定时器完成，
     // 宿主若真卡住，析构里的有界 waitForFinished() 会兜底结束进程，不会留下孤儿
-    m_hotkeys->unregisterAll();
-    m_widgetHost.supervisor().shutdownHost();
+    d->m_hotkeys->unregisterAll();
+    d->m_widgetHost.supervisor().shutdownHost();
     // 壁纸辅助进程同理（只在启动台用过动态背景时才存在；没启动过为空操作）
-    m_launchPad.shutdownWallpaperHost();
+    d->m_launchPad.shutdownWallpaperHost();
     saveItems();
 
     // 正常退出时把 dock 藏起来的桌面图标还回去；资源管理器会持久记住隐藏状态，
@@ -343,9 +344,9 @@ bool DockWindow::nativeEvent(const QByteArray& eventType, void* message, qintptr
         restoreHiddenDesktopIcons(u"endSession");
     }
 
-    if (m_workArea.isAttached() && m_workArea.callbackMessage() != 0)
+    if (d->m_workArea.isAttached() && d->m_workArea.callbackMessage() != 0)
     {
-        if (msg->message == m_workArea.callbackMessage())
+        if (msg->message == d->m_workArea.callbackMessage())
         {
             // ABN_POSCHANGED: 任务栏移动或屏幕工作区变化，重新申请 AppBar 位置
             if (msg->lParam == ABN_POSCHANGED)

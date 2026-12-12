@@ -19,36 +19,37 @@
 #include <algorithm>
 
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/DockWindow_p.hpp"
 
 namespace my_dock::ui
 {
 
 void DockWindow::connectHostSignals()
 {
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostStateChanged, this,
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostStateChanged, this,
             &DockWindow::onHostStateChanged);
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostReady, this,
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostReady, this,
             &DockWindow::onHostReady);
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::instancesChanged, this,
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::instancesChanged, this,
             &DockWindow::onWidgetInstancesChanged);
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::instanceQuarantined, this,
-            &DockWindow::onInstanceQuarantined);
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::instanceQuarantined,
+            this, &DockWindow::onInstanceQuarantined);
 
     // 其余四类默认只写日志：dock 正在被使用，弹窗会打断操作（契约 §4「dock 始终可用」）。
     // 唯一例外是 widget.add 失败：用非模态提示条告诉用户原因，否则点小部件像没反应
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostError, this,
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::hostError, this,
             [](const QString& message)
             {
                 qCWarning(lcDock).noquote() << "widget host error:" << message;
             });
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::commandFailed, this,
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::commandFailed, this,
             [this](const QString& method, const QString& errorCode, const QString& message)
             {
                 // widget.add 失败时清掉在途标记：该类型下一次点击要能重试，
                 // 否则「宿主未就绪时点一次」会让这个类型永久建不出来
                 if (method == widgets::methodName(widgets::WidgetMethod::WidgetAdd))
                 {
-                    m_widgetHost.clearPendingAdds();
+                    d->m_widgetHost.clearPendingAdds();
                 }
                 qCWarning(lcDock).noquote()
                     << "widget host command failed:" << method << errorCode << message;
@@ -60,15 +61,15 @@ void DockWindow::connectHostSignals()
                 }
             });
     connect(
-        &m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::widgetAdded, this,
+        &d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::widgetAdded, this,
         [this](widgets::WidgetType type, const QString& instanceId)
         {
-            m_widgetHost.finishAdd(type);
+            d->m_widgetHost.finishAdd(type);
             qCInfo(lcDock) << "widget added" << widgets::widgetTypeName(type) << instanceId;
             // 新窗口在桌面最底层，可能被前台窗口挡住：至少给一条成功提示
             showTransientHint(tr("已添加「%1」小部件").arg(widgets::widgetTypeDisplayName(type)));
         });
-    connect(&m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::widgetConfigured, this,
+    connect(&d->m_widgetHost.supervisor(), &widgets::WidgetHostSupervisor::widgetConfigured, this,
             [](const QString& instanceId, const QJsonObject& settings)
             {
                 qCDebug(lcDock) << "widget configured" << instanceId << settings;
@@ -77,29 +78,29 @@ void DockWindow::connectHostSignals()
 
 void DockWindow::startHostAndHotkeys()
 {
-    if (m_widgetHost.isStarted())
+    if (d->m_widgetHost.isStarted())
     {
         return;
     }
-    m_widgetHost.markStarted();
+    d->m_widgetHost.markStarted();
 
     // 热键先注册：即使宿主程序缺失或起不来，dock 自己的 7 个动作也必须能用
     registerGlobalHotkeys();
 
-    if (!m_widgetHost.autoStart())
+    if (!d->m_widgetHost.autoStart())
     {
         qCInfo(lcDock) << "widget host auto start disabled";
         return;
     }
-    m_widgetHost.supervisor().start();
+    d->m_widgetHost.supervisor().start();
 }
 
 void DockWindow::registerGlobalHotkeys()
 {
     // 改键后旧组合必须立刻释放：留着会让新组合与自己冲突，也会继续吞掉系统按键
-    m_hotkeys->unregisterAll();
+    d->m_hotkeys->unregisterAll();
 
-    const core::HotkeySettings& keys = m_model.settings().hotkeys;
+    const core::HotkeySettings& keys = d->m_model.settings().hotkeys;
     for (const win::HotkeyAction action : win::allHotkeyActions())
     {
         const QString text = win::hotkeyText(keys, action).trimmed();
@@ -110,7 +111,7 @@ void DockWindow::registerGlobalHotkeys()
             text.isEmpty() ? QKeySequence()
                            : QKeySequence::fromString(text, QKeySequence::PortableText);
         QString error;
-        if (!m_hotkeys->registerHotkey(action, sequence, &error))
+        if (!d->m_hotkeys->registerHotkey(action, sequence, &error))
         {
             // 与设置窗口快捷键页标红的是同一批信息：被其他程序占用 / 注销失败时只能改键或清空
             qCWarning(lcDock).noquote()
@@ -121,22 +122,22 @@ void DockWindow::registerGlobalHotkeys()
 
 void DockWindow::pushSkinToHost()
 {
-    const core::DockSettings& settings = m_model.settings();
+    const core::DockSettings& settings = d->m_model.settings();
     // 转发的是**用户覆盖值**（-1 = 跟随皮肤），不是皮肤折算后的最终值：
     // 宿主手里有同一份 SkinSpec，自己按同一口径折算，两边才不会各算一份而差半档
 
-    const DockAppearanceState appearance{m_skinManager.skin().id, settings.cornerRadius,
+    const DockAppearanceState appearance{d->m_skinManager.skin().id, settings.cornerRadius,
                                          settings.opacity};
-    m_appearance.recordPush(appearance);
+    d->m_appearance.recordPush(appearance);
 
-    if (!m_widgetHost.isReady())
+    if (!d->m_widgetHost.isReady())
     {
         // 未就绪时发命令只会换回一条 not_ready（ipc::ProtocolChannel 对每条请求都回失败）；
         // 握手完成后由 onHostReady() 补发一次，宿主起来拿到的就是当前皮肤
         return;
     }
-    m_widgetHost.supervisor().setSkin(appearance.skinId, appearance.cornerRadius,
-                                      appearance.opacity);
+    d->m_widgetHost.supervisor().setSkin(appearance.skinId, appearance.cornerRadius,
+                                         appearance.opacity);
 }
 
 namespace
@@ -167,7 +168,7 @@ DockWidgetHost::HostState toHostCacheState(widgets::WidgetHostSupervisor::HostSt
 
 void DockWindow::onHostStateChanged(widgets::WidgetHostSupervisor::HostState state)
 {
-    m_widgetHost.setState(toHostCacheState(state));
+    d->m_widgetHost.setState(toHostCacheState(state));
     qCInfo(lcDock) << "widget host state" << widgets::hostStateName(state);
 
     if (state != widgets::WidgetHostSupervisor::HostState::GaveUp)
@@ -177,7 +178,7 @@ void DockWindow::onHostStateChanged(widgets::WidgetHostSupervisor::HostState sta
     // 已停止重启：进程都没了，缓存下来的实例、隔离原因与在途 widget.add 都不可信。
     // 留着会让 Alt+W 以为「还有小部件该显示」而发出一条必然失败的命令，
     // 在途登记也会让该类型此后无法再建
-    m_widgetHost.clearAll();
+    d->m_widgetHost.clearAll();
 }
 
 void DockWindow::onHostReady(qint32 pid, QStringList widgetTypes)
@@ -185,18 +186,18 @@ void DockWindow::onHostReady(qint32 pid, QStringList widgetTypes)
     qCInfo(lcDock) << "widget host ready, pid" << pid << "types" << widgetTypes;
     // 顺序：先皮肤再实例。宿主建窗口时就要用当前皮肤，否则第一批实例的第一帧是默认皮肤
     pushSkinToHost();
-    m_widgetHost.supervisor().widgetList();
+    d->m_widgetHost.supervisor().widgetList();
 }
 
 void DockWindow::onWidgetInstancesChanged(const QList<widgets::WidgetInstance>& instances)
 {
-    m_widgetHost.setInstances(instances);
+    d->m_widgetHost.setInstances(instances);
     qCDebug(lcDock) << "widget instances updated" << instances.size();
 }
 
 void DockWindow::onInstanceQuarantined(const QString& instanceId, const QString& reason)
 {
-    m_widgetHost.recordQuarantined(instanceId, reason);
+    d->m_widgetHost.recordQuarantined(instanceId, reason);
     qCWarning(lcDock).noquote() << "widget instance quarantined:" << instanceId << reason;
 }
 
@@ -243,7 +244,7 @@ void DockWindow::performHotkeyAction(win::HotkeyAction action)
 void DockWindow::toggleDockVisibility()
 {
     // 复用现有的滑出 / 唤出逻辑（含 AppBar 与几何同步），不另写一套位移动画
-    if (m_visibility.isHidden())
+    if (d->m_visibility.isHidden())
     {
         cancelHide();
         showDock();
@@ -254,27 +255,27 @@ void DockWindow::toggleDockVisibility()
         return;
     }
     // 用户主动隐藏：记下来，关掉自动隐藏时不要把这种隐藏一起恢复
-    m_visibility.setUserHidden(true);
+    d->m_visibility.setUserHidden(true);
     hideDock();
 }
 
 void DockWindow::toggleWidgetsVisibility()
 {
-    if (!m_widgetHost.isReady())
+    if (!d->m_widgetHost.isReady())
     {
         // 非模态提示：用户可能正连着按快捷键，弹窗必须让位
         showTransientHint(tr("小部件宿主未运行"));
         return;
     }
-    if (m_widgetHost.instances().isEmpty())
+    if (d->m_widgetHost.instances().isEmpty())
     {
         showTransientHint(tr("还没有添加小部件"));
         return;
     }
 
     // 取反语义由 dock 决定（契约 §3）：全部可见 → 隐藏，否则 → 显示
-    const bool showAll = !m_widgetHost.allVisible();
-    m_widgetHost.supervisor().setAllVisible(showAll);
+    const bool showAll = !d->m_widgetHost.allVisible();
+    d->m_widgetHost.supervisor().setAllVisible(showAll);
     qCInfo(lcDock) << "toggle all widgets visible:" << showAll;
 }
 
@@ -282,27 +283,27 @@ bool DockWindow::showOrCreateWidget(widgets::WidgetType type, bool toggleVisibil
 {
     // 单实例语义（内置小部件默认）：同类型已存在就复用并显示，不再新建
     // 显隐切换（菜单/热键）取反，应用中心的「添加」只确保可见
-    if (const widgets::WidgetInstance* existing = m_widgetHost.findVisibleCandidate(type))
+    if (const widgets::WidgetInstance* existing = d->m_widgetHost.findVisibleCandidate(type))
     {
-        m_widgetHost.supervisor().widgetSetVisible(existing->id,
-                                                   toggleVisibility ? !existing->visible : true);
+        d->m_widgetHost.supervisor().widgetSetVisible(existing->id,
+                                                      toggleVisibility ? !existing->visible : true);
         return true;
     }
 
     // 只有 m_widgetInstances 还不够：宿主推 widget.changed 之前那里看不到刚请求的实例，
     // 连点两次会发两条 widget.add，真的建出两个同类型窗口
-    if (!m_widgetHost.beginAdd(type))
+    if (!d->m_widgetHost.beginAdd(type))
     {
         qCDebug(lcDock) << "widget add already pending:" << widgets::widgetTypeName(type);
         return false;
     }
-    m_widgetHost.supervisor().widgetAdd(type);
+    d->m_widgetHost.supervisor().widgetAdd(type);
     return false;
 }
 
 bool DockWindow::allWidgetsVisible() const
 {
-    return m_widgetHost.allVisible();
+    return d->m_widgetHost.allVisible();
 }
 
 void DockWindow::showTransientHint(const QString& text)
