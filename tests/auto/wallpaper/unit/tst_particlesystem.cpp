@@ -338,6 +338,18 @@ void ParticleSystemTest::simulate_rotationRandom_isThreeAxis()
     QVERIFY2(xVaries, "rotationrandom 的 X 轴应取到非零值");
     QVERIFY2(yVaries, "rotationrandom 的 Y 轴应取到非零值");
     QVERIFY2(zVaries, "rotationrandom 的 Z 轴应取到非零值");
+
+    // 三轴若来自同一个标量（把一次抽样写进三个分量），各轴取值会处处相等；
+    // 这里要求至少有一个粒子的三轴两两不同，才算真的逐轴独立
+    bool pairwiseDistinct = false;
+    for (const ParticleState& particle : system.particles())
+    {
+        const QVector3D& r = particle.rotation;
+        pairwiseDistinct =
+            pairwiseDistinct || (qAbs(r.x() - r.y()) > 0.01F && qAbs(r.y() - r.z()) > 0.01F &&
+                                 qAbs(r.x() - r.z()) > 0.01F);
+    }
+    QVERIFY2(pairwiseDistinct, "至少应有一个粒子的三轴初角两两不同");
 }
 
 void ParticleSystemTest::simulate_angularVelocityRandom_isThreeAxis()
@@ -376,9 +388,20 @@ void ParticleSystemTest::simulate_angularVelocityRandom_isThreeAxis()
     QVERIFY2(yNonZero, "angularvelocityrandom 的 Y 轴应有非零角速度");
     QVERIFY2(zNonZero, "angularvelocityrandom 的 Z 轴应有非零角速度");
 
-    // 大 exponent 把随机值推向区间下限：三轴范围 4..5 时，取值应明显小于中点 4.5
+    bool pairwiseDistinct = false;
+    for (const ParticleState& particle : system.particles())
+    {
+        const QVector3D& v = particle.angularVelocity;
+        pairwiseDistinct =
+            pairwiseDistinct || (qAbs(v.x() - v.y()) > 0.01F && qAbs(v.y() - v.z()) > 0.01F &&
+                                 qAbs(v.x() - v.z()) > 0.01F);
+    }
+    QVERIFY2(pairwiseDistinct, "至少应有一个粒子的三轴角速度两两不同");
+
+    // 大 exponent 把随机值推向区间下限：三轴范围 4..5、exponent 8 时理论均值 4 + 1/9 ≈ 4.11。
+    // 每秒生成 240 颗、推进 60 步（1 秒）拿到数百个样本，均值才有判别力
     const std::optional<ParticlePreset> biased = parseParticlePreset(
-        presetJson(128, 240.0, 0.0,
+        presetJson(512, 240.0, 0.0,
                    QByteArrayLiteral(", \"initializer\": [{\"name\": \"lifetimerandom\", \"min\": "
                                      "9, \"max\": 9}, {\"name\": \"angularvelocityrandom\", "
                                      "\"min\": \"4 4 4\", \"max\": \"5 5 5\", "
@@ -386,8 +409,8 @@ void ParticleSystemTest::simulate_angularVelocityRandom_isThreeAxis()
         &error);
     QVERIFY2(biased.has_value(), qPrintable(error));
     ParticleSystem biasedSystem(*biased, {}, 13);
-    biasedSystem.advanceSteps(1);
-    QVERIFY(!biasedSystem.particles().isEmpty());
+    biasedSystem.advanceSteps(60);
+    QVERIFY(biasedSystem.particles().size() >= 200);
     qreal sum = 0.0;
     for (const ParticleState& particle : biasedSystem.particles())
     {
