@@ -16,8 +16,7 @@ using namespace detail;
  * @brief 构造。
  * @param m_device 渲染设备的持有指针（非拥有）。
  */
-SceneTextureUploader::SceneTextureUploader(const rhi::RenderDevicePtr& device)
-    : m_device(device)
+SceneTextureUploader::SceneTextureUploader(const rhi::RenderDevicePtr& device) : m_device(device)
 {
 }
 
