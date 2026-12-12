@@ -12,7 +12,7 @@
  * - 初始化器：`lifetimerandom`、`sizerandom`（含 `exponent` 偏置）、`velocityrandom`、
  *   `colorrandom`、`rotationrandom`、`angularvelocityrandom`、`turbulentvelocityrandom`；
  * - 算子：`movement`（速度 + 重力 + 阻尼）、`alphafade`（按寿命比例淡入淡出）、
- *   `angularmovement`（角速度累积）；
+ *   `angularmovement`（角速度累积 + 角加速度 + 阻尼，逐轴独立）；
  * - 渲染器：`sprite`。
  *
  * 其它名字不报错，记进 `unsupported()` 由调用方告警；未知初始化器 / 算子直接跳过，
@@ -47,17 +47,23 @@ inline constexpr qint32 kMaxSimulatedParticles = 2048;
  */
 struct ParticleState
 {
-    QVector3D position;          ///< 位置（像素，y 向上）
-    qreal frameSeed{0.0};        ///< 出生时取的随机数 [0,1)，`randomframe` 模式用它选固定帧
-    QVector3D velocity;          ///< 速度（像素/秒）
-    QVector3D turbulence;        ///< 湍流速度（像素/秒）
-    qreal age{0.0};              ///< 已存活时间（秒）
-    qreal lifetime{1.0};         ///< 寿命（秒）
-    qreal size{1.0};             ///< 边长（像素）
-    qreal angle{0.0};            ///< 当前旋转（弧度）
-    qreal angularVelocity{0.0};  ///< 角速度（弧度/秒）
-    qreal alpha{1.0};            ///< 当前透明度 0..1（由 alphafade 算子算出）
-    QColor color{Qt::white};     ///< 当前颜色
+    QVector3D position;    ///< 位置（像素，y 向上）
+    qreal frameSeed{0.0};  ///< 出生时取的随机数 [0,1)，`randomframe` 模式用它选固定帧
+    QVector3D velocity;    ///< 速度（像素/秒）
+    QVector3D turbulence;  ///< 湍流速度（像素/秒）
+    qreal age{0.0};        ///< 已存活时间（秒）
+    qreal lifetime{1.0};   ///< 寿命（秒）
+    qreal size{1.0};       ///< 边长（像素）
+    /**
+     * @brief 当前的三维旋转（弧度，绕 X / Y / Z 轴）。
+     * @note WE 的粒子旋转是三个独立分量：Z 是画面内旋转，X / Y 让贴片绕水平 / 竖直轴翻面。
+     *       贴片的两个基向量由这三个角合成（见 `appendParticleQuad()`），因此花瓣会像在空间里
+     *       翻滚，而不是只在画面上转圈。
+     */
+    QVector3D rotation;
+    QVector3D angularVelocity;  ///< 角速度（弧度/秒，逐轴独立）
+    qreal alpha{1.0};           ///< 当前透明度 0..1（由 alphafade 算子算出）
+    QColor color{Qt::white};    ///< 当前颜色
 };
 
 /**
@@ -193,11 +199,12 @@ private:
         enum class Kind
         {
             Movement,        ///< movement：速度 + 重力 + 阻尼
-            AlphaFade,       ///< lphafade：按寿命比例淡入淡出
-            AngularMovement  ///< ngularmovement：角速度累积
+            AlphaFade,       ///< alphafade：按寿命比例淡入淡出
+            AngularMovement  ///< angularmovement：角速度推进 + 角加速度 + 阻尼，逐轴独立
         };
         Kind kind{Kind::Movement};  ///< 算子种类
         QVector3D gravity;          ///< 重力（像素/秒²）
+        QVector3D force;            ///< angularmovement 的角加速度（弧度/秒²，逐轴独立）
         qreal drag{0.0};            ///< 阻尼系数
         qreal fadeIn{0.0};          ///< 淡入占寿命的比例
         qreal fadeOut{1.0};         ///< 淡出开始的寿命比例

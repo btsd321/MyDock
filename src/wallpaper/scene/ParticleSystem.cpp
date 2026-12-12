@@ -70,34 +70,6 @@ QVector3D vectorParam(const QJsonValue& value, const QVector3D& fallback)
     return format::detail::toVector3(value, fallback);
 }
 
-/**
- * @brief 从向量区间里取一个标量区间。
- * @param minValue 区间下限向量。
- * @param maxValue 区间上限向量。
- * @return 下限与上限构成的标量区间：取「绝对值之和最大」的那个分量。
- * @note WE 的 `rotationrandom` / `angularvelocityrandom` 把标量范围写成向量，常见是三个分量相同
- *       或只填 x / y；取最大分量可以同时覆盖这两种写法，也避免把 `-90..90` 压成 `0..90`。
- */
-std::pair<qreal, qreal> scalarRange(const QVector3D& minValue, const QVector3D& maxValue)
-{
-    const std::array<qreal, 3> lows{minValue.x(), minValue.y(), minValue.z()};
-    const std::array<qreal, 3> highs{maxValue.x(), maxValue.y(), maxValue.z()};
-    size_t best = 0;
-    qreal bestWeight = -1.0;
-    for (size_t axis = 0; axis < lows.size(); ++axis)
-    {
-        const qreal weight = std::abs(lows.at(axis)) + std::abs(highs.at(axis));
-        if (weight > bestWeight)
-        {
-            bestWeight = weight;
-            best = axis;
-        }
-    }
-    const qreal low = qMin(lows.at(static_cast<size_t>(best)), highs.at(static_cast<size_t>(best)));
-    const qreal high =
-        qMax(lows.at(static_cast<size_t>(best)), highs.at(static_cast<size_t>(best)));
-    return {low, high};
-}
 }  // namespace
 
 qint32 particleSpriteFrame(qreal age, qreal lifetime, qint32 frames, qreal sequenceMultiplier)
@@ -185,6 +157,8 @@ ParticleSystem::ParticleSystem(format::ParticlePreset preset,
         {
             OperatorParam param;
             param.kind = OperatorParam::Kind::AngularMovement;
+            param.force = vectorParam(op.values.value(QStringLiteral("force")), QVector3D());
+            param.drag = qMax(0.0, realParam(op.values.value(QStringLiteral("drag")), 0.0));
             m_operatorParams.append(param);
         }
         else
@@ -284,7 +258,38 @@ void ParticleSystem::integrate(ParticleState& particle, qreal seconds)
             }
             case OperatorParam::Kind::AngularMovement:
             {
-                particle.angle += particle.angularVelocity * seconds;
+                // 三个轴各自独立：角速度推进旋转，force 施角加速度，drag 让角速度指数衰减。
+                // 初角速度在初始化时已乘过实例 speed 倍率，这里与 `Movement` 算子一致不再重复乘
+                // （重复乘会让 speed 对演化速率产生平方效应）
+                particle.rotation += particle.angularVelocity * static_cast<float>(seconds);
+                particle.angularVelocity += op.force * static_cast<float>(seconds);
+                if (op.drag > 0.0)
+                {
+                    particle.angularVelocity *= static_cast<float>(std::exp(-op.drag * seconds));
+                }
+                // 逐轴折算回 [-π, π]：不折的话长时间运行后 sin/cos 的精度会退化
+                constexpr float kTwoPi = 6.283185307179586F;
+                constexpr float kPi = 3.141592653589793F;
+                std::array<float, 3> axes{particle.rotation.x(), particle.rotation.y(),
+                                          particle.rotation.z()};
+                for (float& axis : axes)
+                {
+                    if (!std::isfinite(axis))
+                    {
+                        axis = 0.0F;
+                        continue;
+                    }
+                    axis = std::fmod(axis, kTwoPi);
+                    if (axis > kPi)
+                    {
+                        axis -= kTwoPi;
+                    }
+                    else if (axis < -kPi)
+                    {
+                        axis += kTwoPi;
+                    }
+                }
+                particle.rotation = QVector3D(axes.at(0), axes.at(1), axes.at(2));
                 break;
             }
             case OperatorParam::Kind::AlphaFade:
@@ -376,19 +381,42 @@ void ParticleSystem::spawn(const format::ParticleEmitter& emitter)
         }
         else if (initializer.name == QStringLiteral("rotationrandom"))
         {
+            // WE 的 rotationrandom 是逐轴随机的三维初角（绕 X / Y / Z），乘实例的 speed 倍率
             const QVector3D minValue =
                 vectorParam(values.value(QStringLiteral("min")), QVector3D());
             const QVector3D maxValue = vectorParam(values.value(QStringLiteral("max")), minValue);
-            const std::pair<qreal, qreal> range = scalarRange(minValue, maxValue);
-            particle.angle = uniform(range.first, range.second);
+            particle.rotation =
+                QVector3D(static_cast<float>(uniform(std::min(minValue.x(), maxValue.x()),
+                                                     std::max(minValue.x(), maxValue.x()))),
+                          static_cast<float>(uniform(std::min(minValue.y(), maxValue.y()),
+                                                     std::max(minValue.y(), maxValue.y()))),
+                          static_cast<float>(uniform(std::min(minValue.z(), maxValue.z()),
+                                                     std::max(minValue.z(), maxValue.z())))) *
+                static_cast<float>(m_instance.speed);
         }
         else if (initializer.name == QStringLiteral("angularvelocityrandom"))
         {
+            // 逐轴随机角速度，`exponent` 做分布偏置（1 = 均匀，趋 0 偏向 max，≥2 偏向 min）
             const QVector3D minValue =
                 vectorParam(values.value(QStringLiteral("min")), QVector3D());
             const QVector3D maxValue = vectorParam(values.value(QStringLiteral("max")), minValue);
-            const std::pair<qreal, qreal> range = scalarRange(minValue, maxValue);
-            particle.angularVelocity = uniform(range.first, range.second);
+            const qreal exponent =
+                qMax(0.01, realParam(values.value(QStringLiteral("exponent")), 1.0));
+            const std::array<qreal, 3> lows{std::min(minValue.x(), maxValue.x()),
+                                            std::min(minValue.y(), maxValue.y()),
+                                            std::min(minValue.z(), maxValue.z())};
+            const std::array<qreal, 3> highs{std::max(minValue.x(), maxValue.x()),
+                                             std::max(minValue.y(), maxValue.y()),
+                                             std::max(minValue.z(), maxValue.z())};
+            std::array<float, 3> velocities{0.0F, 0.0F, 0.0F};
+            for (size_t axis = 0; axis < velocities.size(); ++axis)
+            {
+                const qreal bias = std::pow(unit(), exponent);
+                const qreal value = lows.at(axis) + (highs.at(axis) - lows.at(axis)) * bias;
+                velocities.at(axis) = static_cast<float>(value * m_instance.speed);
+            }
+            particle.angularVelocity =
+                QVector3D(velocities.at(0), velocities.at(1), velocities.at(2));
         }
         else if (initializer.name == QStringLiteral("turbulentvelocityrandom"))
         {
