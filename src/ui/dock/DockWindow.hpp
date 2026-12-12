@@ -63,6 +63,7 @@
 #include <QLoggingCategory>
 #include <QPoint>
 #include <QRect>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -965,8 +966,9 @@ protected:
     void showDock();
 
     ///
-    /// 实现细节：成员与协作对象全部收在 .cpp 的 `DockWindow::Private` 里，本头文件只留窗口语义、
-    /// 公开入口与常量。改成员不需要重编所有包含本头文件的翻译单元，新增协作对象也不必往这里塞成员。
+    /// 实现细节：成员与协作对象全部收在同目录内部头 `DockWindow_p.hpp` 的 `DockWindow::Private`
+    /// 里， 本头文件只留窗口语义、公开入口与常量。改成员只需要改那个内部头，包含本头文件的翻译单元
+    /// 不必重新解析皮肤、宿主与 Win32 那些依赖；新增协作对象也不必往这里塞成员。
     ///
     class Private;
     std::unique_ptr<Private> d;

@@ -3,7 +3,9 @@
  * @brief  `DockWindow` 的内部实现头：成员状态与需要依赖注入的协作对象。
  *
  * @details
- * 只允许 `DockWindow` 自己的实现文件包含（`DockWindow*.cpp`），不是公开接口的一部分。
+ * 只允许 `DockWindow` 自己的实现文件（`DockWindow*.cpp`）与测试支撑头
+ * `tests/support/ui/dock/DockWindowTestApi.hpp` 包含，不是公开接口的一部分。测试支撑头必须看到
+ * 完整定义才能观察成员状态，它是唯一的例外。
  * 公开头 `DockWindow.hpp` 只留窗口语义、公开入口、常量与一个指向本结构的指针。
  *
  * 这样拆的收益：新增协作对象或调整成员类型只需改这个内部头，包含 `DockWindow.hpp` 的
@@ -18,15 +20,13 @@
  */
 #pragma once
 
-#include "ui/dock/DockWindow.hpp"
-
 #include <QHash>
 #include <QPointer>
 #include <QPropertyAnimation>
 #include <QScopedPointer>
 #include <QSet>
 #include <QTimer>
-#include <QtMath>
+
 #include "core/DockModel.hpp"
 #include "dock/DockLayout.hpp"
 #include "dock/MagnifyLayout.hpp"
@@ -35,7 +35,6 @@
 #include "ui/common/FrameTimingProbe.hpp"
 #include "ui/common/IconWarmCache.hpp"
 #include "ui/common/MagnifyAnimator.hpp"
-#include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dock/DockAppearanceSync.hpp"
 #include "ui/dock/DockDropController.hpp"
 #include "ui/dock/DockFramePacer.hpp"
@@ -44,6 +43,7 @@
 #include "ui/dock/DockSystemActions.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
+#include "ui/dock/DockWindow.hpp"
 #include "ui/dock/DockWorkAreaController.hpp"
 #include "ui/dock/ThumbnailView.hpp"
 #include "ui/launchpad/LaunchPadController.hpp"
@@ -183,9 +183,6 @@ public:
     /// 它的析构会结束宿主进程并可能再发状态变化，此时上面所有成员（皮肤、模型、探针）
     /// 必须仍然有效，否则会崩在 Release 的析构路径上
     DockWidgetHost m_widgetHost;
-
-
-    /// 步长越小越平滑、缓存条目越多（缓存上限 32 条）；16px 时 3 个图标的全部增长
 };
 
 }  // namespace my_dock::ui

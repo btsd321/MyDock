@@ -26,6 +26,8 @@
 
 #include "dock/MagnifyFrame.hpp"
 #include "ui/dock/DockWindow.hpp"
+// 用例要观察成员状态（`d->m_*`），必须有 `DockWindow::Private` 的完整定义；这是内部头
+// `DockWindow_p.hpp` 在生产代码之外的唯一包含方。
 #include "ui/dock/DockWindow_p.hpp"
 #include "win/shell/DesktopIconsGuard.hpp"
 
