@@ -208,6 +208,63 @@ private:
     bool initialize(QString* error);
 
     /**
+     * @brief 一次绘制在录制过程中收集到的管线、描述符与缓冲。
+     *
+     * @details
+     * `draw()` 拆成「校验并准备资源 → 写描述符 → 解析缓冲 → 录命令 → 登记本帧强引用」几步，
+     * 中间结果用这个结构在几步之间传递，避免每步都重复查表。
+     */
+    struct DrawResources
+    {
+        QSharedPointer<PipelineObject> pipeline;        ///< 绘制用的管线
+        QList<QSharedPointer<TextureObject>> textures;  ///< 各纹理槽解析出的纹理
+        VkBuffer uniformBuffer{VK_NULL_HANDLE};         ///< 本帧 uniform 缓冲
+        VkDeviceSize uniformOffset{0};                  ///< uniform 数据在缓冲里的偏移
+        VkDescriptorSet descriptorSet{VK_NULL_HANDLE};  ///< 本帧分配到的描述符集
+        QSharedPointer<BufferObject> vertices;          ///< 顶点缓冲（可为空）
+        QSharedPointer<BufferObject> indices;           ///< 索引缓冲（粒子绘制时为空）
+        bool particleDraw{false};                       ///< true 时按顶点缓冲直接画
+    };
+
+    /**
+     * @brief 校验绘制参数并准备管线、纹理、uniform 与描述符集。
+     * @param call 绘制参数。
+     * @param out 收集到的资源；失败时内容未定义。
+     * @return 可以继续录制返回 true；参数非法时记日志并返回 false。
+     */
+    bool prepareDraw(const rhi::DrawCall& call, DrawResources* out);
+
+    /**
+     * @brief 把 uniform 与纹理槽写进描述符集。
+     * @param resources 已准备好的资源。
+     */
+    void writeDrawDescriptors(const DrawResources& resources);
+
+    /**
+     * @brief 解析并校验顶点 / 索引缓冲。
+     * @param call 绘制参数。
+     * @param out 资源结构；成功时填入缓冲。
+     * @return 缓冲用途与越界检查全部通过返回 true。
+     */
+    bool resolveDrawBuffers(const rhi::DrawCall& call, DrawResources* out);
+
+    /**
+     * @brief 把绑定与绘制命令录进本帧命令缓冲。
+     * @param call 绘制参数。
+     * @param resources 已准备好的资源。
+     * @note 录制一旦开始就必定完成：参数已在 `prepareDraw()` 与 `resolveDrawBuffers()` 校验过，
+     *       这里没有失败路径，因此返回 void。调用方紧接着要调 `retainDrawReferences()` 登记
+     *       本帧强引用，不能中途跳过。
+     */
+    void recordDrawCommands(const rhi::DrawCall& call, const DrawResources& resources);
+
+    /**
+     * @brief 把本次绘制用到的对象登记进本帧强引用。
+     * @param resources 已准备好的资源。
+     */
+    void retainDrawReferences(const DrawResources& resources);
+
+    /**
      * @brief 取（必要时创建）采样器。
      * @param address 寻址方式。
      * @param linear 是否线性过滤。

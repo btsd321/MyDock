@@ -111,8 +111,6 @@ mydock_add_module(
             common/render/vulkan/VkPipelineBuilder.cpp
             common/render/vulkan/VkPipelineBuilder.hpp
             common/render/vulkan/VkRenderDevice.cpp
-            common/render/vulkan/VkRenderDevicePass.cpp
-            common/render/vulkan/VkRenderDeviceResources.cpp
             common/render/vulkan/detail/VkDeviceSupport.hpp
             common/render/vulkan/VkRenderDevice.hpp
             common/render/vulkan/VkResources.cpp
