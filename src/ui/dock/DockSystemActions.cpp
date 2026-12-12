@@ -1,6 +1,6 @@
 /**
  * @file   DockSystemActions.cpp
- * @brief  DockSystemActions 的实现：条目命令、设置与电源动作、开机自启，以及桌面图标入口的转发。
+ * @brief  DockSystemActions 的实现：条目命令与设置，以及两个协作者入口的转发。
  *
  * @note 只在 GUI 线程调用：对话框、菜单、shell 与注册表操作都要求 GUI / STA 线程。
  */
@@ -17,7 +17,6 @@
 #include <QUrl>
 #include <QUuid>
 #include <QWidget>
-#include <array>
 #include <utility>
 
 #include "core/DockModel.hpp"
@@ -26,7 +25,6 @@
 #include "render/SkinManager.hpp"
 #include "ui/common/ExplorerReveal.hpp"
 #include "ui/common/FolderMenu.hpp"
-#include "ui/common/MenuTheme.hpp"
 #include "ui/dialogs/AppCenterDialog.hpp"
 #include "ui/dialogs/DockSettingsDialog.hpp"
 #include "ui/dialogs/FolderEditDialog.hpp"
@@ -43,8 +41,6 @@
 #include "win/shell/RecycleBin.hpp"
 #include "win/shell/Shortcut.hpp"
 #include "win/system/AutoStart.hpp"
-#include "win/system/InstallerOptions.hpp"
-#include "win/system/PowerActions.hpp"
 
 namespace my_dock::ui
 {
@@ -66,6 +62,8 @@ QString dockTr(const char* sourceText)
 
 DockSystemActions::DockSystemActions(Context context)
     : m_context(context),
+      m_powerActions(DockPowerActions::Context{m_context.model, m_context.window,
+                                               m_context.visibility, m_context.skin}),
       m_desktopIconsController(
           DockDesktopIconsController::Context{m_context.model, m_context.desktopIcons})
 {
@@ -74,6 +72,26 @@ DockSystemActions::DockSystemActions(Context context)
 void DockSystemActions::setCallbacks(Callbacks callbacks)
 {
     m_callbacks = std::move(callbacks);
+    // 两个协作者各取自己需要的那几条回调：都转发到窗口注入的同一条实现
+    DockPowerActions::Callbacks powerCallbacks;
+    powerCallbacks.endPress = [this]()
+    {
+        m_callbacks.endPress();
+    };
+    powerCallbacks.scheduleHideUnlessUnderMouse = [this]()
+    {
+        m_callbacks.scheduleHideUnlessUnderMouse();
+    };
+    powerCallbacks.actionIcon = [this](MenuAction action)
+    {
+        return m_callbacks.actionIcon(action);
+    };
+    powerCallbacks.showTransientHint = [this](const QString& text)
+    {
+        m_callbacks.showTransientHint(text);
+    };
+    m_powerActions.setCallbacks(std::move(powerCallbacks));
+
     // 桌面图标控制器只需要一条提示通道：转发到窗口注入的同一条非模态提示
     DockDesktopIconsController::Callbacks desktopIconsCallbacks;
     desktopIconsCallbacks.showTransientHint = [this](const QString& text)
@@ -346,172 +364,34 @@ void DockSystemActions::applyEditedSettings(const core::DockSettings& before,
 }
 
 // ---- 电源与系统设置 ----
+// 实现都在 DockPowerActions；这里只转发 DockWindow 仍在调用的入口
 
 void DockSystemActions::showPowerMenu()
 {
-    m_callbacks.endPress();
-    ModalScope modal(m_context.visibility, m_callbacks.scheduleHideUnlessUnderMouse);
-    m_context.visibility.cancelHide();
-
-    QMenu menu(&m_context.window);
-    // 与 dock 右键菜单同一套样式、图标与圆角：外壳统一由 MenuTheme 设置
-    applyMenuChrome(menu);
-    menu.setStyleSheet(menuStyleSheet(m_context.skin.skin()));
-    menu.setMinimumWidth(menuMinimumWidth());
-    QAction* lockAction = menu.addAction(m_callbacks.actionIcon(MenuAction::Lock), dockTr("锁定"));
-    QAction* sleepAction =
-        menu.addAction(m_callbacks.actionIcon(MenuAction::Sleep), dockTr("睡眠"));
-    menu.addSeparator();
-    QAction* signOutAction =
-        menu.addAction(m_callbacks.actionIcon(MenuAction::SignOut), dockTr("注销"));
-    QAction* restartAction =
-        menu.addAction(m_callbacks.actionIcon(MenuAction::Restart), dockTr("重启"));
-    QAction* shutdownAction =
-        menu.addAction(m_callbacks.actionIcon(MenuAction::Shutdown), dockTr("关机"));
-
-    // 菜单关闭后还可能弹出确认框 / 失败提示（都是模态的），期间同样不能自动隐藏，
-    // 否则对话框的父窗口会滑出屏幕；因此 m_visibility.isContextMenuOpen() 在函数末尾才复位
-    QAction* chosen = menu.exec(QCursor::pos());
-
-    if (chosen != nullptr)
-    {
-        struct Entry
-        {
-            QAction* action;
-            win::PowerAction power;
-            QString label;
-            bool confirm;
-        };
-
-        const std::array<Entry, 5> entries = {{
-            {lockAction, win::PowerAction::Lock, dockTr("锁定"), false},
-            {sleepAction, win::PowerAction::Sleep, dockTr("睡眠"), false},
-            {signOutAction, win::PowerAction::SignOut, dockTr("注销"), false},
-            {restartAction, win::PowerAction::Restart, dockTr("重启"), true},
-            {shutdownAction, win::PowerAction::Shutdown, dockTr("关机"), true},
-        }};
-
-        for (const Entry& entry : entries)
-        {
-            if (entry.action != chosen)
-            {
-                continue;
-            }
-
-            if (entry.confirm)
-            {
-                const QMessageBox::StandardButton answer = QMessageBox::question(
-                    &m_context.window, dockTr("确认"), dockTr("确定要%1吗？").arg(entry.label),
-                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-                if (answer != QMessageBox::Yes)
-                {
-                    break;
-                }
-            }
-
-            QString error;
-            if (!win::performPowerAction(entry.power, &error))
-            {
-                // 失败只写日志的话用户会以为点了没反应；这里同时给出可见提示
-                qCWarning(lcDock) << "power action failed:" << error;
-                QMessageBox::warning(&m_context.window, dockTr("操作失败"),
-                                     dockTr("%1失败：%2").arg(entry.label, error));
-            }
-            break;
-        }
-    }
+    m_powerActions.showPowerMenu();
 }
 
 void DockSystemActions::performPowerTarget(const QString& target, const QString& label)
 {
-    win::PowerAction action{};
-    if (!win::powerActionFromKey(target, &action))
-    {
-        // 写入侧（应用中心）与这里共用 win::powerActionKey，正常情况下不会走到；
-        // 留痕便于排查手改配置
-        qCWarning(lcDock) << "unknown power target:" << target;
-        return;
-    }
-
-    // 确认框 / 失败提示都是模态的，期间不能自动隐藏，否则对话框的父窗口会滑出屏幕
-    ModalScope modal(m_context.visibility, {});
-
-    m_context.visibility.cancelHide();
-
-    bool proceed = true;
-    if (action == win::PowerAction::Restart || action == win::PowerAction::Shutdown)
-    {
-        proceed = QMessageBox::question(
-                      &m_context.window, dockTr("确认"), dockTr("确定要%1吗？").arg(label),
-                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
-    }
-
-    if (proceed)
-    {
-        QString error;
-        if (!win::performPowerAction(action, &error))
-        {
-            qCWarning(lcDock) << "power action failed:" << error;
-            QMessageBox::warning(&m_context.window, dockTr("操作失败"),
-                                 dockTr("%1失败：%2").arg(label, error));
-        }
-    }
+    m_powerActions.performPowerTarget(target, label);
 }
 
 void DockSystemActions::openSystemSettings()
 {
-    if (!QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:"))))
-    {
-        qCWarning(lcDock) << "open system settings failed";
-        m_callbacks.showTransientHint(dockTr("打开 Windows 设置失败"));
-    }
+    m_powerActions.openSystemSettings();
 }
 
 // ---- 开机自启 ----
+// 实现都在 DockPowerActions；这里只转发 DockWindow 与 main() 仍在调用的入口
 
 bool DockSystemActions::syncAutoStart(QString* error)
 {
-    // 配置没加载成功时模型里是默认设置（autoStart=false），照着对账会删掉用户真实打开
-    // 的自启动项；DockModel::save() 在这种状态下也拒绝写盘，所以整个跳过，只报原因
-    if (m_context.model.loadFailed())
-    {
-        if (error != nullptr)
-        {
-            *error = dockTr("配置文件未加载，已跳过自启动项对账");
-        }
-        return false;
-    }
-    // 只做一次「配置 → 注册表」的对账：开着的配置要保证值指向当前 exe（换过目录后旧
-    // 路径失效），关着的配置要清掉遗留值。失败由调用方决定怎么提示（启动时只有日志）
-    return win::applyAutoStart(m_context.model.settings().autoStart, error);
+    return m_powerActions.syncAutoStart(error);
 }
 
 bool DockSystemActions::adoptInstallerOptions(QString* error)
 {
-    // 安装向导的选择以一次性注册表值交接：先写进 dock.json 再对账，Run 值才不会被误删。
-    // 配置读失败时 adoptInstallerAutoStart() 不采纳也不删值，留给下次成功加载后再处理
-    QString adoptError;
-    switch (
-        win::adoptInstallerAutoStart(m_context.model, win::InstallerOptionsTarget{}, &adoptError))
-    {
-        case win::InstallerAdoptResult::NotPresent:
-        case win::InstallerAdoptResult::Adopted:
-        case win::InstallerAdoptResult::DiscardedInvalid:
-            return true;
-        case win::InstallerAdoptResult::SkippedLoadFailed:
-            if (error != nullptr)
-            {
-                *error = dockTr("配置文件未加载，已跳过安装器自启动选项");
-            }
-            return false;
-        case win::InstallerAdoptResult::Failed:
-            if (error != nullptr)
-            {
-                *error = adoptError;
-            }
-            return false;
-    }
-    return false;
+    return m_powerActions.adoptInstallerOptions(error);
 }
 
 // ---- 条目层面的命令 ----

@@ -1,22 +1,22 @@
 /**
  * @file   DockSystemActions.hpp
- * @brief  Dock 的系统动作处理：条目打开 / 添加 /
- * 删除、应用中心与设置窗口、电源与开机自启。
+ * @brief  Dock 的系统动作处理：条目打开 / 添加 / 删除、应用中心与设置窗口。
  *
  * @details
  * 右键菜单的结构由 `DockMenuBuilder` 按 `DockAction` 动作表决定，本类只处理「动作被触发之后」
  * 的命令：
  * - 条目层面：打开命中条目（Folder 展开子菜单、回收站、电源、启动台、小部件各自分派）、
  *   自定义添加文件 / 文件夹、删除条目、增删 Folder 子条目，以及统一写回模型的出口；
- * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写、电源菜单与单个电源动作、Windows 设置；
- * - 开机自启：注册表对账，以及 MSI 安装向导一次性选项的采纳。
+ * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写。
  *
- * 桌面图标的显隐（Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复）由协作者
- * `DockDesktopIconsController` 承担，本类只为仍在调用的入口保留一行转发。
+ * 两族命令由协作者承担，本类为仍在调用的入口保留一行转发：
+ * - 桌面图标的显隐（Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复）在
+ *   `DockDesktopIconsController`；
+ * - 电源动作、开机自启与 Windows 设置入口在 `DockPowerActions`。
  *
  * 依赖与状态：
  * - 协作者全部由构造函数注入（模型、皮肤、图标加载器、桌面图标、回收站、启动台与可见性状态机），
- *   本类不创建全局对象、不取单例；桌面图标控制器用其中两项在本类里构造；
+ *   本类不创建全局对象、不取单例；两个协作者用这里的引用在本类里构造；
  * - 需要窗口配合的动作（落盘、重算几何、重绘、隐藏排队、放大归零、菜单图标等）经 `Callbacks` 注入；
  * - 本类自己持有设置对话框的打开标记；文件夹列表菜单的指针与对应条目 id 由 `DockWindow` 持有
  *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写。
@@ -37,6 +37,7 @@
 #include "core/DockItem.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/dock/DockDesktopIconsController.hpp"
+#include "ui/dock/DockPowerActions.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
 class QWidget;
@@ -94,6 +95,8 @@ public:
 
     /**
      * @brief 需要窗口配合执行的动作（本类不发信号，直接回调）。
+     * @note `endPress` 与 `actionIcon` 只服务电源菜单，`setCallbacks()` 里转给
+     *       `DockPowerActions`，其余命令不读它们。
      */
     struct Callbacks
     {
@@ -136,7 +139,9 @@ public:
     /**
      * @brief 注入窗口动作回调（构造后设置一次）。
      * @param callbacks 回调集合。
-     * @note 桌面图标控制器的提示回调随之接上，仍走同一个 `showTransientHint`。
+     * @note 两个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
+     *       电源动作处理器取 `endPress` / `scheduleHideUnlessUnderMouse` / `actionIcon` /
+     *       `showTransientHint`，都转发到窗口注入的同一批回调。
      */
     void setCallbacks(Callbacks callbacks);
 
@@ -171,7 +176,7 @@ public:
      */
     void applyEditedSettings(const core::DockSettings& before, DockSettingsDialog& dialog);
 
-    // ---- 电源与系统设置 ----
+    // ---- 电源与系统设置（实现在 DockPowerActions，这里只转发仍在调用的入口） ----
 
     /**
      * @brief 弹出电源菜单（锁定 / 睡眠 / 注销 / 重启 / 关机）。
@@ -192,7 +197,7 @@ public:
      */
     void openSystemSettings();
 
-    // ---- 开机自启 ----
+    // ---- 开机自启（实现在 DockPowerActions，这里只转发仍在调用的入口） ----
 
     /**
      * @brief 让注册表里的自启动项与当前设置一致（启动时与打开设置窗口前各调用一次）。
@@ -405,6 +410,7 @@ private:
     static qsizetype childIndexById(const QList<core::DockChildItem>& children, const QString& id);
 
     Context m_context;                                    ///< 构造注入的协作者
+    DockPowerActions m_powerActions;                      ///< 电源动作、开机自启与系统设置入口
     DockDesktopIconsController m_desktopIconsController;  ///< 桌面图标的显隐命令
     Callbacks m_callbacks;                                ///< 窗口动作回调
     bool m_settingsDialogOpen{false};  ///< 设置窗口是否已经打开（全局热键会重入）
