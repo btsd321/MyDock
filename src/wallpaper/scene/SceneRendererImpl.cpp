@@ -1,16 +1,145 @@
 /**
- * @file   SceneRendererEffects.cpp
- * @brief  SceneRenderer::Impl 的实现（效果链）。
+ * @file   SceneRendererImpl.cpp
+ * @brief  SceneRenderer::Impl 的实现：资源加载与去重、网格上传、图层准备、效果链、管线与目标池。
  *
- * @note 与 `SceneRenderer.cpp` 同属场景渲染器实现，按职责分文件而非按 TU 切类：`Impl` 的设备、
- *       缓存与效果链状态被这几条路径共享，抽成多个类会把同一份状态复制多份。后续若继续降行数，
- *       应优先把「纹理上传」抽成独立协作类。
+ * @details
+ * `Impl` 是场景渲染器的实现结构，它的方法全部收在本文件里；公开类 `SceneRenderer` 的对外入口
+ * 在 `SceneRenderer.cpp`。
+ *
+ * 从 `Impl` 里拆出去的唯一协作类是 `SceneTextureUploader`：它只持有渲染设备的引用，负责
+ * 「字节 → GPU 纹理」这一步（原始 mip 链、块压缩数据、FreeImage 封装图像）。同一路径只上传一次
+ * 的去重因为要用 `Impl` 的资源表，仍留在本文件。
+ *
+ * @note 剩下的路径共享 `Impl` 的设备、资源表与效果链状态（effect 着色器改写缓存 `programCache`
+ *       也是它的成员），拆成多个类会把同一份状态复制多份，所以留在同一个类里、按方法分节。
  */
 #include "wallpaper/scene/SceneRendererImpl.hpp"
 
 namespace my_dock::wallpaper::scene
 {
 using namespace detail;
+
+const TextureAsset* SceneRenderer::Impl::loadTexture(const QString& path, bool effectInput,
+                                                     QString* error)
+{
+    const QString key = effectInput ? path + QStringLiteral("|effect") : path;
+    const auto found = textures.constFind(key);
+    if (found != textures.constEnd())
+    {
+        return found->get();
+    }
+    const std::optional<QByteArray> bytes = assets.read(path);
+    if (!bytes.has_value())
+    {
+        setError(error, QStringLiteral("纹理缺失：%1").arg(path));
+        return nullptr;
+    }
+    const std::optional<format::TexFile> tex = format::parseTexFile(*bytes, error);
+    if (!tex.has_value())
+    {
+        return nullptr;
+    }
+    if (tex->isVideoMp4)
+    {
+        setError(error, QStringLiteral("视频纹理不支持：%1").arg(path));
+        return nullptr;
+    }
+    TextureOptions options;
+    if (effectInput)
+    {
+        options.address = (tex->flags & kTexFlagClampUvs) != 0U ? rhi::AddressMode::Clamp
+                                                                : rhi::AddressMode::Repeat;
+        options.linearFilter = (tex->flags & kTexFlagNoInterpolation) == 0U;
+        options.dataChannels = true;
+    }
+    auto asset = std::make_shared<TextureAsset>();
+    // 动画纹理的帧表是原始像素坐标（见 `format::TexFrame`），帧 uv 用 `textureSize`
+    // 换算：缩放解码会让帧矩形错位，这类纹理因此整尺寸解码
+    const QSize limit = tex->frames.isEmpty() ? textureLimit : QSize();
+    for (const format::TexImage& image : tex->images)
+    {
+        UploadedImage uploaded =
+            image.encodedImage.isEmpty()
+                ? uploader.uploadRaw(*tex, image.mips, options, error)
+                : uploader.uploadEncoded(image.encodedImage, options, limit, error);
+        if (!uploaded.texture.isValid())
+        {
+            return nullptr;
+        }
+        asset->images.push_back(std::move(uploaded));
+    }
+    if (asset->images.empty())
+    {
+        setError(error, QStringLiteral("纹理没有图像：%1").arg(path));
+        return nullptr;
+    }
+    if (tex->isAnimated() && tex->frames.size() > 1)
+    {
+        asset->frames = tex->frames;
+    }
+    const TextureAsset* result = asset.get();
+    textures.insert(key, std::move(asset));
+    return result;
+}
+
+const MeshBuffers* SceneRenderer::Impl::meshFor(const format::MdlFile& model, QString* error)
+{
+    const auto found = meshes.constFind(&model);
+    if (found != meshes.constEnd())
+    {
+        return found.value().get();
+    }
+    if (model.vertices.isEmpty() || model.triangles.isEmpty())
+    {
+        setError(error, QStringLiteral("puppet 模型没有顶点或三角形"));
+        return nullptr;
+    }
+    QByteArray vertices;
+    vertices.reserve(static_cast<qsizetype>(model.vertices.size()) * rhi::kSkinnedVertexBytes);
+    for (const format::MdlVertex& vertex : model.vertices)
+    {
+        const float position[2] = {static_cast<float>(vertex.position.x()),
+                                   static_cast<float>(vertex.position.y())};
+        const float uv[2] = {static_cast<float>(vertex.uv.x()), static_cast<float>(vertex.uv.y())};
+        vertices.append(reinterpret_cast<const char*>(position), sizeof(position));
+        vertices.append(reinterpret_cast<const char*>(uv), sizeof(uv));
+        const quint32 bones[4] = {
+            static_cast<quint32>(vertex.bones.at(0)), static_cast<quint32>(vertex.bones.at(1)),
+            static_cast<quint32>(vertex.bones.at(2)), static_cast<quint32>(vertex.bones.at(3))};
+        vertices.append(reinterpret_cast<const char*>(bones), sizeof(bones));
+        const float weights[4] = {
+            static_cast<float>(vertex.weights.at(0)), static_cast<float>(vertex.weights.at(1)),
+            static_cast<float>(vertex.weights.at(2)), static_cast<float>(vertex.weights.at(3))};
+        vertices.append(reinterpret_cast<const char*>(weights), sizeof(weights));
+    }
+    QByteArray indices;
+    indices.reserve(static_cast<qsizetype>(model.triangles.size()) * 6);
+    for (const std::array<quint16, 3>& triangle : model.triangles)
+    {
+        indices.append(reinterpret_cast<const char*>(triangle.data()),
+                       static_cast<qsizetype>(sizeof(quint16) * triangle.size()));
+    }
+    auto buffers = std::make_shared<MeshBuffers>();
+    buffers->vertices = rhi::ScopedHandle<rhi::BufferHandle>(
+        device.get(),
+        device->createBuffer(rhi::BufferKind::Vertex, vertices, rhi::kSkinnedVertexBytes, error));
+    buffers->indices = rhi::ScopedHandle<rhi::BufferHandle>(
+        device.get(), device->createBuffer(rhi::BufferKind::Index, indices, 2, error));
+    if (!buffers->vertices.isValid() || !buffers->indices.isValid())
+    {
+        // 任意一个缓冲失败就整体放弃：只留顶点缓冲会让绘制走网格路径却缺少索引
+        if (error != nullptr && error->isEmpty())
+        {
+            *error = QStringLiteral("puppet 网格缓冲创建失败");
+        }
+        return nullptr;
+    }
+    buffers->indexCount = static_cast<qint32>(model.triangles.size() * 3);
+    buffers->restInverse = puppetRestInverseWorldMatrices(model);
+    const MeshBuffers* result = buffers.get();
+    meshes.insert(&model, std::move(buffers));
+    return result;
+}
 
 bool SceneRenderer::Impl::prepareEffects(PreparedLayer& prepared, QString* error)
 {
@@ -350,5 +479,136 @@ bool SceneRenderer::Impl::runEffects(qint32 layerIndex, const PreparedLayer& pre
     out->texture = currentTexture;
     out->uv = QRectF(0.0, 0.0, 1.0, 1.0);
     return true;
+}
+
+PipelineHandle SceneRenderer::Impl::pipelineFor(rhi::BlendMode blend, rhi::PixelFormat format,
+                                                QString* error)
+{
+    // 管线键要同时区分混合模式与目标格式：同一混合模式的 Rgba8 / Bgra8 管线不能互用；
+    // 着色器程序只与混合模式有关，主 pass 用 programs[blend] 取，键不要跟着格式变
+    const qint32 programKey = static_cast<qint32>(blend);
+    const qint32 key = programKey * 8 + static_cast<qint32>(format);
+    const auto found = pipelines.find(key);
+    if (found != pipelines.end())
+    {
+        return found->second.get();
+    }
+    // Opaque / Normal 走预乘输出；Translucent / Additive 由混合因子乘 alpha
+    const bool premultiplied = blend == rhi::BlendMode::Opaque || blend == rhi::BlendMode::Normal;
+    rhi::ShaderProgram program = layerProgram(premultiplied);
+    rhi::PipelineDesc desc;
+    desc.blend = blend;
+    desc.targetFormat = format;
+    const PipelineHandle handle = device->createPipeline(desc, program, error);
+    if (!handle.isValid())
+    {
+        return {};
+    }
+    programs.insert(programKey, program);
+    pipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
+    return handle;
+}
+
+PipelineHandle SceneRenderer::Impl::pipelineForMesh(rhi::BlendMode blend, rhi::PixelFormat format,
+                                                    QString* error)
+{
+    const qint32 programKey = static_cast<qint32>(blend);
+    const qint32 key = programKey * 8 + static_cast<qint32>(format);
+    const auto found = meshPipelines.find(key);
+    if (found != meshPipelines.end())
+    {
+        return found->second.get();
+    }
+    const bool premultiplied = blend == rhi::BlendMode::Opaque || blend == rhi::BlendMode::Normal;
+    rhi::ShaderProgram program = meshProgram(premultiplied, kMaxMeshBones);
+    rhi::PipelineDesc desc;
+    desc.blend = blend;
+    desc.targetFormat = format;
+    desc.meshInput = true;
+    const PipelineHandle handle = device->createPipeline(desc, program, error);
+    if (!handle.isValid())
+    {
+        return {};
+    }
+    meshPrograms.insert(programKey, program);
+    meshPipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
+    return handle;
+}
+
+PipelineHandle SceneRenderer::Impl::pipelineForParticle(rhi::BlendMode blend,
+                                                        rhi::PixelFormat format, QString* error)
+{
+    const qint32 programKey = static_cast<qint32>(blend);
+    const qint32 key = programKey * 8 + static_cast<qint32>(format);
+    const auto found = particlePipelines.find(key);
+    if (found != particlePipelines.end())
+    {
+        return found->second.get();
+    }
+    const bool premultiplied = blend == rhi::BlendMode::Opaque || blend == rhi::BlendMode::Normal;
+    rhi::ShaderProgram program = particleProgram(premultiplied);
+    rhi::PipelineDesc desc;
+    desc.blend = blend;
+    desc.targetFormat = format;
+    desc.particleInput = true;
+    const PipelineHandle handle = device->createPipeline(desc, program, error);
+    if (!handle.isValid())
+    {
+        return {};
+    }
+    particlePrograms.insert(programKey, program);
+    particlePipelines.emplace(key, rhi::ScopedHandle<PipelineHandle>(device.get(), handle));
+    return handle;
+}
+
+bool SceneRenderer::Impl::ensureCopyPipeline(QString* error)
+{
+    if (copyPipeline.isValid())
+    {
+        return true;
+    }
+    copyProgram = layerProgram(false);
+    rhi::PipelineDesc desc;
+    desc.blend = rhi::BlendMode::Opaque;
+    desc.targetFormat = rhi::PixelFormat::Rgba8;
+    const PipelineHandle handle = device->createPipeline(desc, copyProgram, error);
+    if (!handle.isValid())
+    {
+        return false;
+    }
+    copyPipeline = rhi::ScopedHandle<PipelineHandle>(device.get(), handle);
+    return true;
+}
+
+PooledTarget* SceneRenderer::Impl::pooledTarget(EffectTargetKey key, QSize size, QString* error)
+{
+    const auto found = effectTargets.find(key);
+    if (found != effectTargets.end() && found->second.size == size)
+    {
+        return &found->second;
+    }
+    const qsizetype bytes = static_cast<qsizetype>(size.width()) * size.height() * 4;
+    const qsizetype existing = found != effectTargets.end() ? found->second.bytes : 0;
+    if (effectTargetBytes - existing + bytes > kMaxEffectTargetBytes)
+    {
+        qCWarning(lcSceneRenderer).noquote()
+            << "effect 目标池超过字节预算，跳过目标" << size << "（已用" << effectTargetBytes
+            << "字节，上限" << kMaxEffectTargetBytes << "）";
+        setError(error, QStringLiteral("effect 中间目标超过场景预算（%1 MiB）")
+                            .arg(kMaxEffectTargetBytes / (1024 * 1024)));
+        return nullptr;
+    }
+    TargetHandle handle = device->createRenderTarget(size, rhi::PixelFormat::Rgba8, error);
+    if (!handle.isValid())
+    {
+        return nullptr;
+    }
+    PooledTarget pooled;
+    pooled.target = rhi::ScopedHandle<TargetHandle>(device.get(), handle);
+    pooled.size = size;
+    pooled.bytes = bytes;
+    effectTargetBytes = effectTargetBytes - existing + bytes;
+    effectTargets[key] = std::move(pooled);
+    return &effectTargets[key];
 }
 }  // namespace my_dock::wallpaper::scene

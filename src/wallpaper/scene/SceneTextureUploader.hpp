@@ -71,8 +71,7 @@ public:
      * @param error 失败原因，可为 nullptr。
      * @return 上传结果。
      */
-    detail::UploadedImage uploadRaw(const format::TexFile& tex,
-                                    const QList<format::TexMip>& mips,
+    detail::UploadedImage uploadRaw(const format::TexFile& tex, const QList<format::TexMip>& mips,
                                     const detail::TextureOptions& options, QString* error);
 
 private:
