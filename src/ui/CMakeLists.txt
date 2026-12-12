@@ -51,6 +51,7 @@ add_library(my_dock_ui STATIC
     dock/DockHoverPreview.hpp
     dock/DockWindowEvents.cpp
     dock/DockWindow.hpp
+    dock/DockWindow_p.hpp
     dock/DockWindowDrop.cpp
     dock/DockWindowHost.cpp
     dock/DockWindowMagnify.cpp

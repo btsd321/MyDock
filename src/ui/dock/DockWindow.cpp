@@ -67,6 +67,7 @@
 #include "ui/dock/DockMenuBuilder.hpp"
 #include "ui/dock/DockSystemActions.hpp"
 #include "ui/dock/DockWindow.hpp"
+#include "ui/dock/DockWindow_p.hpp"
 #include "ui/dock/ModalScope.hpp"
 #include "win/input/StartMenu.hpp"
 #include "win/shell/DesktopIcons.hpp"
@@ -81,16 +82,53 @@ Q_LOGGING_CATEGORY(lcDock, "mydock.dock")
 namespace my_dock::ui
 {
 
-DockWindow::DockWindow(QWidget* parent)
-    : QWidget(parent),
+/**
+ * @brief `DockWindow` 的实现细节：成员状态与需要依赖注入的协作对象。
+ *
+ * @details
+ * 窗口的成员全部收在这里，头文件只保留窗口语义、公开入口与常量。好处是新增协作对象或调整
+ * 成员类型不再需要改公开头文件，包含 `DockWindow.hpp` 的翻译单元也不必重新解析这些依赖的头。
+ *
+ * @note 成员声明顺序即构造与析构顺序，其中几处是**刻意**的：
+ * - `m_iconCache` 在 `m_iconLoader` 之后（构造时用后者初始化）；
+ * - `m_hoverPreview` 在 `m_thumbnail` / `m_tipTimer` / `m_previewTimer` 之后；
+ * - `m_itemPainter` 在它注入的六个成员之后；
+ * - `m_widgetHost` **必须最后**：成员按逆序析构，它的析构会结束宿主进程并可能再发状态变化，
+ *   那时上面所有成员（皮肤、模型、探针）必须仍然有效。
+ */
+
+DockWindow::Private::Private(DockWindow* owner)
+    : q(owner),
       m_iconCache(m_iconLoader),
       m_desktopIcons(sessionScopedDesktopIconsOps()),
       m_hoverPreview(m_thumbnail, m_tipTimer, m_previewTimer),
       m_itemPainter(DockItemPainter::Dependencies{m_model, m_layout, m_skinManager, m_skinPainter,
                                                   m_iconCache, m_iconLoader, m_drop}),
-      m_systemActions(DockSystemActions::Context{m_model, *this, m_folderMenu, m_folderMenuId,
+      m_systemActions(DockSystemActions::Context{m_model, *q, m_folderMenu, m_folderMenuId,
                                                  m_visibility, m_skinManager, m_iconLoader,
                                                  m_desktopIcons, m_recycleBin, m_launchPad})
+{
+}
+
+DockWindow::Private::~Private()
+{
+    // 必须在其他成员析构前摘掉 WinEvent 钩子：成员按声明逆序析构，
+    // m_targetKeys / m_runningTargets 在 m_runningApps 之前销毁，
+    // 若回调在此间隙触发 rescan → updateRunningState 会访问已释放的成员
+    m_runningApps.stop();
+    m_thumbnail.hide();
+    if (m_folderMenu != nullptr)
+    {
+        // 析构期间不再走 stateChanged 的恢复逻辑：那时自动隐藏与放大都不再需要，
+        // 而槽里会碰已经在析构的成员
+        m_folderMenu->blockSignals(true);
+        m_folderMenu->dismiss();
+        delete m_folderMenu;
+        m_folderMenu = nullptr;
+    }
+}
+
+DockWindow::DockWindow(QWidget* parent) : QWidget(parent), d(std::make_unique<Private>(this))
 {
     // 系统动作处理器要窗口配合的动作：全部以回调注入，命令实现仍留在 DockSystemActions
     DockSystemActions::Callbacks actionCallbacks;
@@ -151,7 +189,7 @@ DockWindow::DockWindow(QWidget* parent)
     };
     actionCallbacks.releaseGlobalHotkeys = [this]()
     {
-        m_hotkeys->unregisterAll();
+        d->m_hotkeys->unregisterAll();
     };
     actionCallbacks.actionIcon = [this](MenuAction action)
     {
@@ -183,12 +221,12 @@ DockWindow::DockWindow(QWidget* parent)
     };
     actionCallbacks.resetMagnify = [this]()
     {
-        m_magnify.setAmount(0.0);
+        d->m_magnify.setAmount(0.0);
         updateMagnifyFrame();
     };
     actionCallbacks.frameItemRect = [this](qsizetype index)
     {
-        return dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index,
+        return dock::frameItemRect(d->m_layout, d->m_frameLayout, d->m_frameLeadingShift, index,
                                    itemCount());
     };
     actionCallbacks.itemIndexById = [this](const QString& id)
@@ -199,7 +237,7 @@ DockWindow::DockWindow(QWidget* parent)
     {
         return dockEdge();
     };
-    m_systemActions.setCallbacks(std::move(actionCallbacks));
+    d->m_systemActions.setCallbacks(std::move(actionCallbacks));
 
     initWindowFlags();
     initControllers();
@@ -211,18 +249,18 @@ DockWindow::DockWindow(QWidget* parent)
     {
         DockHoverPreview::Context context;
         context.itemCount = itemCount();
-        context.hoverIndex = m_hoverIndex;
+        context.hoverIndex = d->m_hoverIndex;
         context.dockEdge = dockEdge();
-        context.dragging = m_dragging;
-        context.externalDragActive = m_drop.externalDragActive();
-        context.contextMenuOpen = m_visibility.isContextMenuOpen();
-        context.namesHidden = m_model.settings().hideItemNames;
+        context.dragging = d->m_dragging;
+        context.externalDragActive = d->m_drop.externalDragActive();
+        context.contextMenuOpen = d->m_visibility.isContextMenuOpen();
+        context.namesHidden = d->m_model.settings().hideItemNames;
         context.underMouse = underMouse();
         return context;
     };
     hoverCallbacks.setHoverIndex = [this](qsizetype index)
     {
-        m_hoverIndex = index;
+        d->m_hoverIndex = index;
     };
     hoverCallbacks.setPointingCursor = [this](bool pointing)
     {
@@ -239,14 +277,14 @@ DockWindow::DockWindow(QWidget* parent)
     hoverCallbacks.wantsPreview = [this](qsizetype index)
     {
         // 设置里可关窗口预览；只有运行中的 App 条目才有窗口可展示
-        const core::DockItem& item = m_model.items().at(index);
-        return m_model.settings().showHoverPreview && isItemRunning(item);
+        const core::DockItem& item = d->m_model.items().at(index);
+        return d->m_model.settings().showHoverPreview && isItemRunning(item);
     };
     hoverCallbacks.previewWindows = [this](qsizetype index)
     {
         QList<QPair<quintptr, QString>> handles;
-        const QString key = targetKey(m_model.items().at(index).target);
-        const win::RunningSnapshot& snap = m_runningApps.snapshot();
+        const QString key = targetKey(d->m_model.items().at(index).target);
+        const win::RunningSnapshot& snap = d->m_runningApps.snapshot();
         for (const win::RunningWindow& w : snap.windows)
         {
             if (w.pathKey == key)
@@ -260,24 +298,24 @@ DockWindow::DockWindow(QWidget* parent)
     {
         // 锚点交叉轴取整条 dock 条（含为放大预留的厚度），否则预览条会压住放大后的图标；
         // 主轴取**变换后**的图标矩形：预览条要跟着放大后的图标走，否则会偏到邻居那一侧
-        const QRect anchorRect = m_layout.previewAnchorRect(
-            dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount()));
+        const QRect anchorRect = d->m_layout.previewAnchorRect(dock::frameItemRect(
+            d->m_layout, d->m_frameLayout, d->m_frameLeadingShift, index, itemCount()));
         return QRect(mapToGlobal(anchorRect.topLeft()), anchorRect.size());
     };
     hoverCallbacks.itemName = [this](qsizetype index)
     {
-        return m_model.items().at(index).name;
+        return d->m_model.items().at(index).name;
     };
     hoverCallbacks.tipAnchor = [this](qsizetype index, qint32 tipWidth)
     {
-        const QRect iconRect =
-            dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
-        return mapToGlobal(m_layout.toolTipAnchor(iconRect, dockEdge(), tipWidth));
+        const QRect iconRect = dock::frameItemRect(d->m_layout, d->m_frameLayout,
+                                                   d->m_frameLeadingShift, index, itemCount());
+        return mapToGlobal(d->m_layout.toolTipAnchor(iconRect, dockEdge(), tipWidth));
     };
     hoverCallbacks.clearHoverResidue = [this]()
     {
-        m_cursorMain = -1;
-        m_magnify.setAmount(0.0);
+        d->m_cursorMain = -1;
+        d->m_magnify.setAmount(0.0);
     };
     hoverCallbacks.repaint = [this]()
     {
@@ -291,10 +329,10 @@ DockWindow::DockWindow(QWidget* parent)
     {
         return this;
     };
-    m_hoverPreview.setCallbacks(std::move(hoverCallbacks));
+    d->m_hoverPreview.setCallbacks(std::move(hoverCallbacks));
 
     QString error;
-    if (!m_model.load(&error))
+    if (!d->m_model.load(&error))
     {
         // 配置坏了也要让窗口起来：保留默认条目，只在日志里记录原因
         qCWarning(lcDock) << "load dock config failed:" << error;
@@ -303,9 +341,9 @@ DockWindow::DockWindow(QWidget* parent)
     // 皮肤：先用配置里的标识与覆盖值应用一次，之后换肤 / 改透明度都走 skinChanged 信号。
     // 放在 m_model.load() 之后：构造期还没有皮肤时布局用 DockLayout 的默认尺寸。
     // applySkin() 内部已按皮肤内边距重算几何（含图标与背景预热），这里不再重复调用
-    const core::DockSettings& loaded = m_model.settings();
-    m_skinManager.apply(loaded.skin, loaded.cornerRadius, loaded.opacity);
-    connect(&m_skinManager, &render::SkinManager::skinChanged, this, &DockWindow::applySkin);
+    const core::DockSettings& loaded = d->m_model.settings();
+    d->m_skinManager.apply(loaded.skin, loaded.cornerRadius, loaded.opacity);
+    connect(&d->m_skinManager, &render::SkinManager::skinChanged, this, &DockWindow::applySkin);
     applySkin();
 
     setWindowTitle(QStringLiteral("my_dock"));
@@ -315,26 +353,10 @@ DockWindow::DockWindow(QWidget* parent)
     startSystemMonitors();
 
     qCInfo(lcDock) << "dock window created, version" << core::appVersion() << "items"
-                   << m_model.items().size() << "config" << m_model.filePath();
+                   << d->m_model.items().size() << "config" << d->m_model.filePath();
 }
 
-DockWindow::~DockWindow()
-{
-    // 必须在其他成员析构前摘掉 WinEvent 钩子：成员按声明逆序析构，
-    // m_targetKeys / m_runningTargets 在 m_runningApps 之前销毁，
-    // 若回调在此间隙触发 rescan → updateRunningState 会访问已释放的成员
-    m_runningApps.stop();
-    m_thumbnail.hide();
-    if (m_folderMenu != nullptr)
-    {
-        // 析构期间不再走 stateChanged 的恢复逻辑：那时自动隐藏与放大都不再需要，
-        // 而槽里会碰已经在析构的成员
-        m_folderMenu->blockSignals(true);
-        m_folderMenu->dismiss();
-        delete m_folderMenu;
-        m_folderMenu = nullptr;
-    }
-}
+DockWindow::~DockWindow() = default;
 
 void DockWindow::initWindowFlags()
 {
@@ -351,35 +373,35 @@ void DockWindow::initWindowFlags()
 
 Qt::Edge DockWindow::dockEdge() const
 {
-    return m_model.settings().edge;
+    return d->m_model.settings().edge;
 }
 
 void DockWindow::revealIfAutoHideTurnedOff(bool autoHideBefore)
 {
     // 只在「自动隐藏 由开切关」且 dock 是自动收起的才唤出；
     // 免打扰 / 热键隐藏属于用户主动隐藏（m_visibility.isUserHidden()），保持隐藏
-    if (autoHideBefore && !m_model.settings().autoHide && m_visibility.isHidden() &&
-        !m_visibility.isUserHidden())
+    if (autoHideBefore && !d->m_model.settings().autoHide && d->m_visibility.isHidden() &&
+        !d->m_visibility.isUserHidden())
     {
         showDock();
     }
     // 贴边轮询只在自动隐藏开启时有意义（隐藏态唤出 + 贴边唤出后的收起判定）。
     // 开关自动隐藏的两条路径（设置对话框与 applySettings）都会走到这里，放在这里才不会漏
-    if (m_model.settings().autoHide)
+    if (d->m_model.settings().autoHide)
     {
-        m_revealTimer.start();
+        d->m_revealTimer.start();
     }
     else
     {
-        m_revealTimer.stop();
+        d->m_revealTimer.stop();
     }
-    m_lastAutoHide = m_model.settings().autoHide;
+    d->m_lastAutoHide = d->m_model.settings().autoHide;
 }
 
 bool DockWindow::fullscreenAppFocused() const
 {
     // 屏幕来源与 updateScreenGeometry() 一致：优先记住的屏幕，没有就用窗口 / 光标 / 主屏
-    const QScreen* screen = m_screen.data();
+    const QScreen* screen = d->m_screen.data();
     if (screen == nullptr && windowHandle() != nullptr)
     {
         screen = windowHandle()->screen();
@@ -392,7 +414,7 @@ bool DockWindow::fullscreenAppFocused() const
     {
         screen = QGuiApplication::primaryScreen();
     }
-    const QRect area = screen != nullptr ? screen->geometry() : m_revealArea;
+    const QRect area = screen != nullptr ? screen->geometry() : d->m_revealArea;
     if (area.isEmpty())
     {
         return false;
@@ -404,26 +426,26 @@ bool DockWindow::fullscreenAppFocused() const
 
 void DockWindow::applyFrameRate(qint32 fps)
 {
-    m_frames.applyUserFrameRate(fps);
+    d->m_frames.applyUserFrameRate(fps);
 }
 
 void DockWindow::notePaintCost(qint32 costMs)
 {
     // 只在 dock 可见时统计：自动隐藏 / 免打扰期间不绘制，没有渲染压力可言
-    m_frames.notePaintCost(costMs, isVisible());
+    d->m_frames.notePaintCost(costMs, isVisible());
 }
 
 void DockWindow::requestFrameRepaint()
 {
-    m_frames.requestRepaint();
+    d->m_frames.requestRepaint();
 }
 
 void DockWindow::applySettings()
 {
-    const core::DockSettings& settings = m_model.settings();
+    const core::DockSettings& settings = d->m_model.settings();
     // 隐藏延迟由定时器直接持有，改完要立刻同步，否则下一次隐藏还用旧值
-    m_visibility.setHideDelayMs(settings.hideDelayMs);
-    m_visibility.setAutoHide(settings.autoHide);
+    d->m_visibility.setHideDelayMs(settings.hideDelayMs);
+    d->m_visibility.setAutoHide(settings.autoHide);
     // 绘制帧率：用户改档位后立即生效，并把运行期自动降档复位到用户选择
     applyFrameRate(settings.renderFps);
     // 图标大小 / 间距 / 边距 / 放大倍率都在 applySkin() 里重建布局与几何
@@ -435,29 +457,29 @@ void DockWindow::applySettings()
     update();
     // 几何已按新设置重建，最后再决定要不要因为「关掉自动隐藏」而唤出：
     // 放在前面的话 showDock() 会朝旧几何滑，动画结束后停在错误位置
-    revealIfAutoHideTurnedOff(m_lastAutoHide);
+    revealIfAutoHideTurnedOff(d->m_lastAutoHide);
 }
 
 void DockWindow::enterDoNotDisturb()
 {
-    if (m_visibility.isDoNotDisturb())
+    if (d->m_visibility.isDoNotDisturb())
     {
         return;
     }
-    m_visibility.enterDoNotDisturb();
+    d->m_visibility.enterDoNotDisturb();
     hideDock();
-    if (!m_visibility.isHidden())
+    if (!d->m_visibility.isHidden())
     {
         // 这次没能真的收起（几何未就绪等）：留着免打扰会让 dock 可见却无法用贴边唤出，
         // 直接退回普通状态，用户可以再试一次
-        m_visibility.leaveDoNotDisturb();
+        d->m_visibility.leaveDoNotDisturb();
         qCWarning(lcDock) << "do-not-disturb aborted: dock could not hide";
         return;
     }
 
     // hideDock() 会启动 60ms 的唤出轮询；免打扰期间它每次都被 !m_visibility.isDoNotDisturb() 拦下，
     // 白白唤醒事件循环，这里直接停掉（showDock() 会在恢复时重新启动它）
-    m_revealTimer.stop();
+    d->m_revealTimer.stop();
     qCInfo(lcDock) << "do-not-disturb on";
 }
 
@@ -467,59 +489,59 @@ void DockWindow::enterDoNotDisturb()
 
 void DockWindow::updateRunningState()
 {
-    const win::RunningSnapshot& snap = m_runningApps.snapshot();
+    const win::RunningSnapshot& snap = d->m_runningApps.snapshot();
     QSet<QString> next;
-    for (const core::DockItem& item : m_model.items())
+    for (const core::DockItem& item : d->m_model.items())
     {
         if (!core::traitsOf(item.itemClass).runningIndicator)
         {
             continue;
         }
         const QString key = targetKey(item.target);
-        if (core::isTargetRunning(key, snap.pathKeys, snap.nameKeys, m_systemRootKey))
+        if (core::isTargetRunning(key, snap.pathKeys, snap.nameKeys, d->m_systemRootKey))
         {
             next.insert(item.target);
         }
     }
-    if (next != m_runningTargets)
+    if (next != d->m_runningTargets)
     {
-        m_runningTargets = std::move(next);
+        d->m_runningTargets = std::move(next);
         update();
     }
 }
 
 QString DockWindow::targetKey(const QString& target)
 {
-    auto it = m_targetKeys.constFind(target);
-    if (it != m_targetKeys.constEnd())
+    auto it = d->m_targetKeys.constFind(target);
+    if (it != d->m_targetKeys.constEnd())
     {
         return it.value();
     }
     // .lnk 解析：只在第一次访问时读快捷方式，结果缓存避免反复 COM 调用
     const QString resolved = win::resolveShortcutTarget(target);
     const QString key = core::processPathKey(resolved);
-    m_targetKeys.insert(target, key);
+    d->m_targetKeys.insert(target, key);
     return key;
 }
 
 bool DockWindow::isItemRunning(const core::DockItem& item) const
 {
     return core::traitsOf(item.itemClass).runningIndicator &&
-           m_runningTargets.contains(item.target);
+           d->m_runningTargets.contains(item.target);
 }
 
 void DockWindow::endPress()
 {
     // 拖动被菜单 / 隐藏等路径打断时，让位偏移必须一起清掉，否则邻居会永久停在让位后的位置
-    const bool abortedDrag = m_dragging && !m_dragCommitting;
-    m_pressIndex = -1;
-    m_dragging = false;
-    m_dragTarget = -1;
-    m_dragCursorMain = -1;
-    if (m_mouseGrabbed)
+    const bool abortedDrag = d->m_dragging && !d->m_dragCommitting;
+    d->m_pressIndex = -1;
+    d->m_dragging = false;
+    d->m_dragTarget = -1;
+    d->m_dragCursorMain = -1;
+    if (d->m_mouseGrabbed)
     {
         releaseMouse();
-        m_mouseGrabbed = false;
+        d->m_mouseGrabbed = false;
     }
     if (abortedDrag)
     {
@@ -529,14 +551,14 @@ void DockWindow::endPress()
 
 void DockWindow::moveItem(qsizetype from, qsizetype to)
 {
-    QList<core::DockItem> items = m_model.items();
+    QList<core::DockItem> items = d->m_model.items();
     if (from < 0 || from >= items.size() || to < 0 || to >= items.size() || from == to)
     {
         return;
     }
 
     items.move(from, to);
-    m_model.setItems(items);
+    d->m_model.setItems(items);
     // 拖动会改变「哪些下标是分隔符」：宽度分布跟着变，几何必须重算
     updateScreenGeometry();
 }
@@ -544,7 +566,7 @@ void DockWindow::moveItem(qsizetype from, qsizetype to)
 void DockWindow::saveItems()
 {
     QString error;
-    if (!m_model.save(&error))
+    if (!d->m_model.save(&error))
     {
         qCWarning(lcDock) << "save dock config failed:" << error;
     }
@@ -553,17 +575,17 @@ void DockWindow::saveItems()
 void DockWindow::releaseWorkAreaReservation()
 {
     // 释放与几何重算走同一个出口：控制器 detach 后发 released()，窗口统一重算
-    m_workArea.release();
+    d->m_workArea.release();
 }
 
 void DockWindow::refreshWorkAreaReservation()
 {
-    const core::DockSettings& settings = m_model.settings();
+    const core::DockSettings& settings = d->m_model.settings();
     // 隐藏态（免打扰 / 热键隐藏）不做预留；「关掉自动隐藏」的唤出由设置回调在
     // 状态切换那一刻处理，不能在这里按 !autoHide && m_visibility.isHidden()
     // 判断，否则会取消用户的主动隐藏
     const bool wantReserve =
-        settings.reserveWorkArea && !settings.autoHide && !m_visibility.isHidden();
+        settings.reserveWorkArea && !settings.autoHide && !d->m_visibility.isHidden();
     if (!wantReserve)
     {
         releaseWorkAreaReservation();
@@ -574,69 +596,69 @@ void DockWindow::refreshWorkAreaReservation()
     {
         return;
     }
-    m_workArea.apply(static_cast<quintptr>(winId()), m_visibleRect, dockEdge());
+    d->m_workArea.apply(static_cast<quintptr>(winId()), d->m_visibleRect, dockEdge());
 }
 
 void DockWindow::scheduleSettingsSave()
 {
     // 单次定时器合并连续改动：拖动滑杆时每帧都落盘既慢又会刷坏 SSD
-    m_settingsSaveTimer.start();
+    d->m_settingsSaveTimer.start();
 }
 
 void DockWindow::scheduleHide()
 {
     // 判据全在状态机里：自动隐藏开关、已隐藏、菜单打开 / 条目按下、几何就绪、启动台占屏。
     // 窗口这边只把当前事实同步进去，然后让它排队
-    m_visibility.setLaunchPadActive(m_launchPad.isActive());
-    m_visibility.setGeometryReady(!m_visibleRect.isEmpty());
-    m_visibility.setPressActive(m_pressIndex >= 0);
-    m_visibility.scheduleHide();
+    d->m_visibility.setLaunchPadActive(d->m_launchPad.isActive());
+    d->m_visibility.setGeometryReady(!d->m_visibleRect.isEmpty());
+    d->m_visibility.setPressActive(d->m_pressIndex >= 0);
+    d->m_visibility.scheduleHide();
 }
 
 void DockWindow::cancelHide()
 {
-    m_visibility.cancelHide();
+    d->m_visibility.cancelHide();
 }
 
 void DockWindow::hideDock()
 {
     endPress();
 
-    if (m_visibility.isHidden() || m_visibleRect.isEmpty())
+    if (d->m_visibility.isHidden() || d->m_visibleRect.isEmpty())
     {
         return;
     }
 
     // 先收起列表菜单：dock 滑走后菜单不能独自留在屏幕上，
     // 顺便经 stateChanged(false) 退出「选择状态」（恢复放大与自动隐藏的口径）
-    if (m_folderMenu != nullptr)
+    if (d->m_folderMenu != nullptr)
     {
         closeFolderMenu();
     }
 
     // 收放大：悬停可能正让窗口变长，先把强度归零并缩回静止矩形，
     // 滑出动画才会用正确尺寸与位置起步
-    m_magnify.snapTo(m_magnify.cursor(), 0.0);
-    m_magnify.setAmount(0.0);
+    d->m_magnify.snapTo(d->m_magnify.cursor(), 0.0);
+    d->m_magnify.setAmount(0.0);
     updateMagnifyFrame();
     // 隐藏期间不必空转弹簧：showDock() 会重新启用
-    m_magnify.setActive(false);
+    d->m_magnify.setActive(false);
 
     // 收起预览并清掉悬停状态。热键 / 菜单「隐藏Dock」时光标往往还停在同一图标上，
     // 若 m_hoverIndex 不清零，再唤出后 updateHover() 会在 `index == m_hoverIndex` 处
     // 直接早退：图标高亮/放大着，预览与提示却再也不弹
     updateHover(-1);
-    m_cursorMain = -1;
-    m_hoverPreview.hidePreview();
+    d->m_cursorMain = -1;
+    d->m_hoverPreview.hidePreview();
 
     // 先记下当前实际位置：释放工作区会放大可用区并重算可见矩形，
     // 直接拿 rects.visible.topLeft() 当动画起点会让 dock 先跳一下再滑出
     const QPoint slideStart = pos();
     // 先标记隐藏：updateScreenGeometry() 在隐藏态只更新矩形、不移动窗口，
     // 否则释放工作区时窗口会先被 setGeometry 挪到新可见矩形
-    m_visibility.markHidden();
+    d->m_visibility.markHidden();
     // 下一次可见若是贴边唤出，由轮询重新置位
-    m_edgeRevealed = false;
+    d->m_edgeRevealed = false;
     // 先释放工作区预留：隐藏期间桌面应当立刻拿回那块空间。
     // 滑出目标不依赖释放结果——它按物理屏边界算（见 screenBounds()），
     // 所以这里不必等 WM_SETTINGCHANGE 把可用区域刷新过来
@@ -644,21 +666,22 @@ void DockWindow::hideDock()
 
     // 隐藏目标按**物理屏**边界算：按可用区域算会让底边停靠的 dock 停在任务栏上沿，
     // 而 dock 是置顶窗口，于是整条压在任务栏上，表现为「只下沉了一点」
-    QRect hidden = dock::AutoHide::computeRects(m_visibleRect, screenBounds(), dockEdge()).hidden;
+    QRect hidden =
+        dock::AutoHide::computeRects(d->m_visibleRect, screenBounds(), dockEdge()).hidden;
     if (intersectsOtherScreen(hidden))
     {
         // 多屏相邻（上下堆叠 / 左右并排）：整块移出本屏会完整落到隔壁屏上，
         // 置顶窗口不会被裁剪，用户会看到「已隐藏」的 dock 贴在隔壁屏并可以点击。
         // 这种情况退回「只探出 kPeekPx」的老策略，宁可有 3px 露头也不落到别人的屏幕上
-        hidden = dock::AutoHide::peekHiddenRect(m_visibleRect, screenBounds(), dockEdge());
+        hidden = dock::AutoHide::peekHiddenRect(d->m_visibleRect, screenBounds(), dockEdge());
         qCDebug(lcDock) << "hide target would land on another screen, keep peek visible";
     }
-    m_slide.stop();
-    m_slide.setStartValue(slideStart);
-    m_slide.setEndValue(hidden.topLeft());
-    m_slide.start();
+    d->m_slide.stop();
+    d->m_slide.setStartValue(slideStart);
+    d->m_slide.setEndValue(hidden.topLeft());
+    d->m_slide.start();
 
-    m_revealTimer.start();
+    d->m_revealTimer.start();
     qCDebug(lcDock) << "dock hidden";
 }
 
@@ -671,7 +694,7 @@ void DockWindow::reveal()
     }
     cancelHide();
     // 二次启动是明确的用户动作：顺便解除免打扰，否则用户会以为「唤不出来」
-    m_visibility.leaveDoNotDisturb();
+    d->m_visibility.leaveDoNotDisturb();
     showDock();
     // 唤出后光标不在 dock 上时按正常流程延迟收回，避免一直停在屏幕上
     if (!underMouse())
@@ -682,48 +705,48 @@ void DockWindow::reveal()
 
 void DockWindow::showDock()
 {
-    if (!m_visibility.isHidden())
+    if (!d->m_visibility.isHidden())
     {
         return;
     }
 
     // 任何显式唤出都清掉「贴边唤出」标记：后续收不收起由调用方（热键 / 菜单）决定，
     // 贴边轮询只对真正由它唤出的那一批负责
-    m_edgeRevealed = false;
+    d->m_edgeRevealed = false;
     // markShown() 同时清掉免打扰与「用户主动隐藏」：只要 dock 重新可见就结束免打扰，
     // 否则「可见 + 免打扰」会让贴边唤出永久失效，菜单还会继续显示「显示Dock」
-    m_visibility.markShown();
+    d->m_visibility.markShown();
     // 唤出后轮询继续跑：它负责「贴边唤出的 dock 在光标离开保持区后收起」。
     // 自动隐藏关掉时轮询没有意义（隐藏态唤出与收起判定都用不到），不启动
-    if (m_model.settings().autoHide)
+    if (d->m_model.settings().autoHide)
     {
-        m_revealTimer.start();
+        d->m_revealTimer.start();
     }
     // 重新启用放大动画：隐藏时停表避免空转，唤出后按光标位置继续跟随
-    m_magnify.setActive(true);
+    d->m_magnify.setActive(true);
     // 滑入期间不放放大（updateMagnifyFrame 会跳过窗口几何，见那里的注释）：把强度与弹簧值
     // 一起归零，滑入结束后由 resumeMagnify() 从 0 平滑弹回，避免「滑完瞬间跳到满倍率」
-    m_magnify.snapTo(m_magnify.cursor(), 0.0);
+    d->m_magnify.snapTo(d->m_magnify.cursor(), 0.0);
     // 先恢复工作区预留：预留会改变可用区并让 updateScreenGeometry() 重算 m_visibleRect，
     // 若先算滑动终点再预留，动画会朝预留前的旧位置滑（dock 最后停在过期几何上）
     refreshWorkAreaReservation();
     // 隐藏期间可能换过皮肤（内边距变了），隐藏路径不会 setGeometry：
     // 唤出前先把尺寸同步到最新几何，否则 dock 会停在旧皮肤的厚度上
-    if (size() != m_visibleRect.size())
+    if (size() != d->m_visibleRect.size())
     {
-        resize(m_visibleRect.size());
+        resize(d->m_visibleRect.size());
     }
 
     // 外壳通知不保证送达：唤出时主动校正一次空 / 满状态（右键菜单的清空可用性）
-    m_recycleBin.refresh();
+    d->m_recycleBin.refresh();
 
-    m_slide.stop();
-    const QPoint target = m_visibleRect.topLeft();
+    d->m_slide.stop();
+    const QPoint target = d->m_visibleRect.topLeft();
     if (pos() != target)
     {
-        m_slide.setStartValue(pos());
-        m_slide.setEndValue(target);
-        m_slide.start();
+        d->m_slide.setStartValue(pos());
+        d->m_slide.setEndValue(target);
+        d->m_slide.start();
     }
     else
     {
@@ -744,7 +767,7 @@ void DockWindow::showDock()
  */
 void DockWindow::updateHover(qsizetype index)
 {
-    m_hoverPreview.updateHover(index);
+    d->m_hoverPreview.updateHover(index);
 }
 
 /**
@@ -753,7 +776,7 @@ void DockWindow::updateHover(qsizetype index)
  */
 bool DockWindow::cursorOverPreview() const
 {
-    return m_hoverPreview.cursorOverPreview();
+    return d->m_hoverPreview.cursorOverPreview();
 }
 
 /**
@@ -761,7 +784,7 @@ bool DockWindow::cursorOverPreview() const
  */
 void DockWindow::pollPreviewHover()
 {
-    m_hoverPreview.pollPreviewHover();
+    d->m_hoverPreview.pollPreviewHover();
 }
 
 /**
@@ -770,7 +793,7 @@ void DockWindow::pollPreviewHover()
  */
 void DockWindow::activatePreviewWindow(quintptr handle)
 {
-    m_hoverPreview.activatePreviewWindow(handle);
+    d->m_hoverPreview.activatePreviewWindow(handle);
 }
 
 /**
@@ -778,7 +801,7 @@ void DockWindow::activatePreviewWindow(quintptr handle)
  */
 void DockWindow::showHoverTip()
 {
-    m_hoverPreview.showHoverTip();
+    d->m_hoverPreview.showHoverTip();
 }
 
 // ---- 小部件宿主与全局快捷键 ----
@@ -804,12 +827,12 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
 {
     // 菜单是独立弹窗，打开期间 mouse leave 会触发自动隐藏，导致菜单锚点错位
     endPress();
-    ModalScope modal(m_visibility,
+    ModalScope modal(d->m_visibility,
                      [this]()
                      {
                          // 文件夹子菜单可能在 exec() 期间打开（点击「打开」创建），此时指针在
                          // 菜单上、不在 dock 上：照常 scheduleHide 会让 dock 滑走而子菜单留在原地
-                         if (!underMouse() && m_folderMenu == nullptr)
+                         if (!underMouse() && d->m_folderMenu == nullptr)
                          {
                              scheduleHide();
                          }
@@ -822,16 +845,16 @@ void DockWindow::contextMenuEvent(QContextMenuEvent* event)
     applyMenuChrome(menu);
     // 菜单与 dock 同屏出现：样式表按当前皮肤生成；QMenu 没有 setIconSize()，
     // 图标边长由样式表里的 `QMenu::icon{width/height}` 控制（见 MenuTheme）
-    menu.setStyleSheet(menuStyleSheet(m_skinManager.skin()));
+    menu.setStyleSheet(menuStyleSheet(d->m_skinManager.skin()));
     menu.setMinimumWidth(menuMinimumWidth());
-    buildContextMenu(menu, dock::hitIndexAt(m_layout, m_frameLayout, m_frameLeadingShift,
+    buildContextMenu(menu, dock::hitIndexAt(d->m_layout, d->m_frameLayout, d->m_frameLeadingShift,
                                             event->pos(), itemCount(), isDragGeometry()));
     // 子菜单是独立的 popup 顶层窗口，不会继承父菜单的窗口属性：
     // 不逐个设置的话「添加图标 / 小部件」等子菜单会退回不透明窗口
     for (QMenu* submenu : menu.findChildren<QMenu*>())
     {
         applyMenuChrome(*submenu);
-        submenu->setStyleSheet(menuStyleSheet(m_skinManager.skin()));
+        submenu->setStyleSheet(menuStyleSheet(d->m_skinManager.skin()));
         submenu->setMinimumWidth(menuMinimumWidth());
     }
     menu.exec(event->globalPos());
@@ -844,13 +867,13 @@ void DockWindow::buildContextMenu(QMenu& menu, qsizetype index)
     DockActionContext context;
     if (index >= 0 && index < itemCount())
     {
-        const core::DockItem& item = m_model.items().at(index);
+        const core::DockItem& item = d->m_model.items().at(index);
         context.item = &item;
     }
-    context.recycleBinKnown = m_recycleBin.isKnown();
-    context.recycleBinFull = m_recycleBin.isFull();
+    context.recycleBinKnown = d->m_recycleBin.isKnown();
+    context.recycleBinFull = d->m_recycleBin.isFull();
 
-    const core::HotkeySettings& keys = m_model.settings().hotkeys;
+    const core::HotkeySettings& keys = d->m_model.settings().hotkeys;
     DockActionRenderer renderer;
     renderer.text = [&keys](DockActionId id)
     {
@@ -902,40 +925,40 @@ void DockWindow::buildContextMenu(QMenu& menu, qsizetype index)
         switch (id)
         {
             case DockActionId::Open:
-                m_systemActions.openItem(index);
+                d->m_systemActions.openItem(index);
                 break;
             case DockActionId::AddCustomFile:
-                m_systemActions.addCustomIcon();
+                d->m_systemActions.addCustomIcon();
                 break;
             case DockActionId::AddFolder:
-                m_systemActions.addFolderShortcut();
+                d->m_systemActions.addFolderShortcut();
                 break;
             case DockActionId::AppCenter:
-                m_systemActions.openAppCenter();
+                d->m_systemActions.openAppCenter();
                 break;
             case DockActionId::DeleteIcon:
-                m_systemActions.deleteItem(index);
+                d->m_systemActions.deleteItem(index);
                 break;
             case DockActionId::IconSettings:
-                m_systemActions.openIconSettings(index);
+                d->m_systemActions.openIconSettings(index);
                 break;
             case DockActionId::EmptyRecycleBin:
-                m_systemActions.emptyRecycleBin();
+                d->m_systemActions.emptyRecycleBin();
                 break;
             case DockActionId::AddChildItem:
-                m_systemActions.addChildItem(index);
+                d->m_systemActions.addChildItem(index);
                 break;
             case DockActionId::RemoveChildItem:
-                m_systemActions.removeChildItem(index);
+                d->m_systemActions.removeChildItem(index);
                 break;
             case DockActionId::DockSettings:
-                m_systemActions.openDockSettings();
+                d->m_systemActions.openDockSettings();
                 break;
             case DockActionId::HideDock:
                 enterDoNotDisturb();
                 break;
             case DockActionId::LaunchPad:
-                m_systemActions.openLaunchPad();
+                d->m_systemActions.openLaunchPad();
                 break;
             case DockActionId::Quit:
                 close();
@@ -986,87 +1009,87 @@ MenuAction DockWindow::menuActionOf(DockActionId id) const
 
 QIcon DockWindow::actionIcon(MenuAction action) const
 {
-    return menuIcon(action, menuTextColor(m_skinManager.skin()), devicePixelRatioF());
+    return menuIcon(action, menuTextColor(d->m_skinManager.skin()), devicePixelRatioF());
 }
 
 // ---- 系统动作的命令入口：实现都在 DockSystemActions ----
 
 bool DockWindow::syncAutoStart(QString* error)
 {
-    return m_systemActions.syncAutoStart(error);
+    return d->m_systemActions.syncAutoStart(error);
 }
 
 bool DockWindow::restoreHiddenDesktopIcons(QStringView trigger)
 {
-    return m_systemActions.restoreHiddenDesktopIcons(trigger);
+    return d->m_systemActions.restoreHiddenDesktopIcons(trigger);
 }
 
 bool DockWindow::applyDesktopIconsPreference(QStringView trigger)
 {
-    return m_systemActions.applyDesktopIconsPreference(trigger);
+    return d->m_systemActions.applyDesktopIconsPreference(trigger);
 }
 
 bool DockWindow::adoptInstallerOptions(QString* error)
 {
-    return m_systemActions.adoptInstallerOptions(error);
+    return d->m_systemActions.adoptInstallerOptions(error);
 }
 
 void DockWindow::openLaunchPadForDiagnostics()
 {
-    m_systemActions.openLaunchPadForDiagnostics();
+    d->m_systemActions.openLaunchPadForDiagnostics();
 }
 
 void DockWindow::applyItems(QList<core::DockItem> items, bool iconsChanged)
 {
-    m_systemActions.applyItems(std::move(items), iconsChanged);
+    d->m_systemActions.applyItems(std::move(items), iconsChanged);
 }
 
 void DockWindow::launchItem(const core::DockItem& item, qsizetype index)
 {
-    m_systemActions.launchItem(item, index);
+    d->m_systemActions.launchItem(item, index);
 }
 
 void DockWindow::openLaunchPad()
 {
-    m_systemActions.openLaunchPad();
+    d->m_systemActions.openLaunchPad();
 }
 
 void DockWindow::openAppCenterForLaunchPad()
 {
-    m_systemActions.openAppCenterForLaunchPad();
+    d->m_systemActions.openAppCenterForLaunchPad();
 }
 
 void DockWindow::openDockSettings()
 {
-    m_systemActions.openDockSettings();
+    d->m_systemActions.openDockSettings();
 }
 
 void DockWindow::showPowerMenu()
 {
-    m_systemActions.showPowerMenu();
+    d->m_systemActions.showPowerMenu();
 }
 
 void DockWindow::openSystemSettings()
 {
-    m_systemActions.openSystemSettings();
+    d->m_systemActions.openSystemSettings();
 }
 
 void DockWindow::toggleDesktopIcons()
 {
-    m_systemActions.toggleDesktopIcons();
+    d->m_systemActions.toggleDesktopIcons();
 }
 
 // ---- 皮肤应用与绘制 ----
 
 void DockWindow::applySkin()
 {
-    const render::SkinSpec& skin = m_skinManager.skin();
+    const render::SkinSpec& skin = d->m_skinManager.skin();
 
     // 换皮肤必然换缓存键：setSkin() 同时清空背景与运行点图片缓存
-    m_skinPainter.setSkin(skin);
+    d->m_skinPainter.setSkin(skin);
 
     // 版面参数：用户在 Dock 设置里的选择优先，皮肤只提供交叉轴内边距与默认值
-    const core::DockSettings& settings = m_model.settings();
+    const core::DockSettings& settings = d->m_model.settings();
     dock::DockLayout::Metrics metrics;
     metrics.iconSize = settings.iconSize;
     // -1 表示跟随皮肤（皮肤里给的是设计值，用户没改过就沿用）
@@ -1075,20 +1098,20 @@ void DockWindow::applySkin()
         settings.mainAxisPadding >= 0 ? settings.mainAxisPadding : skin.metrics.mainAxisPadding;
     metrics.verticalPadding = skin.metrics.crossAxisPadding;
     metrics.magnifyScale = 1.0 + static_cast<qreal>(settings.magnifyPercent) / 100.0;
-    m_layout = dock::DockLayout(metrics);
-    m_layout.setOrientation(dock::DockLayout::orientationFor(dockEdge()));
+    d->m_layout = dock::DockLayout(metrics);
+    d->m_layout.setOrientation(dock::DockLayout::orientationFor(dockEdge()));
     // 分隔符比图标窄：哪些下标是分隔符要告诉布局，否则它按整格宽度算几何
-    m_layout.setDividerIndexes(dividerIndexes());
+    d->m_layout.setDividerIndexes(dividerIndexes());
 
     // 预览条与启动台跟随换色
-    m_thumbnail.setSkin(skin);
-    m_launchPad.setSkin(skin);
-    m_launchPad.setDockEdge(dockEdge());
+    d->m_thumbnail.setSkin(skin);
+    d->m_launchPad.setSkin(skin);
+    d->m_launchPad.setDockEdge(dockEdge());
 
     // 文件夹子菜单可能正开着：只换配色，不打断用户的菜单操作
-    if (m_folderMenu != nullptr)
+    if (d->m_folderMenu != nullptr)
     {
-        m_folderMenu->setSkin(skin);
+        d->m_folderMenu->setSkin(skin);
     }
 
     // 亚克力只在窗口可见时设置：winId() 会强制创建原生窗口
@@ -1102,22 +1125,22 @@ void DockWindow::applySkin()
     // 「停靠位置」只会换布局方向、窗口还留在旧的屏幕边上；放大倍率也要比，否则
     // 新的放大档位没有预热，首次悬停会在绘制路径里解析图标
     const bool layoutUnchanged =
-        m_layoutMetricsValid && m_layoutMetrics.iconSize == metrics.iconSize &&
-        m_layoutMetrics.spacing == metrics.spacing &&
-        m_layoutMetrics.horizontalPadding == metrics.horizontalPadding &&
-        m_layoutMetrics.verticalPadding == metrics.verticalPadding &&
-        qFuzzyCompare(m_layoutMetrics.magnifyScale, metrics.magnifyScale) &&
-        m_layoutEdge == dockEdge();
+        d->m_layoutMetricsValid && d->m_layoutMetrics.iconSize == metrics.iconSize &&
+        d->m_layoutMetrics.spacing == metrics.spacing &&
+        d->m_layoutMetrics.horizontalPadding == metrics.horizontalPadding &&
+        d->m_layoutMetrics.verticalPadding == metrics.verticalPadding &&
+        qFuzzyCompare(d->m_layoutMetrics.magnifyScale, metrics.magnifyScale) &&
+        d->m_layoutEdge == dockEdge();
     // m_layoutMetrics 只用于「版面是否变化」的比较：m_layout 上面已经换成新参数，
     // 预热读的是 m_layout::contentHeight()，不会再用到上一版内边距
-    m_layoutMetrics = metrics;
-    m_layoutMetricsValid = true;
-    m_layoutEdge = dockEdge();
+    d->m_layoutMetrics = metrics;
+    d->m_layoutMetricsValid = true;
+    d->m_layoutEdge = dockEdge();
     if (layoutUnchanged)
     {
         // setSkin() 已清空背景缓存：在绘制路径之外重新合成一次（按量化长度，
         // 与逐帧增长的绘制路径同一口径），再按当前放大强度重算本帧布局
-        warmBackgroundForFrame(m_visibleRect.isEmpty() ? rect() : m_visibleRect);
+        warmBackgroundForFrame(d->m_visibleRect.isEmpty() ? rect() : d->m_visibleRect);
         updateMagnifyFrame();
     }
     else
@@ -1130,10 +1153,10 @@ void DockWindow::applySkin()
     update();
     // 皮肤加载失败会被 SkinManager 静默退回 Default：这里补一条一次性提示，
     // 否则用户只会看到「换了皮肤没反应」，日志里才有原因
-    const QString skinError = m_skinManager.lastError();
-    if (!skinError.isEmpty() && !m_skinErrorShown)
+    const QString skinError = d->m_skinManager.lastError();
+    if (!skinError.isEmpty() && !d->m_skinErrorShown)
     {
-        m_skinErrorShown = true;
+        d->m_skinErrorShown = true;
         showTransientHint(tr("皮肤加载失败：%1，已退回默认皮肤").arg(skinError));
     }
 }
@@ -1141,7 +1164,7 @@ void DockWindow::applySkin()
 QSet<qsizetype> DockWindow::dividerIndexes() const
 {
     QSet<qsizetype> indexes;
-    const QList<core::DockItem>& items = m_model.items();
+    const QList<core::DockItem>& items = d->m_model.items();
     for (qsizetype index = 0; index < items.size(); ++index)
     {
         if (core::traitsOf(items.at(index).itemClass).paintsAsDivider)
@@ -1162,7 +1185,7 @@ void DockWindow::applyBackdrop()
     const qintptr handle = static_cast<qintptr>(winId());
     // 亚克力是可选效果：enableAcrylic() 内部按系统能力依次尝试 DWM 系统背景与
     // SetWindowCompositionAttribute 回退，失败返回 false 时静默退回纯色半透明
-    if (m_skinManager.skin().backdrop == render::BackdropKind::Acrylic)
+    if (d->m_skinManager.skin().backdrop == render::BackdropKind::Acrylic)
     {
         if (!win::WindowBackdrop::enableAcrylic(handle))
         {
@@ -1178,14 +1201,14 @@ void DockWindow::paintEvent(QPaintEvent* event)
     Q_UNUSED(event)  // 透明窗口每次整块重绘，忽略局部区域
 
     // 帧节奏的起点：requestFrameRepaint() 按「距上一帧多久」决定下一帧何时画
-    m_frames.markPainted();
+    d->m_frames.markPainted();
 
     // 帧成本只喂给帧率自适应：读一次单调时钟即可，不分配、不格式化
     QElapsedTimer frameClock;
     frameClock.start();
 
     // 下面这套探针只在 mydock.paint 调试日志开启时才记录与输出，平时不做任何格式化
-    m_frameProbe.beginFrame();
+    d->m_frameProbe.beginFrame();
 
     {
         // 独立作用域：QPainter 析构（end）也计入本帧耗时
@@ -1194,44 +1217,44 @@ void DockWindow::paintEvent(QPaintEvent* event)
 
         // 本帧的绘制输入：几何与悬停 / 拖动状态都填进复用同一份缓冲的快照，
         // 绘制器只读它，不反查窗口
-        DockItemPainter::FrameState& frame = m_frameState;
+        DockItemPainter::FrameState& frame = d->m_frameState;
         const QRect frameRect = rect();
-        const bool horizontal = m_layout.orientation() == Qt::Horizontal;
+        const bool horizontal = d->m_layout.orientation() == Qt::Horizontal;
         frame.frameRect = frameRect;
         frame.quantizedMainLength =
             quantizedBackgroundLength(horizontal ? frameRect.width() : frameRect.height());
         frame.edge = dockEdge();
         frame.devicePixelRatio = devicePixelRatioF();
         frame.itemCount = itemCount();
-        frame.hoverIndex = m_hoverIndex;
-        frame.dragging = m_dragging;
-        frame.pressIndex = m_pressIndex;
-        frame.pressPosition = m_pressPosition;
-        frame.dragCursorMain = m_dragCursorMain;
-        frame.frameLeadingShift = m_frameLeadingShift;
+        frame.hoverIndex = d->m_hoverIndex;
+        frame.dragging = d->m_dragging;
+        frame.pressIndex = d->m_pressIndex;
+        frame.pressPosition = d->m_pressPosition;
+        frame.dragCursorMain = d->m_dragCursorMain;
+        frame.frameLeadingShift = d->m_frameLeadingShift;
         frame.slotStride = dropSlotStride();
         // 运行态按条目快照成布尔数组：绘制期间不再回调窗口，也不重复查运行集合；
         // 不画运行点时整体填 false，绘制器按「全部未运行」处理
-        const bool showRunDot = m_model.settings().showRunDot;
+        const bool showRunDot = d->m_model.settings().showRunDot;
         frame.runningFlags.resize(frame.itemCount);
         for (qsizetype index = 0; index < frame.itemCount; ++index)
         {
-            frame.runningFlags[index] = showRunDot && isItemRunning(m_model.items().at(index));
+            frame.runningFlags[index] = showRunDot && isItemRunning(d->m_model.items().at(index));
         }
-        m_itemPainter.paint(painter, m_frameLayout, frame);
+        d->m_itemPainter.paint(painter, d->m_frameLayout, frame);
     }
 
     // 帧率自适应：只在让位动画期间采样，连续超预算时 notePaintCost() 会降一档
     notePaintCost(static_cast<qint32>(frameClock.nsecsElapsed() / 1000000));
     // 采样写入探针的预分配缓冲：这次调用本身不分配、不写 IO，批量输出在定时器里完成
-    m_frameProbe.endFrame();
+    d->m_frameProbe.endFrame();
 }
 
 void DockWindow::warmIconCache()
 {
     // 预热只碰图标位图缓存与图标解析器，这两份状态和预热档位都由绘制器持有，
     // 这里只补上窗口当前的像素比
-    m_itemPainter.warmIconCache(devicePixelRatioF());
+    d->m_itemPainter.warmIconCache(devicePixelRatioF());
 }
 
 }  // namespace my_dock::ui
