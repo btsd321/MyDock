@@ -159,7 +159,14 @@ assets/         图标与内置皮肤（随 qrc 编译）
 ```
 
 - 头文件与源文件同目录同级放置，不设 `include/` 镜像树。
-- 一个类一个文件；单文件超过 600 行按职责拆分。
+- 一个类一个文件对（`.hpp` + `.cpp`）；按职责抽协作类，不按编译单元切同一个类。
+  判据是职责边界与公开面，不设文件行数阈值——成熟 Qt 项目的主窗口实现普遍在 2000–4500 行，
+  它们靠缩小公开面、把功能外移，而不是把窗口类压成几百行。
+- 窗口类（`QWidget` / `QDialog` 子类）额外允许两件事：实现可按职责分成 `XxxEvents.cpp` /
+  `XxxGeometry.cpp` 等（每片文件头写明边界，虚函数覆盖留在主文件）；成员与只服务实现的依赖头
+  收进同名内部头 `Xxx_p.hpp` 的 `class Xxx::Private`，公开头只留窗口语义、公开入口与常量。
+  参考 `src/ui/dock/DockWindow.hpp` 与 `DockWindow_p.hpp`。
+- 新增协作类先把**接口**设计窄：接口与实现等宽的浅模块不值得抽，直接留在原处并说明理由。
 - `core/` / `dock/` / `render/` / `launcher/` 不得包含 `QWidget` 派生头文件；依赖方向由 CMake 目标链接关系强制（`target_link_libraries`），反向 include 会编译失败。
 - **例外：`src/installer/` 不链接 Qt。** 它编进 MSI 的卸载自定义动作 DLL，运行在 msiexec 的
   进程里（此时安装目录中的 Qt DLL 可能已被删除），只能用 Win32 API 与 `msi.lib`，CRT 静态链接。

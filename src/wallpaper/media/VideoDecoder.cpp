@@ -3,9 +3,8 @@
  * @brief  VideoDecoder 的对外接口：打开、推进、取帧与关闭，以及软件解码线程数推导。
  *
  * @details
- * 只做接口层：参数校验、状态查询与把调用转给 `Impl`。FFmpeg 打开路径在
- * `VideoDecoderImpl.cpp`，解码状态机与取帧在 `VideoDecoderPull.cpp`，共用的上限常量在
- * `VideoDecoderSupport.hpp`。
+ * 只做接口层：参数校验、状态查询与把调用转给 `Impl`。`Impl` 的打开路径、解码状态机与取帧
+ * 在 `VideoDecoderImpl.cpp`，共用的上限常量在 `VideoDecoderSupport.hpp`。
  *
  * @note 实例不是线程安全的，调用方保证同一时刻只有一个线程使用。
  */

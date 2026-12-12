@@ -3,12 +3,14 @@
  * @brief  Dock 悬停放大的逐帧几何：统一放大内核 → 窗口按增长变长 → 命中与命中矩形。
  *
  * @details
- * `DockWindow` 的成员函数按职责拆成多个编译单元（单文件 600 行上限，见 docs/cpp-typle.md）：
- * - `DockWindow.cpp`：生命周期、几何、鼠标与隐藏动画（窗口本体）；
+ * `DockWindow` 的实现按职责分在几个文件里（成员与实现依赖在 `DockWindow_p.hpp`）：
+ * - `DockWindow.cpp`：生命周期、几何、设置应用、显隐状态迁移、右键菜单外壳与绘制入口；
  * - 本文件：悬停放大的逐帧几何 —— 组装 `dock::MagnifyInput`、跑 `computeMagnifyLayout`、
  *   按两端增长改窗口几何；条目矩形与命中映射见 `dock/MagnifyFrame.hpp`；
- * - `DockWindowPaint.cpp`：`applySkin()`、`paintEvent()`、`drawItem()` 与 `warmIconCache()`；
- * - `DockWindowDrop.cpp` / `DockWindowMenu.cpp` / `DockWindowSystem.cpp` / `DockWindowHost.cpp`。
+ * - 一帧的绘制在 `DockItemPainter`，悬停与预览条在 `DockHoverPreview`；
+ * - 事件、几何重算、拖放、宿主接线与定时器分别在 `DockWindowEvents.cpp` /
+ *   `DockWindowGeometry.cpp` / `DockWindowDrop.cpp` / `DockWindowHost.cpp` /
+ *   `DockWindowInit.cpp`。
  *
  * 每帧流程（由 `MagnifyAnimator::updated()` 以约 5ms 节拍驱动）：
  * 1. 读弹簧强度 `amount`（0..1）→ `maxScale = 1 + (配置倍率 - 1) * amount`；
