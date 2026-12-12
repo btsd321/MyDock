@@ -912,6 +912,13 @@ void DockWindowTest::leave_triggersAutoHide()
         QSKIP("window could not be exposed on this session");
     }
 
+    // 光标停在揭示条带里时，收起后会被轮询立刻唤回，测不出「离开即隐藏」；
+    // 先把指针挪到屏幕中央，结束后由 CursorRestorer 复位
+    const CursorRestorer restoreCursor;
+    QScreen* screen = window.screen();
+    QVERIFY(screen != nullptr);
+    QCursor::setPos(screen->geometry().center());
+
     const qint32 visibleY = window.y();
     QEvent leaveEvent(QEvent::Leave);
     QApplication::sendEvent(&window, &leaveEvent);
