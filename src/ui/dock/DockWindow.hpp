@@ -33,8 +33,11 @@
  * - 预览条自身接收鼠标（不再穿透），左键点中某个缩略图 → `activatePreviewWindow()`
  *   把对应窗口提到前台并收起预览，激活失败只记日志；
  * - 存续判定不用 dock 自己的 enter / leave：光标穿过图标与预览条之间那几像素间隙时，
- *   由保活带 `previewKeepAliveZone()`（纯几何在 `dock::previewKeepAliveZone`）兜住，
- *   存续轮询只在「既不在 dock 上、也不在保活带或预览条上」时才收起。
+ *   由保活带（纯几何在 `dock::previewKeepAliveZone`，持有与判定在 `DockHoverPreview`）兜住，
+ *   存续轮询只在「既不在 dock 上、也不在保活带或预览条上」时才收起；
+ * - 悬停下标仍是本类的成员（绘制路径直接读它），由 `DockHoverPreview` 经回调读写；预览锚点与
+ *   提示 / 轮询两个定时器的启停收在协作者里，本类只提供条目数据、布局几何、光标形状与重绘 /
+ *   自动隐藏动作，并在鼠标事件里驱动它。
  *
  * 悬停放大（与预览条共用 `dock::computeMagnifyLayout` 这套内核）：
  * - **变换 + 背景增长**：图标按倍率缩放、按位移平移，dock 条窗口每帧按
@@ -87,6 +90,7 @@
 #include "ui/dock/DockAppearanceSync.hpp"
 #include "ui/dock/DockDropController.hpp"
 #include "ui/dock/DockFramePacer.hpp"
+#include "ui/dock/DockHoverPreview.hpp"
 #include "ui/dock/DockItemPainter.hpp"
 #include "ui/dock/DockVisibilityController.hpp"
 #include "ui/dock/DockWidgetHost.hpp"
@@ -381,55 +385,35 @@ private:
     void openTarget(const core::DockItem& item);
 
     /**
-     * @brief 切换悬停下标，并在变化时更新指针形状、预览条与（延迟显示的）提示文本。
+     * @brief 切换悬停下标（判定与预览条显隐见 `DockHoverPreview::updateHover()`）。
      * @param index 新的悬停下标，-1 表示无。
-     * @note 提示框不在悬停切换的那一刻显示，而是交给 kTipDelayMs 的单次定时器，
-     *       避免扫过图标时反复创建 / 移动 tooltip 窗口（右侧停靠会因此掉帧）。
-     * @note 光标离开触发图标（index < 0 或切到不显示预览的条目）时，只要它还停在
-     *       预览保活带里就保留预览与存续轮询，否则用户穿过图标与预览条之间的间隙时
-     *       预览会立刻消失，永远点不到缩略图。
+     * @note 鼠标移动、离开窗口、拖入与设置变更都经这里；下标未变化时直接返回。
      */
     void updateHover(qsizetype index);
-
-    /**
-     * @brief 当前预览的保活带：覆盖「触发图标 → 间隙 → 预览条近边」的窄带（屏幕坐标）。
-     * @return 保活带矩形；预览不可见或没有记录锚点图标时返回空矩形。
-     * @note 几何由纯函数 dock::previewKeepAliveZone 计算，可无 GUI 单测。
-     * @note 保活带只覆盖间隙方向上的通道，**不含预览条整条宽度**：预览条通常比图标宽
-     *       一个数量级，一个装下两者的矩形会横向铺满整条 dock，光标沿同排移动就会被误判。
-     *       因此「光标是否还该保留预览」要同时看保活带与预览条自身矩形。
-     */
-    QRect previewKeepAliveZone() const;
 
     /**
      * @brief 光标是否还该保留预览（屏幕坐标）。
      * @return 预览可见，且光标落在保活带内或预览条自身上返回 true。
      * @note 进入预览条时 dock 会收到 leaveEvent、`underMouse()` 也会变成 false，
-     *       存续轮询只能靠它判断「用户还停在预览上」。
+     *       存续轮询与 leaveEvent 都靠它判断「用户还停在预览上」。
      */
     bool cursorOverPreview() const;
 
     /**
-     * @brief 收起预览条并停止存续轮询，同时清空记录下来的触发图标矩形。
-     */
-    void hidePreview();
-
-    /**
-     * @brief 轮询：只有当光标既不在 dock 上也不在保活带 / 预览条上时才收起预览。
+     * @brief 轮询预览存续（由预览存续定时器触发，实现在 DockHoverPreview）。
+     * @note 只有光标既不在 dock 上也不在保活带 / 预览条上时才收起预览并补排自动隐藏。
      */
     void pollPreviewHover();
 
     /**
-     * @brief 激活预览条里被点中的窗口，然后收起预览。
+     * @brief 激活预览条里被点中的窗口，然后收起预览（由 `ThumbnailView::slotActivated` 触发）。
      * @param handle 目标窗口句柄（HWND 的 quintptr 形式）。
-     * @note 激活失败只记 qCWarning 日志，预览照样收起：点过了就不该再挡在桌面上。
-     * @note 激活后清掉悬停残留并重排自动隐藏，避免 dock 挂在桌面上不走。
      */
     void activatePreviewWindow(quintptr handle);
 
     /**
-     * @brief 悬停停稳后显示图标名提示。
-     * @note 由 m_tipTimer 触发；拖拽中或右键菜单打开时不显示。
+     * @brief 悬停停稳后显示图标名提示（由提示延迟定时器触发，实现在 DockHoverPreview）。
+     * @note 拖拽中、外部拖入、右键菜单打开或设置里隐藏图标名时不显示。
      */
     void showHoverTip();
 
@@ -1192,10 +1176,7 @@ protected:
     win::RecycleBinMonitor m_recycleBin;    ///< 回收站空 / 满监听，只在配置含回收站条目时启动
     win::RunningAppsMonitor m_runningApps;  ///< 可切换窗口监听，驱动运行指示
     ThumbnailView m_thumbnail;              ///< 悬停时显示的 DWM 窗口预览条
-    /// 触发当前预览的图标矩形（**屏幕坐标**），保活带的起点；预览未显示时为空。
-    /// 用屏幕坐标是因为预览条是独立顶层窗口，无法用 dock 的客户区坐标换算
-    QRect m_previewAnchor;
-    FolderMenu* m_folderMenu{nullptr};  ///< 当前展开的文件夹子 dock（nullptr 表示无）
+    FolderMenu* m_folderMenu{nullptr};      ///< 当前展开的文件夹子 dock（nullptr 表示无）
     /// 当前展开的 FolderMenu 对应的 Folder **条目 id**（空串表示没有打开）。
     /// 不用下标：菜单打开期间 dock 顶层条目可能被插入 / 删除 / 重排，下标会指错条目
     QString m_folderMenuId;
@@ -1246,6 +1227,9 @@ protected:
     /// 预览条的存续轮询：鼠标从图标移到预览条上时 dock 会收到 leaveEvent，
     /// 靠它判断「是否还停在 dock 或预览条范围内」，避免刚移过去预览就消失
     QTimer m_previewTimer;
+    /// 悬停状态与预览条：预览锚点由它持有，悬停下标经回调读写本类的 m_hoverIndex，
+    /// 提示 / 轮询两个定时器由它启停（判定见 DockHoverPreview.hpp）。
+    DockHoverPreview m_hoverPreview;
     QTimer m_revealTimer;        ///< 贴边轮询：隐藏态唤出 + 贴边唤出的 dock 离开保持区后收起
     QTimer m_settingsSaveTimer;  ///< 设置改动的防抖落盘定时器（单次）
     QPropertyAnimation m_slide;  ///< 显示 / 隐藏的位移动画
@@ -1283,10 +1267,6 @@ protected:
     static constexpr qint32 kPreviewPollMs = 120;
     /// 悬停停稳到显示图标名提示的延迟（毫秒）：扫过图标时不弹提示。
     static constexpr qint32 kTipDelayMs = 350;
-    /// 提示框相对文字宽度的额外余量（边框 + 内边距，逻辑像素）。
-    /// 它决定右侧停靠时锚点左移多少：估小了提示框仍会压住图标与光标，
-    /// 掉帧会复现，因此宁可略大；换字体或系统缩放后要复核右侧边的帧计时。
-    static constexpr qint32 kTipPaddingEstimate = 28;
     /// 显示 / 隐藏位移动画时长（毫秒）。
     static constexpr qint32 kSlideDurationMs = 180;
     /// 贴边轮询间隔（毫秒）：隐藏态唤出与贴边唤出后的收起判定共用。
