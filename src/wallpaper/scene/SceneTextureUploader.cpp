@@ -2,11 +2,11 @@
  * @file   SceneTextureUploader.cpp
  * @brief  纹理上传的实现：原始 mip、块压缩与 FreeImage 封装三条路径。
  */
-#include "wallpaper/scene/SceneTextureUploader.hpp"
-
 #include <QBuffer>
 #include <QImage>
 #include <QImageReader>
+
+#include "wallpaper/scene/SceneTextureUploader.hpp"
 
 namespace my_dock::wallpaper::scene
 {
@@ -16,20 +16,20 @@ using namespace detail;
  * @brief 构造。
  * @param m_device 渲染设备的持有指针（非拥有）。
  */
-SceneTextureUploader::SceneTextureUploader(const rhi::RenderDevicePtr& m_device)
-    : m_device(m_device)
+SceneTextureUploader::SceneTextureUploader(const rhi::RenderDevicePtr& device)
+    : m_device(device)
 {
 }
 
 UploadedImage SceneTextureUploader::upload(rhi::TextureDesc desc, const rhi::TextureData& data,
-                                          QSize imageSize, const TextureOptions& options,
-                                          QString* error)
+                                           QSize imageSize, const TextureOptions& options,
+                                           QString* error)
 {
     desc.address = options.address;
     desc.linearFilter = options.linearFilter;
     UploadedImage image;
-    image.texture =
-        rhi::ScopedHandle<TextureHandle>(m_device.get(), m_device->createTexture(desc, data, error));
+    image.texture = rhi::ScopedHandle<TextureHandle>(m_device.get(),
+                                                     m_device->createTexture(desc, data, error));
     image.textureSize = desc.size;
     image.imageSize = imageSize.isEmpty() ? desc.size : imageSize.boundedTo(desc.size);
     // 原始 mip 路径没有缩放：声明尺寸就是有效图像尺寸；封装图像路径会再覆盖它
@@ -38,8 +38,8 @@ UploadedImage SceneTextureUploader::upload(rhi::TextureDesc desc, const rhi::Tex
 }
 
 UploadedImage SceneTextureUploader::uploadEncoded(const QByteArray& encoded,
-                                                 const TextureOptions& options, QSize sizeLimit,
-                                                 QString* error)
+                                                  const TextureOptions& options, QSize sizeLimit,
+                                                  QString* error)
 {
     QBuffer buffer;
     buffer.setData(encoded);
@@ -120,8 +120,8 @@ UploadedImage SceneTextureUploader::uploadEncoded(const QByteArray& encoded,
 }
 
 UploadedImage SceneTextureUploader::uploadRaw(const format::TexFile& tex,
-                                             const QList<format::TexMip>& mips,
-                                             const TextureOptions& options, QString* error)
+                                              const QList<format::TexMip>& mips,
+                                              const TextureOptions& options, QString* error)
 {
     if (mips.isEmpty() || mips.constFirst().size.isEmpty())
     {
