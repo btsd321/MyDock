@@ -54,6 +54,7 @@ class SkinManager;
 
 namespace my_dock::win
 {
+class DesktopIconsGuard;
 class IconLoader;
 class RecycleBinMonitor;
 }  // namespace my_dock::win

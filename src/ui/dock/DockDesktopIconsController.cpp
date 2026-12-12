@@ -12,6 +12,7 @@
 
 #include "core/DockModel.hpp"
 #include "ui/dock/DockDesktopIconsController.hpp"
+#include "win/shell/DesktopIconsGuard.hpp"
 
 // clang-format off
 // windows.h 只用来取会话号（ProcessIdToSessionId），桌面图标标记要按登录会话隔离
@@ -72,6 +73,12 @@ QString sessionDesktopIconsMarkerValueName(const QString& session)
 
 }  // namespace
 
+/**
+ * @brief 本会话用的桌面图标操作集（真实桌面 + 按登录会话隔离的「由 dock 隐藏」标记）。
+ * @return 标记值名带当前会话号的操作集；写标记时同时维护不带后缀的契约值，供卸载自定义动作读取。
+ * @note 同用户的多个登录会话共用一份 HKCU，值名不带会话号时后启动的会话会清掉前一个会话的标记。
+ *       取不到会话号时退回契约值（不做隔离）。只在 GUI 线程调用（桌面操作走 STA COM）。
+ */
 win::DesktopIconsOps sessionScopedDesktopIconsOps()
 {
     const QString session = currentSessionNumber();
@@ -80,7 +87,7 @@ win::DesktopIconsOps sessionScopedDesktopIconsOps()
     win::DesktopIconsOps ops = win::systemDesktopIconsOps(scoped);
     if (session.isEmpty())
     {
-        // 取不到会话号就没法隔离：直接读写契约值，行为与按会话隔离之前一致
+        // 取不到会话号就没法隔离：直接读写不带后缀的契约值
         return ops;
     }
 
@@ -105,15 +112,27 @@ win::DesktopIconsOps sessionScopedDesktopIconsOps()
     return ops;
 }
 
+/**
+ * @brief 绑定协作者（回调随后由 `setCallbacks()` 注入）。
+ * @param context 协作者集合。
+ */
 DockDesktopIconsController::DockDesktopIconsController(Context context) : m_context(context)
 {
 }
 
+/**
+ * @brief 注入窗口动作回调（构造后设置一次）。
+ * @param callbacks 回调集合。
+ */
 void DockDesktopIconsController::setCallbacks(Callbacks callbacks)
 {
     m_callbacks = std::move(callbacks);
 }
 
+/**
+ * @brief 读取桌面图标当前状态并取反（Alt+I）。
+ * @note 查询失败（资源管理器未运行 / COM 不可用）与「当前是隐藏的」是两件事，失败时只提示不动作。
+ */
 void DockDesktopIconsController::toggleDesktopIcons()
 {
     QString error;
@@ -147,6 +166,11 @@ void DockDesktopIconsController::toggleDesktopIcons()
     }
 }
 
+/**
+ * @brief 把 Alt+I 的当前选择写进设置并立即落盘。
+ * @param hidden true 表示 dock 运行期间隐藏桌面图标。
+ * @note 立即保存而不是延迟落盘：退出 / 注销路径上事件循环可能很快结束。
+ */
 void DockDesktopIconsController::updateDesktopIconsPreference(bool hidden)
 {
     if (m_context.model.loadFailed() || m_context.model.settings().desktopIconsHidden == hidden)
@@ -165,6 +189,11 @@ void DockDesktopIconsController::updateDesktopIconsPreference(bool hidden)
     }
 }
 
+/**
+ * @brief 启动时按持久化的 Alt+I 偏好恢复桌面图标的隐藏状态。
+ * @param trigger 触发时机（目前为 `startup`），只用于日志。
+ * @return 偏好为显示或图标已隐藏时返回 true；配置未加载成功、查询 / 切换失败返回 false。
+ */
 bool DockDesktopIconsController::applyDesktopIconsPreference(QStringView trigger)
 {
     if (m_context.model.loadFailed())
@@ -209,6 +238,14 @@ bool DockDesktopIconsController::applyDesktopIconsPreference(QStringView trigger
     return true;
 }
 
+/**
+ * @brief 桌面图标若是 dock 隐藏的（本会话的注册表标记还在），把它恢复显示。
+ * @param trigger 触发时机（`startup` / `close` / `queryEndSession` / `endSession` /
+ * `aboutToQuit` 之一），只用于日志。
+ * @return 无需恢复、已恢复或图标本来可见时返回 true；恢复失败返回 false（标记保留）。
+ * @note 幂等；退出 / 注销路径发现图标已可见时视为用户手动显示过，
+ *       清除 `settings.desktopIconsHidden` 偏好。
+ */
 bool DockDesktopIconsController::restoreHiddenDesktopIcons(QStringView trigger)
 {
     QString error;

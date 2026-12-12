@@ -30,12 +30,16 @@
 #include <QStringView>
 #include <functional>
 
-#include "win/shell/DesktopIconsGuard.hpp"
-
 namespace my_dock::core
 {
 class DockModel;
 }  // namespace my_dock::core
+
+namespace my_dock::win
+{
+class DesktopIconsGuard;
+struct DesktopIconsOps;
+}  // namespace my_dock::win
 
 namespace my_dock::ui
 {
