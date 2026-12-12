@@ -34,6 +34,7 @@
 #include "wallpaper/scene/PuppetAnimator.hpp"
 #include "wallpaper/scene/SceneGraph.hpp"
 #include "wallpaper/scene/SceneRenderer.hpp"
+#include "wallpaper/scene/SceneTextureUploader.hpp"
 #include "wallpaper/scene/detail/SceneRendererTypes.hpp"
 #include "wallpaper/source/WallpaperProject.hpp"
 
@@ -65,7 +66,9 @@ using detail::writeUniform;
  */
 struct SceneRenderer::Impl
 {
-    rhi::RenderDevicePtr device;      ///< 渲染设备（最后析构）
+    rhi::RenderDevicePtr device;  ///< 渲染设备（最后析构）
+    /// 纹理上传：持有 device 指针的引用，声明必须在 device 之后
+    SceneTextureUploader uploader{device};
     detail::SceneAssetSource assets;  ///< 资源读取（scene.pkg / 项目目录 / WE assets）
     SceneGraph graph;                 ///< 场景图
     QHash<const format::MdlFile*, std::shared_ptr<MeshBuffers>> meshes;  ///< 模型 → 共享网格缓冲
@@ -99,40 +102,6 @@ struct SceneRenderer::Impl
     rhi::ScopedHandle<PipelineHandle> copyPipeline;         ///< 拷贝管线（不混合）
     std::map<EffectTargetKey, PooledTarget> effectTargets;  ///< effect 中间目标池（乒乓目标与 FBO）
     qsizetype effectTargetBytes{0};  ///< 目标池占用的字节数（上限 `kMaxEffectTargetBytes`）
-
-    /**
-     * @brief 上传一张 RGBA8 / 块压缩图像。
-     * @param desc 纹理描述。
-     * @param data mip 数据。
-     * @param imageSize 有效图像尺寸。
-     * @param options 寻址与过滤方式。
-     * @param error 失败原因，可为 nullptr。
-     * @return 上传结果；失败时 `texture` 无效。
-     */
-    UploadedImage upload(rhi::TextureDesc desc, const rhi::TextureData& data, QSize imageSize,
-                         const TextureOptions& options, QString* error);
-
-    /**
-     * @brief 解码 FreeImage 封装的图像并上传（后端生成 mip）。
-     * @param encoded PNG / JPEG 等字节。
-     * @param options 寻址与过滤方式。
-     * @param sizeLimit 解码尺寸上限（像素，按比例缩小后解码）；空表示不限制。
-     * @param error 失败原因，可为 nullptr。
-     * @return 上传结果。
-     */
-    UploadedImage uploadEncoded(const QByteArray& encoded, const TextureOptions& options,
-                                QSize sizeLimit, QString* error);
-
-    /**
-     * @brief 把一张原始 mip 图像转换成可上传的格式并上传。
-     * @param tex 纹理文件（取格式与图像尺寸）。
-     * @param mips 该图像的 mip 列表。
-     * @param options 寻址、过滤与双通道展开方式。
-     * @param error 失败原因，可为 nullptr。
-     * @return 上传结果。
-     */
-    UploadedImage uploadRaw(const format::TexFile& tex, const QList<format::TexMip>& mips,
-                            const TextureOptions& options, QString* error);
 
     /**
      * @brief 加载并上传一个纹理资源（同一路径、同一用途只上传一次）。
