@@ -3,10 +3,11 @@
  * @brief  Dock 主窗口：配置加载、皮肤与几何编排、显示隐藏状态机、自动隐藏与唤出。
  *
  * @details
- * 窗口在构造时加载配置并按条目数量算出宽度；绘制、事件、几何、预览、拖放与系统动作分别在
+ * 窗口在构造时加载配置并按条目数量算出宽度；绘制、事件、几何、拖放与系统动作分别在
  * `DockWindowPaint.cpp`、`DockWindowEvents.cpp`、`DockWindowGeometry.cpp`、
- * `DockWindowPreview.cpp`、`DockWindowDrop.cpp` 与 `DockWindowSystem*.cpp` 里，本文件只保留
- * 析构、窗口标志、帧率与设置应用、以及显隐状态迁移。
+ * `DockWindowDrop.cpp` 与 `DockWindowSystem*.cpp` 里，悬停状态与预览条在
+ * `DockHoverPreview` 里，本文件只保留析构、窗口标志、帧率与设置应用、显隐状态迁移，
+ * 以及悬停 / 预览几个入口到协作者的转发。
  *
  * @note
  * - 透明窗口依赖分层窗口（Qt 在 WA_TranslucentBackground 下自动处理），不要再用 Win32 直接改
@@ -73,10 +74,102 @@ namespace my_dock::ui
 {
 
 DockWindow::DockWindow(QWidget* parent)
-    : QWidget(parent), m_iconCache(m_iconLoader), m_desktopIcons(sessionScopedDesktopIconsOps())
+    : QWidget(parent),
+      m_iconCache(m_iconLoader),
+      m_desktopIcons(sessionScopedDesktopIconsOps()),
+      m_hoverPreview(m_thumbnail, m_tipTimer, m_previewTimer)
 {
     initWindowFlags();
     initControllers();
+
+    // 悬停与预览条：判定与状态都在 DockHoverPreview 里，窗口只按需提供条目数据、布局几何、
+    // 光标形状与重绘 / 隐藏动作。预览条与两个定时器由本窗口持有，协作者只驱动显隐与启停
+    DockHoverPreview::Callbacks hoverCallbacks;
+    hoverCallbacks.context = [this]()
+    {
+        DockHoverPreview::Context context;
+        context.itemCount = itemCount();
+        context.hoverIndex = m_hoverIndex;
+        context.dockEdge = dockEdge();
+        context.dragging = m_dragging;
+        context.externalDragActive = m_drop.externalDragActive();
+        context.contextMenuOpen = m_visibility.isContextMenuOpen();
+        context.namesHidden = m_model.settings().hideItemNames;
+        context.underMouse = underMouse();
+        return context;
+    };
+    hoverCallbacks.setHoverIndex = [this](qsizetype index)
+    {
+        m_hoverIndex = index;
+    };
+    hoverCallbacks.setPointingCursor = [this](bool pointing)
+    {
+        // 悬停在图标上给手型，离开所有条目时恢复系统默认指针
+        if (pointing)
+        {
+            setCursor(Qt::PointingHandCursor);
+        }
+        else
+        {
+            unsetCursor();
+        }
+    };
+    hoverCallbacks.wantsPreview = [this](qsizetype index)
+    {
+        // 设置里可关窗口预览；只有运行中的 App 条目才有窗口可展示
+        const core::DockItem& item = m_model.items().at(index);
+        return m_model.settings().showHoverPreview && isItemRunning(item);
+    };
+    hoverCallbacks.previewWindows = [this](qsizetype index)
+    {
+        QList<QPair<quintptr, QString>> handles;
+        const QString key = targetKey(m_model.items().at(index).target);
+        const win::RunningSnapshot& snap = m_runningApps.snapshot();
+        for (const win::RunningWindow& w : snap.windows)
+        {
+            if (w.pathKey == key)
+            {
+                handles.append({w.handle, w.title});
+            }
+        }
+        return handles;
+    };
+    hoverCallbacks.previewAnchorGlobal = [this](qsizetype index)
+    {
+        // 锚点交叉轴取整条 dock 条（含为放大预留的厚度），否则预览条会压住放大后的图标；
+        // 主轴取**变换后**的图标矩形：预览条要跟着放大后的图标走，否则会偏到邻居那一侧
+        const QRect anchorRect = m_layout.previewAnchorRect(
+            dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount()));
+        return QRect(mapToGlobal(anchorRect.topLeft()), anchorRect.size());
+    };
+    hoverCallbacks.itemName = [this](qsizetype index)
+    {
+        return m_model.items().at(index).name;
+    };
+    hoverCallbacks.tipAnchor = [this](qsizetype index, qint32 tipWidth)
+    {
+        const QRect iconRect =
+            dock::frameItemRect(m_layout, m_frameLayout, m_frameLeadingShift, index, itemCount());
+        return mapToGlobal(m_layout.toolTipAnchor(iconRect, dockEdge(), tipWidth));
+    };
+    hoverCallbacks.clearHoverResidue = [this]()
+    {
+        m_cursorMain = -1;
+        m_magnify.setAmount(0.0);
+    };
+    hoverCallbacks.repaint = [this]()
+    {
+        update();
+    };
+    hoverCallbacks.scheduleHide = [this]()
+    {
+        scheduleHide();
+    };
+    hoverCallbacks.hostWindow = [this]()
+    {
+        return this;
+    };
+    m_hoverPreview.setCallbacks(std::move(hoverCallbacks));
 
     QString error;
     if (!m_model.load(&error))
@@ -412,7 +505,7 @@ void DockWindow::hideDock()
     // 直接早退：图标高亮/放大着，预览与提示却再也不弹
     updateHover(-1);
     m_cursorMain = -1;
-    hidePreview();
+    m_hoverPreview.hidePreview();
 
     // 先记下当前实际位置：释放工作区会放大可用区并重算可见矩形，
     // 直接拿 rects.visible.topLeft() 当动画起点会让 dock 先跳一下再滑出
@@ -516,6 +609,54 @@ void DockWindow::showDock()
         resumeMagnify();
     }
     qCDebug(lcDock) << "dock revealed";
+}
+
+// ---- 悬停与预览条 ----
+// 判定与状态在 DockHoverPreview（见 DockHoverPreview.hpp）；本窗口只保留鼠标事件、拖入与信号槽
+// 需要用到的入口，并把这些入口转发给协作者。
+
+/**
+ * @brief 切换悬停下标。
+ * @param index 新的悬停下标，-1 表示无。
+ * @note 鼠标移动、离开窗口、外部拖入与设置变更都经这里；下标未变化时协作者直接返回。
+ */
+void DockWindow::updateHover(qsizetype index)
+{
+    m_hoverPreview.updateHover(index);
+}
+
+/**
+ * @brief 光标是否还该保留预览（屏幕坐标）。
+ * @return 预览可见且光标落在保活带或预览条自身上返回 true。
+ */
+bool DockWindow::cursorOverPreview() const
+{
+    return m_hoverPreview.cursorOverPreview();
+}
+
+/**
+ * @brief 预览的存续轮询：光标彻底离开 dock 与预览条后收起预览并补排自动隐藏。
+ */
+void DockWindow::pollPreviewHover()
+{
+    m_hoverPreview.pollPreviewHover();
+}
+
+/**
+ * @brief 激活预览条里被点中的窗口，然后收起预览。
+ * @param handle 目标窗口句柄（HWND 的 quintptr 形式）。
+ */
+void DockWindow::activatePreviewWindow(quintptr handle)
+{
+    m_hoverPreview.activatePreviewWindow(handle);
+}
+
+/**
+ * @brief 悬停停稳后显示图标名提示。
+ */
+void DockWindow::showHoverTip()
+{
+    m_hoverPreview.showHoverTip();
 }
 
 // ---- 小部件宿主与全局快捷键 ----
