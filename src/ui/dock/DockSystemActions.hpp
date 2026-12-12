@@ -7,21 +7,23 @@
  * 的命令：
  * - 条目层面：打开命中条目（Folder 展开子菜单、回收站、电源、启动台、小部件各自分派）、
  *   自定义添加文件 / 文件夹、删除条目，以及统一写回模型的出口；
- * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写。
+ * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写的入口（实现在 `DockSettingsDialogs`）。
  *
- * 三族命令由协作者承担，本类为仍在调用的入口保留一行转发：
+ * 四族命令由协作者承担，本类为仍在调用的入口保留一行转发：
  * - 桌面图标的显隐（Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复）在
  *   `DockDesktopIconsController`；
  * - 电源动作、开机自启与 Windows 设置入口在 `DockPowerActions`；
  * - 文件夹条目的列表菜单（展开 / 收起、子条目增删改移与「打开文件位置」）在
- *   `DockFolderMenuController`。
+ *   `DockFolderMenuController`；
+ * - 应用中心、图标设置、Dock 设置与设置回写在 `DockSettingsDialogs`。
  *
  * 依赖与状态：
  * - 协作者全部由构造函数注入（模型、皮肤、图标加载器、桌面图标、回收站、启动台与可见性状态机），
- *   本类不创建全局对象、不取单例；三个协作者用这里的引用在本类里构造；
+ *   本类不创建全局对象、不取单例；四个协作者用这里的引用在本类里构造；
  * - 需要窗口配合的动作（落盘、重算几何、重绘、隐藏排队、放大归零、菜单图标等）经 `Callbacks` 注入；
- * - 本类自己持有设置对话框的打开标记；文件夹列表菜单的指针与对应条目 id 由 `DockWindow` 持有
- *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写并转交给 `DockFolderMenuController`。
+ * - 设置窗口「已打开」的标记由 `DockSettingsDialogs` 持有（它由全局热键打开，模态嵌套事件
+ *   循环里会重入）；文件夹列表菜单的指针与对应条目 id 由 `DockWindow` 持有（绘制、放大与
+ *   自动隐藏判定也要读它），本类按引用读写并转交给 `DockFolderMenuController`。
  *
  * @note 全部成员函数只在 GUI 线程调用：对话框、菜单、shell 与注册表操作都要求 GUI / STA 线程。
  * @warning 电源动作会真的让系统进入睡眠、注销、重启或关机，用例与本地调试不要走到那条路径。
@@ -41,6 +43,7 @@
 #include "ui/dock/DockDesktopIconsController.hpp"
 #include "ui/dock/DockFolderMenuController.hpp"
 #include "ui/dock/DockPowerActions.hpp"
+#include "ui/dock/DockSettingsDialogs.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
 class QWidget;
@@ -48,7 +51,6 @@ class QWidget;
 namespace my_dock::core
 {
 class DockModel;
-struct DockSettings;
 }  // namespace my_dock::core
 
 namespace my_dock::render
@@ -65,7 +67,6 @@ class RecycleBinMonitor;
 
 namespace my_dock::ui
 {
-class DockSettingsDialog;
 class DockVisibilityController;
 class FolderMenu;
 class LaunchPadController;
@@ -105,6 +106,11 @@ public:
      *       `resetMagnify` / `frameItemRect` / `itemIndexById` / `dockEdge` 只服务列表菜单，
      *       与 `closeFolderMenu` 一起转给 `DockFolderMenuController`（`closeFolderMenu`
      *       删除条目时仍由本类使用）。
+     * @note `applyFrameRate` / `releaseGlobalHotkeys` / `registerGlobalHotkeys` / `applySettings` /
+     *       `refreshWorkAreaReservation` / `updateHover` / `revealIfAutoHideTurnedOff` /
+     *       `scheduleSettingsSave` 只服务应用中心与设置窗口，转给 `DockSettingsDialogs`；
+     *       `scheduleHideUnlessUnderMouse` / `showOrCreateWidget` / `showTransientHint`
+     *       两边都用，转发的同一份实现。
      */
     struct Callbacks
     {
@@ -147,14 +153,15 @@ public:
     /**
      * @brief 注入窗口动作回调（构造后设置一次）。
      * @param callbacks 回调集合。
-     * @note 三个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
+     * @note 四个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
      *       电源动作处理器取 `endPress` / `scheduleHideUnlessUnderMouse` / `actionIcon` /
      *       `showTransientHint`，文件夹列表菜单控制器取列表菜单用的那几条与 `openTarget`，
-     *       都转发到窗口注入的同一批回调。
+     *       设置对话框处理器取设置窗口用的那几条与条目写回出口，都转发到窗口注入的同一批回调。
      */
     void setCallbacks(Callbacks callbacks);
 
-    // ---- 应用中心、图标设置与 Dock 设置 ----
+    // ---- 应用中心、图标设置与 Dock 设置（实现在 DockSettingsDialogs，这里只转发仍在调用的入口）
+    // ----
 
     /**
      * @brief 打开应用中心：选中的条目追加进 dock，选中的小部件应用改为请求宿主建窗口。
@@ -173,17 +180,6 @@ public:
      * @note 设置窗口已开着时直接返回：它由全局热键打开，模态嵌套事件循环里仍会再次触发。
      */
     void openDockSettings();
-
-    /**
-     * @brief 把设置对话框写回的新设置应用到运行中的 dock。
-     * @param before 改动前的设置（用来判断「改了什么」并做回滚）。
-     * @param dialog 设置对话框（换肤后要同步它自己的配色、自启动失败要回填状态）。
-     * @note **前提**：调用方必须先把新设置写进模型（`setSettings(next)`），本函数再读一次模型
-     *       当作「改动后」；先调本函数会读到和 @p before 相同的内容而什么都不做。
-     * @note 自启动是唯一写注册表的一步，失败会把模型里的值回滚成改动前的；失败时还会从设置
-     *       对话框里弹一个模态警告。
-     */
-    void applyEditedSettings(const core::DockSettings& before, DockSettingsDialog& dialog);
 
     // ---- 电源与系统设置（实现在 DockPowerActions，这里只转发仍在调用的入口） ----
 
@@ -367,7 +363,7 @@ private:
     DockPowerActions m_powerActions;                      ///< 电源动作、开机自启与系统设置入口
     DockDesktopIconsController m_desktopIconsController;  ///< 桌面图标的显隐命令
     DockFolderMenuController m_folderMenuController;      ///< 文件夹条目的列表菜单
+    DockSettingsDialogs m_settingsDialogs;                ///< 应用中心、图标设置与 Dock 设置
     Callbacks m_callbacks;                                ///< 窗口动作回调
-    bool m_settingsDialogOpen{false};  ///< 设置窗口是否已经打开（全局热键会重入）
 };
 }  // namespace my_dock::ui
