@@ -6,20 +6,22 @@
  * 右键菜单的结构由 `DockMenuBuilder` 按 `DockAction` 动作表决定，本类只处理「动作被触发之后」
  * 的命令：
  * - 条目层面：打开命中条目（Folder 展开子菜单、回收站、电源、启动台、小部件各自分派）、
- *   自定义添加文件 / 文件夹、删除条目、增删 Folder 子条目，以及统一写回模型的出口；
+ *   自定义添加文件 / 文件夹、删除条目，以及统一写回模型的出口；
  * - 窗口层面：应用中心、图标设置、Dock 设置与设置回写。
  *
- * 两族命令由协作者承担，本类为仍在调用的入口保留一行转发：
+ * 三族命令由协作者承担，本类为仍在调用的入口保留一行转发：
  * - 桌面图标的显隐（Alt+I 切换、偏好的立即落盘、按偏好隐藏与退出 / 注销时的恢复）在
  *   `DockDesktopIconsController`；
- * - 电源动作、开机自启与 Windows 设置入口在 `DockPowerActions`。
+ * - 电源动作、开机自启与 Windows 设置入口在 `DockPowerActions`；
+ * - 文件夹条目的列表菜单（展开 / 收起、子条目增删改移与「打开文件位置」）在
+ *   `DockFolderMenuController`。
  *
  * 依赖与状态：
  * - 协作者全部由构造函数注入（模型、皮肤、图标加载器、桌面图标、回收站、启动台与可见性状态机），
- *   本类不创建全局对象、不取单例；两个协作者用这里的引用在本类里构造；
+ *   本类不创建全局对象、不取单例；三个协作者用这里的引用在本类里构造；
  * - 需要窗口配合的动作（落盘、重算几何、重绘、隐藏排队、放大归零、菜单图标等）经 `Callbacks` 注入；
  * - 本类自己持有设置对话框的打开标记；文件夹列表菜单的指针与对应条目 id 由 `DockWindow` 持有
- *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写。
+ *   （绘制、放大与自动隐藏判定也要读它），本类按引用读写并转交给 `DockFolderMenuController`。
  *
  * @note 全部成员函数只在 GUI 线程调用：对话框、菜单、shell 与注册表操作都要求 GUI / STA 线程。
  * @warning 电源动作会真的让系统进入睡眠、注销、重启或关机，用例与本地调试不要走到那条路径。
@@ -37,6 +39,7 @@
 #include "core/DockItem.hpp"
 #include "ui/common/MenuActionIcons.hpp"
 #include "ui/dock/DockDesktopIconsController.hpp"
+#include "ui/dock/DockFolderMenuController.hpp"
 #include "ui/dock/DockPowerActions.hpp"
 #include "widgets/host/WidgetTypes.hpp"
 
@@ -77,7 +80,8 @@ public:
      * @brief 构造注入的协作者：全部由 `DockWindow` 持有，本类只借用。
      *
      * @note `folderMenu` / `folderMenuId` 是 `DockWindow` 成员的引用：菜单指针与条目 id 的
-     *       读写集中在本类，但绘制、放大与自动隐藏判定也在窗口侧读它们，因此所有者仍是窗口。
+     *       读写集中在本类与 `DockFolderMenuController`，但绘制、放大与自动隐藏判定也在
+     *       窗口侧读它们，因此所有者仍是窗口。
      */
     struct Context
     {
@@ -97,6 +101,10 @@ public:
      * @brief 需要窗口配合执行的动作（本类不发信号，直接回调）。
      * @note `endPress` 与 `actionIcon` 只服务电源菜单，`setCallbacks()` 里转给
      *       `DockPowerActions`，其余命令不读它们。
+     * @note `scheduleHide` / `folderMenuPathsDropped` / `cursorOverDock` / `freezeMagnify` /
+     *       `resetMagnify` / `frameItemRect` / `itemIndexById` / `dockEdge` 只服务列表菜单，
+     *       与 `closeFolderMenu` 一起转给 `DockFolderMenuController`（`closeFolderMenu`
+     *       删除条目时仍由本类使用）。
      */
     struct Callbacks
     {
@@ -139,9 +147,10 @@ public:
     /**
      * @brief 注入窗口动作回调（构造后设置一次）。
      * @param callbacks 回调集合。
-     * @note 两个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
+     * @note 三个协作者要的回调随之接上：桌面图标控制器只取 `showTransientHint`，
      *       电源动作处理器取 `endPress` / `scheduleHideUnlessUnderMouse` / `actionIcon` /
-     *       `showTransientHint`，都转发到窗口注入的同一批回调。
+     *       `showTransientHint`，文件夹列表菜单控制器取列表菜单用的那几条与 `openTarget`，
+     *       都转发到窗口注入的同一批回调。
      */
     void setCallbacks(Callbacks callbacks);
 
@@ -280,6 +289,32 @@ public:
      */
     void openTarget(const core::DockItem& item);
 
+    // ---- 启动台与应用中心入口 ----
+
+    /**
+     * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
+     * @note 打开期间不允许 dock 自动隐藏：启动台会铺满光标所在屏幕，鼠标必然离开 dock。
+     */
+    void openLaunchPad();
+
+    /**
+     * @brief 自测用的启动台切换入口（`MYDOCK_AUTOTEST_LAUNCHPAD_MS` 有值时由 main() 调用）。
+     */
+    void openLaunchPadForDiagnostics();
+
+    /**
+     * @brief 打开应用中心并把选中的条目写进启动台（启动台的「添加图标」）。
+     * @note 与 `openAppCenter()` 共用同一个对话框，区别只在 itemChosen 的去向。
+     */
+    void openAppCenterForLaunchPad();
+
+    /**
+     * @brief 让系统弹确认框后清空回收站；结束后刷新空 / 满状态供右键菜单判断可用性。
+     */
+    void emptyRecycleBin();
+
+    // ---- 文件夹列表菜单（实现在 DockFolderMenuController，这里只转发仍在调用的入口） ----
+
     /**
      * @brief 打开 / 收起 Folder 条目对应的列表菜单。
      * @param item Folder 条目。
@@ -307,32 +342,6 @@ public:
      * @note 菜单必须还属于这个 Folder（按 id 比对）：菜单打开期间顶层条目可能被插入 / 删除 / 重排。
      */
     void refreshFolderMenu(qsizetype folderIndex);
-
-    // ---- 启动台与应用中心入口 ----
-
-    /**
-     * @brief 切换全屏启动台：未打开时打开，已打开时关闭。
-     * @note 打开期间不允许 dock 自动隐藏：启动台会铺满光标所在屏幕，鼠标必然离开 dock。
-     */
-    void openLaunchPad();
-
-    /**
-     * @brief 自测用的启动台切换入口（`MYDOCK_AUTOTEST_LAUNCHPAD_MS` 有值时由 main() 调用）。
-     */
-    void openLaunchPadForDiagnostics();
-
-    /**
-     * @brief 打开应用中心并把选中的条目写进启动台（启动台的「添加图标」）。
-     * @note 与 `openAppCenter()` 共用同一个对话框，区别只在 itemChosen 的去向。
-     */
-    void openAppCenterForLaunchPad();
-
-    /**
-     * @brief 让系统弹确认框后清空回收站；结束后刷新空 / 满状态供右键菜单判断可用性。
-     */
-    void emptyRecycleBin();
-
-    // ---- 文件夹列表菜单回调 ----
 
     /**
      * @brief 列表菜单显示状态变化：进入 / 退出「选择状态」。
@@ -401,17 +410,10 @@ public:
     bool restoreHiddenDesktopIcons(QStringView trigger);
 
 private:
-    /**
-     * @brief 按 id 在子条目列表里查下标。
-     * @param children 子条目列表。
-     * @param id 子条目 id；空串直接返回 -1。
-     * @return 下标；找不到返回 -1。
-     */
-    static qsizetype childIndexById(const QList<core::DockChildItem>& children, const QString& id);
-
     Context m_context;                                    ///< 构造注入的协作者
     DockPowerActions m_powerActions;                      ///< 电源动作、开机自启与系统设置入口
     DockDesktopIconsController m_desktopIconsController;  ///< 桌面图标的显隐命令
+    DockFolderMenuController m_folderMenuController;      ///< 文件夹条目的列表菜单
     Callbacks m_callbacks;                                ///< 窗口动作回调
     bool m_settingsDialogOpen{false};  ///< 设置窗口是否已经打开（全局热键会重入）
 };
